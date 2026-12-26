@@ -56,6 +56,7 @@ const TIPO_CORREO: Record<string, string> = {
   access_export: 'Descarga de datos',
   access_alojamiento: 'Clave de alojamiento',
   domain_transfer_requested: 'Traslado de dominio solicitado',
+  domain_transfer_code_rejected: 'Código de traslado no válido',
   domain_transfer_code_notice: 'Aviso de código de traslado solicitado',
   domain_transferred_in: 'Dominio trasladado a Nubimio',
   domain_verification: 'Confirmación del correo de un dominio',

@@ -6,6 +6,7 @@
  *   id de cuenta: la cuenta sale del `waId` verificado (`whatsapp.ts`).
  * - `/api/whatsapp/ajustes`, `/pin` y `/clave`: administración; cambiar algo
  *   exige la sesión del navegador (hay secretos y se emite una credencial).
+ * - `/api/whatsapp/meta`: comprobar la conexión con Meta y prepararla.
  * - `/api/whatsapp/conversaciones*`: la bandeja (también desde el panel de
  *   Nubimio, con `RUTAS_GESTION`: leer, responder y cerrar, sin secretos).
  * - `/api/workspaces/:id/whatsapp*`: código y números de una cuenta.
@@ -58,6 +59,7 @@ import { documentoDeCuenta, historialDe, serviciosOfrecidos, visitasDeCuenta } f
 import { admiteBuzones } from '../whatsappprivacidad';
 import { portalPublicUrl, supportEmail } from '../brandmail';
 import { MensajeFirmado, Prueba, PruebaError, comprobarPrueba, pruebaSchema } from '../whatsappprueba';
+import { comprobarMeta, prepararMeta, registrarNumero } from '../whatsappmeta';
 import { WHATSAPP_DIAS, actorWhatsapp, generateWhatsappKey, hashWhatsapp } from '../whatsappauth';
 import {
   WhatsappAjustes,
@@ -557,6 +559,23 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
       audit(req, 'whatsapp_ajustes', { type: 'whatsapp', id: 'ajustes', detail: Object.keys(b).join(', ') });
       const variables = aplicarVariablesBot();
       return { ajustes: vistaAjustes(), variables };
+    });
+
+    // Solo lee en Meta y no devuelve ningún secreto.
+    admin.get('/api/whatsapp/meta', async () => ({ puntos: await comprobarMeta(urlWebhook(leerAjustesWhatsapp().serviceId)) }));
+
+    admin.post('/api/whatsapp/meta/preparar', { preHandler: requireSession }, async (req) => {
+      const r = await prepararMeta(urlWebhook(leerAjustesWhatsapp().serviceId));
+      audit(req, 'whatsapp_meta_preparado', { type: 'whatsapp', id: 'meta', detail: r.hechos.join(', ') || 'sin cambios' });
+      return r;
+    });
+
+    // El PIN de la verificación en dos pasos va a Meta: ni se guarda ni se anota.
+    admin.post('/api/whatsapp/meta/registrar', { preHandler: requireSession }, async (req) => {
+      const b = parse(z.object({ pin: z.string().regex(/^\d{6}$/, 'El PIN debe tener 6 cifras.') }).strict(), req.body);
+      const r = await registrarNumero(b.pin, urlWebhook(leerAjustesWhatsapp().serviceId));
+      audit(req, 'whatsapp_meta_registro', { type: 'whatsapp', id: 'meta', detail: r.registrado ? 'registrado' : 'sin registrar' });
+      return r;
     });
 
     admin.put('/api/whatsapp/pin', { preHandler: requireSession }, async (req) => {

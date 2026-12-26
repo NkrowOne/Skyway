@@ -46,6 +46,57 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
     },
   },
   {
+    id: 'traslado-aceptar',
+    titulo: 'Aceptar el traslado de un .es (cliente)',
+    msg: {
+      kind: 'domain_transfer_requested',
+      subject: 'Falta un paso: acepta el traslado de clinica-ejemplo.es',
+      label: 'Dominio',
+      preheader: 'Tienes hasta el 5 de enero de 2027 para aceptar el correo de Dominios.es.',
+      heading: 'Acepta el correo de Dominios.es',
+      paragraphs: [
+        'Hola, Laura Martín:',
+        'Dominios.es ha aceptado el código de clinica-ejemplo.es. **Solo falta que aceptes el traslado.**',
+        'Si no lo aceptas en plazo, el traslado se cancela y el dominio permanece en IONOS.',
+        'En el correo de Dominios.es aparece «SCIP»: es el registrador con el que Nubimio gestiona los dominios .es.',
+        'Por el traslado no se paga nada. La cuota anual empieza en la fecha de caducidad y su factura se emite 30 días antes. Si el traslado no se completa, no se cobra.',
+        'El dominio se renueva cada año. Puedes darte de baja antes de cada renovación, sin coste, desde «Servicios → Gestionar contrato y servicios», en tu Área de clientes.',
+        'Al solicitarlo has aceptado las condiciones de dominios, versión 1.2: https://nubimio.com/condiciones-dominios',
+      ],
+      pasos: [
+        'Abre el correo de **plandedominios@red.es**. Llega a la dirección de contacto que tienes en IONOS.',
+        'Pulsa «Acepte».',
+        'En la página que se abre, deja marcado «Sí» y pulsa «Acepto».',
+      ],
+      details: [
+        { label: 'Fecha límite', value: '5 de enero de 2027' },
+        { label: 'Dominio', value: 'clinica-ejemplo.es' },
+        { label: 'Cuota anual', value: '12,00 € + IVA' },
+        { label: 'Desde', value: '25 de diciembre de 2027' },
+      ],
+      action: { label: 'Ver el estado del traslado', url: 'https://nubimio.com/clientes/dominios/traer?dominio=clinica-ejemplo.es&paso=aceptar' },
+    },
+  },
+  {
+    id: 'traslado-codigo-no-valido',
+    titulo: 'Escribir otro código de traslado (cliente)',
+    msg: {
+      kind: 'domain_transfer_code_rejected',
+      subject: 'Escribe otro código para trasladar clinica-ejemplo.es',
+      label: 'Dominio',
+      preheader: 'El que enviaste no se ha aceptado.',
+      heading: 'Escribe otro código de traslado',
+      paragraphs: [
+        'Hola, Laura Martín:',
+        'El código de traslado de clinica-ejemplo.es no se ha aceptado. Puede estar mal escrito o haber caducado: es válido durante 10 días.',
+        'Tu web y tu correo siguen funcionando igual, y el dominio permanece en IONOS. Escribir otro código no tiene coste ni inicia otro traslado.',
+      ],
+      pasos: ['Solicita un código nuevo en IONOS.', 'Escríbelo en tu Área de clientes.'],
+      details: [],
+      action: { label: 'Escribir otro código', url: 'https://nubimio.com/clientes/dominios/traer?dominio=clinica-ejemplo.es&paso=aceptar' },
+    },
+  },
+  {
     id: 'alta-web-codigo-traslado',
     titulo: 'Código de traslado del dominio (cliente)',
     msg: {

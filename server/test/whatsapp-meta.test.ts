@@ -1,0 +1,191 @@
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FastifyInstance } from 'fastify';
+import { buildApp } from '../src/app';
+import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
+import { createProject, createService, createUser, initDb, insertApiToken, negocioAll } from '../src/db';
+import { hashPassword, randomToken } from '../src/util';
+import { AJUSTES_POR_DEFECTO, guardarAjustesWhatsapp, guardarSecretoWhatsapp } from '../src/whatsappavisos';
+
+const TOKEN = 'EAAG-token-secreto';
+const SECRETO = 'secreto-de-la-app';
+const APP = '111';
+const NUMERO = '222';
+const CUENTA = '333';
+const URL_BOT = 'https://bot.ejemplo.test/webhook';
+
+let app: FastifyInstance;
+let cookie = '';
+let sky = '';
+let servicio = '';
+
+/** Meta de mentira, con memoria: lo que se configura se lee después. */
+let meta: { scopes: string[]; expira: number; secretoOk: boolean; estado: string; region: string; webhook: string | null; unida: boolean; plantilla: string | null; cuentaDelNumero: string; botCaido: boolean; plataforma: string; verificado: boolean; ignoraRegion: boolean };
+let escrituras: { camino: string; auth: string; cuerpo: Record<string, unknown> }[];
+
+function fetchMeta(input: string | URL | Request, init: RequestInit = {}): Promise<Response> {
+  const url = new URL(String(input));
+  expect(url.origin).toBe('https://graph.facebook.com');
+  const camino = url.pathname.replace(/^\/v[\d.]+\//, '');
+  const auth = String((init.headers as Record<string, string>).Authorization);
+  const r = (estado: number, c: unknown) => Promise.resolve(new Response(JSON.stringify(c), { status: estado }));
+  const error = (code: number) => r(400, { error: { code, message: `Fallo con ${TOKEN}` } });
+  if (init.method === 'POST') {
+    const cuerpo = JSON.parse(String(init.body));
+    escrituras.push({ camino, auth, cuerpo });
+    if (camino === `${APP}/subscriptions`) {
+      if (meta.botCaido) return error(2200);
+      meta.webhook = cuerpo.callback_url;
+    } else if (camino === `${CUENTA}/subscribed_apps`) meta.unida = true;
+    else if (camino === `${CUENTA}/message_templates`) meta.plantilla = 'PENDING';
+    else if (camino === `${NUMERO}/settings`) meta.region = meta.ignoraRegion ? '' : cuerpo.storage_configuration.data_localization_region;
+    else if (camino === `${NUMERO}/register`) Object.assign(meta, { estado: 'CONNECTED', plataforma: 'CLOUD_API' });
+    else return error(100);
+    return r(200, { success: true });
+  }
+  if (camino === 'app') return auth === `Bearer ${TOKEN}` ? r(200, { id: APP }) : error(190);
+  if (camino === 'debug_token') return meta.secretoOk && auth === `Bearer ${APP}|${SECRETO}` ? r(200, { data: { is_valid: true, scopes: meta.scopes, expires_at: meta.expira } }) : error(190);
+  if (camino === NUMERO) return r(200, { status: meta.estado, platform_type: meta.plataforma, code_verification_status: meta.verificado ? 'VERIFIED' : 'NOT_VERIFIED', id: NUMERO });
+  if (camino === `${NUMERO}/settings`) return r(200, meta.region ? { storage_configuration: { status: 'IN_COUNTRY_STORAGE_ENABLED', data_localization_region: meta.region } } : {});
+  if (camino === `${CUENTA}/phone_numbers`) return r(200, { data: [{ id: meta.cuentaDelNumero }] });
+  if (camino === `${APP}/subscriptions`) return r(200, { data: meta.webhook ? [{ object: 'whatsapp_business_account', active: true, callback_url: meta.webhook, fields: [{ name: 'messages' }] }] : [] });
+  if (camino === `${CUENTA}/subscribed_apps`) return r(200, { data: meta.unida ? [{ whatsapp_business_api_data: { id: APP } }] : [] });
+  if (camino === `${CUENTA}/message_templates`) return r(200, { data: meta.plantilla ? [{ name: 'aviso_nubimio', language: 'es', status: meta.plantilla, category: 'UTILITY' }] : [] });
+  return error(100);
+}
+
+async function call(method: 'GET' | 'POST', url: string, headers: Record<string, string>, payload: object = {}) {
+  const r = await app.inject({ method, url, headers, ...(method === 'POST' ? { payload } : {}) });
+  return { status: r.statusCode, raw: r.body, json: r.json() };
+}
+const sesion = () => ({ cookie, 'sec-fetch-site': 'same-origin' });
+const estados = (j: { puntos: { id: string; estado: string }[] }) => Object.fromEntries(j.puntos.map((p) => [p.id, p.estado]));
+
+beforeAll(async () => {
+  initDb();
+  const admin = createUser('admin@test.local', hashPassword('secreto123'), 'admin');
+  const p = createProject('Bot', 'bot', null, null);
+  const s = createService(p.id, 'WhatsApp', 'whatsapp', 'image', { domains: ['bot.ejemplo.test'] } as never);
+  servicio = s.id;
+  app = buildApp();
+  await app.ready();
+  const login = await app.inject({ method: 'POST', url: '/api/auth/login', headers: { 'sec-fetch-site': 'same-origin' }, payload: { email: admin.email, password: 'secreto123' } });
+  cookie = String(login.headers['set-cookie']).split(';')[0];
+  sky = `${API_TOKEN_PREFIX}${randomToken(24)}`;
+  insertApiToken({ user_id: admin.id, name: 'pruebas', token_hash: hashApiToken(sky), prefix: sky.slice(0, 12), expires_at: null });
+});
+
+beforeEach(() => {
+  meta = { scopes: ['whatsapp_business_messaging', 'whatsapp_business_management'], expira: 0, secretoOk: true, estado: 'CONNECTED', region: 'DE', webhook: null, unida: false, plantilla: null, cuentaDelNumero: NUMERO, botCaido: false, plataforma: 'CLOUD_API', verificado: true, ignoraRegion: false };
+  escrituras = [];
+  guardarAjustesWhatsapp({ ...AJUSTES_POR_DEFECTO, phoneNumberId: NUMERO, wabaId: CUENTA, serviceId: servicio });
+  guardarSecretoWhatsapp('token', TOKEN);
+  guardarSecretoWhatsapp('appSecret', SECRETO);
+  vi.stubGlobal('fetch', vi.fn(fetchMeta));
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe('WhatsApp en Meta', () => {
+  it('sin datos dice cuáles faltan y no llama a Meta', async () => {
+    guardarSecretoWhatsapp('token', '');
+    guardarAjustesWhatsapp({ ...AJUSTES_POR_DEFECTO, wabaId: CUENTA });
+    const r = await call('GET', '/api/whatsapp/meta', sesion());
+    expect(estados(r.json)).toEqual({ datos: 'falta' });
+    expect(r.json.puntos[0].detalle).toContain('el token de acceso, el identificador del número');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('comprobar solo lee; preparar configura lo que falta, y repetirlo no escribe nada', async () => {
+    const antes = await call('GET', '/api/whatsapp/meta', { authorization: `Bearer ${sky}` });
+    expect(antes.status, antes.raw).toBe(200);
+    expect(estados(antes.json)).toEqual({ datos: 'bien', token: 'bien', secreto: 'bien', numero: 'bien', almacenamiento: 'bien', webhook: 'falta', suscripcion: 'falta', plantilla: 'falta' });
+    expect(escrituras).toHaveLength(0);
+
+    const r = await call('POST', '/api/whatsapp/meta/preparar', sesion());
+    expect(r.json.errores).toEqual([]);
+    expect(r.json.hechos).toEqual(['webhook', 'suscripcion', 'plantilla']);
+    expect(estados(r.json)).toMatchObject({ webhook: 'bien', suscripcion: 'bien', plantilla: 'aviso' });
+    expect(escrituras[0]).toMatchObject({ camino: `${APP}/subscriptions`, auth: `Bearer ${APP}|${SECRETO}`, cuerpo: { callback_url: URL_BOT, fields: 'messages' } });
+    // Preparar nunca registra el número.
+    expect(escrituras.some((e) => /register/.test(e.camino))).toBe(false);
+
+    escrituras = [];
+    expect((await call('POST', '/api/whatsapp/meta/preparar', sesion())).json.hechos).toEqual([]);
+    expect(escrituras).toHaveLength(0);
+  });
+
+  it('preparar exige la sesión del navegador', async () => {
+    expect((await call('POST', '/api/whatsapp/meta/preparar', { authorization: `Bearer ${sky}` })).status).toBe(403);
+    expect(escrituras).toHaveLength(0);
+  });
+
+  it('distingue el token caducado, el secreto equivocado, el permiso que falta y el número de otra cuenta', async () => {
+    guardarSecretoWhatsapp('token', 'otro');
+    expect(estados((await call('GET', '/api/whatsapp/meta', sesion())).json)).toEqual({ datos: 'bien', token: 'falta' });
+    guardarSecretoWhatsapp('token', TOKEN);
+
+    meta.secretoOk = false;
+    const mal = await call('POST', '/api/whatsapp/meta/preparar', sesion());
+    expect(estados(mal.json)).toMatchObject({ secreto: 'falta', webhook: 'falta' });
+    expect(escrituras).toHaveLength(0);
+    meta.secretoOk = true;
+
+    meta.scopes = ['whatsapp_business_messaging'];
+    meta.cuentaDelNumero = '999';
+    meta.region = '';
+    const r = await call('GET', '/api/whatsapp/meta', sesion());
+    expect(estados(r.json)).toMatchObject({ token: 'falta', numero: 'falta', almacenamiento: 'aviso' });
+    expect(r.raw).toContain('whatsapp_business_management');
+  });
+
+  it('un fallo de Meta se explica sin repetir su mensaje ni los secretos', async () => {
+    meta.botCaido = true;
+    meta.expira = Math.floor(Date.now() / 1000) + 3600;
+    const r = await call('POST', '/api/whatsapp/meta/preparar', sesion());
+    expect(r.json.errores).toHaveLength(1);
+    expect(r.json.errores[0]).toContain('error 2200');
+    expect(r.json.hechos).toEqual(['suscripcion', 'plantilla']);
+    expect(estados(r.json).token).toBe('aviso');
+    for (const s of [TOKEN, SECRETO]) expect(r.raw).not.toContain(s);
+  });
+
+  it('registra un número nuevo solo después de fijar y confirmar Alemania', async () => {
+    Object.assign(meta, { estado: 'PENDING', plataforma: 'NOT_APPLICABLE', region: '' });
+    const registrar = (pin = '493817') => call('POST', '/api/whatsapp/meta/registrar', sesion(), { pin });
+
+    meta.verificado = false;
+    expect((await registrar()).json.registrado).toBe(false);
+    expect(escrituras).toHaveLength(0);
+    meta.verificado = true;
+
+    // Meta acepta el cambio, pero al leerlo no está: no se registra.
+    meta.ignoraRegion = true;
+    const sinConfirmar = await registrar();
+    expect(sinConfirmar.json).toMatchObject({ registrado: false });
+    expect(sinConfirmar.json.error).toContain('no confirma');
+    expect(escrituras.map((e) => e.camino)).toEqual([`${NUMERO}/settings`]);
+    meta.ignoraRegion = false;
+
+    escrituras = [];
+    const bien = await registrar();
+    expect(bien.json, bien.raw).toMatchObject({ registrado: true, error: null });
+    expect(escrituras.map((e) => e.camino)).toEqual([`${NUMERO}/settings`, `${NUMERO}/register`]);
+    expect(estados(bien.json)).toMatchObject({ numero: 'bien', almacenamiento: 'bien' });
+    expect(bien.raw).not.toContain('493817');
+    expect(JSON.stringify(negocioAll('SELECT * FROM audit_log'))).not.toContain('493817');
+
+    // Ya registrado: no se toca.
+    escrituras = [];
+    expect((await registrar()).json.registrado).toBe(false);
+    expect(escrituras).toHaveLength(0);
+
+    expect((await registrar('12')).status).toBe(400);
+    expect((await call('POST', '/api/whatsapp/meta/registrar', { authorization: `Bearer ${sky}` }, { pin: '493817' })).status).toBe(403);
+  });
+
+  it('una plantilla rechazada no se vuelve a enviar', async () => {
+    meta.plantilla = 'REJECTED';
+    const r = await call('POST', '/api/whatsapp/meta/preparar', sesion());
+    expect(estados(r.json).plantilla).toBe('falta');
+    expect(escrituras.some((e) => e.camino.endsWith('message_templates'))).toBe(false);
+  });
+});

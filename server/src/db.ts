@@ -1278,6 +1278,14 @@ export function initDb(): void {
   crearEsquemaAlojamiento(db);
   // Dominios que los clientes traen de otro proveedor (`trasladosesquema.ts`).
   crearEsquemaTraslados(db);
+  // Si el registro ha aceptado el código, cuándo se envió, lo último que dijo el registrador, qué
+  // se le ha escrito al cliente sobre ese código y la caducidad con la que se pidió.
+  ensureColumn('traslados_entrada', 'codigo_estado', "TEXT NOT NULL DEFAULT 'comprobando'");
+  ensureColumn('traslados_entrada', 'codigo_at', 'INTEGER');
+  ensureColumn('traslados_entrada', 'registrador_estado', 'TEXT');
+  // Los que ya estaban en curso recibieron al solicitarlo el correo para aceptar el traslado.
+  if (ensureColumn('traslados_entrada', 'avisado', 'TEXT')) db.exec("UPDATE traslados_entrada SET avisado = 'aceptar' WHERE estado = 'en_curso' AND quote_id IS NULL");
+  ensureColumn('traslados_entrada', 'caduca_ms', 'INTEGER');
   // Formularios del panel de Nubimio ya enviados (`enviosgestion.ts`).
   crearEsquemaEnviosGestion(db);
   // Avisos a la administración cuyo correo aún no ha salido (`avisosporenviar.ts`).

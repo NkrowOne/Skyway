@@ -2622,6 +2622,7 @@ export async function enviarCodigoTraslado(altaId: string): Promise<{ enviado: b
 export function vistaPortal(fila: AltaRow) {
   const a = comoLaVeElCliente(fila);
   const dns = estadoDnsDe(a);
+  const activar = vistaActivarCorreo(a);
   const extra = extraPendiente(a);
   return {
     negocio: a.negocio,
@@ -2670,8 +2671,8 @@ export function vistaPortal(fila: AltaRow) {
     buzonAdicional: puedeIndicarBuzones(a) ? vistaBuzonAdicional(a) : null,
     buzonesEnEspera: vistaBuzonesEnEspera(a),
     correoFuera: a.correo_fuera_at !== null,
-    /** Sus buzones ya creados y si falta la contraseña de cada uno (`altaactivar.ts`). */
-    activarCorreo: vistaActivarCorreo(a),
+    /** Sus buzones ya creados, si falta la contraseña de cada uno (`altaactivar.ts`) y si ya les llega el correo: la web puede tardar días más. */
+    activarCorreo: activar && { ...activar, recibe: a.estado === 'hecho' || dns?.correo === true },
     presupuestoUrl: extra ? quotePublicUrl(extra) : null,
     topeCents: topeDominioCents(),
     aviso: puedeConfirmarAviso(a) ? vistaAviso(a) : null,

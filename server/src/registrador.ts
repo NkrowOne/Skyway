@@ -58,6 +58,7 @@ import {
   registrarDd,
   trasladableDd,
   trasladarDd,
+  reiniciarTrasladoDd,
   renovacionManualDd,
   nameserversDd,
   ponerNameserversDd,
@@ -824,6 +825,8 @@ export interface DominioEnCuenta {
   estado: string;
   expiraMs: number | null;
   referencia: string | null;
+  /** En qué punto está su traslado, con la palabra de Dondominio (`pending-auth`: falta un código válido). */
+  traslado: string | null;
 }
 
 /**
@@ -841,9 +844,9 @@ export async function buscarEnRegistradores(dominio: string): Promise<DominioEnC
   if (!dd && !cf) throw new RegistradorError(`No hay ningún registrador configurado para .${ext}.`, 'no_configurado', false);
   try {
     const enCf = cf ? await dominioEnCuentaCf(cf, d) : null;
-    if (enCf) return { registrador: 'cloudflare', activo: enCf.estado === 'active', estado: enCf.estado, expiraMs: enCf.expiraMs, referencia: null };
+    if (enCf) return { registrador: 'cloudflare', activo: enCf.estado === 'active', estado: enCf.estado, expiraMs: enCf.expiraMs, referencia: null, traslado: null };
     const enDd = dd ? await dominioEnCuentaDd(dd, d) : null;
-    return enDd ? { registrador: 'dondominio', activo: enDd.estado === 'active', estado: enDd.estado, expiraMs: enDd.expiraMs, referencia: enDd.referencia } : null;
+    return enDd ? { registrador: 'dondominio', activo: enDd.estado === 'active', estado: enDd.estado, expiraMs: enDd.expiraMs, referencia: enDd.referencia, traslado: enDd.traslado } : null;
   } catch (e) {
     throw errorDeProveedor(e);
   }
@@ -869,6 +872,16 @@ export async function trasladarADondominio(i: { dominio: string; codigo: string;
     return await trasladarDd(dd, { dominio: d, codigo: i.codigo, titular: aTitularDd(i.titular) });
   } catch (e) {
     if (e instanceof DdError && e.tipo === 'red') throw new RegistradorError('No se sabe si el traslado se ha pedido.', 'en_curso', false);
+    throw errorDeProveedor(e);
+  }
+}
+
+/** Otro código para un traslado que Dondominio ya tiene. Sin respuesta, `en_curso`: puede haberle llegado. */
+export async function cambiarCodigoEnDondominio(dominio: string, codigo: string): Promise<{ costeCents: number | null }> {
+  try {
+    return await reiniciarTrasladoDd(ddConfigurado(), limpiar(dominio), codigo);
+  } catch (e) {
+    if (e instanceof DdError && e.tipo === 'red') throw new RegistradorError('No se sabe si el código ha llegado.', 'en_curso', false);
     throw errorDeProveedor(e);
   }
 }
