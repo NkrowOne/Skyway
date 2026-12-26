@@ -19,8 +19,8 @@ export function fraseDelCodigo({ canal, destino }: Pick<CodigoPendiente, 'canal'
 }
 
 /**
- * El segundo paso del acceso, igual en las dos entradas (`Login` y `hosting/Entrar`). Con la sexta
- * cifra se envía: quien copia el código de otra pantalla no busca además un botón.
+ * El segundo paso del acceso, igual en las dos entradas (`Login` y `hosting/Entrar`). No se envía solo
+ * con la sexta cifra: quien pega el código no llegaría a marcar que se recuerde el equipo.
  */
 export function useCodigoAcceso({ inicial, alEntrar, alVolver }: { inicial: CodigoPendiente; alEntrar: () => void; alVolver: (motivo?: string) => void }) {
   const [pendiente, setPendiente] = useState(inicial);
@@ -56,11 +56,7 @@ export function useCodigoAcceso({ inicial, alEntrar, alVolver }: { inicial: Codi
     }
   };
 
-  const escribir = (texto: string) => {
-    const cifras = texto.replace(/\D/g, '').slice(0, 6);
-    setCodigo(cifras);
-    if (cifras.length === 6 && cifras !== codigo) void comprobar(cifras);
-  };
+  const escribir = (texto: string) => setCodigo(texto.replace(/\D/g, '').slice(0, 6));
 
   const reenviar = async () => {
     setError('');
