@@ -574,7 +574,7 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
       <section className="card flex flex-col gap-4 p-5">
         <div>
           <h2 className="text-base font-semibold">Avisos y topes</h2>
-          <p className="mt-0.5 text-sm text-sub">Fuera del horario de silencio solo llegan los avisos urgentes.</p>
+          <p className="mt-0.5 text-sm text-sub">Durante el horario de silencio solo llegan los avisos urgentes.</p>
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Aviso de saldo de Dondominio por debajo de (€)">
@@ -627,7 +627,7 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
                 </span>
               </>
             ) : (
-              <span className="text-sub">Sin clave emitida.</span>
+              <span className="text-sub">{ajustes.serviceId ? 'Sin clave emitida.' : 'Para emitir la clave, elige antes el servicio del bot y guarda los ajustes.'}</span>
             )}
           </div>
           <div className="flex gap-2">
