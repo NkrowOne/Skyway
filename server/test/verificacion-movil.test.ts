@@ -90,7 +90,7 @@ describe('verificación del móvil', () => {
     await pedirCodigo(ws, '655000001', t);
     await comprobarCodigo(ws, '655000001', '123456', t);
     await expect(pedirCodigo(ws, '655000001', t + 120_000)).rejects.toMatchObject({ code: 'movil_ya_verificado' });
-    for (let i = 0; i < 5; i++) await pedirCodigo(cuenta(), '655000001', t + 120_000);
+    for (let i = 0; i < 2; i++) await pedirCodigo(cuenta(), '655000001', t + 120_000);
     await expect(pedirCodigo(cuenta(), '655000001', t + 120_000)).rejects.toMatchObject({ code: 'sms_tope' });
   });
 });

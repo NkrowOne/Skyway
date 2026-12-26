@@ -175,6 +175,7 @@ export async function pedirCodigo(ws: string, telefono: string | null | undefine
   if (
     enviados(ahora - HORA, ws) >= TOPE_CUENTA_HORA ||
     enviados(ahora - DIA, ws) >= TOPE_CUENTA_DIA ||
+    enviadosAlNumero(ahora - HORA, numero) >= TOPE_CUENTA_HORA ||
     enviadosAlNumero(ahora - DIA, numero) >= TOPE_CUENTA_DIA
   ) {
     throw new SmsError(429, 'sms_tope', 'Has solicitado demasiados códigos. Inténtalo de nuevo más tarde.');
