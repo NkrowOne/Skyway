@@ -76,7 +76,7 @@ export function ServidorCuenta({ workspaceId, serverId }: { workspaceId: string;
               <span className="mt-1 block text-xs text-subtle">No se conoce el servidor asignado ahora. Al guardar, la cuenta pasa al elegido.</span>
             )}
           </label>
-          <Button onClick={() => guardar.mutate()} loading={guardar.isPending} disabled={!elegido || elegido === actual} className="sm:mt-[22px]">
+          <Button onClick={() => guardar.mutate()} loading={guardar.isPending} disabled={!elegido || elegido === actual} className="sm:mt-[1.375rem]">
             Guardar
           </Button>
         </div>

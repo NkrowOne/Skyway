@@ -588,7 +588,7 @@ function focusField(el: FieldEl | undefined) {
 const SUGGEST_LIST = 'divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface';
 /** Con el pulgar, 40px de alto; con ratón, compacto. */
 const SUGGEST_BTN =
-  'press flex h-mini shrink-0 items-center justify-center gap-1 rounded-md border border-line bg-surface px-2.5 text-xs font-medium text-sub transition-colors hover:border-acc/40 hover:text-txt disabled:cursor-not-allowed disabled:opacity-60 max-sm:h-10 max-sm:px-3';
+  'press flex h-mini shrink-0 items-center justify-center gap-1 rounded-md border border-line bg-surface px-2.5 text-xs font-medium text-sub transition-colors hover:border-acc/40 hover:text-txt disabled:cursor-not-allowed disabled:opacity-60 max-sm:px-3';
 
 /** Una variable sugerida: su nombre, para qué sirve y su acción. */
 function SuggestionItem({ name, detail, children }: { name: string; detail: React.ReactNode; children: React.ReactNode }) {
@@ -757,7 +757,7 @@ const VariableRow = memo(function VariableRow({
         flagged && 'bg-err/[.04]',
       )}
     >
-      <span aria-hidden className={cx('absolute inset-y-0 left-0 w-[3px]', rail)} />
+      <span aria-hidden className={cx('absolute inset-y-0 left-0 w-[0.1875rem]', rail)} />
 
       {/* Nombre */}
       <div className="flex min-w-0 items-center gap-2 pl-1.5 pr-2 pt-1 sm:w-[40%] sm:items-start sm:border-r sm:border-line sm:p-0">
@@ -1599,7 +1599,7 @@ export default function VariablesTab({
 
   // En móvil, a la altura del selector Tabla/.env y con objetivo de dedo.
   const toolBtn =
-    'press flex h-mini items-center justify-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-xs font-medium text-sub transition-colors hover:bg-surface2 hover:text-txt max-sm:h-10 max-sm:min-w-10';
+    'press flex h-mini items-center justify-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-xs font-medium text-sub transition-colors hover:bg-surface2 hover:text-txt max-sm:min-w-11';
 
   return (
     <div className="flex min-h-0 flex-1 flex-col justify-between">
@@ -1889,7 +1889,7 @@ export default function VariablesTab({
               contenido completo de un archivo .env. Los nombres nuevos se guardan en mayúsculas.
             </p>
             <textarea
-              className="input min-h-[320px] w-full rounded-xl border border-line bg-term p-3.5 font-mono leading-relaxed text-txt/95 outline-none focus:border-acc sm:text-xs"
+              className="input min-h-[20rem] w-full rounded-xl border border-line bg-term p-3.5 font-mono leading-relaxed text-txt/95 outline-none focus:border-acc sm:text-xs"
               value={rawText}
               onChange={(e) => {
                 setRawText(e.target.value);

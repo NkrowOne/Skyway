@@ -177,7 +177,7 @@ export function Indice({
 /** Índice a la izquierda y secciones a la derecha; en el móvil, el índice encima. */
 export function ConIndice({ indice, children }: { indice: React.ReactNode; children: React.ReactNode }) {
   return (
-    <div className="lg:grid lg:grid-cols-[208px_minmax(0,1fr)] lg:items-start lg:gap-8">
+    <div className="lg:grid lg:grid-cols-[13rem_minmax(0,1fr)] lg:items-start lg:gap-8">
       {indice}
       <div className="flex min-w-0 flex-col gap-5">{children}</div>
     </div>

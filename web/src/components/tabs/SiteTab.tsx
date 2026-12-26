@@ -406,7 +406,7 @@ export default function SiteTab({
                   <button
                     onClick={() => setDir(m.path)}
                     className={cx(
-                      'max-w-[160px] truncate rounded px-1 py-0.5 transition-colors hover:bg-surface2 hover:text-txt max-sm:py-2.5',
+                      'max-w-[10rem] truncate rounded px-1 py-0.5 transition-colors hover:bg-surface2 hover:text-txt max-sm:py-2.5',
                       i === arr.length - 1 ? 'font-medium text-txt' : 'text-sub',
                     )}
                   >

@@ -259,7 +259,7 @@ export default function CorreoSaliente() {
                 <input
                   type="email"
                   className="input min-w-0 flex-1 basis-56"
-                  placeholder="destino@ejemplo.com"
+                  placeholder="Ej.: destino@ejemplo.com"
                   value={para}
                   onChange={(e) => setPara(e.target.value)}
                 />

@@ -227,14 +227,14 @@ export function Toggle({ checked, onChange, disabled, label }: { checked: boolea
       disabled={disabled}
       onClick={() => onChange(!checked)}
       className={cx(
-        'relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-200 before:absolute before:-inset-2.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cursor',
+        'relative inline-flex h-[1.375rem] w-[2.375rem] shrink-0 items-center rounded-full transition-colors duration-200 before:absolute before:-inset-2.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cursor',
         // Encendido: carril claro con el botón en tinta. Apagado: carril de raya
         // con el botón gris. Se distinguen por tono y por posición, sin color.
         checked ? 'bg-acc' : 'bg-line2',
         disabled && 'cursor-not-allowed opacity-50',
       )}
     >
-      <span className={cx('inline-block h-[16px] w-[16px] rounded-full transition-[transform,background-color] duration-200', checked ? 'translate-x-[19px] bg-bg' : 'translate-x-[3px] bg-sub')} />
+      <span className={cx('inline-block h-[1rem] w-[1rem] rounded-full transition-[transform,background-color] duration-200', checked ? 'translate-x-[19px] bg-bg' : 'translate-x-[3px] bg-sub')} />
     </button>
   );
 }
@@ -490,7 +490,7 @@ export function Menu({
       role="menu"
       style={{ [lugar.lado]: -lugar.corre }}
       className={cx(
-        'lit lit-alto absolute z-50 min-w-[190px] rounded-xl border border-line bg-surface p-1 shadow-lvl3',
+        'lit lit-alto absolute z-50 min-w-[11.875rem] rounded-xl border border-line bg-surface p-1 shadow-lvl3',
         arriba ? 'bottom-full mb-1.5' : 'top-full mt-1.5',
         closing ? 'menu-out' : 'menu-in',
         className,
@@ -543,6 +543,13 @@ export function Kbd({ children, className }: { children: React.ReactNode; classN
 }
 
 // ---------- Field ----------
+/** Si dentro hay una sola casilla (`.input`), va en la ficha con su rótulo dentro (ficha.css). */
+function esCasilla(hijo: React.ReactNode): boolean {
+  if (!React.isValidElement<{ className?: unknown; children?: React.ReactNode }>(hijo)) return false;
+  const clase = typeof hijo.props.className === 'string' ? hijo.props.className.split(/\s+/) : [];
+  return clase.includes('input') || (clase.includes('relative') && React.Children.toArray(hijo.props.children).some(esCasilla));
+}
+
 export function Field({
   label,
   hint,
@@ -565,18 +572,19 @@ export function Field({
   group?: boolean;
 }) {
   const Envoltorio = group ? 'fieldset' : 'label';
+  const celda = !group && esCasilla(children);
   const Rotulo = group ? 'legend' : 'span';
   return (
-    <Envoltorio className="block min-w-0">
+    <Envoltorio className={celda ? 'celda' : 'block min-w-0'}>
       {/* 18 px, el alto de una etiqueta «Configurado»: así el campo de al lado queda a la misma altura */}
-      <Rotulo className="mb-1.5 flex min-h-[18px] items-center gap-1.5 text-xs font-medium text-sub">{label}</Rotulo>
+      <Rotulo className="celda__rotulo mb-1.5 flex min-h-[1.125rem] items-center gap-1.5 text-xs font-medium text-sub">{label}</Rotulo>
       {children}
       {error ? (
-        <span className="mt-1 flex items-center gap-1 text-xs text-err">
+        <span className="celda__ayuda mt-1 flex items-center gap-1 text-xs text-err">
           <AlertCircle size={11} /> {error}
         </span>
       ) : (
-        hint && <span className="mt-1 block text-xs leading-4 text-subtle">{hint}</span>
+        hint && <span className="celda__ayuda mt-1 block text-xs leading-4 text-subtle">{hint}</span>
       )}
     </Envoltorio>
   );
@@ -1156,7 +1164,7 @@ export function Tabs({
         // animar left y width recalculaba la maquetación en cada fotograma.
         <span
           aria-hidden
-          className="absolute bottom-0 left-0 h-[3px] w-px origin-left bg-cursor transition-transform duration-200 ease-out"
+          className="absolute bottom-0 left-0 h-[0.1875rem] w-px origin-left bg-cursor transition-transform duration-200 ease-out"
           style={{ transform: `translateX(${bar.left}px) scaleX(${bar.width})` }}
         />
       )}
@@ -1285,9 +1293,9 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
           className={cx(
             'toast-pila pointer-events-none fixed z-[60] flex flex-col',
             // Escritorio: esquina inferior izquierda, lejos del panel del servicio.
-            'sm:bottom-[calc(20px+env(safe-area-inset-bottom))] sm:left-5 sm:w-[360px]',
+            'sm:bottom-[calc(1.25rem+env(safe-area-inset-bottom))] sm:left-5 sm:w-[22.5rem]',
             // Móvil: arriba, a todo el ancho con el mismo margen a cada lado.
-            'max-sm:inset-x-3 max-sm:top-[calc(8px+env(safe-area-inset-top))]',
+            'max-sm:inset-x-3 max-sm:top-[calc(0.5rem+env(safe-area-inset-top))]',
           )}
         >
           {toasts.map((t) => (

@@ -97,7 +97,7 @@ const SiteCard = memo(function SiteCard({
         <StatusBadge tone={estado.tone} label={estado.label} pulse={estado.pulse} title={estado.detail} replicas={site.replicas} />
       </div>
 
-      <div className="mt-3 flex min-h-[26px] flex-wrap items-center gap-1.5">
+      <div className="mt-3 flex min-h-[1.625rem] flex-wrap items-center gap-1.5">
         {site.domains.length === 0 && site.hostPort === null && (
           <span className="text-xs text-subtle">Sin dominio. Puedes añadirlo en los ajustes del servicio</span>
         )}
@@ -258,10 +258,10 @@ export default function SitesPage() {
   const online = all.filter((s) => s.state === 'running').length;
 
   return (
-    <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-9">
+    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-6 sm:py-9">
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="flex items-center gap-2.5 text-2xl font-semibold leading-[30px]">
+          <h1 className="flex items-center gap-2.5 text-2xl font-semibold leading-[1.875rem]">
             <Globe size={22} className="text-acc-soft" /> Sitios web
           </h1>
           <p className="mt-1.5 text-sm text-sub">Sitios web y servicios accesibles desde fuera del servidor.</p>
@@ -310,7 +310,7 @@ export default function SitesPage() {
       )}
 
       {sites.isLoading && (
-        <div aria-busy className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-4">
+        <div aria-busy className="grid grid-cols-[repeat(auto-fill,minmax(18.75rem,1fr))] gap-4">
           {Array.from({ length: 6 }).map((_, i) => (
             <Skeleton key={i} className="h-36 rounded-xl" />
           ))}
@@ -350,7 +350,7 @@ export default function SitesPage() {
         <p className="card px-4 py-10 text-center text-xs text-subtle">Ningún servicio coincide con el filtro.</p>
       )}
 
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-4">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(18.75rem,1fr))] gap-4">
         {filtered.map((s) => (
           <SiteCard
             key={s.id}

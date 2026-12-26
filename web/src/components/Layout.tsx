@@ -346,7 +346,7 @@ function CommandPalette({ open, onClose, unread, isAdmin, isManager }: { open: b
         aria-modal="true"
         aria-label="Paleta de comandos"
         className={cx(
-          'lit lit-alto w-full max-w-[580px] overflow-hidden rounded-2xl border border-line bg-surface shadow-lvl3',
+          'lit lit-alto w-full max-w-[36.25rem] overflow-hidden rounded-2xl border border-line bg-surface shadow-lvl3',
           closing ? 'panel-out' : 'panel-in',
         )}
         onMouseDown={(e) => e.stopPropagation()}
@@ -380,7 +380,7 @@ function CommandPalette({ open, onClose, unread, isAdmin, isManager }: { open: b
           />
           <Kbd>esc</Kbd>
         </div>
-        <div ref={listRef} className="max-h-[min(380px,50dvh)] overflow-y-auto overscroll-contain p-2">
+        <div ref={listRef} className="max-h-[min(23.75rem,50dvh)] overflow-y-auto overscroll-contain p-2">
           {items.length === 0 && <p className="px-3 py-8 text-center text-sm text-subtle">Sin resultados para «{query}»</p>}
           {groups.map((g) => {
             const rows = items.filter((i) => i.group === g);
@@ -461,7 +461,7 @@ function ShortcutsHelp({ open, onClose }: { open: boolean; onClose: () => void }
         aria-modal="true"
         aria-label="Atajos de teclado"
         className={cx(
-          'lit lit-alto w-full max-w-[420px] rounded-2xl border border-line bg-surface p-5 shadow-lvl3',
+          'lit lit-alto w-full max-w-[26.25rem] rounded-2xl border border-line bg-surface p-5 shadow-lvl3',
           closing ? 'panel-out' : 'panel-in',
         )}
         onMouseDown={(e) => e.stopPropagation()}
@@ -542,7 +542,7 @@ function AlertBell() {
         {unread > 0 && (
           <span
             key={unread}
-            className="pop-in absolute -right-px -top-px flex h-[15px] min-w-[15px] items-center justify-center rounded-full border-2 border-surface bg-err px-0.5 text-micro font-bold leading-none text-bg"
+            className="pop-in absolute -right-px -top-px flex h-[0.9375rem] min-w-[0.9375rem] items-center justify-center rounded-full border-2 border-surface bg-err px-0.5 text-micro font-bold leading-none text-bg"
           >
             {unread > 9 ? '9+' : unread}
           </span>
@@ -655,7 +655,7 @@ function MenuRow({ item, active, onNavigate }: { item: MenuItem; active: boolean
       <span className="flex min-w-0 flex-1 items-end gap-0.5">
         <span className="truncate">{item.label}</span>
         {/* «Aquí estás»: el cursor de la marca tras el nombre, como en Mailway y en el panel de Nubimio. */}
-        {active && <span aria-hidden className="mb-[3px] h-[3px] w-[9px] shrink-0 bg-cursor" />}
+        {active && <span aria-hidden className="mb-[0.1875rem] h-[0.1875rem] w-[0.5625rem] shrink-0 bg-cursor" />}
       </span>
       {item.meta}
     </Link>
@@ -868,9 +868,9 @@ function MainMenu({
           role="menu"
           aria-label="Menú principal"
           className={cx(
-            'lit lit-alto absolute right-0 top-11 z-50 max-w-[calc(100vw-24px)] origin-top-right overflow-hidden rounded-xl border border-line bg-surface shadow-lvl3',
+            'lit lit-alto absolute right-0 top-11 z-50 max-w-[calc(100vw-1.5rem)] origin-top-right overflow-hidden rounded-xl border border-line bg-surface shadow-lvl3',
             // La administración tiene más de veinte destinos: en dos columnas se ven todos sin desplazar.
-            isAdmin ? 'w-[288px] sm:w-[540px]' : 'w-[288px]',
+            isAdmin ? 'w-[18rem] sm:w-[33.75rem]' : 'w-[18rem]',
             menu.closing ? 'menu-out' : 'menu-in',
           )}
         >
@@ -888,7 +888,7 @@ function MainMenu({
               </span>
             </div>
           )}
-          <div ref={lista} className={cx('max-h-[calc(100dvh-236px)] overflow-y-auto overscroll-contain p-2', isAdmin && 'sm:columns-2 sm:gap-2')}>
+          <div ref={lista} className={cx('max-h-[calc(100dvh-14.75rem)] overflow-y-auto overscroll-contain p-2', isAdmin && 'sm:columns-2 sm:gap-2')}>
             {groups.map((g) => {
               // Un grupo plegado se abre solo si la página actual es una de las suyas.
               const abierto = !g.plegado || (desplegado ?? g.items.some((it) => activa(it.to)));
@@ -1090,7 +1090,7 @@ export default function Layout() {
         {isHome && (
           <button
             onClick={() => setCmdOpen(true)}
-            className="hidden h-9 min-w-0 flex-[0_1_320px] items-center gap-2 rounded-lg border border-line bg-bg pl-3 pr-2 text-sm text-subtle transition-colors duration-[--dur-1] hover:border-line2 hover:text-sub sm:flex"
+            className="hidden h-9 min-w-0 flex-[0_1_20rem] items-center gap-2 rounded-lg border border-line bg-bg pl-3 pr-2 text-sm text-subtle transition-colors duration-[--dur-1] hover:border-line2 hover:text-sub sm:flex"
           >
             <Search size={14} className="shrink-0" />
             <span className="flex-1 truncate text-left">Buscar o ir a…</span>

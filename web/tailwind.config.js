@@ -86,14 +86,14 @@ export default {
          * negativo fuerte era para Inter: Figtree ya viene apretada y más
          * ancha, así que aquí solo se cierra un poco en los titulares.
          */
-        micro: ['11px', { lineHeight: '14px', letterSpacing: '0.01em' }],
-        xs: ['12px', { lineHeight: '17px', letterSpacing: '0' }],
-        sm: ['13px', { lineHeight: '18px', letterSpacing: '0' }],
+        micro: ['0.6875rem', { lineHeight: '0.875rem', letterSpacing: '0.01em' }],
+        xs: ['0.75rem', { lineHeight: '1.0625rem', letterSpacing: '0' }],
+        sm: ['0.8125rem', { lineHeight: '1.125rem', letterSpacing: '0' }],
         campo: ['var(--letra-campo)', { lineHeight: '1.4', letterSpacing: '0' }],
-        base: ['14px', { lineHeight: '21px', letterSpacing: '0' }],
-        lg: ['16px', { lineHeight: '23px', letterSpacing: '-0.005em' }],
-        xl: ['20px', { lineHeight: '27px', letterSpacing: '-0.01em' }],
-        '2xl': ['26px', { lineHeight: '32px', letterSpacing: '-0.015em' }],
+        base: ['0.875rem', { lineHeight: '1.3125rem', letterSpacing: '0' }],
+        lg: ['1rem', { lineHeight: '1.4375rem', letterSpacing: '-0.005em' }],
+        xl: ['1.25rem', { lineHeight: '1.6875rem', letterSpacing: '-0.01em' }],
+        '2xl': ['1.625rem', { lineHeight: '2rem', letterSpacing: '-0.015em' }],
       },
       boxShadow: {
         /*

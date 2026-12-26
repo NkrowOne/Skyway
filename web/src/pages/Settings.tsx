@@ -336,7 +336,7 @@ export default function SettingsPage() {
                   <input
                     className="input"
                     type="email"
-                    placeholder="usuario@dominio.com"
+                    placeholder="Ej.: usuario@dominio.com"
                     value={letsencryptEmail}
                     onChange={(e) => setLetsencryptEmail(e.target.value)}
                   />

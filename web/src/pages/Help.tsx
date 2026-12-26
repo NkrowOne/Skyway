@@ -109,7 +109,7 @@ function IssueCard({ issue }: { issue: HelpIssue }) {
   const tone = ISSUE_TONE[issue.severity] ?? ISSUE_TONE.info;
   return (
     <article className={cx('relative overflow-hidden rounded-xl border p-3.5 text-xs', tone.box)}>
-      <span aria-hidden className={cx('absolute inset-y-0 left-0 w-[3px]', tone.rail)} />
+      <span aria-hidden className={cx('absolute inset-y-0 left-0 w-[0.1875rem]', tone.rail)} />
       <p className={cx('flex items-start gap-1.5 text-sm font-semibold leading-snug', tone.title)}>
         <tone.Icon size={14} className="mt-0.5 shrink-0" aria-hidden />
         <span className="min-w-0">{issue.title}</span>
@@ -352,7 +352,7 @@ export default function HelpPage() {
   const selectedService = services.find((s) => s.id === serviceId);
 
   return (
-    <div className="mx-auto flex max-w-[1180px] flex-col gap-5 px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto flex max-w-[73.75rem] flex-col gap-5 px-4 py-7 sm:px-6 sm:py-10">
       <PageHeader title="Ayuda" />
 
       {/* Móvil: asistente arriba y FAQ debajo. Escritorio: dos columnas. */}

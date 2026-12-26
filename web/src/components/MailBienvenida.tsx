@@ -222,7 +222,7 @@ export default function BienvenidaDialog({
                     type="email"
                     required
                     maxLength={254}
-                    placeholder="contacto@tuempresa.com"
+                    placeholder="Ej.: contacto@tuempresa.com"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     autoCapitalize="none"

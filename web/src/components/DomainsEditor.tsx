@@ -687,7 +687,7 @@ function DomainRow({
           >
             <RefreshCw size={14} className={cx((check.isFetching || recomprobar.isPending) && 'animate-spin')} />
             {restante > 0 && (
-              <span aria-hidden className="text-[11px] tabular-nums">
+              <span aria-hidden className="text-[0.6875rem] tabular-nums">
                 {restante}s
               </span>
             )}
@@ -718,7 +718,7 @@ function DomainRow({
            forma en el navegador no llega a la web. El icono y el texto van
            juntos y el botón sigue al texto, también cuando en móvil parte. */
         <div className="mt-1 flex items-start gap-2 text-xs">
-          <IconoEstado tone="warn" size={14} className="mt-[3px] shrink-0 text-warn" />
+          <IconoEstado tone="warn" size={14} className="mt-[0.1875rem] shrink-0 text-warn" />
           <p className="min-w-0 flex-1 break-words leading-5 text-warn">
             Sin <span className="font-mono">{faltaPareja.falta}</span>:{' '}
             {faltaPareja.tipo === 'www' ? 'la web no responde con www.' : 'la web no responde sin www.'}{' '}
