@@ -35,6 +35,7 @@ const TIPO_CORREO: Record<string, string> = {
   request_reply: 'Respuesta a una solicitud',
   request_ack: 'Solicitud recibida',
   request_done: 'Solicitud resuelta',
+  request_whatsapp: 'Solicitud enviada por WhatsApp',
   test: 'Prueba',
   preparado: 'Correo preparado',
   renewal_reminder: 'Recordatorio de renovación',

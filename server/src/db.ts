@@ -7451,6 +7451,8 @@ function ensureWhatsappSchema(): void {
   ensureColumn('whatsapp_conversations', 'persona_fija', 'INTEGER');
   // El negocio de captación que escribe, si se reconoce su teléfono.
   ensureColumn('whatsapp_conversations', 'negocio_slug', 'TEXT');
+  // Desde cuándo se puede leer la conversación sin cuenta: lo anterior nombra a la cuenta que tuvo el número.
+  ensureColumn('whatsapp_conversations', 'historial_desde', 'INTEGER');
   // Todas las cuentas que ya existían reciben su código (idempotente: solo las que no lo tienen).
   const sinCodigo = stmt('SELECT id FROM workspaces WHERE client_code IS NULL').all() as { id: string }[];
   for (const w of sinCodigo) asignarCodigoCliente(w.id);

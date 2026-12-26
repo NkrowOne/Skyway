@@ -62,6 +62,7 @@ import { enlaceStripeFactura, urlsDeVuelta, vueltaFacturasAreaClientes } from '.
 import { accountCurrency } from './routes/launch';
 import { serviciosDeProyectos } from './routes/portal';
 import { InvoiceRow, WorkspaceRow } from './types';
+import { RETENCION_SIN_CUENTA_MS, TEXTO_HECHA, avisarAlTitular, prepararGestion, registrarGestion } from './whatsappgestiones';
 import { DATO_RETIRADO, admiteBuzones, motivoReservado, retirarDatos } from './whatsappprivacidad';
 import { nombreDeNegocio, pideQueNoSeLeEscriba, quienAtiende } from './whatsappnegocios';
 import { historialDe, servicioOfrecido } from './whatsappservicios';
@@ -203,12 +204,30 @@ export interface NumeroRow {
 /** Cuenta del número verificado, o null. La única fuente de la cuenta en la API del bot. */
 export function cuentaDeNumero(waId: string): WorkspaceRow | null {
   const n = negocioGet<NumeroRow>('SELECT * FROM whatsapp_numbers WHERE wa_id = ?', waId);
-  if (!n) return null;
-  return getWorkspace(n.workspace_id) ?? null;
+  const ws = n ? getWorkspace(n.workspace_id) : undefined;
+  return n && ws && sigueVinculado(n, ws) ? ws : null;
 }
 
+/**
+ * Un número que se vinculó por ser el teléfono de la ficha deja de valer si ese
+ * teléfono cambia: puede ser de otra persona. El vinculado con el código del correo sigue.
+ */
+const sigueVinculado = (n: NumeroRow, ws: WorkspaceRow): boolean => n.method !== 'telefono' || telefonosDeFicha(ws).includes(n.wa_id);
+
 export function numerosDeCuenta(workspaceId: string): NumeroRow[] {
-  return negocioAll<NumeroRow>('SELECT * FROM whatsapp_numbers WHERE workspace_id = ? ORDER BY created_at', workspaceId);
+  const ws = getWorkspace(workspaceId);
+  if (!ws) return [];
+  return negocioAll<NumeroRow>('SELECT * FROM whatsapp_numbers WHERE workspace_id = ? ORDER BY created_at', workspaceId).filter((n) => sigueVinculado(n, ws));
+}
+
+/** Retira de verdad los números que ya no valen, con lo que esperaba salir hacia ellos. */
+function retirarNumerosSinVigencia(): void {
+  for (const n of negocioAll<NumeroRow>("SELECT * FROM whatsapp_numbers WHERE method = 'telefono'")) {
+    const ws = getWorkspace(n.workspace_id);
+    if (ws && !sigueVinculado(n, ws) && quitarNumero(ws.id, n.id)) {
+      auditSystem('whatsapp_numero_sin_vigencia', `${ws.client_code ?? ws.id} · ha cambiado el teléfono de la cuenta`, { type: 'workspace', id: ws.id });
+    }
+  }
 }
 
 export function vistaNumero(n: NumeroRow) {
@@ -221,7 +240,8 @@ export function quitarNumero(workspaceId: string, numeroId: string): NumeroRow |
   if (!n) return null;
   transaction(() => {
     negocioRun('DELETE FROM whatsapp_numbers WHERE id = ?', n.id);
-    negocioRun('UPDATE whatsapp_conversations SET workspace_id = NULL, avisos_whatsapp = 0, updated_at = ? WHERE wa_id = ?', Date.now(), n.wa_id);
+    const ahora = Date.now();
+    negocioRun('UPDATE whatsapp_conversations SET workspace_id = NULL, avisos_whatsapp = 0, historial_desde = ?, updated_at = ? WHERE wa_id = ?', ahora, ahora, n.wa_id);
     cancelarSalidasNumero(n.wa_id, true);
   });
   return n;
@@ -245,7 +265,7 @@ function telefonosDeFicha(ws: WorkspaceRow): string[] {
  */
 function vincular(ws: WorkspaceRow, waId: string, metodo: 'telefono' | 'correo', ahora = Date.now()): boolean {
   const actual = negocioGet<NumeroRow>('SELECT * FROM whatsapp_numbers WHERE wa_id = ?', waId);
-  if (actual?.workspace_id === ws.id) return true;
+  if (actual?.workspace_id === ws.id && sigueVinculado(actual, ws)) return true;
   if (numerosDeCuenta(ws.id).length >= MAX_NUMEROS_POR_CUENTA) return false;
   transaction(() => {
     if (actual) negocioRun('DELETE FROM whatsapp_numbers WHERE id = ?', actual.id);
@@ -697,7 +717,7 @@ export interface FichaComun {
   servicios: string[];
   /** Títulos de los documentos que esperan la firma del cliente. */
   porFirmar: string[];
-  solicitudes: { asunto: string; estado: string; fecha: number }[];
+  solicitudes: { numero: string | null; asunto: string; estado: string; fecha: number }[];
   altas: { id: string; estado: string; dominio: string | null; opciones?: { dominio: string; precioCents: number; sobrecosteCents: number }[] }[];
   dominios: { nombre: string; web: boolean; correo: boolean; caduca?: number }[];
   correo: {
@@ -762,7 +782,7 @@ export async function fichaComun(workspaceId: string): Promise<FichaComun | null
   const servicios = [...new Set(listSubscriptions(ws.id).filter((s) => s.status === 'active').flatMap((s) => getProduct(s.product_id)?.name ?? []))];
   const porFirmar = documentosDeCliente(ws.id).filter((d) => d.estado === 'pendiente').map((d) => d.titulo).slice(0, 5);
   if (porFirmar.length === 0 && contratoPorFirmar(ws.id)) porFirmar.push('Contrato de encargo');
-  const solicitudes = portalRequestSummaries(ws.id).slice(0, 5).map((x) => ({ asunto: x.subject, estado: x.status, fecha: x.createdAt }));
+  const solicitudes = portalRequestSummaries(ws.id).slice(0, 5).map((x) => ({ numero: x.numero, asunto: x.subject, estado: x.status, fecha: x.createdAt }));
   const altas = listAltas({ workspaceId: ws.id })
     .filter((a) => a.estado !== 'cancelada')
     .slice(0, 10)
@@ -836,6 +856,9 @@ export const TIPOS_ACCION = [
   'contratar',
   'cambio_web',
   'aviso_transferencia',
+  'soporte',
+  'cambio_tienda',
+  'baja',
 ] as const;
 // Sin `enlace_contrasena` (veto de Ciberseguridad, 21-12-2026): por WhatsApp no se cambia ni se pide
 // cambiar ninguna contraseña. Si el cliente lo pide, el bot ofrece una persona o el Área de clientes.
@@ -875,7 +898,7 @@ const direccion = z
 const textoCambio = z
   .string()
   .trim()
-  .min(5, 'Describe el cambio con algo más de detalle.')
+  .min(5, 'Descríbelo con algo más de detalle.')
   .max(2000, 'El texto admite hasta 2000 caracteres.')
   // eslint-disable-next-line no-control-regex
   .refine((v) => !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(v), 'El texto no es válido.');
@@ -890,6 +913,10 @@ export const PARAMS_ACCION = {
   contratar: z.object({ servicio: idCorto }).strict(),
   cambio_web: z.object({ texto: textoCambio }).strict(),
   aviso_transferencia: z.object({ facturaId: idCorto }).strict(),
+  soporte: z.object({ texto: textoCambio }).strict(),
+  // `aceptado` lo pone siempre `prepararAccion`: lo que llegue del bot se sustituye.
+  cambio_tienda: z.object({ texto: textoCambio, aceptado: z.object({ extra: z.number().int().min(0), extraCents: z.number().int().min(0) }).strict().optional() }).strict(),
+  baja: z.object({}).strict(),
 } as const;
 
 export type TipoAccion = (typeof TIPOS_ACCION)[number];
@@ -941,7 +968,8 @@ function textoFactura(inv: InvoiceRow): string {
 
 /**
  * Valida la acción y comprueba que todo es de la cuenta, sin efecto. El
- * resumen es lo que el bot enseña con el botón «Confirmar».
+ * resumen es lo que el bot enseña con el botón «Confirmar». Puede completar
+ * `params` con lo que se acepta (el precio de unos cambios).
  */
 async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record<string, unknown>): Promise<string> {
   switch (tipo) {
@@ -1005,6 +1033,17 @@ async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record
       if (inv.transfer_notified_at) throw new WhatsappError(409, 'ya_avisada', 'Ya nos has avisado de esta transferencia. Registraremos el pago al recibir el ingreso.');
       return `¿Quieres que comunique al equipo que ya has pagado por transferencia ${textoFactura(inv)}? Registraremos el pago al recibir el ingreso.`;
     }
+    case 'soporte':
+    case 'cambio_tienda':
+    case 'baja': {
+      // Quien quiere irse no espera a mañana porque hoy haya enviado otras solicitudes.
+      if (tipo === 'baja') return conCorreoDeCuenta(ws) && prepararGestion(ws, tipo, '').final;
+      exigirSolicitud(ws);
+      const texto = String(params.texto);
+      const { inicio, final, aceptado } = prepararGestion(ws, tipo, texto);
+      if (aceptado) params.aceptado = aceptado;
+      return resumenConTexto(inicio, texto, [final, ...(tipo === 'cambio_tienda' ? [DECLARACION_CAMBIO.texto] : [])]);
+    }
   }
 }
 
@@ -1014,26 +1053,34 @@ const MAX_MENSAJE_CON_BOTONES = 1024;
 /** El correo al que se envían las fotografías de un cambio. */
 const correoDeCambios = (): string | null => leerAjustesWhatsapp().correoCambios || supportEmail() || null;
 
-/** El texto es de Legal: si no cabe todo, se recorta el cambio y nunca la declaración. El código para las fotografías se da después, a quien ya la ha aceptado. */
-function resumenCambio(cambio: string): string {
+/** Lo que ha escrito el cliente y lo que acepta al confirmar: si no cabe todo, se recorta lo primero y nunca lo segundo. */
+function resumenConTexto(inicio: string, texto: string, final: string[]): string {
   const resto = [
-    ...(cambio.includes(DATO_RETIRADO) ? ['Por seguridad, he retirado del texto un número de cuenta, de tarjeta o de documento de identidad.'] : []),
-    'Si el cambio tiene un coste adicional, recibirás antes el presupuesto.',
-    DECLARACION_CAMBIO.texto,
+    ...(texto.includes(DATO_RETIRADO) ? ['Por seguridad, he retirado del texto un número de cuenta, de tarjeta o de documento de identidad.'] : []),
+    ...final,
   ].join('\n\n');
-  const con = (t: string) => `Enviaré al equipo de Nubimio esta petición de cambio: «${t}»\n\n${resto}`;
-  return con(recortado(cambio, MAX_MENSAJE_CON_BOTONES - con('').length));
+  const con = (t: string) => `${inicio}: «${t}»\n\n${resto}`;
+  return con(recortado(texto, MAX_MENSAJE_CON_BOTONES - con('').length));
 }
+
+/** El texto es de Legal. El código para las fotografías se da después, a quien ya ha aceptado la declaración. */
+const resumenCambio = (cambio: string): string =>
+  resumenConTexto('Enviaré al equipo de Nubimio esta petición de cambio', cambio, ['Si el cambio tiene un coste adicional, recibirás antes el presupuesto.', DECLARACION_CAMBIO.texto]);
 
 /** Solicitudes confirmadas por WhatsApp que admite una cuenta al día: cada una llega a una persona. */
 export const SOLICITUDES_POR_CUENTA_Y_DIA = 5;
 
-/** El correo al que se responde la solicitud; falla sin correo o con el tope del día agotado. */
-function exigirSolicitud(ws: WorkspaceRow, ahora = Date.now()): string {
+function conCorreoDeCuenta(ws: WorkspaceRow): string {
   const correo = correoDeCuenta(ws);
   if (!correo) throw new WhatsappError(409, 'sin_correo', 'La cuenta no tiene un correo al que responder.');
+  return correo;
+}
+
+/** El correo al que se responde la solicitud; falla sin correo o con el tope del día agotado. */
+function exigirSolicitud(ws: WorkspaceRow, ahora = Date.now()): string {
+  const correo = conCorreoDeCuenta(ws);
   const hoy = negocioGet<{ n: number }>(
-    "SELECT COUNT(*) AS n FROM whatsapp_acciones WHERE workspace_id = ? AND tipo IN ('contratar', 'cambio_web') AND resultado = 'hecho' AND used_at >= ?",
+    "SELECT COUNT(*) AS n FROM whatsapp_acciones WHERE workspace_id = ? AND tipo IN ('contratar', 'cambio_web', 'soporte', 'cambio_tienda') AND resultado = 'hecho' AND used_at >= ?",
     ws.id,
     ahora - DIA,
   )!.n;
@@ -1071,7 +1118,7 @@ export async function proponerAccion(waId: string, tipo: TipoAccion, params: unk
     throw new WhatsappError(429, 'tope_acciones', 'Se ha alcanzado el máximo de acciones de hoy.');
   }
   const datos: Record<string, unknown> = { ...parsed.data };
-  if (tipo === 'cambio_web') datos.texto = retirarDatos(String(datos.texto)).slice(0, 2000);
+  if (typeof datos.texto === 'string') datos.texto = retirarDatos(datos.texto).slice(0, 2000);
   const resumen = await prepararAccion(ws, tipo, datos);
   const id = crypto.randomBytes(16).toString('base64url');
   negocioRun(
@@ -1240,6 +1287,7 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
         referencia: referenciaNueva(),
       });
       registrarDeclaracion({ workspaceId: ws.id, solicitudId: r.id, numero: a.wa_id });
+      void avisarAlTitular(ws, correo, 'cambio_web', r);
       auditSystem('whatsapp_solicitud', `${ws.client_code ?? ws.id} · cambio en la web`, { type: 'request', id: r.id });
       const base = portalPublicUrl();
       const ayuda = correoDeCambios();
@@ -1261,6 +1309,16 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
       });
       if (r === 'cerrada' || r === 'sin_pendiente') throw noEncontrado();
       return { resultado: 'hecho', texto: `¡Gracias por avisarnos! Registraremos el pago de la factura ${inv.number ?? ''} al recibir el ingreso.` };
+    }
+    case 'soporte':
+    case 'cambio_tienda':
+    case 'baja': {
+      const correo = tipo === 'baja' ? conCorreoDeCuenta(ws) : exigirSolicitud(ws);
+      const r = registrarGestion({ ws, tipo, texto: String(p.texto ?? ''), accionId: a.id, correo, waId: a.wa_id, aceptado: p.aceptado as { extra: number; extraCents: number } | undefined });
+      auditSystem('whatsapp_solicitud', `${ws.client_code ?? ws.id} · ${tipo === 'baja' ? 'baja del contrato' : tipo === 'soporte' ? 'consulta' : 'cambios en la tienda'}`, { type: 'request', id: r.id });
+      void avisarAlTitular(ws, correo, tipo, r);
+      const base = portalPublicUrl();
+      return { resultado: 'hecho', texto: TEXTO_HECHA[tipo](r.numero), ...(base ? { url: `${base}/clientes/solicitudes`, boton: 'Ver mis solicitudes' } : {}) };
     }
   }
 }
@@ -1639,30 +1697,42 @@ export function diaMadrid(ms: number): string {
 }
 
 /** `texto`: el mensaje sin los datos que no van a la IA. `persona`: lo contesta una persona (`motivoReservado`). */
-export type UsoIa = { permitido: true; texto: string } | { permitido: false; motivo: 'no_verificado' | 'numero' | 'global' | 'persona' };
+export type UsoIa = { permitido: true; texto: string } | { permitido: false; motivo: 'numero' | 'global' | 'persona' };
+
+/** Respuestas con IA a quien todavía no es cliente, al día: aparte, para que nadie agote las de los clientes. */
+export const IA_SIN_CUENTA_POR_NUMERO = 10;
+export const IA_SIN_CUENTA_AL_DIA = 100;
+/** Con lo que se cuentan en `whatsapp_ia_usos`. */
+const SIN_CUENTA = 'sin:';
 
 /**
- * Un uso de la IA para un número verificado, si quedan: por número y día
- * (`topeIaPorNumero`) y entre todos (`topeIaDiario`). Persistente: el bot
+ * Un uso de la IA, si quedan: por número y día (`topeIaPorNumero`) y entre todos
+ * (`topeIaDiario`); quien no es cliente tiene su propio tope. Persistente: el bot
  * pregunta antes de cada llamada y, si no, sigue con el menú sin IA. Con el
  * tope global agotado, un aviso a la administración al día. Lo reservado, en
  * este mensaje o en los del historial, no llega a la IA ni gasta un uso.
  */
 export function usarIa(waId: string, mensaje: { wamid: string; texto: string }, ahora = Date.now()): UsoIa {
-  const ws = cuentaDeNumero(waId);
-  if (!ws) return { permitido: false, motivo: 'no_verificado' };
+  const ws = cuentaDeNumero(waId) ?? undefined;
   const delCliente = historialDe(waId, mensaje.wamid, ahora).filter((m) => m.escrito).map((m) => m.texto);
   if ([mensaje.texto, ...delCliente].some((t) => motivoReservado(t, ws))) return { permitido: false, motivo: 'persona' };
   const a = leerAjustesWhatsapp();
   const dia = diaMadrid(ahora);
-  const delNumero = negocioGet<{ n: number }>('SELECT n FROM whatsapp_ia_usos WHERE dia = ? AND wa_id = ?', dia, waId)?.n ?? 0;
-  if (delNumero >= a.topeIaPorNumero) return { permitido: false, motivo: 'numero' };
-  const total = negocioGet<{ n: number | null }>('SELECT SUM(n) AS n FROM whatsapp_ia_usos WHERE dia = ?', dia)?.n ?? 0;
-  if (total >= a.topeIaDiario) {
-    avisarAdminWhatsapp({ clave: `tope_ia:${dia}`, texto: `Se ha alcanzado el tope diario de ${a.topeIaDiario} respuestas con IA del WhatsApp. Hasta mañana, el bot responde solo con el menú.` });
+  const clave = ws ? waId : `${SIN_CUENTA}${waId}`;
+  // Con 0 en los ajustes, la IA está desactivada para todos.
+  const porNumero = ws ? a.topeIaPorNumero : Math.min(a.topeIaPorNumero, IA_SIN_CUENTA_POR_NUMERO);
+  const alDia = ws ? a.topeIaDiario : Math.min(a.topeIaDiario, IA_SIN_CUENTA_AL_DIA);
+  const delNumero = negocioGet<{ n: number }>('SELECT n FROM whatsapp_ia_usos WHERE dia = ? AND wa_id = ?', dia, clave)?.n ?? 0;
+  if (delNumero >= porNumero) return { permitido: false, motivo: 'numero' };
+  const total = negocioGet<{ n: number | null }>(`SELECT SUM(n) AS n FROM whatsapp_ia_usos WHERE dia = ? AND wa_id ${ws ? 'NOT ' : ''}LIKE '${SIN_CUENTA}%'`, dia)?.n ?? 0;
+  if (total >= alDia) {
+    avisarAdminWhatsapp({
+      clave: `tope_ia${ws ? '' : '_sin_cuenta'}:${dia}`,
+      texto: `Se ha alcanzado el tope diario de ${alDia} respuestas con IA del WhatsApp${ws ? '' : ' a quien todavía no es cliente'}. Hasta mañana, el bot responde solo con el menú.`,
+    });
     return { permitido: false, motivo: 'global' };
   }
-  negocioRun('INSERT INTO whatsapp_ia_usos (dia, wa_id, n) VALUES (?, ?, 1) ON CONFLICT(dia, wa_id) DO UPDATE SET n = n + 1', dia, waId);
+  negocioRun('INSERT INTO whatsapp_ia_usos (dia, wa_id, n) VALUES (?, ?, 1) ON CONFLICT(dia, wa_id) DO UPDATE SET n = n + 1', dia, clave);
   return { permitido: true, texto: retirarDatos(mensaje.texto) };
 }
 
@@ -1675,6 +1745,13 @@ export function purgarWhatsapp(ahora = Date.now()): void {
   negocioRun(
     'DELETE FROM whatsapp_conversations WHERE COALESCE(last_message_at, created_at) < ? AND NOT EXISTS (SELECT 1 FROM whatsapp_messages m WHERE m.conversation_id = whatsapp_conversations.id)',
     ahora - RETENCION_MENSAJES_MS,
+  );
+  // Quien nunca ha sido cliente ni es un negocio con propuesta: 30 días desde su último mensaje.
+  negocioRun(
+    `DELETE FROM whatsapp_conversations
+      WHERE negocio_slug IS NULL AND historial_desde IS NULL AND COALESCE(persona_fija, 0) = 0 AND estado <> 'persona' AND COALESCE(last_message_at, created_at) < ?
+        AND NOT EXISTS (SELECT 1 FROM whatsapp_numbers n WHERE n.wa_id = whatsapp_conversations.wa_id)`,
+    ahora - RETENCION_SIN_CUENTA_MS,
   );
   negocioRun('DELETE FROM whatsapp_verifications WHERE created_at < ?', ahora - 7 * DIA);
   negocioRun('DELETE FROM whatsapp_intentos WHERE created_at < ?', ahora - 2 * DIA);
@@ -1692,6 +1769,7 @@ export async function whatsappTick(ahora = Date.now()): Promise<void> {
   if (tickEnCurso) return;
   tickEnCurso = true;
   try {
+    retirarNumerosSinVigencia();
     purgarWhatsapp(ahora);
     caducarReservasSalida(ahora);
     const ajustes = leerAjustesWhatsapp();

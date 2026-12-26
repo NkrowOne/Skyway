@@ -904,10 +904,11 @@ describe('topes de IA en Skyway', () => {
       expect((await call('POST', '/api/whatsapp/bot/ia', bot(), mensaje(CLIENTE))).json).toEqual({ permitido: false, motivo: 'numero' });
       // Un botón no gasta IA.
       expect((await call('POST', '/api/whatsapp/bot/ia', bot(), mensaje(CLIENTE, { boton: 'menu:facturas' }))).json.code).toBe('prueba_no_corresponde');
-      // Un número sin verificar nunca usa IA.
-      expect((await call('POST', '/api/whatsapp/bot/ia', bot(), mensaje('34688000009'))).json).toEqual({ permitido: false, motivo: 'no_verificado' });
+      // Quien no es cliente tiene su propio tope, que no gasta el de los clientes.
+      for (let i = 0; i < 2; i++) expect((await call('POST', '/api/whatsapp/bot/ia', bot(), mensaje('34688000009'))).json).toEqual({ permitido: true, texto: 'Hola' });
+      expect((await call('POST', '/api/whatsapp/bot/ia', bot(), mensaje('34688000009'))).json).toEqual({ permitido: false, motivo: 'numero' });
       // Global: otro número verificado agota el resto del día.
-      negocioRun("INSERT INTO whatsapp_numbers (id, workspace_id, wa_id, method, verified_at, created_at) VALUES ('wan_ia', ?, '34611222333', 'telefono', 1, 1)", wsB.id);
+      negocioRun("INSERT INTO whatsapp_numbers (id, workspace_id, wa_id, method, verified_at, created_at) VALUES ('wan_ia', ?, '34611222333', 'correo', 1, 1)", wsB.id);
       const m = mensaje('34611222333');
       expect((await call('POST', '/api/whatsapp/bot/ia', bot(), m)).json).toEqual({ permitido: true, texto: 'Hola' });
       expect((await call('POST', '/api/whatsapp/bot/ia', bot(), mensaje('34611222333'))).json).toEqual({ permitido: false, motivo: 'global' });
@@ -915,7 +916,7 @@ describe('topes de IA en Skyway', () => {
       // El mismo mensaje no cuenta dos veces.
       expect((await call('POST', '/api/whatsapp/bot/ia', bot(), m)).json.code).toBe('prueba_usada');
       // Persistente: está en la base, no en la memoria del bot.
-      expect(negocioGet<{ n: number }>('SELECT SUM(n) AS n FROM whatsapp_ia_usos')!.n).toBe(3);
+      expect(negocioGet<{ n: number }>("SELECT SUM(n) AS n FROM whatsapp_ia_usos WHERE wa_id NOT LIKE 'sin:%'")!.n).toBe(3);
       const aj = await call('GET', '/api/whatsapp/ajustes', sesion());
       expect(aj.json.topeIaPorNumero).toBe(2);
     } finally {
@@ -1207,8 +1208,9 @@ describe('servicios, documentos y solicitudes', () => {
       return call('POST', '/api/whatsapp/bot/entrada', bot(), { ...m, tipo: 'texto', texto }).then(() => m);
     };
     await escribir('antes de vincular');
-    expect(historialDe(wa, 'x')).toEqual([]);
-    expect((await pedir('historial', {}, wa)).status).toBe(404);
+    // Sin cuenta, su propia conversación: la IA la necesita para contestar a quien pregunta por los servicios.
+    expect(historialDe(wa, 'x').map((m) => m.texto)).toEqual(['antes de vincular']);
+    expect((await pedir('historial', {}, wa)).status).toBe(200);
     negocioRun('INSERT INTO whatsapp_numbers (id, workspace_id, wa_id, method, verified_at, created_at) VALUES (?, ?, ?, ?, ?, ?)', 'wan_h', wsB.id, wa, 'correo', Date.now() + 1, Date.now());
     await new Promise((r) => setTimeout(r, 5));
     await escribir('¿Tengo facturas pendientes?');
@@ -1293,7 +1295,7 @@ describe('consentimiento por número y destino de la cola', () => {
   it('el consentimiento es del número; una baja firmada se aplica incluso en manos de una persona', async () => {
     cuenta = createWorkspaceRow('Cuenta de consentimiento', { billing_email: 'consentimiento@example.test' });
     await verificar(uno, cuenta);
-    await verificar(dos, cuenta);
+    negocioRun("INSERT INTO whatsapp_numbers (id, workspace_id, wa_id, method, verified_at, created_at) VALUES ('wan_dos', ?, ?, 'correo', 1, 1)", cuenta.id, dos);
     expect((await activar('34677710109')).status).toBe(403);
     expect((await activar(uno)).status).toBe(200);
     expect((await ficha(uno)).avisosWhatsapp).toBe(true);
