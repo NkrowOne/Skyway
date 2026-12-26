@@ -73,7 +73,7 @@ describe('un negocio contesta a su propuesta', () => {
     const r = escribe('34600112255', 'No me escribáis más. ¿De dónde habéis sacado mi número?');
     expect(getCaptacionOportunidad('sanz')?.no_contactar).toBe(1);
     expect(getConversacion(r.conversacion.id)!.estado).toBe('persona');
-    expect(avisos()[0].texto).toContain('Ha pedido la baja y dice algo más');
+    expect(avisos()[0].texto).toContain('Ha solicitado la baja y añade más información');
   });
 
   it('un «no» a lo que le ha preguntado una persona no es una baja; pedir que no se le escriba, sí', () => {
@@ -165,7 +165,7 @@ describe('avisos a quien atiende', () => {
     escribe('34615000001', 'Hola');
     derivar('34615000001', 'Pide una persona', T0);
     expect(escribe('34615000001', 'Hola', T0 + 13 * HORA).conversacion.estado).toBe('bot');
-    expect(avisos().some((a) => a.texto.includes('sin que ninguna persona haya contestado'))).toBe(true);
+    expect(avisos().some((a) => a.texto.includes('sin que ninguna persona haya respondido'))).toBe(true);
     derivar('34615000001', 'Pide una persona', T0 + 14 * HORA);
     const conv = getConversacion(escribe('34615000001', 'Hola', T0 + 14 * HORA).conversacion.id)!;
     // En la cola todavía: cuenta igual.

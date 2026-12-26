@@ -366,7 +366,7 @@ function DetalleConversacion({ id, onVolver, mostrarVolver }: { id: string; onVo
       <ConfirmModal
         open={cerrar}
         title={c.negocio ? 'Cerrar la conversación' : 'Devolver al asistente'}
-        message={c.negocio ? 'Se abrirá otra vez si el negocio vuelve a escribir, y la atenderá una persona.' : 'El asistente vuelve a contestar desde el próximo mensaje del cliente.'}
+        message={c.negocio ? 'Se abrirá de nuevo si el negocio vuelve a escribir y la atenderá una persona.' : 'El asistente vuelve a contestar desde el próximo mensaje del cliente.'}
         confirmLabel={c.negocio ? 'Cerrar' : 'Devolver'}
         confirmVariant="primary"
         onConfirm={() => cierre.mutate()}
@@ -767,7 +767,7 @@ function ConexionMeta({ pendiente }: { pendiente: boolean }) {
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
         <div className="min-w-0">
           <div className="text-sm font-medium">Volver a la aplicación del móvil</div>
-          <p className="mt-0.5 text-sm text-sub">Retira el número de Meta para registrarlo otra vez en WhatsApp Business.</p>
+          <p className="mt-0.5 text-sm text-sub">Retira el número de Meta para registrarlo de nuevo en WhatsApp Business.</p>
         </div>
         <Button size="sm" variant="secondary" onClick={() => setConfirmar(true)} disabled={ocupado || pendiente}>
           Retirar número
@@ -776,7 +776,7 @@ function ConexionMeta({ pendiente }: { pendiente: boolean }) {
       <ConfirmModal
         open={confirmar}
         title="Retirar el número"
-        message="El asistente dejará de recibir y de contestar mensajes en este número. Las conversaciones se conservan en Skyway y no aparecerán en el móvil."
+        message="El asistente dejará de recibir y responder mensajes en este número. Las conversaciones se conservan en Skyway y no aparecerán en el móvil."
         confirmLabel="Retirar número"
         typeToConfirm="retirar"
         typeToConfirmIgnoreCase

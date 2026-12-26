@@ -80,15 +80,15 @@ export function quienAtiende(waId: string, texto: string, o: { primeraVez: boole
     }
     if (no && !reservado && !texto.includes('?') && !diceAlgoMas(texto)) return { quien: 'nadie', negocio, nota: nota ?? 'Ya constaba su baja.' };
     if (o.volvioAlBot && !no && !reservado) return { quien: 'bot' };
-    return { quien: 'persona', negocio, motivo: no ? 'Ha pedido la baja y dice algo más' : 'Contesta a una propuesta', nota };
+    return { quien: 'persona', negocio, motivo: no ? 'Ha solicitado la baja y añade más información' : 'Responde a una propuesta', nota };
   }
 
-  if (reservado) return { quien: 'persona', negocio: null, motivo: 'Pregunta por sus datos o presenta una queja', nota: null };
+  if (reservado) return { quien: 'persona', negocio: null, motivo: 'Consulta sobre sus datos o presenta una queja', nota: null };
   // Sin saber de qué negocio es, la baja la registra una persona.
-  if (no) return { quien: 'persona', negocio: null, motivo: 'Dice que no y no se reconoce su número: falta registrar la baja', nota: null };
+  if (no) return { quien: 'persona', negocio: null, motivo: 'Rechaza la propuesta y no se reconoce su número: falta registrar la baja', nota: null };
   const t = llano(texto);
   if (!o.volvioAlBot && HABLA_DE_PROPUESTA.test(t) && !DE_CLIENTE.test(t)) {
-    return { quien: 'persona', negocio: null, motivo: 'Habla de una propuesta y no se reconoce su número', nota: null };
+    return { quien: 'persona', negocio: null, motivo: 'Menciona una propuesta y no se reconoce su número', nota: null };
   }
   return { quien: 'bot' };
 }

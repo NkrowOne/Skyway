@@ -502,7 +502,7 @@ function personaHaContestado(conversacionId: string, desde: number): boolean {
   );
 }
 
-/** ¿Derivada hace rato y sin que ninguna persona haya contestado? */
+/** ¿Derivada hace rato y sin que ninguna persona haya respondido? */
 function sinContestar(conv: ConversacionRow, ahora: number): boolean {
   if (conv.estado !== 'persona' || !conv.derivada_at || ahora - conv.derivada_at < PENDIENTE_MS) return false;
   return !personaHaContestado(conv.id, conv.derivada_at);
@@ -608,8 +608,8 @@ export function registrarEntrada(e: Entrada, ahora = Date.now()) {
       const atendida = personaHaContestado(conv.id, conv.derivada_at ?? 0);
       if (ahora - ultimaActividad(conv) >= (atendida ? VUELTA_ATENDIDA_MS : VUELTA_SIN_ATENDER_MS)) {
         cerrarConversacion(conv.id, 'bot', ahora);
-        anotarSistema(conv, atendida ? 'Vuelve al asistente tras 48 horas sin mensajes.' : 'Vuelve al asistente: en 12 horas no ha contestado ninguna persona.', ahora);
-        if (!atendida) avisarAdminWhatsapp({ conversationId: conv.id, texto: `La conversación de ${quienEs(conv)} ha vuelto al asistente sin que ninguna persona haya contestado.\n\n${CITAR}` });
+        anotarSistema(conv, atendida ? 'Vuelve al asistente tras 48 horas sin mensajes.' : 'Vuelve al asistente: en 12 horas no ha respondido ninguna persona.', ahora);
+        if (!atendida) avisarAdminWhatsapp({ conversationId: conv.id, texto: `La conversación de ${quienEs(conv)} ha vuelto al asistente sin que ninguna persona haya respondido.\n\n${CITAR}` });
       }
     }
     if (conv.estado === 'cerrada') negocioRun("UPDATE whatsapp_conversations SET estado = 'bot', motivo = NULL, updated_at = ? WHERE id = ?", ahora, conv.id);
