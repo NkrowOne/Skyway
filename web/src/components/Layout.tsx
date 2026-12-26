@@ -1060,9 +1060,9 @@ function MenuLateral({
 
   return (
     <aside data-tema="skyway" className={cx('relative z-30 hidden shrink-0 flex-col bg-bg lg:flex', plegado ? 'w-16 items-center' : 'w-60')}>
-      <div className={cx('flex shrink-0 items-center', plegado ? 'flex-col gap-1 pb-2 pt-4' : 'h-[4.5rem] justify-between pl-4 pr-3')}>
+      <div className={cx('flex shrink-0 items-center', plegado ? 'flex-col gap-1 pb-2 pt-4' : 'h-[4.5rem] justify-between pl-[1.375rem] pr-3')}>
         <Link to="/" aria-label="Inicio de Nubimio Skyway" className="flex items-center rounded-lg text-txt">
-          {plegado ? <IconoSkyway size={36} sobreAzul /> : <MarcaSkyway sobreAzul />}
+          {plegado ? <IconoSkyway size={24} suelto /> : <MarcaSkyway enMenu />}
         </Link>
         <button type="button" onClick={onPlegar} className={boton} title={plegado ? 'Desplegar el menú' : 'Plegar el menú'} aria-label={plegado ? 'Desplegar el menú' : 'Plegar el menú'}>
           <Plegar size={16} />
@@ -1302,8 +1302,8 @@ export default function Layout() {
           {/* El icono y el nombre de Skyway. Dentro de una página, en el móvil estrecho
               solo cabe el avatar: la ruta (la miga) es lo que hay que leer. */}
           <Link to="/" aria-label="Inicio de Nubimio Skyway" className="-mx-1.5 -my-1 flex min-h-10 shrink-0 items-center rounded-lg px-1.5 py-1 text-txt">
-            <MarcaSkyway sobreAzul className={cx(!isHome && 'max-md:hidden')} />
-            {!isHome && <IconoSkyway size={30} sobreAzul className="md:hidden" />}
+            <MarcaSkyway enMenu className={cx(!isHome && 'max-md:hidden')} />
+            {!isHome && <IconoSkyway size={22} suelto className="md:hidden" />}
           </Link>
           {pageLabel && (
             <>
