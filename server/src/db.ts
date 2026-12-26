@@ -6729,6 +6729,8 @@ function ensureCaptacionSchema(): void {
   // La solicitud a la que responde, por el código del asunto (`solicitudDelCorreo`).
   ensureColumn('captacion_respuestas', 'solicitud_id', 'TEXT');
   ensureColumn('captacion_respuestas', 'cuentas', 'TEXT');
+  // La huella de quien escribe cuando una persona la saca de «Spam»: lo siguiente que envíe no se aparta.
+  ensureColumn('captacion_respuestas', 'no_spam', 'TEXT');
   db.exec('CREATE INDEX IF NOT EXISTS idx_captacion_resp_solicitud ON captacion_respuestas(solicitud_id) WHERE solicitud_id IS NOT NULL');
   // Cuándo salió el correo que avisa a la administración; vacío, falta por avisar.
   if (ensureColumn('captacion_respuestas', 'aviso_at', 'INTEGER')) db.exec('UPDATE captacion_respuestas SET aviso_at = created_at');

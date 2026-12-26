@@ -64,7 +64,7 @@ async function call(method: 'GET' | 'POST' | 'PUT', url: string, headers: Record
   return { status: r.statusCode, body: r.body, json: r.json() as Json };
 }
 
-const correos: { id: string; de: string; asunto: string; texto: string; at: number; dmarc: boolean; para?: string }[] = [];
+const correos: { id: string; de: string; asunto: string; texto: string; at: number; dmarc: boolean; para?: string; spam?: boolean; responde?: string }[] = [];
 const ia = {
   peticiones: [] as { clave: string; cuerpo: Json }[],
   estado: 200,
@@ -80,10 +80,15 @@ let envioDudoso = false;
 
 function jmap(url: string, init?: RequestInit): Response {
   if (url.endsWith('/.well-known/jmap')) return Response.json({ apiUrl: 'https://mail.example.com/jmap/', primaryAccounts: { 'urn:ietf:params:jmap:mail': 'c' } });
+  let carpeta: string | null = null;
   const methodResponses = (JSON.parse(String(init?.body)).methodCalls as [string, Json, string][]).map(([m, args, tag]) => {
-    if (m === 'Mailbox/query') return [m, { ids: ['inbox'] }, tag];
-    if (m === 'Email/query') return [m, { ids: [] }, tag];
+    if (m === 'Mailbox/query') return [m, { ids: [args.filter.role] }, tag];
+    if (m === 'Email/query') {
+      carpeta = args.filter.inMailbox;
+      return [m, { ids: [] }, tag];
+    }
     const list = correos
+      .filter((c) => carpeta === null || (carpeta === 'junk') === !!c.spam)
       .filter((c) => (args.ids ? args.ids.includes(c.id) : true))
       .map((c) => ({
         id: c.id,
@@ -92,7 +97,7 @@ function jmap(url: string, init?: RequestInit): Response {
         subject: c.asunto,
         receivedAt: new Date(c.at).toISOString(),
         messageId: [`${c.id}@cliente.es`],
-        references: ['propuesta@web.nubimio.test'],
+        references: [c.responde ?? 'propuesta@web.nubimio.test'],
         textBody: [{ partId: '1' }],
         bodyValues: { 1: { value: c.texto } },
         'header:Authentication-Results:asText:all': [c.dmarc ? 'mail.example.com; dmarc=pass' : 'mail.example.com; dmarc=fail'],
@@ -124,13 +129,13 @@ function anthropic(url: string, init?: RequestInit): Response {
 
 let n = 0;
 /** Llega un correo, Skyway lo lee y, después, la IA. Devuelve el id de la respuesta. */
-async function llega(c: { slug?: string; de?: string; asunto?: string; texto: string; dmarc?: boolean; sector?: string; para?: string }): Promise<string> {
+async function llega(c: { slug?: string; spam?: boolean; responde?: string; de?: string; asunto?: string; texto: string; dmarc?: boolean; sector?: string; para?: string }): Promise<string> {
   const id = `m${++n}`;
   const slug = c.slug ?? `negocio-${n}`;
   if (!c.de) {
     guardarCaptacionOportunidad({ slug, id_fuente: `osm:${slug}`, nombre: `Negocio ${slug}`, estado: 'presentada', datos: JSON.stringify({ correo: `ana.lopez@${slug}.es`, sector: c.sector ?? 'taller' }) });
   }
-  correos.push({ id, de: c.de ?? `ana.lopez@${slug}.es`, asunto: c.asunto ?? 'Re: Su web', texto: c.texto, at: Date.now() - 1000, dmarc: c.dmarc !== false, para: c.para });
+  correos.push({ id, de: c.de ?? `ana.lopez@${slug}.es`, asunto: c.asunto ?? 'Re: Su web', texto: c.texto, at: Date.now() - 1000, dmarc: c.dmarc !== false, para: c.para, spam: c.spam, responde: c.responde });
   await respuestasCaptacionTick();
   await respuestasIaTick();
   return negocioAll<{ id: string }>('SELECT id FROM captacion_respuestas WHERE jmap_id = ?', id)[0].id;
@@ -1040,6 +1045,87 @@ describe('se avisa antes de contestar', () => {
     const deCorreo = (await listarPendientes()).pendientes.filter((p) => p.tipo === 'respuestas_sin_atender');
     expect(deCorreo).toMatchObject([{ id: 'respuestas:sin_atender', titulo: '1 mensaje de correo sin atender' }]);
   });
+});
+
+describe('el spam', () => {
+  const VENTA = 'Hola: ofrecemos posicionamiento web para tu negocio con resultados en tres meses.';
+  const SPAM = { categoria: 'spam', resumen: 'Ofrece posicionamiento en buscadores.', borrador: '' };
+  const fila = (id: string) => filaRespuesta(id)!;
+  const sinRelacion = { asunto: 'Más visitas', responde: 'x@otra-casa.test' };
+  const noSpam = (id: string, quien = persona()) => call('POST', `${ADMIN}/${id}/no-spam`, quien, {});
+
+  beforeAll(() => {
+    // Sin lo que han dejado las pruebas anteriores: la IA lee diez por pasada.
+    correos.length = 0;
+    negocioRun('UPDATE captacion_respuestas SET atendida_at = 1 WHERE atendida_at IS NULL');
+    setSetting('captacion.buzon.soporte', getSetting('captacion.buzon.captacion'));
+  });
+  afterAll(() => setSetting('captacion.buzon.soporte', null));
+  /** Los dos buzones del doble enseñan los mismos correos: aquí se mira el de captación. */
+  const deCaptacion = async (c: Parameters<typeof llega>[0]) => {
+    const id = await llega({ ...sinRelacion, ...c });
+    return negocioAll<{ id: string }>("SELECT id FROM captacion_respuestas WHERE uso = 'captacion' AND jmap_id = ?", fila(id).jmap_id)[0].id;
+  };
+  const deSoporte = async (c: Parameters<typeof llega>[0]) => {
+    const id = await llega({ ...sinRelacion, ...c });
+    return negocioAll<{ id: string }>("SELECT id FROM captacion_respuestas WHERE uso = 'soporte' AND jmap_id = ?", fila(id).jmap_id)[0].id;
+  };
+
+  it('lo que la IA lee como spam se cierra con su motivo, sin borrador ni aviso, y se puede recuperar', async () => {
+    ia.salida = SPAM;
+    const id = await deSoporte({ de: 'ventas@agencia-uno.test', texto: VENTA });
+    expect(await segura(id)).toMatchObject({ categoria: 'spam', resumen: SPAM.resumen });
+    expect(fila(id)).toMatchObject({ borrador: null, atendida_at: expect.any(Number) });
+    expect(listPendientesDe(id)).toBe(false);
+    // Un agente no decide qué es spam ni lo recupera.
+    expect((await noSpam(id, con(claveLee) as never)).status).not.toBe(200);
+    expect((await noSpam(id)).status).toBe(200);
+    expect(fila(id)).toMatchObject({ categoria: 'otro', atendida_at: null, resumen: null });
+    expect(listPendientesDe(id)).toBe(true);
+    // Lo recuperado no se vuelve a leer, y repetirlo no hace nada.
+    await respuestasIaTick();
+    expect(fila(id).categoria).toBe('otro');
+    expect((await noSpam(id)).json.code).toBe('no_es_spam');
+    // Lo siguiente de esa dirección ya no se aparta; la dirección no se guarda en claro.
+    expect(JSON.stringify(fila(id))).not.toContain('agencia-uno');
+    const otra = await deSoporte({ de: 'ventas@agencia-uno.test', texto: VENTA });
+    expect(fila(otra)).toMatchObject({ categoria: 'otro', atendida_at: null, resumen: 'Puede ser publicidad no solicitada.' });
+  });
+
+  it('en la duda no se aparta: un negocio, un cliente, una respuesta o quien nombra la propuesta', async () => {
+    const ws = createWorkspaceRow('Cliente Spam');
+    updateWorkspace(ws.id, { billing_email: 'ana@cliente-spam.test' } as never);
+    ia.salida = SPAM;
+    for (const id of [
+      await deCaptacion({ texto: VENTA }),
+      await deSoporte({ de: 'ana@cliente-spam.test', texto: VENTA }),
+      await deSoporte({ de: 'x@uno.test', asunto: 'Re: Más visitas', texto: VENTA }),
+      await deSoporte({ de: 'x@dos.test', para: 'privacidad@nubimio.test', texto: VENTA }),
+      await deCaptacion({ de: 'x@tres.test', texto: 'He visto vuestra propuesta y quiero venderos algo.' }),
+    ]) {
+      expect(fila(id).atendida_at).toBeNull();
+      expect(fila(id).categoria).not.toBe('spam');
+    }
+  });
+
+  it('lo que apartó el servidor de correo se ve en el panel, sin IA; lo de un conocido vuelve a los pendientes', async () => {
+    const peticiones = ia.peticiones.length;
+    const id = await deSoporte({ spam: true, de: 'x@estafa.test', texto: VENTA });
+    expect(ia.peticiones).toHaveLength(peticiones);
+    expect(await segura(id)).toMatchObject({ categoria: 'spam', resumen: 'Apartado por el filtro del servidor de correo.' });
+    expect(listPendientesDe(id)).toBe(false);
+    const conocido = await deSoporte({ spam: true, de: 'ana@cliente-spam.test', texto: 'No me funciona el correo.' });
+    expect(fila(conocido).atendida_at).toBeNull();
+    // Quien se hace pasar por un cliente sigue apartado.
+    const falso = await deSoporte({ spam: true, de: 'ana@cliente-spam.test', texto: VENTA, dmarc: false });
+    expect(fila(falso).categoria).toBe('spam');
+    const datos = await deSoporte({ spam: true, de: 'x@alguien.test', texto: 'Quiero que eliminéis todos mis datos personales.' });
+    expect(fila(datos)).toMatchObject({ atendida_at: null, ia_motivo: 'datos' });
+  });
+
+  function listPendientesDe(id: string): boolean {
+    return negocioAll<{ id: string }>('SELECT id FROM captacion_respuestas WHERE atendida_at IS NULL').some((f) => f.id === id);
+  }
 });
 
 describe('las credenciales de los buzones', () => {

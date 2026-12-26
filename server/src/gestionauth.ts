@@ -234,6 +234,7 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'POST /api/captacion-admin/respuestas/:id/enviar',
   'POST /api/captacion-admin/respuestas/:id/atendida',
   'POST /api/captacion-admin/respuestas/:id/baja',
+  'POST /api/captacion-admin/respuestas/:id/no-spam',
   'POST /api/captacion-admin/respuestas/:id/negocio',
   // El freno del envío a negocios: verlo, detenerlo y reanudarlo.
   'GET /api/captacion-admin/envio',

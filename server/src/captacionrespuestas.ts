@@ -29,7 +29,7 @@ import { avisarSeguro, avisoResuelto, tocaAvisar } from './avisoseguro';
 import { anotarDevuelto } from './correosdevueltos';
 import { CABECERA_AVISO, CorreoCrudo, consumirAvisoPropio, esAvisoAnterior, esRemitentePropio } from './avisospropios';
 import { portalPublicUrl } from './brandmail';
-import { normalizarCorreo, registrarBaja } from './captacionbajas';
+import { huellaNoSpam, normalizarCorreo, registrarBaja } from './captacionbajas';
 import { contactoDe, dominioDe, dominioPropio } from './captacionficha';
 import {
   getCaptacionOportunidad,
@@ -398,10 +398,13 @@ function credencialesDe(a: AjusteBuzon): CredencialesJmap {
 }
 
 /** Correos de la bandeja de entrada recibidos desde `desde`, del más antiguo al más reciente. */
-export async function correosDesde(a: AjusteBuzon, desde: number): Promise<Correo[]> {
+export async function correosDesde(a: AjusteBuzon, desde: number, carpeta: 'inbox' | 'junk' = 'inbox'): Promise<Correo[]> {
   const c = credencialesDe(a);
-  const inbox = (await leer(c, [['Mailbox/query', { filter: { role: 'inbox' } }, 'b']])).find((m) => m[0] === 'Mailbox/query')?.[1]?.ids?.[0];
-  if (typeof inbox !== 'string') throw new Error('No se encuentra la bandeja de entrada del buzón.');
+  const inbox = (await leer(c, [['Mailbox/query', { filter: { role: carpeta } }, 'b']])).find((m) => m[0] === 'Mailbox/query')?.[1]?.ids?.[0];
+  if (typeof inbox !== 'string') {
+    if (carpeta === 'junk') return [];
+    throw new Error('No se encuentra la bandeja de entrada del buzón.');
+  }
   const out: Correo[] = [];
   for (let pagina = 0; pagina < MAX_PAGINAS; pagina++) {
     const r = await leer(c, [
@@ -976,6 +979,76 @@ function vaAAutomaticas(uso: UsoBuzon, c: Correo, slug: string | null, solicitud
   return c.lista || (uso === 'captacion' && !slug && !NOS_NOMBRA.test(enLlano(c)));
 }
 
+// ---------- spam ----------
+
+/** Quien ya tiene relación con la casa, o un buzón que no puede perder nada: nunca va a «Spam». */
+function esConocido(uso: UsoBuzon, c: Correo): boolean {
+  if (citaNuestra(c) || solicitudDelCorreo(c) || c.para.some((d) => BUZON_RESERVADO.test(d))) return true;
+  if (deCasa(c) || deAdministracion(c.de) || deProveedor(c.de)) return true;
+  if (uso === 'captacion' && NOS_NOMBRA.test(enLlano(c))) return true;
+  const de = normalizarCorreo(c.de);
+  if (!de) return false;
+  if (esCliente(null, de) || cuentasDe(de) || oportunidadDe(de)) return true;
+  return !!negocioGet('SELECT 1 AS n FROM captacion_respuestas WHERE no_spam = ?', huellaNoSpam(de));
+}
+
+/**
+ * ¿Puede apartarse lo que la IA ha leído como spam? En la duda, no: quien ya tiene relación, lo que dice ser una
+ * respuesta y lo que una persona ya sacó de «Spam» siguen pendientes, solo con la nota.
+ */
+export function puedeSerSpam(f: Pick<FilaRespuesta, 'uso' | 'slug' | 'tipo' | 'solicitud_id'>, c: Correo): boolean {
+  return !f.slug && !f.solicitud_id && f.tipo !== 'baja' && !/^\s*re\s*:/i.test(c.asunto) && !esConocido(f.uso, c);
+}
+
+const RESUMEN_FILTRO = 'Apartado por el filtro del servidor de correo.';
+
+/**
+ * Lo que el servidor de correo dejó en la carpeta de spam. Se apunta cerrado y sin aviso, para que se vea en el
+ * panel y se pueda recuperar. Lo de alguien conocido, o sobre sus datos, se trata como si hubiera llegado bien,
+ * salvo que el servidor diga que el remitente es falso.
+ */
+function tratarSpam(uso: UsoBuzon, c: Correo, leidosEnCaptacion: ReadonlyMap<string, string>): void {
+  if (citaNuestra(c) || pideDerechosDeDatos(c) || (c.remitente !== 'fallido' && esConocido(uso, c))) return tratar(uso, c, leidosEnCaptacion);
+  const ahora = Date.now();
+  negocioRun(
+    `INSERT OR IGNORE INTO captacion_respuestas (id, uso, jmap_id, slug, tipo, recibida_at, atendida_at, created_at, aviso_at, ia_estado, categoria, resumen)
+     VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, 'hecha', 'spam', ?)`,
+    newId('crp'),
+    uso,
+    c.id,
+    uso === 'captacion' ? 'sin_identificar' : 'soporte',
+    c.recibidaAt,
+    ahora,
+    ahora,
+    ahora,
+    RESUMEN_FILTRO,
+  );
+}
+
+/** El motor elimina el spam a los 30 días: antes no queda nada que leer. */
+const SPAM_VISIBLE_MS = 30 * DIA_MS;
+const claveSpam = (uso: UsoBuzon) => `captacion.spam_leido.${uso}`;
+
+async function leerSpam(uso: UsoBuzon, a: AjusteBuzon, now: number, leidosEnCaptacion: ReadonlyMap<string, string>): Promise<void> {
+  const hasta = Number(getSetting(claveSpam(uso))) || now - SPAM_VISIBLE_MS;
+  const correos = await correosDesde(a, hasta - SOLAPE_MS, 'junk');
+  for (const c of correos) tratarSpam(uso, c, leidosEnCaptacion);
+  const ultimo = correos.at(-1)?.recibidaAt;
+  if (ultimo && ultimo > hasta) setSetting(claveSpam(uso), String(ultimo));
+}
+
+/** Una persona dice que no es spam: vuelve a los pendientes y lo siguiente que envíe esa dirección no se aparta. */
+export function recuperarDeSpam(f: FilaRespuesta, de: string | null): boolean {
+  const correo = de ? normalizarCorreo(de) : null;
+  return (
+    negocioRun(
+      "UPDATE captacion_respuestas SET categoria = 'otro', resumen = NULL, atendida_at = NULL, no_spam = ? WHERE id = ? AND categoria = 'spam'",
+      correo ? huellaNoSpam(correo) : null,
+      f.id,
+    ) > 0
+  );
+}
+
 /** Clasifica un correo y lo apunta una sola vez. */
 function tratar(uso: UsoBuzon, c: Correo, leidosEnCaptacion: ReadonlyMap<string, string>): void {
   if (negocioGet('SELECT 1 AS n FROM captacion_respuestas WHERE uso = ? AND jmap_id = ?', uso, c.id)) return;
@@ -1160,6 +1233,7 @@ async function leerBuzones(now: number): Promise<void> {
             negocioRun("UPDATE captacion_respuestas SET aviso_at = ? WHERE uso = 'captacion' AND jmap_id = ? AND aviso_at IS NULL", Date.now(), enCaptacion.get(c.messageId));
           }
         }
+        await leerSpam(uso, a, now, enCaptacion);
         anotarLectura(uso, a.appPasswordId, { hasta: correos.at(-1)?.recibidaAt ?? a.hasta, leidoAt: now, error: null, errorDesde: null });
         resolveAlertsByDedupe(claveSinLeer(uso));
       } catch (err) {
