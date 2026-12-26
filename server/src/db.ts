@@ -4541,6 +4541,8 @@ export function updateWorkspace(workspaceId: string, fields: Record<string, unkn
 }
 
 export function deleteWorkspace(workspaceId: string): void {
+  // Lo hablado por WhatsApp es de quien ha sido cliente: no lo lee quien escriba después desde ese número.
+  stmt('UPDATE whatsapp_conversations SET historial_desde = ? WHERE workspace_id = ?').run(now(), workspaceId);
   // Los proyectos quedan sin asignar (no se borran): SET NULL manual + limpia el reflejo.
   stmt('UPDATE projects SET workspace_id = NULL, client = NULL WHERE workspace_id = ?').run(workspaceId);
   // Los sub-usuarios del workspace se quedan huérfanos: se borran en cascada lógica desde la ruta.
@@ -7303,7 +7305,10 @@ export function getWorkspaceByClientCode(codigo: string): WorkspaceRow | undefin
  *   (`wa_id` único): la cuenta de cada petición del bot sale de aquí.
  * - `whatsapp_verifications`: código de 6 cifras enviado al correo (solo su hash).
  * - `whatsapp_intentos` y `whatsapp_bloqueos`: topes por número, cuenta y global.
- * - `whatsapp_conversations` / `whatsapp_messages`: la bandeja (se purgan a los 12 meses).
+ * - `whatsapp_conversations` / `whatsapp_messages`: la bandeja (se purgan a los 12 meses;
+ *   la de quien nunca ha sido cliente ni es un negocio con propuesta, a los 30 días).
+ * - `whatsapp_tramos`: qué parte de una conversación es de una cuenta que ya no tiene
+ *   ese número, para entregársela o suprimirla (`whatsapptramos.ts`).
  * - `whatsapp_acciones`: lo que el bot propone y la persona confirma con un botón.
  * - `whatsapp_salida`: cola de mensajes que Skyway quiere enviar; el bot la vacía.
  * - `whatsapp_avisos`: qué aviso a Eduardo ya se dio (uno hasta que cambie algo).
@@ -7453,9 +7458,43 @@ function ensureWhatsappSchema(): void {
   ensureColumn('whatsapp_conversations', 'negocio_slug', 'TEXT');
   // Desde cuándo se puede leer la conversación sin cuenta: lo anterior nombra a la cuenta que tuvo el número.
   ensureColumn('whatsapp_conversations', 'historial_desde', 'INTEGER');
+  crearTramosWhatsapp();
   // Todas las cuentas que ya existían reciben su código (idempotente: solo las que no lo tienen).
   const sinCodigo = stmt('SELECT id FROM workspaces WHERE client_code IS NULL').all() as { id: string }[];
   for (const w of sinCodigo) asignarCodigoCliente(w.id);
+}
+
+/**
+ * Los tramos de una conversación que fueron de una cuenta que ya no tiene el
+ * número (`whatsapptramos.ts`). Al crear la tabla se apuntan los de quien dejó una
+ * antes: la cuenta sale de su última acción o de su último código utilizado.
+ */
+function crearTramosWhatsapp(): void {
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'whatsapp_tramos'").get()) return;
+  db.exec(`
+    CREATE TABLE whatsapp_tramos (
+      id TEXT PRIMARY KEY,
+      conversation_id TEXT NOT NULL REFERENCES whatsapp_conversations(id) ON DELETE CASCADE,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      desde INTEGER NOT NULL,
+      hasta INTEGER NOT NULL
+    );
+    CREATE INDEX idx_whatsapp_tramos_conv ON whatsapp_tramos(conversation_id, hasta);
+    CREATE INDEX idx_whatsapp_tramos_ws ON whatsapp_tramos(workspace_id);
+    INSERT INTO whatsapp_tramos (id, conversation_id, workspace_id, desde, hasta)
+    SELECT 'wtr_' || lower(hex(randomblob(8))), c.id, u.workspace_id, 0, COALESCE(c.historial_desde, MAX(u.at, COALESCE(c.last_message_at, 0)) + 1)
+      FROM whatsapp_conversations c
+      JOIN (
+        SELECT wa_id, workspace_id, MAX(at) AS at FROM (
+          SELECT wa_id, workspace_id, COALESCE(used_at, created_at) AS at FROM whatsapp_acciones
+          UNION ALL SELECT wa_id, workspace_id, used_at FROM whatsapp_verifications WHERE used_at IS NOT NULL
+        ) GROUP BY wa_id
+      ) u ON u.wa_id = c.wa_id
+     WHERE c.workspace_id IS NULL AND NOT EXISTS (SELECT 1 FROM whatsapp_numbers n WHERE n.wa_id = c.wa_id);
+    UPDATE whatsapp_conversations
+       SET historial_desde = (SELECT t.hasta FROM whatsapp_tramos t WHERE t.conversation_id = whatsapp_conversations.id)
+     WHERE historial_desde IS NULL AND id IN (SELECT conversation_id FROM whatsapp_tramos);
+  `);
 }
 
 export interface WhatsappKeyRow {

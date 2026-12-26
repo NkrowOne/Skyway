@@ -48,6 +48,7 @@ import { MAX_BYTES_ARCHIVO, leerArchivo, listarSitio } from './sitios';
 import { itemParaPortal, workspaceTimeline, TIMELINE_MAX_LIMIT } from './timeline';
 import { GitConfig, ImageConfig, ProjectRow, ServiceRow, WorkspaceRow } from './types';
 import { esWebDeRepositorio, esWebSubida } from './webestatica';
+import { mensajesDeParte, partesDeCuenta } from './whatsapptramos';
 import { ArchivoParaZip, escribirZip } from './zip';
 import { id as newId, safeParse } from './util';
 
@@ -433,17 +434,13 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
     'SELECT wa_id, method, verified_at FROM whatsapp_numbers WHERE workspace_id = ? ORDER BY created_at',
     ws.id,
   );
-  const conversaciones = negocioAll<{ id: string; wa_id: string; nombre_perfil: string | null; created_at: number }>(
-    'SELECT id, wa_id, nombre_perfil, created_at FROM whatsapp_conversations WHERE workspace_id = ? ORDER BY created_at',
-    ws.id,
-  ).map((c) => ({
-    numero: c.wa_id,
-    nombrePerfil: c.nombre_perfil,
-    inicio: c.created_at,
-    mensajes: negocioAll<{ direccion: string; autor: string; tipo: string; texto: string; fecha: number }>(
-      'SELECT direccion, autor, tipo, texto, created_at AS fecha FROM whatsapp_messages WHERE conversation_id = ? ORDER BY created_at',
-      c.id,
-    ).map((m) => ({ ...m, texto: mensajeSinCodigos(m.texto) })),
+  // También lo que habló desde un número que ha dejado de tener, y nada de lo que se habló con ese número antes o después.
+  const conversaciones = partesDeCuenta(ws.id).map((p) => ({
+    numero: p.waId,
+    nombrePerfil: p.nombrePerfil,
+    inicio: p.inicio,
+    ...(p.hasta ? { hasta: p.hasta } : {}),
+    mensajes: mensajesDeParte(p).map((m) => ({ ...m, texto: mensajeSinCodigos(m.texto) })),
   }));
   yield json('whatsapp.json', {
     numeros: numeros.map((n) => ({ numero: n.wa_id, verificadoPor: n.method, verificado: n.verified_at })),

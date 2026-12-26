@@ -20,12 +20,14 @@ import { savePortalSettings } from '../src/brandmail';
 import { bajaDeCuentaPedida, dadaDeBaja } from '../src/cuotavigente';
 import { DECLARACION_CAMBIO } from '../src/declaracioncambio';
 import {
+  closeDb,
   createProduct,
   createProject,
   createService,
   createSubscription,
   createUser,
   createWorkspaceRow,
+  deleteWorkspace,
   getWorkspace,
   initDb,
   negocioAll,
@@ -41,6 +43,7 @@ import { IA_SIN_CUENTA_AL_DIA, IA_SIN_CUENTA_POR_NUMERO, SOLICITUDES_POR_CUENTA_
 import { AJUSTES_POR_DEFECTO, encolarSalida, guardarAjustesWhatsapp } from '../src/whatsappavisos';
 import { ESTADOS_WEB_POR_HORA, TEXTO_BAJA, estadoDeWebs, gestionDeCuenta, usarSondaDePrueba } from '../src/whatsappgestiones';
 import { historialDe } from '../src/whatsappservicios';
+import { mensajesDeParte, partesDeCuenta, suprimirConversaciones } from '../src/whatsapptramos';
 
 const DIA = 86_400_000;
 const CORREO = 'maria@ruiz.test';
@@ -172,6 +175,8 @@ describe('lo que se solicita', () => {
     negocioRun('UPDATE requests SET tienda_cambios = 2 WHERE workspace_id = ?', ws.id);
     await confirmarAccion((await proponerAccion(wa, 'cambio_tienda', { texto: treinta })).id, wa);
     expect(negocioGet('SELECT tienda_cambios AS n, tienda_extra AS extra FROM requests WHERE workspace_id = ? ORDER BY rowid DESC', ws.id)).toEqual({ n: 30, extra: 2 });
+    // El correo al titular dice lo que cuesta, y solo si cuesta algo.
+    expect(correo.enviados.map((m) => m.details!.find((d) => d.label === 'Importe')?.value.replace(/\s/g, ' '))).toEqual([undefined, '11,98 €, más IVA, en tu próxima factura']);
   });
 
   it('baja: con el texto de Legal, como la del Área, una sola vez y sin interrumpir nada', async () => {
@@ -244,6 +249,101 @@ describe('si cambia el teléfono de la cuenta', () => {
   });
 });
 
+describe('de qué cuenta es lo que se ha hablado', () => {
+  const textos = (ws: WorkspaceRow) => partesDeCuenta(ws.id).map((p) => mensajesDeParte(p).map((m) => m.texto));
+  const quedan = (w: string) => negocioAll<{ texto: string }>('SELECT texto FROM whatsapp_messages WHERE wa_id = ? ORDER BY created_at', w).map((m) => m.texto);
+  const conversacion = (w: string) => negocioGet<{ workspace_id: string | null; nombre_perfil: string | null; historial_desde: number | null }>('SELECT workspace_id, nombre_perfil, historial_desde FROM whatsapp_conversations WHERE wa_id = ?', w);
+
+  /** Un número que deja la cuenta A y, después de que escriba quien lo tiene ahora, pasa a la B. */
+  async function dosCuentas() {
+    const a = cuenta();
+    const b = cuenta();
+    registrarEntrada({ waId: a.wa, wamid: `wamid.g${++n}`, tipo: 'texto', texto: 'De la cuenta A', nombrePerfil: 'Ana' });
+    encolarSalida({ waId: a.wa, tipo: 'respuesta', texto: 'Respuesta para A', urgente: true });
+    updateWorkspace(a.ws.id, { contact_phone: '+34611999555' });
+    await whatsappTick();
+    return { a, b };
+  }
+
+  it('al dejar la cuenta, se entrega a esa cuenta y no a la siguiente', async () => {
+    const { a, b } = await dosCuentas();
+    escribe(a.wa, 'De nadie todavía', Date.now() + 1000);
+    expect(textos(a.ws)).toEqual([['De la cuenta A']]);
+    updateWorkspace(b.ws.id, { contact_phone: `+${a.wa}` });
+    expect(await verificarNumero(a.wa, getWorkspace(b.ws.id)!.client_code!)).toBe('vinculado');
+    escribe(a.wa, 'De la cuenta B', Date.now() + 2000);
+    expect(textos(a.ws)).toEqual([['De la cuenta A']]);
+    expect(textos(b.ws)).toEqual([['De nadie todavía', 'De la cuenta B']]);
+    expect(partesDeCuenta(a.ws.id)[0].nombrePerfil).toBeNull();
+  });
+
+  it('un número que pasa directamente a otra cuenta tampoco se lleva lo anterior', async () => {
+    const a = cuenta();
+    const b = cuenta();
+    escribe(a.wa, 'De la cuenta A');
+    updateWorkspace(b.ws.id, { contact_phone: `+${a.wa}` });
+    expect(await verificarNumero(a.wa, getWorkspace(b.ws.id)!.client_code!)).toBe('vinculado');
+    escribe(a.wa, 'De la cuenta B', Date.now() + 1000);
+    expect([textos(a.ws), textos(b.ws)]).toEqual([[['De la cuenta A']], [['De la cuenta B']]]);
+  });
+
+  it('suprimir una cuenta elimina solo lo suyo, también de un número que ya no tiene', async () => {
+    const { a, b } = await dosCuentas();
+    updateWorkspace(b.ws.id, { contact_phone: `+${a.wa}` });
+    await verificarNumero(a.wa, getWorkspace(b.ws.id)!.client_code!);
+    escribe(a.wa, 'De la cuenta B', Date.now() + 1000);
+    suprimirConversaciones(a.ws.id);
+    expect(quedan(a.wa)).toEqual(['De la cuenta B']);
+    expect(conversacion(a.wa)).toMatchObject({ workspace_id: b.ws.id, nombre_perfil: null, historial_desde: null });
+    expect(negocioGet("SELECT id FROM whatsapp_salida WHERE wa_id = ? AND texto = 'Respuesta para A'", a.wa)).toBeUndefined();
+    expect(partesDeCuenta(a.ws.id)).toEqual([]);
+    negocioRun('DELETE FROM whatsapp_numbers WHERE workspace_id = ?', b.ws.id);
+    suprimirConversaciones(b.ws.id);
+    expect(conversacion(a.wa)).toBeUndefined();
+  });
+
+  it('suprimir la cuenta que tiene hoy el número conserva lo de la anterior, y sin nadie más no queda nada', async () => {
+    const { a, b } = await dosCuentas();
+    updateWorkspace(b.ws.id, { contact_phone: `+${a.wa}` });
+    await verificarNumero(a.wa, getWorkspace(b.ws.id)!.client_code!);
+    escribe(a.wa, 'De la cuenta B', Date.now() + 1000);
+    negocioRun('DELETE FROM whatsapp_numbers WHERE workspace_id = ?', b.ws.id);
+    suprimirConversaciones(b.ws.id);
+    expect(textos(a.ws)).toEqual([['De la cuenta A']]);
+    // Quien escriba después desde ese número sigue sin leerlo.
+    expect(conversacion(a.wa)).toMatchObject({ workspace_id: null });
+    expect(historialDe(a.wa, 'x')).toEqual([]);
+    suprimirConversaciones(a.ws.id);
+    expect(conversacion(a.wa)).toBeUndefined();
+  });
+
+  it('lo de una cuenta eliminada es de quien ha sido cliente: no se lee ni se purga a los 30 días', () => {
+    const { ws, wa } = cuenta();
+    escribe(wa, 'Mi factura');
+    deleteWorkspace(ws.id);
+    expect(conversacion(wa)!.historial_desde).toBeGreaterThan(0);
+    purgarWhatsapp(Date.now() + 40 * DIA);
+    expect(quedan(wa)).toEqual(['Mi factura']);
+  });
+
+  it('al actualizar, lo de quien dejó una cuenta antes queda apuntado con su última acción', async () => {
+    const { ws, wa } = cuenta();
+    escribe(wa, 'De cuando era cliente');
+    await proponerAccion(wa, 'soporte', { texto: 'Una consulta cualquiera' });
+    negocioRun('DELETE FROM whatsapp_numbers WHERE wa_id = ?', wa);
+    negocioRun('UPDATE whatsapp_conversations SET workspace_id = NULL WHERE wa_id = ?', wa);
+    negocioRun('DROP TABLE whatsapp_tramos');
+    closeDb();
+    initDb();
+    expect(textos(ws)).toEqual([['De cuando era cliente']]);
+    expect(conversacion(wa)!.historial_desde).toBeGreaterThan(0);
+    // Repetirlo no apunta nada dos veces.
+    closeDb();
+    initDb();
+    expect(textos(ws)).toHaveLength(1);
+  });
+});
+
 describe('quien todavía no es cliente', () => {
   it('tiene sus propias respuestas con IA y no gasta las de los clientes', () => {
     negocioRun('DELETE FROM whatsapp_ia_usos');
@@ -273,5 +373,21 @@ describe('quien todavía no es cliente', () => {
     const quedan = (w: string) => negocioGet<{ n: number }>('SELECT COUNT(*) AS n FROM whatsapp_messages WHERE wa_id = ?', w)!.n;
     expect([quedan('34655000010'), quedan('34655000011'), quedan(wa), quedan(antiguo.wa)]).toEqual([0, 1, 1, 1]);
     expect(ws.id).toBeTruthy();
+  });
+
+  it('también si le atendía una persona, con los avisos que lo citan; de quien lleva siempre una persona queda solo esa marca', () => {
+    const hace = Date.now() - 31 * DIA;
+    const marca = (w: string, campos: string) => negocioRun(`UPDATE whatsapp_conversations SET ${campos} WHERE wa_id = ?`, w);
+    const fila = (w: string) => negocioGet<{ id: string; persona_fija: number | null; nombre_perfil: string | null; motivo: string | null }>('SELECT id, persona_fija, nombre_perfil, motivo FROM whatsapp_conversations WHERE wa_id = ?', w);
+    escribe('34655000020', 'Quiero hablar con una persona', hace);
+    marca('34655000020', "estado = 'persona', motivo = 'Quiere una tienda'");
+    escribe('34655000021', 'Sobre la propuesta', hace);
+    marca('34655000021', "estado = 'persona', persona_fija = 1, nombre_perfil = 'Ana', motivo = 'Quiere una tienda'");
+    const citas = ['34655000020', '34655000021'].map((w) => encolarSalida({ waId: '34600000999', tipo: 'aviso_admin', texto: 'Quiere una tienda', conversationId: fila(w)!.id, urgente: true })!);
+    purgarWhatsapp();
+    expect(fila('34655000020')).toBeUndefined();
+    expect(fila('34655000021')).toMatchObject({ persona_fija: 1, nombre_perfil: null, motivo: null });
+    expect(negocioGet<{ n: number }>("SELECT COUNT(*) AS n FROM whatsapp_messages WHERE wa_id IN ('34655000020', '34655000021')")!.n).toBe(0);
+    for (const c of citas) expect(negocioGet('SELECT id FROM whatsapp_salida WHERE id = ?', c)).toBeUndefined();
   });
 });

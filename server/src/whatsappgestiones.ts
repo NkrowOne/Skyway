@@ -220,7 +220,7 @@ const conNumero = (n: string | null) => (n ? `, con el número *${n}*` : '');
 const QUE_ES = { soporte: 'Consulta', cambio_tienda: 'Cambios en la tienda', baja: 'Baja del contrato', cambio_web: 'Cambio en la página web' } as const;
 
 /** Constancia al titular de lo que se ha solicitado desde su WhatsApp. Sin el texto: lo tiene en su Área. */
-export async function avisarAlTitular(ws: WorkspaceRow, correo: string, tipo: keyof typeof QUE_ES, solicitud: { id: string; numero: string | null }): Promise<void> {
+export async function avisarAlTitular(ws: WorkspaceRow, correo: string, tipo: keyof typeof QUE_ES, solicitud: { id: string; numero: string | null }, coste?: { extra: number; extraCents: number }): Promise<void> {
   const web = portalPublicUrl();
   await sendBrandMail({
     to: correo,
@@ -245,6 +245,7 @@ export async function avisarAlTitular(ws: WorkspaceRow, correo: string, tipo: ke
       { label: 'Solicitud', value: QUE_ES[tipo] },
       ...(solicitud.numero ? [{ label: 'Número', value: solicitud.numero }] : []),
       { label: 'Fecha', value: fecha(Date.now()) },
+      ...(tipo === 'cambio_tienda' && coste && coste.extra > 0 ? [{ label: 'Importe', value: `${euros(coste.extra * coste.extraCents)}, más IVA, en tu próxima factura` }] : []),
     ],
     ...(web ? { action: { label: 'Ver mis solicitudes', url: `${web}/clientes/solicitudes` } } : {}),
   });

@@ -67,6 +67,7 @@ import { DATO_RETIRADO, admiteBuzones, motivoReservado, retirarDatos } from './w
 import { nombreDeNegocio, pideQueNoSeLeEscriba, quienAtiende } from './whatsappnegocios';
 import { historialDe, servicioOfrecido } from './whatsappservicios';
 import { purgarPruebas } from './whatsappprueba';
+import { cerrarTramo } from './whatsapptramos';
 import { PLANTILLA_AVISO, PLANTILLA_RESPUESTA } from './whatsappmeta';
 import { id as newId, verifyPassword } from './util';
 import {
@@ -241,7 +242,8 @@ export function quitarNumero(workspaceId: string, numeroId: string): NumeroRow |
   transaction(() => {
     negocioRun('DELETE FROM whatsapp_numbers WHERE id = ?', n.id);
     const ahora = Date.now();
-    negocioRun('UPDATE whatsapp_conversations SET workspace_id = NULL, avisos_whatsapp = 0, historial_desde = ?, updated_at = ? WHERE wa_id = ?', ahora, ahora, n.wa_id);
+    const desde = cerrarTramo(n.wa_id, workspaceId, ahora);
+    negocioRun('UPDATE whatsapp_conversations SET workspace_id = NULL, avisos_whatsapp = 0, historial_desde = ?, updated_at = ? WHERE wa_id = ?', desde, ahora, n.wa_id);
     cancelarSalidasNumero(n.wa_id, true);
   });
   return n;
@@ -269,6 +271,7 @@ function vincular(ws: WorkspaceRow, waId: string, metodo: 'telefono' | 'correo',
   if (numerosDeCuenta(ws.id).length >= MAX_NUMEROS_POR_CUENTA) return false;
   transaction(() => {
     if (actual) negocioRun('DELETE FROM whatsapp_numbers WHERE id = ?', actual.id);
+    if (actual && actual.workspace_id !== ws.id) cerrarTramo(waId, actual.workspace_id, ahora);
     negocioRun(
       'INSERT INTO whatsapp_numbers (id, workspace_id, wa_id, method, verified_at, created_at) VALUES (?, ?, ?, ?, ?, ?)',
       newId('wan'),
@@ -1314,9 +1317,10 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
     case 'cambio_tienda':
     case 'baja': {
       const correo = tipo === 'baja' ? conCorreoDeCuenta(ws) : exigirSolicitud(ws);
-      const r = registrarGestion({ ws, tipo, texto: String(p.texto ?? ''), accionId: a.id, correo, waId: a.wa_id, aceptado: p.aceptado as { extra: number; extraCents: number } | undefined });
+      const aceptado = p.aceptado as { extra: number; extraCents: number } | undefined;
+      const r = registrarGestion({ ws, tipo, texto: String(p.texto ?? ''), accionId: a.id, correo, waId: a.wa_id, aceptado });
       auditSystem('whatsapp_solicitud', `${ws.client_code ?? ws.id} · ${tipo === 'baja' ? 'baja del contrato' : tipo === 'soporte' ? 'consulta' : 'cambios en la tienda'}`, { type: 'request', id: r.id });
-      void avisarAlTitular(ws, correo, tipo, r);
+      void avisarAlTitular(ws, correo, tipo, r, aceptado);
       const base = portalPublicUrl();
       return { resultado: 'hecho', texto: TEXTO_HECHA[tipo](r.numero), ...(base ? { url: `${base}/clientes/solicitudes`, boton: 'Ver mis solicitudes' } : {}) };
     }
@@ -1746,13 +1750,8 @@ export function purgarWhatsapp(ahora = Date.now()): void {
     'DELETE FROM whatsapp_conversations WHERE COALESCE(last_message_at, created_at) < ? AND NOT EXISTS (SELECT 1 FROM whatsapp_messages m WHERE m.conversation_id = whatsapp_conversations.id)',
     ahora - RETENCION_MENSAJES_MS,
   );
-  // Quien nunca ha sido cliente ni es un negocio con propuesta: 30 días desde su último mensaje.
-  negocioRun(
-    `DELETE FROM whatsapp_conversations
-      WHERE negocio_slug IS NULL AND historial_desde IS NULL AND COALESCE(persona_fija, 0) = 0 AND estado <> 'persona' AND COALESCE(last_message_at, created_at) < ?
-        AND NOT EXISTS (SELECT 1 FROM whatsapp_numbers n WHERE n.wa_id = whatsapp_conversations.wa_id)`,
-    ahora - RETENCION_SIN_CUENTA_MS,
-  );
+  negocioRun('DELETE FROM whatsapp_tramos WHERE hasta < ?', ahora - RETENCION_MENSAJES_MS);
+  purgarSinCuenta(ahora);
   negocioRun('DELETE FROM whatsapp_verifications WHERE created_at < ?', ahora - 7 * DIA);
   negocioRun('DELETE FROM whatsapp_intentos WHERE created_at < ?', ahora - 2 * DIA);
   negocioRun('DELETE FROM whatsapp_bloqueos WHERE hasta < ?', ahora - DIA);
@@ -1760,6 +1759,33 @@ export function purgarWhatsapp(ahora = Date.now()): void {
   negocioRun("DELETE FROM whatsapp_salida WHERE estado IN ('enviado', 'fallido') AND updated_at < ?", ahora - 90 * DIA);
   negocioRun('DELETE FROM whatsapp_ia_usos WHERE dia < ?', diaMadrid(ahora - 7 * DIA));
   purgarPruebas(ahora);
+}
+
+/**
+ * Quien nunca ha sido cliente ni es un negocio con propuesta: 30 días desde su
+ * último mensaje, también si le atendía una persona, y con los avisos que lo citan.
+ * De una conversación que lleva siempre una persona queda solo esa marca, sin
+ * ningún texto: si vuelve a escribir, el bot no le contesta.
+ */
+function purgarSinCuenta(ahora: number): void {
+  const vencidas = negocioAll<{ id: string; wa_id: string; persona_fija: number | null }>(
+    `SELECT id, wa_id, persona_fija FROM whatsapp_conversations
+      WHERE negocio_slug IS NULL AND historial_desde IS NULL AND COALESCE(last_message_at, created_at) < ?
+        AND NOT EXISTS (SELECT 1 FROM whatsapp_numbers n WHERE n.wa_id = whatsapp_conversations.wa_id)
+        AND (COALESCE(persona_fija, 0) = 0 OR EXISTS (SELECT 1 FROM whatsapp_messages m WHERE m.conversation_id = whatsapp_conversations.id))`,
+    ahora - RETENCION_SIN_CUENTA_MS,
+  );
+  for (const c of vencidas) {
+    transaction(() => {
+      negocioRun('DELETE FROM whatsapp_salida WHERE conversation_id = ? OR wa_id = ?', c.id, c.wa_id);
+      if (!c.persona_fija) {
+        negocioRun('DELETE FROM whatsapp_conversations WHERE id = ?', c.id);
+        return;
+      }
+      negocioRun('DELETE FROM whatsapp_messages WHERE conversation_id = ?', c.id);
+      negocioRun('UPDATE whatsapp_conversations SET nombre_perfil = NULL, motivo = NULL WHERE id = ?', c.id);
+    });
+  }
 }
 
 let tickEnCurso = false;
