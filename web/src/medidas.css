@@ -30,7 +30,11 @@ html {
     --alto-mini: 2rem;
   }
 }
-/* Los iconos llevan su medida en píxeles (`size={16}`): crecen como lo demás en una pantalla grande. */
-@media (min-width: 1921px) {
-  svg.lucide { zoom: tan(atan2(1rem, 16px)); }
+/* Los iconos llevan su medida en píxeles (`size={16}`): crecen como lo demás en una pantalla grande.
+   Con números fijos: Safari no calcula un zoom con rem. */
+@media (min-width: 2240px) {
+  svg.lucide { zoom: 1.075; }
+}
+@media (min-width: 2453px) {
+  svg.lucide { zoom: 1.15; }
 }
