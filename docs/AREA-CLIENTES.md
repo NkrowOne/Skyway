@@ -704,6 +704,15 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
     - `POST …/correo-fuera` (`{}`), con `puedeDejarCorreo`: prefiere seguir en su proveedor.
       La web se publica igual y la vista trae `correoFuera: true`; con `…/correo` lo cambia
       después. En «Solo correo» no se ofrece.
+    - `activarCorreo`: `null` hasta que están creados todos sus buzones (y si deja el correo en
+      su proveedor), o `{ buzones: [{ email, estado }], correoWeb }`. `estado` es `pendiente` (falta
+      la contraseña), `creada` (la ha creado aquí) o `suya` (un buzón que ya utilizaba). `correoWeb`
+      es la dirección de su correo web, solo sin contraseñas pendientes.
+    - `POST …/contrasena` (`{ buzon, contrasena }`), una vez por buzón y también con el alta
+      terminada, mientras valga el enlace. De 10 a 200 caracteres. Errores: `contrasena_invalida`,
+      `contrasena_debil`, `contrasena_creada`, `buzon_no_disponible` y `correo_sin_respuesta`.
+    - `POST …/dispositivos` (`{ buzon }`) devuelve `{ url }`: los pasos de Mailway para el móvil o
+      el ordenador, sin la contraseña. Vale 24 horas. Sin contraseña creada, `falta_contrasena`.
     - Una zona que nadie utiliza se retira a los 30 días (`retirarZonasSinUsar`): Cloudflare
       no admite más si hay más pendientes que activas. Se avisa al cliente una semana antes, y sin ese
       aviso no se retira; al retirarla se le dice que no utilice ya esos servidores, y a la administración. Si la rechaza, avisa a la administración.

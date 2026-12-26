@@ -513,18 +513,22 @@ describe('página del dominio (portal)', () => {
     expect(index).toContain('<link rel="canonical" href="https://hornosevilla.es/">');
     // La maqueta original no se toca.
     expect((await listarSitio(maquetaId)).files).toHaveLength(5);
-    // Correo final con el enlace de configuración del buzón.
+    // Correo final, con un botón: su página, donde crea la contraseña. Ningún correo la lleva.
     const final = correosA(email).find((c) => c.subject.startsWith('Tu web y tu correo ya están activos'))!;
-    expect(final.html).toContain('/conectar/');
+    expect(final.html).toContain('Crear mi contraseña');
+    expect(final.html).toContain(`https://www.nubimio.test/dominio/${token}`);
+    expect(final.html).not.toContain('/conectar/');
     expect(final.html).toContain('copia esta dirección');
     expect(final.html).toContain('href="https://www.nubimio.test/clientes/primeros-pasos"');
     expect(final.text).toContain('Guía de primeros pasos: https://www.nubimio.test/clientes/primeros-pasos');
 
-    // Caduca: 7 días después de cerrar el alta el enlace ya no abre nada.
+    // Caduca: 14 días después de terminar el alta (7 si se cancela) el enlace ya no abre nada.
     const { enlaceCaducado } = await import('../src/altaweb');
     const cerrada = altaDe(quoteId);
     expect(enlaceCaducado(cerrada, Date.now())).toBe(false);
-    expect(enlaceCaducado(cerrada, (cerrada.hecha_at ?? Date.now()) + 8 * 86_400_000)).toBe(true);
+    expect(enlaceCaducado(cerrada, cerrada.hecha_at! + 13 * 86_400_000)).toBe(false);
+    expect(enlaceCaducado(cerrada, cerrada.hecha_at! + 15 * 86_400_000)).toBe(true);
+    expect(enlaceCaducado({ ...cerrada, estado: 'cancelada' }, cerrada.updated_at + 8 * 86_400_000)).toBe(true);
     expect(enlaceCaducado({ ...cerrada, estado: 'esperando_dominio' }, cerrada.created_at + 91 * 86_400_000)).toBe(true);
 
     // Cerrada: ya no se puede elegir otra vez.
@@ -599,21 +603,108 @@ describe('página del dominio (portal)', () => {
     expect(altaDe(quoteId).servicio_id).toBeTruthy();
     expect(r.json.alta.registros[0].valor).toBe('203.0.113.10');
     expect(r.json.alta.registros[2]).toMatchObject({ prioridad: 10, valor: 'mail.example.com', listo: false });
-    // Ningún enlace con la contraseña sale por la API: solo en el correo al cliente.
-    expect(r.raw).not.toContain('/conectar/');
     const segundo = correosA(email).find((c) => c.subject.includes(`Activa el correo de ${d}`))!;
-    expect(segundo.text).toContain(`todo el correo de ${d} se recibirá en Nubimio`);
-    expect(segundo.text).toContain('10 mail.example.com');
-    expect(segundo.html).toContain('/conectar/');
-    expect(altaDe(quoteId).buzones_creados).not.toContain('/conectar/');
+    // Un solo botón: los registros, lo que supone el cambio y la contraseña están en su página.
+    expect(segundo.text).toContain('seguirás recibiendo el correo en tu proveedor actual');
+    expect(segundo.html).toContain('Activar mi correo');
+    expect(segundo.html).not.toContain('/conectar/');
+    expect(mw.calls.some((c) => c.method === 'POST' && /\/(password|setup-links)$/.test(c.path) && mw.mailboxes.some((m) => m.domain === d && c.path.includes(m.id)))).toBe(false);
 
     mw.dnsDelDominio.set(d, { txt: true, mx: true });
     await altasTick(Date.now() + 40 * 60_000);
     a = altaDe(quoteId);
     expect(a.estado, a.ultimo_error ?? '').toBe('hecho');
     expect(a).toMatchObject({ registrador: null, buzon: `pedidos@${d}` });
-    expect(a.buzones_creados).not.toContain('enlace_enc');
     expect(mw.mailboxes.filter((m) => m.domain === d).map((m) => m.email)).toEqual([`pedidos@${d}`]);
+  });
+
+  describe('crear la contraseña de su correo', () => {
+    const BUENA = 'Olivo-Tren-Mesa-42';
+    let d: string, token: string, email: string, quoteId: string;
+    const activar = (ruta: 'contrasena' | 'dispositivos', body: Json) => call('POST', `/api/portal/altas/${token}/${ruta}`, portal, body);
+    const buzon = () => mw.mailboxes.find((m) => m.email === `info@${d}`)!;
+    let n = 0;
+    beforeEach(async () => {
+      d = `contrasena${++n}.es`;
+      ({ quoteId, email } = await contratarYCobrar({ conDominio: false, negocio: `Contraseña ${n}` }));
+      token = tokenDe(email);
+      mw.dnsDelDominio.set(d, { txt: true });
+      await call('POST', `/api/portal/altas/${token}/propio`, portal, { dominio: d });
+      const r = await call('POST', `/api/portal/altas/${token}/buzones`, portal, { buzones: ['info'], correo: 'si' });
+      expect(r.json.alta, r.raw).toMatchObject({ fase: 'cambiar', activarCorreo: { buzones: [{ email: `info@${d}`, estado: 'pendiente' }] } });
+    });
+
+    it('la crea el cliente, una sola vez, y no queda en ningún otro sitio', async () => {
+      // Sin contraseña no hay nada que configurar.
+      expect((await activar('dispositivos', { buzon: `info@${d}` })).json.code).toBe('falta_contrasena');
+      const r = await activar('contrasena', { buzon: `INFO@${d}`, contrasena: BUENA });
+      expect(r.status, r.raw).toBe(200);
+      expect(r.raw).not.toContain(BUENA);
+      expect(r.json.alta.activarCorreo.buzones).toEqual([{ email: `info@${d}`, estado: 'creada' }]);
+      expect(buzon().contrasena).toBe(BUENA);
+
+      expect((await activar('contrasena', { buzon: `info@${d}`, contrasena: 'Otra-Distinta-77' })).json.code).toBe('contrasena_creada');
+      expect(buzon().contrasena).toBe(BUENA);
+      const a = altaDe(quoteId);
+      expect(JSON.stringify(a)).not.toContain(BUENA);
+      const historial = negocioAll<{ mensaje: string }>('SELECT mensaje FROM altas_web_eventos WHERE alta_id = ?', a.id).map((e) => e.mensaje);
+      expect(historial).toContain(`El cliente ha creado la contraseña de info@${d}.`);
+      expect(historial.join()).not.toContain(BUENA);
+      expect(correosA(email).map((c) => c.html).join()).not.toContain(BUENA);
+
+      // Con ella, el correo web y los pasos de cada dispositivo. Ese enlace no la lleva.
+      expect((await verAlta(token)).activarCorreo.correoWeb).toMatch(/^https:\/\//);
+      const enlace = await activar('dispositivos', { buzon: `info@${d}` });
+      expect(enlace.json.url).toContain('/conectar/');
+      expect(mw.calls.at(-1)!.body).toEqual({ ttlHours: 24 });
+    });
+
+    it('dos envíos a la vez no la cambian dos veces', async () => {
+      const rs = await Promise.all([BUENA, 'Otra-Distinta-77'].map((contrasena) => activar('contrasena', { buzon: `info@${d}`, contrasena })));
+      expect(rs.map((r) => r.status).sort()).toEqual([200, 409]);
+      expect(mw.calls.filter((c) => c.path === `/api/mailboxes/${buzon().id}/password`)).toHaveLength(1);
+    });
+
+    it('rechaza la que no vale y la que es fácil de adivinar', async () => {
+      const casos: [string, string][] = [
+        ['corta', 'contrasena_invalida'],
+        ['x'.repeat(201), 'contrasena_invalida'],
+        ['1234567890', 'contrasena_debil'],
+        ['aaaaaaaaaaab', 'contrasena_debil'],
+        [`info@${d}`, 'contrasena_debil'],
+        [`${d.split('.')[0]}2026`, 'contrasena_debil'],
+      ];
+      for (const [contrasena, codigo] of casos) {
+        const r = await activar('contrasena', { buzon: `info@${d}`, contrasena });
+        expect(r.status, contrasena).toBe(400);
+        expect(r.json.code, contrasena).toBe(codigo);
+      }
+      expect(buzon().contrasena).toBeUndefined();
+      expect((await verAlta(token)).activarCorreo).toMatchObject({ buzones: [{ estado: 'pendiente' }], correoWeb: null });
+    });
+
+    it('solo los buzones de esta alta, y con el alta en marcha o recién terminada', async () => {
+      const ajeno = mw.mailboxes.find((m) => m.domain !== d)!;
+      for (const otro of [ajeno.email, `nadie@${d}`]) {
+        expect((await activar('contrasena', { buzon: otro, contrasena: BUENA })).json.code, otro).toBe('buzon_no_disponible');
+        expect((await activar('dispositivos', { buzon: otro })).json.code, otro).toBe('buzon_no_disponible');
+      }
+      const a = altaDe(quoteId);
+      negocioRun("UPDATE altas_web SET estado = 'cancelada' WHERE id = ?", a.id);
+      expect((await activar('contrasena', { buzon: `info@${d}`, contrasena: BUENA })).json.code).toBe('buzon_no_disponible');
+      // Con un dominio nuevo, el correo que se lo pide llega al terminar.
+      negocioRun("UPDATE altas_web SET estado = 'hecho', hecha_at = ? WHERE id = ?", Date.now(), a.id);
+      expect((await activar('contrasena', { buzon: `info@${d}`, contrasena: BUENA })).status).toBe(200);
+    });
+
+    it('si el correo no responde se le dice, y puede repetirlo', async () => {
+      mw.down = true;
+      const r = await activar('contrasena', { buzon: `info@${d}`, contrasena: BUENA });
+      mw.down = false;
+      expect(r.status).toBe(503);
+      expect(r.json.code).toBe('correo_sin_respuesta');
+      expect((await activar('contrasena', { buzon: `info@${d}`, contrasena: BUENA })).status).toBe(200);
+    });
   });
 
   describe('con sus servidores DNS en Nubimio', () => {
@@ -674,7 +765,8 @@ describe('página del dominio (portal)', () => {
       expect(cf.records.find((c) => c.type === 'MX')!.content).toBe('mx00.ionos.es');
       expect(mw.calls.some((c) => c.path.endsWith('/cloudflare/apply'))).toBe(false);
       const correo = correosA(x.email).find((c) => c.subject.includes(`Activa el correo de ${d}`))!;
-      expect(correo.text).toContain('Cuando confirmes el cambio');
+      expect(correo.text).toContain('seguirás recibiendo el correo en tu proveedor actual');
+      expect(correo.html.match(/\/dominio\/[A-Za-z0-9_-]{43}/g)!.length).toBeGreaterThan(0);
       expect(correo.text).not.toContain('mail.example.com');
       // La web nueva ocupa el sitio de la anterior, que era una copia.
       expect(cf.records.filter((c) => c.type === 'A' && c.name === d).map((c) => c.content)).toEqual(['203.0.113.10']);
@@ -1816,7 +1908,7 @@ describe('«Solo correo»', () => {
       expect(a).toMatchObject({ fase: 'cambiar', buzones_max: 3, buzones_extra: null });
       expect(mw.mailboxes.filter((m) => m.domain === d).map((m) => m.localPart).sort()).toEqual(['ana', 'info', 'luis']);
       const correo = correosA(email).find((c) => c.subject.includes(`Activa el correo de ${d}`))!;
-      expect((correo.html.match(/\/conectar\//g) ?? []).length).toBeGreaterThanOrEqual(3);
+      for (const n of ['info', 'ana', 'luis']) expect(correo.text).toContain(`${n}@${d}`);
     });
 
     it('si el alta había parado por tardar, al pagar los que faltan continúa sin recordarle nada', async () => {
@@ -1847,53 +1939,35 @@ describe('«Solo correo»', () => {
       expect(getQuote(q)!.status).toBe('cancelled');
     });
 
-    it('nunca cambia la contraseña de un buzón que el cliente ya utiliza, aunque cambie de opinión o pague', async () => {
+    it('la contraseña no se pide hasta que están todos los buzones, y nunca se cambia la de uno que ya utiliza', async () => {
       const d = 'yausado.es';
-      const { quoteId, email } = await contratarCorreo(1);
-      const token = tokenDe(email);
-      await conDominio(token, d);
-      const enviar = (body: Json) => call('POST', `/api/portal/altas/${token}/buzones`, portal, body);
-      await enviar({ buzones: ['info', 'ana'], correo: 'si', anadir: true });
-      // El titular lo configura mientras el alta espera el pago.
-      const info = mw.mailboxes.find((m) => m.email === `info@${d}`)!;
-      info.configuredAt = Date.now();
-      const cambios = () => mw.calls.filter((c) => c.method === 'POST' && c.path === `/api/mailboxes/${info.id}/password`).length;
-      const antes = cambios();
-      await enviar({ buzones: ['info', 'ana', 'luis'], correo: 'si', anadir: true });
-      await pagar(altaDe(quoteId).buzones_quote_id!);
-      expect(altaDe(quoteId).fase).toBe('cambiar');
-      expect(cambios()).toBe(antes);
-      expect(JSON.parse(altaDe(quoteId).buzones_creados).find((b: Json) => b.id === info.id)).toMatchObject({ yaExistia: true });
-
-      // Uno marcado como suyo sigue marcado al volver a los contratados.
-      const otra = await contratarCorreo(1);
-      const suToken = tokenDe(otra.email);
-      await conDominio(suToken, 'yamarcado.es');
-      await call('POST', `/api/portal/altas/${suToken}/buzones`, portal, { buzones: ['info', 'ana'], correo: 'si', anadir: true });
-      const a = altaDe(otra.quoteId);
-      const suyo = JSON.parse(a.buzones_creados)[0];
-      negocioRun('UPDATE altas_web SET buzones_creados = ? WHERE id = ?', JSON.stringify([{ id: suyo.id, email: suyo.email, yaExistia: true }]), a.id);
-      const veces = mw.calls.filter((c) => c.path === `/api/mailboxes/${suyo.id}/password`).length;
-      await call('POST', `/api/portal/altas/${suToken}/buzones`, portal, { buzones: ['info'], correo: 'si' });
-      expect(altaDe(otra.quoteId).fase).toBe('cambiar');
-      expect(mw.calls.filter((c) => c.path === `/api/mailboxes/${suyo.id}/password`).length).toBe(veces);
-    });
-
-    it('si el cliente cambia la contraseña desde su Área antes de terminar, el alta no genera otra', async () => {
-      const d = 'desdeelarea.es';
       const { quoteId, email, workspaceId } = await contratarCorreo(1);
       const token = tokenDe(email);
       await conDominio(token, d);
-      await call('POST', `/api/portal/altas/${token}/buzones`, portal, { buzones: ['info', 'ana'], correo: 'si', anadir: true });
-      const info = mw.mailboxes.find((m) => m.email === `info@${d}`)!;
+      const enviar = (body: Json) => call('POST', `/api/portal/altas/${token}/buzones`, portal, body);
+      const crear = (n: string) => call('POST', `/api/portal/altas/${token}/contrasena`, portal, { buzon: `${n}@${d}`, contrasena: 'Olivo-Tren-Mesa-42' });
+      const r = await enviar({ buzones: ['info', 'ana', 'luis'], correo: 'si', anadir: true });
+      expect(r.json.alta.activarCorreo).toBeNull();
+      expect((await crear('info')).json.code).toBe('buzon_no_disponible');
+      await pagar(altaDe(quoteId).buzones_quote_id!);
+
+      const buzon = (n: string) => mw.mailboxes.find((m) => m.email === `${n}@${d}`)!;
+      const cambios = (id: string) => mw.calls.filter((c) => c.method === 'POST' && c.path === `/api/mailboxes/${id}/password`).length;
+      // Uno lo configura el titular por su cuenta; otro lo cambia desde el Área de clientes.
+      buzon('info').configuredAt = Date.now();
       const { nuevaContrasenaBuzon } = await import('../src/cuentacorreo');
       const { getWorkspace } = await import('../src/db');
-      await nuevaContrasenaBuzon(getWorkspace(workspaceId)!, info.id);
-      const veces = () => mw.calls.filter((c) => c.path === `/api/mailboxes/${info.id}/password`).length;
-      const antes = veces();
-      await pagar(altaDe(quoteId).buzones_quote_id!);
-      expect(altaDe(quoteId).fase).toBe('cambiar');
-      expect(veces()).toBe(antes);
+      await nuevaContrasenaBuzon(getWorkspace(workspaceId)!, buzon('ana').id);
+      const antes = cambios(buzon('ana').id);
+      expect((await crear('info')).json.code).toBe('contrasena_creada');
+      expect((await crear('ana')).json.code).toBe('contrasena_creada');
+      expect(cambios(buzon('info').id)).toBe(0);
+      expect(cambios(buzon('ana').id)).toBe(antes);
+      expect((await crear('luis')).json.alta.activarCorreo.buzones).toEqual([
+        { email: `info@${d}`, estado: 'suya' },
+        { email: `ana@${d}`, estado: 'suya' },
+        { email: `luis@${d}`, estado: 'creada' },
+      ]);
     });
 
     it('alternar direcciones no crea presupuestos sin fin: al llegar al tope lo lleva una persona', async () => {

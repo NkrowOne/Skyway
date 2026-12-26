@@ -58,12 +58,15 @@ import {
 } from '../contenidos';
 import { imagenesParaAlta } from '../imagenessolicitud';
 import { portalAudit, portalClient, portalError, requirePortalOwner } from '../portalauth';
+import { CONTRASENA_MAX, CONTRASENA_MIN, correoWebDe, crearContrasena, enlaceDispositivos } from '../altaactivar';
 import { rateLimit } from '../ratelimit';
 import { RegistradorError } from '../registrador';
 import { avisarSinSesion } from '../sinsesion';
 
 const nombreSchema = z.object({ nombre: z.string().trim().min(1).max(253) }).strict();
 const buzonesSchema = z.object({ buzones: z.array(z.string().trim().min(1).max(320)).min(1).max(50), faltan: z.boolean().optional(), correo: z.enum(['si', 'no']).optional(), anadir: z.boolean().optional() }).strict();
+const buzonSchema = z.object({ buzon: z.string().trim().min(3).max(320) }).strict();
+const contrasenaSchema = buzonSchema.extend({ contrasena: z.string().min(CONTRASENA_MIN).max(CONTRASENA_MAX) });
 const linea = (max: number) => z.string().trim().max(max);
 const avisoSchema = z
   .object({
@@ -166,7 +169,10 @@ export async function altaPortalRoutes(app: FastifyInstance): Promise<void> {
     const vista = vistaPortal(a);
     // Se van comprobando mientras lee la pregunta: así salen en cuanto dice que no tiene dominio.
     if (vista.puedeIndicarPropio && vista.puedePedirNuevo) void proponerDominios(a).catch(() => undefined);
-    return { alta: { ...vista, contenidos: vistaContenidos(a) } };
+    const activar = vista.activarCorreo;
+    // Con la contraseña creada, la pantalla ofrece abrir el correo web.
+    const correoWeb = activar && activar.buzones.every((b) => b.estado !== 'pendiente') ? await correoWebDe(a) : null;
+    return { alta: { ...vista, activarCorreo: activar && { ...activar, correoWeb }, contenidos: vistaContenidos(a) } };
   });
 
   app.get(`${base}/propuestas`, { preHandler: limiteComprobar() }, async (req, reply) => {
@@ -245,6 +251,32 @@ export async function altaPortalRoutes(app: FastifyInstance): Promise<void> {
       }
     });
   }
+
+  // La contraseña de un buzón del alta: ni se guarda ni se devuelve, y se crea una sola vez (`altaactivar.ts`).
+  app.post(`${base}/contrasena`, { preHandler: limiteAcciones() }, async (req, reply) => {
+    const a = cargar((req.params as { token: string }).token, reply);
+    if (!a) return reply;
+    const body = contrasenaSchema.safeParse(req.body ?? {});
+    if (!body.success) return portalError(reply, 400, 'contrasena_invalida', `Escribe entre ${CONTRASENA_MIN} y ${CONTRASENA_MAX} caracteres.`);
+    try {
+      return { alta: vistaPortal(await crearContrasena(a, body.data.buzon, body.data.contrasena)) };
+    } catch (err) {
+      return enviarError(reply, err);
+    }
+  });
+
+  app.post(`${base}/dispositivos`, { preHandler: limiteAcciones() }, async (req, reply) => {
+    const a = cargar((req.params as { token: string }).token, reply);
+    if (!a) return reply;
+    const body = buzonSchema.safeParse(req.body ?? {});
+    if (!body.success) return portalError(reply, 400, 'buzon_no_disponible', 'Este buzón no está disponible.');
+    reply.header('Cache-Control', 'no-store');
+    try {
+      return { url: await enlaceDispositivos(a, body.data.buzon) };
+    } catch (err) {
+      return enviarError(reply, err);
+    }
+  });
 
   app.post(`${base}/buzones`, { preHandler: limiteAcciones() }, async (req, reply) => {
     const a = cargar((req.params as { token: string }).token, reply);

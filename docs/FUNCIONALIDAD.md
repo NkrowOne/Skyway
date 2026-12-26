@@ -4755,14 +4755,17 @@ seguir: repetir no duplica nada.
   mensajes. `preparar`: el cliente recibe los registros de la web y el TXT de
   propiedad (nunca el MX), con el aviso, e indica las direcciones que utiliza.
   Con las dos cosas se crean esos buzones y empieza `cambiar`: recibe el MX, el
-  SPF (si ya tiene uno, el que lo sustituye), los demás registros y el enlace de
-  configuración de cada buzón. Si utiliza más direcciones de las contratadas, el
+  SPF (si ya tiene uno, el que lo sustituye) y los demás registros, y crea la
+  contraseña de cada buzón. Si utiliza más direcciones de las contratadas, el
   alta pasa a `atencion` y sigue sola al cobrar las que faltan.
 - **«Solo correo»** (`tipo = 'correo'`): lo inicia la línea `mailboxes`. Igual,
   sin web y sin registros A ni CNAME.
-- **Enlaces de configuración**: llevan la contraseña, valen 14 días, se guardan
-  cifrados solo hasta terminar o cancelar el alta y solo salen en el correo al
-  cliente, nunca por la API.
+- **Contraseña de los buzones** (`altaactivar.ts`): la crea el cliente en su página
+  (`POST …/contrasena`), una sola vez por buzón. Va directa a Mailway: Skyway no la
+  guarda, no la registra y no la devuelve, y ningún correo la lleva. No se admite en
+  un buzón que ya utilizaba o que ya ha configurado. Los correos llevan un solo botón,
+  a esa página. Para cada dispositivo, `POST …/dispositivos` crea en ese momento un
+  enlace de Mailway sin contraseña, válido 24 horas.
 - **Publicar**: proyecto «Web de X» en la cuenta del cliente, servicio de web
   estática con los ficheros de la maqueta (`maqueta-<propuestaSlug>`) sin las
   partes de la propuesta (`<!--nubimio:propuesta-->`, páginas con
@@ -4860,7 +4863,7 @@ seguir: repetir no duplica nada.
   Con la cuenta suspendida o Mailway sin responder se repite cada 6 horas durante 3
   días; después, o con el contrato terminado, no se envía. Si el cliente no lo quiere:
   `POST /api/altas-web/:id/primeros-pasos` `{ enviar: false }` (`primeros_pasos`).
-- **Enlace del cliente**: cada acción vale una vez (después el alta cambia de estado) y el enlace caduca a los 7 días de cerrar el alta y, en cualquier caso, a los 90 días de crearla (`enlaceCaducado`).
+- **Enlace del cliente**: cada acción vale una vez (después el alta cambia de estado) y el enlace caduca a los 14 días de terminar el alta, a los 7 de cancelarla y, en cualquier caso, a los 90 días de crearla (`enlaceCaducado`).
 - **Ajustes** (Ajustes → Compra de dominios): token y cuenta de Cloudflare, usuario y clave
   de Dondominio, buzón de respuestas, tope y cambio USD/EUR. Los secretos se
   guardan cifrados y no se devuelven. El tope (1–50 €) y el cambio (0,80–1,20)

@@ -6657,6 +6657,9 @@ function ensureAltaWebSchema(): void {
     UPDATE altas_web SET dns_web_at = (SELECT MAX(created_at) FROM altas_web_eventos e WHERE e.alta_id = altas_web.id AND e.tipo = 'dns_web' AND e.mensaje LIKE 'DNS de la web creado%')
      WHERE dns_web_at IS NULL AND web_at IS NOT NULL;
     UPDATE altas_web SET publicando_at = updated_at WHERE publicando_at IS NULL AND estado = 'publicando';
+    -- La contraseña la crea el cliente (altaactivar.ts): el enlace que la llevaba dentro ya no se guarda.
+    UPDATE altas_web SET buzones_creados = (SELECT json_group_array(json_remove(value, '$.enlace_enc')) FROM json_each(altas_web.buzones_creados))
+     WHERE instr(buzones_creados, 'enlace_enc') > 0;
   `);
 }
 
