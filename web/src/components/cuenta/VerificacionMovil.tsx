@@ -80,7 +80,7 @@ function Formulario({ guardado }: { guardado: AjustesSms }) {
         <Field label="Token de API" hint="Se guarda cifrado y no vuelve a mostrarse.">
           <input className="input font-mono text-xs" type="password" autoComplete="off" placeholder={guardado.tokenGuardado ? '•••• (escribe para reemplazar)' : ''} value={token} onChange={(e) => setToken(e.target.value)} />
         </Field>
-        <Field label="Remitente" hint="Un número. Un nombre como «Nubimio» solo llega si está inscrito en la CNMC, y todavía no se admite.">
+        <Field label="Remitente" hint="Un teléfono real de Nubimio, no inventado. Un nombre como «Nubimio» solo llega si está inscrito en la CNMC, y todavía no se admite.">
           <input className="input" inputMode="numeric" maxLength={15} value={remitente} onChange={(e) => setRemitente(e.target.value)} />
         </Field>
       </div>
