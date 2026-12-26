@@ -10,12 +10,13 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const smtp = vi.hoisted(() => ({ enviados: [] as { to: string; subject: string; html: string; text: string; replyTo?: string }[] }));
+const smtp = vi.hoisted(() => ({ enviados: [] as { to: string; subject: string; html: string; text: string; replyTo?: string }[], caido: '' }));
 vi.mock('../src/mailer', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/mailer')>();
   return {
     ...real,
     sendMail: async (_cfg: Record<string, unknown>, msg: Record<string, unknown>) => {
+      if (smtp.caido && msg.to === smtp.caido) throw new Error('No se ha podido enviar');
       smtp.enviados.push(msg as never);
     },
   };
@@ -796,15 +797,40 @@ describe('página del dominio (portal)', () => {
       const x = await preparar('kioskorio.net', 'Kiosko Río');
       await x.enviar('servidores');
       const { retirarZonasSinUsar } = await import('../src/altaservidores');
+      const plazo = () => correosA(x.email).filter((c) => c.subject.startsWith('Tienes hasta el'));
+      const retirados = () => correosA(x.email).filter((c) => c.subject.includes('No utilices ya los servidores DNS de kioskorio.net'));
+      const evento = () => negocioAll<{ id: string }>("SELECT e.id FROM altas_web_eventos e JOIN altas_web a ON a.id = e.alta_id WHERE a.quote_id = ? AND e.tipo LIKE 'servidores_plazo:%'", x.quoteId);
+      await retirarZonasSinUsar(Date.now() + 22 * DIA);
+      expect(plazo()).toHaveLength(0);
+      // Avisado tarde (el servidor estuvo parado): aun así, tiene su semana.
+      await retirarZonasSinUsar(Date.now() + 31 * DIA);
       await retirarZonasSinUsar(Date.now() + 29 * DIA);
+      expect(plazo()).toHaveLength(1);
+      expect(suDns.eliminadas).toEqual([]);
+      negocioRun('UPDATE altas_web_eventos SET created_at = ? WHERE id = ?', Date.now() + 31 * DIA, evento()[0].id);
+      await retirarZonasSinUsar(Date.now() + 37 * DIA);
       expect(suDns.eliminadas).toEqual([]);
       suDns.sinRespuesta = true;
-      await retirarZonasSinUsar(Date.now() + 31 * DIA);
+      await retirarZonasSinUsar(Date.now() + 39 * DIA);
       expect(suDns.eliminadas).toEqual([]);
       suDns.sinRespuesta = false;
-      await retirarZonasSinUsar(Date.now() + 31 * DIA);
+      await retirarZonasSinUsar(Date.now() + 39 * DIA);
       expect(suDns.eliminadas).toEqual(['kioskorio.net']);
       expect(altaDe(x.quoteId)).toMatchObject({ zona_id: null, servidores: null });
+      expect(plazo()).toHaveLength(1);
+      expect(retirados()).toHaveLength(1);
+      expect(listWorkspaceAlerts(x.workspaceId).some((n) => /servidores DNS/i.test(n.title) && /retirado/i.test(n.title))).toBe(true);
+    });
+
+    it('sin poder avisar al cliente, sus servidores DNS no se retiran', async () => {
+      const x = await preparar('sinaviso.net', 'Sin Aviso');
+      await x.enviar('servidores');
+      const { retirarZonasSinUsar } = await import('../src/altaservidores');
+      smtp.caido = x.email;
+      await retirarZonasSinUsar(Date.now() + 40 * DIA);
+      await retirarZonasSinUsar(Date.now() + 60 * DIA);
+      smtp.caido = '';
+      expect(suDns.eliminadas).toEqual([]);
     });
 
     it('si corrige el dominio, se olvida todo lo del anterior', async () => {
@@ -1764,6 +1790,23 @@ describe('«Solo correo»', () => {
       await call('POST', `/api/portal/altas/${suToken}/buzones`, portal, { buzones: ['info'], correo: 'si' });
       expect(altaDe(otra.quoteId).fase).toBe('cambiar');
       expect(mw.calls.filter((c) => c.path === `/api/mailboxes/${suyo.id}/password`).length).toBe(veces);
+    });
+
+    it('si el cliente cambia la contraseña desde su Área antes de terminar, el alta no genera otra', async () => {
+      const d = 'desdeelarea.es';
+      const { quoteId, email, workspaceId } = await contratarCorreo(1);
+      const token = tokenDe(email);
+      await conDominio(token, d);
+      await call('POST', `/api/portal/altas/${token}/buzones`, portal, { buzones: ['info', 'ana'], correo: 'si', anadir: true });
+      const info = mw.mailboxes.find((m) => m.email === `info@${d}`)!;
+      const { nuevaContrasenaBuzon } = await import('../src/cuentacorreo');
+      const { getWorkspace } = await import('../src/db');
+      await nuevaContrasenaBuzon(getWorkspace(workspaceId)!, info.id);
+      const veces = () => mw.calls.filter((c) => c.path === `/api/mailboxes/${info.id}/password`).length;
+      const antes = veces();
+      await pagar(altaDe(quoteId).buzones_quote_id!);
+      expect(altaDe(quoteId).fase).toBe('cambiar');
+      expect(veces()).toBe(antes);
     });
 
     it('alternar direcciones no crea presupuestos sin fin: al llegar al tope lo lleva una persona', async () => {

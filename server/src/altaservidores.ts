@@ -8,7 +8,7 @@
  * dan. El correo no se mueve al cambiar los servidores: solo cuando él lo pide,
  * con sus buzones ya creados.
  */
-import { AltaError, AltaRow, RegistroDns, actualizarAlta, getAlta, registrarEventoAlta } from './altaweb';
+import { AltaError, AltaRow, RegistroDns, actualizarAlta, enlaceAlta, enviar, getAlta, registrarEventoAlta } from './altaweb';
 import { notifyAdmin } from './brandmail';
 import { COMENTARIO_SKYWAY, CloudflareClient, CloudflareError } from './cloudflare';
 import { tokenCloudflareGuardado } from './cloudflareconfig';
@@ -16,6 +16,7 @@ import { DnsPropioError, ProveedorDns, RegistroCopiado, asegurarTxt, copiarEnZon
 import { REGISTRADO_POR_OTRA, constaEnOtraCuenta, registradoPorOtra, zonaAsignada } from './dominiodeotra';
 import { DominioDeCuenta, dominioDeCuenta, dominiosDeCuenta } from './dnssec';
 import { alertaAbierta, negocioAll, negocioGet } from './db';
+import { fechaLargaMadrid } from './fechamadrid';
 import { MailwayError, applyCloudflare } from './mailway';
 import { RegistradorError, abrirZonaCliente, comprobarZonaCliente, eliminarZonaPendiente, registradorConfigurado, zonaClienteActiva } from './registrador';
 import { safeParse } from './util';
@@ -255,20 +256,87 @@ export function olvidarServidores(a: AltaRow): Partial<AltaRow> {
 
 /** Días que espera una zona a que el cliente cambie los servidores: el alta ya ha avisado a los 14. */
 const ZONA_SIN_USAR_DIAS = 30;
+/** Días que pasan, como poco, entre avisarle de que se van a retirar y retirarlos. */
+const ZONA_AVISO_DIAS = 7;
+
+/** Los servidores ya no responden: si los pusiera después, su dominio se quedaría sin web y sin correo. */
+async function avisarRetirada(a: AltaRow, nameServers: string[]): Promise<void> {
+  const avisado = await enviar(
+    a,
+    {
+      subject: `No utilices ya los servidores DNS de ${a.dominio}`,
+      label: 'Dominio',
+      preheader: 'Los servidores DNS que te dimos ya no están disponibles.',
+      heading: 'Los servidores DNS ya no están disponibles',
+      paragraphs: [
+        `Los dos servidores DNS que te dimos para conectar ${a.dominio} ya no están disponibles. **No los indiques en tu proveedor:** tu web y tu correo dejarían de funcionar.`,
+        'Si no los has cambiado, tu dominio sigue igual que antes. Para conectarlo, responde a este correo y te daremos otros.',
+      ],
+      details: [{ label: 'Dominio', value: a.dominio! }, ...nameServers.map((n, k) => ({ label: `Servidor DNS ${k + 1} (retirado)`, value: n }))],
+    },
+    `servidores-retirados:${a.zona_id}`,
+  );
+  void notifyAdmin({
+    subject: `Servidores DNS retirados: ${a.dominio}`,
+    label: 'Alta web',
+    heading: 'Se han retirado los servidores DNS de un cliente',
+    paragraphs: [
+      `El cliente no ha cambiado los servidores DNS de ${a.dominio} en ${ZONA_SIN_USAR_DIAS} días y su zona se ha eliminado de Cloudflare.`,
+      avisado ? 'El cliente ya está avisado por correo de que no los utilice.' : 'No se ha podido avisar al cliente por correo: llámale para que no los utilice.',
+    ],
+    details: [{ label: 'Negocio', value: a.negocio }, { label: 'Dominio', value: a.dominio! }],
+    workspaceId: a.workspace_id,
+    type: 'alta_web',
+    dedupeKey: `zona_retirada:${a.id}:${a.zona_id}`,
+  });
+}
+
+/** Le dice hasta cuándo puede utilizarlos. Si el correo no sale, se repite en la pasada siguiente y no se retiran. */
+async function avisarPlazo(a: AltaRow, hasta: number): Promise<void> {
+  const enlace = enlaceAlta(a);
+  const fecha = fechaLargaMadrid(hasta);
+  const enviado = await enviar(
+    a,
+    {
+      subject: `Tienes hasta el ${fecha} para cambiar los servidores DNS de ${a.dominio}`,
+      label: 'Dominio',
+      preheader: 'Todavía no has cambiado los servidores DNS de tu dominio.',
+      heading: 'Falta conectar tu dominio',
+      paragraphs: [
+        `Te dimos dos servidores DNS para conectar ${a.dominio} y todavía no los has cambiado. Puedes utilizarlos hasta el ${fecha}. Después dejarán de estar disponibles.`,
+        'Si no los cambias, tu dominio seguirá igual que ahora. Si necesitas ayuda, responde a este correo.',
+      ],
+      details: [{ label: 'Dominio', value: a.dominio! }],
+      action: enlace ? { label: 'Gestionar dominio', url: enlace } : undefined,
+    },
+    `servidores-plazo:${a.zona_id}`,
+  );
+  if (enviado) registrarEventoAlta(a.id, `servidores_plazo:${a.zona_id}`, `Avisado de que los servidores DNS de ${a.dominio} se retiran si no los cambia antes del ${fecha}.`);
+}
 
 /**
  * Quita las zonas que se prepararon y nadie llegó a usar: Cloudflare no admite más si hay más pendientes que
- * activas. Si vuelve, se prepara otra. Al azar: unas que fallen siempre no tapan a las demás. Con el DNS sin respuesta no se toca nada: podría haberlos cambiado ya.
+ * activas. Antes se avisa al cliente, y no se retira ninguna sin que haya pasado una semana desde ese aviso. Con el
+ * DNS sin respuesta no se toca nada: podría haberlos cambiado ya. Al azar: unas que fallen siempre no tapan a las demás.
  */
 export async function retirarZonasSinUsar(now = Date.now()): Promise<void> {
-  const viejas = negocioAll<AltaRow>(
-    `SELECT * FROM altas_web WHERE zona_id IS NOT NULL AND servidores IS NOT NULL AND servidores_at IS NULL AND dominio IS NOT NULL
-       AND (SELECT MAX(created_at) FROM altas_web_eventos e WHERE e.alta_id = altas_web.id AND e.tipo = 'servidores_pedidos') < ? ORDER BY RANDOM() LIMIT 5`,
-    now - ZONA_SIN_USAR_DIAS * DIA,
+  const viejas = negocioAll<AltaRow & { pedida_at: number }>(
+    `SELECT * FROM (SELECT altas_web.*, (SELECT MAX(created_at) FROM altas_web_eventos e WHERE e.alta_id = altas_web.id AND e.tipo = 'servidores_pedidos') AS pedida_at
+       FROM altas_web WHERE zona_id IS NOT NULL AND servidores IS NOT NULL AND servidores_at IS NULL AND dominio IS NOT NULL)
+     WHERE pedida_at < ? ORDER BY RANDOM() LIMIT 5`,
+    now - (ZONA_SIN_USAR_DIAS - ZONA_AVISO_DIAS) * DIA,
   );
   for (const a of viejas) {
+    const avisado = negocioGet<{ created_at: number }>('SELECT created_at FROM altas_web_eventos WHERE alta_id = ? AND tipo = ?', a.id, `servidores_plazo:${a.zona_id}`)?.created_at;
+    const caduca = Math.max(a.pedida_at + ZONA_SIN_USAR_DIAS * DIA, (avisado ?? now) + ZONA_AVISO_DIAS * DIA);
+    if (avisado && now < caduca) continue;
+    const nuestros = servidoresDe(a)?.nameServers ?? [];
     const actuales = await leerServidores(a.dominio!);
-    if (actuales === null || actuales.some((n) => servidoresDe(a)?.nameServers.includes(n))) continue;
+    if (actuales === null || actuales.some((n) => nuestros.includes(n))) continue;
+    if (!avisado) {
+      await avisarPlazo(a, caduca);
+      continue;
+    }
     try {
       await eliminarZonaPendiente(a.dominio!, a.zona_id!);
     } catch {
@@ -276,6 +344,7 @@ export async function retirarZonasSinUsar(now = Date.now()): Promise<void> {
     }
     actualizarAlta(a.id, { zona_id: null, zona_pedida: null, servidores: null });
     registrarEventoAlta(a.id, 'servidores', `Retirada la zona de ${a.dominio}: no ha cambiado los servidores DNS en ${ZONA_SIN_USAR_DIAS} días.`);
+    await avisarRetirada(a, nuestros);
   }
 }
 

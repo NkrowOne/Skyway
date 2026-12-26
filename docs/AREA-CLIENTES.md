@@ -705,7 +705,8 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
       La web se publica igual y la vista trae `correoFuera: true`; con `…/correo` lo cambia
       después. En «Solo correo» no se ofrece.
     - Una zona que nadie utiliza se retira a los 30 días (`retirarZonasSinUsar`): Cloudflare
-      no admite más si hay más pendientes que activas. Si la rechaza, avisa a la administración.
+      no admite más si hay más pendientes que activas. Se avisa al cliente una semana antes, y sin ese
+      aviso no se retira; al retirarla se le dice que no utilice ya esos servidores, y a la administración. Si la rechaza, avisa a la administración.
     - Errores: `servidores_no_disponibles`, `servidores_en_curso`, `dominio_con_dnssec`,
       `dns_sin_respuesta` (no se han podido leer todos sus registros: no se prepara una
       copia a medias), `servidores_sin_respuesta` y `correo_no_disponible`. No se ofrece con

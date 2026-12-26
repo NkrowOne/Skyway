@@ -2604,7 +2604,7 @@ interface CorreoAlta {
   showUrl?: boolean;
 }
 
-async function enviar(a: AltaRow, correo: CorreoAlta, clave: string): Promise<boolean> {
+export async function enviar(a: AltaRow, correo: CorreoAlta, clave: string): Promise<boolean> {
   const to = correoCliente(a);
   if (!to || !canSendMail()) {
     eventoSinRepetir(a.id, 'correo_no_enviado', `No se ha enviado «${correo.subject}»: no hay correo configurado o falta la dirección del cliente.`);
