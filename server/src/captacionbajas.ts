@@ -60,6 +60,11 @@ export function huellaRobinson(correoNormalizado: string): string {
   return crypto.createHmac('sha256', secretoBajas()).update(`lista-robinson:${correoNormalizado}`).digest('hex');
 }
 
+/** Huella de quien se sacó de «Spam» a mano. Con otro prefijo: no se puede cruzar con las demás. */
+export function huellaNoSpam(correoNormalizado: string): string {
+  return crypto.createHmac('sha256', secretoBajas()).update(`no-es-spam:${correoNormalizado}`).digest('hex');
+}
+
 /** Huella de una baja (HMAC-SHA-256): lo justo para reconocerla, no para saber de quién es. */
 export function huellaBaja(tipo: 'correo' | 'dominio', valorNormalizado: string): string {
   return crypto.createHmac('sha256', secretoBajas()).update(`captacion-baja:${tipo}:${valorNormalizado}`).digest('hex');

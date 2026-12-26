@@ -31,7 +31,7 @@ import { IaInternaError, modeloInterno, preguntarJson } from './iainterna';
 import { crearPrueba } from './pruebaia';
 import { CASOS_COPIA, CasoCopia, cumpleCaso } from './pruebascopia';
 import { quitarCita } from './respuestascorreo';
-import { CATEGORIAS, Categoria, contextoDe, motivoAMano, reservaDeTexto } from './respuestasia';
+import { CATEGORIAS, CATEGORIAS_DE_AGENTES, Categoria, contextoDe, motivoAMano, reservaDeTexto } from './respuestasia';
 import { esBuzonPropio } from './respuestasmailway';
 import { MAX_HTML, enLlano, hablaDeCodigo, limpiar, palabrasDe, pareceOrden, restosEnCopia, taparAccesos, taparDatos, taparNombres, taparPresentacion, textoVisible } from './textocorreo';
 import { sumarMeses } from './util';
@@ -470,6 +470,7 @@ export async function listarMensajes(p: { pendientes: boolean; antes?: { at: num
 /** Un reservado no cambia de categoría desde aquí; pasar uno a «datos» lo reserva, y solo una persona lo cierra. */
 export function clasificarMensaje(f: FilaRespuesta, categoria: Categoria): void {
   exigirActiva();
+  if (f.categoria === 'spam') throw new LecturaError(409, 'es_spam', 'Está en «Spam». Lo recupera una persona en el panel de Nubimio.');
   if (f.ia_motivo === 'datos' || f.ia_motivo === 'delicada' || f.ia_motivo === 'legal' || f.categoria === 'datos') throw reservado(f, f.categoria === 'datos' ? 'datos' : (f.ia_motivo as Reserva));
   if (categoria === 'datos') {
     negocioRun("UPDATE captacion_respuestas SET categoria = NULL, resumen = NULL, borrador = NULL, ia_estado = 'a_mano', ia_motivo = 'datos' WHERE id = ?", f.id);
@@ -509,4 +510,4 @@ export async function atenderMensaje(f: FilaRespuesta, atendido: boolean): Promi
   else negocioRun('UPDATE captacion_respuestas SET atendida_at = NULL, aviso_at = COALESCE(aviso_at, ?) WHERE id = ?', Date.now(), f.id);
 }
 
-export { CATEGORIAS };
+export { CATEGORIAS_DE_AGENTES };

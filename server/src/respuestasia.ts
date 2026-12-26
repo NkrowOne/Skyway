@@ -19,17 +19,19 @@
  *   tenga clave es una elección y no avisa; que deje de funcionar, sí.
  */
 import { z } from 'zod';
-import { FilaRespuesta, RECLAMACION, USOS_BUZON, avisarNuevas, bajaLeidaPorIa, correosDe, esCliente, pideConfirmacion, pideDerechosDeDatos, preguntaOrigen, type Correo } from './captacionrespuestas';
+import { FilaRespuesta, RECLAMACION, USOS_BUZON, atenderRespuesta, avisarNuevas, bajaLeidaPorIa, correosDe, esCliente, pideConfirmacion, pideDerechosDeDatos, preguntaOrigen, puedeSerSpam, type Correo } from './captacionrespuestas';
 import { contactoDe, dominioDe } from './captacionficha';
-import { getCaptacionOportunidad, insertAlert, listProducts, listWorkspaces, negocioAll, negocioRun, resolveAlertsByDedupe } from './db';
+import { getCaptacionOportunidad, getSetting, insertAlert, listProducts, listWorkspaces, negocioAll, negocioRun, resolveAlertsByDedupe, setSetting } from './db';
 import { detenerEnvio } from './enviocomercialparadas';
 import { AVISO_IA_INTERNA, IaInternaError, paradaIaInterna, preguntarJson } from './iainterna';
 import { pidePresupuesto, prepararPresupuesto, retirarPresupuestosSinUsar } from './presupuestointeresado';
 import { cifrarSecreto, descifrarSecreto } from './registrador';
 import type { ProductRow } from './types';
 
-export const CATEGORIAS = ['interesado', 'pregunta', 'cambio', 'incidencia', 'baja', 'datos', 'queja', 'automatico', 'otro'] as const;
+export const CATEGORIAS = ['interesado', 'pregunta', 'cambio', 'incidencia', 'baja', 'datos', 'queja', 'automatico', 'spam', 'otro'] as const;
 export type Categoria = (typeof CATEGORIAS)[number];
+/** Las que puede poner un agente: apartar a alguien como spam solo lo hacen las reglas de aquí. */
+export const CATEGORIAS_DE_AGENTES = z.enum(CATEGORIAS).exclude(['spam']).options;
 /** Con quien recibió una propuesta solo se sigue si acepta, pregunta o pide verla o cambiarla. */
 export const CON_INTERES: ReadonlySet<Categoria> = new Set(['interesado', 'pregunta', 'cambio', 'incidencia']);
 export type MotivoAMano = 'datos' | 'delicada' | 'legal' | 'ia';
@@ -93,6 +95,7 @@ const GENERICO: Record<Categoria, string> = {
   datos: 'Pregunta por sus datos personales.',
   queja: 'Expresa una queja.',
   automatico: 'Es una respuesta automática.',
+  spam: 'Es publicidad no solicitada o un intento de estafa.',
   otro: 'No encaja en ninguna categoría.',
 };
 
@@ -100,7 +103,7 @@ const GENERICO: Record<Categoria, string> = {
 const CONOCIDAS = new Set(['Nubimio', 'IVA', 'NIF', 'CIF', 'DNS', 'MX', 'WhatsApp', 'Google', 'Gmail', 'Outlook', 'Instagram', 'Facebook', 'Internet', 'PDF', 'IBAN', 'IA', 'SEO', 'RGPD']);
 /** Con qué puede empezar una frase: así un nombre propio al principio también se nota. */
 const INICIOS = new Set(
-  'acepta agradece además avisa comenta comunica confirma considera cree desea dice el ella está explica expresa hace indica informa la las le les lo los menciona necesita no pide plantea pregunta propone quiere quien rechaza responde se ser señala si sí solicita su sus también tiene un una valora ya'.split(' '),
+  'acepta agradece además avisa comenta comunica confirma considera cree desea dice el ella está explica expresa hace indica informa la las le les lo los intenta menciona necesita no ofrece pide plantea pregunta promete propone quiere quien rechaza responde se ser señala si sí solicita su sus también tiene un una valora vende ya'.split(' '),
 );
 
 /**
@@ -158,9 +161,10 @@ Categorías:
 - datos: pregunta de dónde salió su correo o qué se sabe de quien escribe, o pide acceder a sus datos, corregirlos, eliminarlos o que no se usen. En la duda entre esta y otra, esta.
 - queja: expresa malestar con Nubimio o con haber recibido el correo: se enfada, acusa o amenaza. Va antes que «baja»: quien dice que no y además se queja es una queja.
 - automatico: respuesta automática, aviso de vacaciones o acuse de recibo.
+- spam: publicidad que nadie ha pedido o una estafa. Quien escribe quiere vender algo a Nubimio (posicionamiento, enlaces, desarrollo, listas de correos, seguidores, préstamos, fabricantes) o engañar (herencias, premios, chantajes, contraseñas que caducan). Quien necesita algo de Nubimio nunca es spam, aunque escriba en otro idioma o con prisa: «quiero salir en Google» es una pregunta. Tampoco quien cuenta que ha recibido una estafa, una factura, un currículum ni quien propone colaborar con un mensaje personal. En la duda entre esta y otra, otra.
 - otro: nada de lo anterior. También quien se lo piensa o lo deja para más adelante sin preguntar nada.
 
-Resumen: una o dos frases en tercera persona, de 200 caracteres como máximo, que digan qué quiere. No identifica a nadie: sin nombres de personas, negocios, calles ni ciudades, y sin correos, teléfonos, webs ni números de documento. Cada frase empieza por un verbo o por un artículo («Pregunta si…», «Quiere…»).
+Resumen: una o dos frases en tercera persona, de 200 caracteres como máximo, que digan qué quiere. No identifica a nadie: sin nombres de personas, negocios, calles ni ciudades, y sin correos, teléfonos, webs ni números de documento. Cada frase empieza por un verbo o por un artículo («Pregunta si…», «Quiere…»). En spam, di qué ofrece o qué pide («Ofrece posicionamiento en buscadores.»).
 
 Borrador:
 - En español de España, de tú, profesional y cercano, sin coloquialismos ni frases hechas. Entre dos y seis frases.
@@ -173,7 +177,7 @@ Borrador:
 - cambio: confirma los cambios anotados. El precio incluye una sola ronda de ajustes de textos, fotografías y horario antes de publicar la web. Los cambios posteriores tienen un coste, y no se hace nada sin su aceptación por escrito.
 - incidencia: confirma que se ha recibido la consulta, que se está revisando y que se le escribirá el [fecha].
 - queja: lamenta lo ocurrido, sin discutir ni admitir responsabilidad, y dice que se está revisando y que se responderá el [fecha].
-- baja, datos y automatico: borrador vacío.
+- baja, datos, automatico y spam: borrador vacío.
 
 Datos del servicio:
 - La web y correo profesional incluye una web de una página, el alojamiento y un buzón. Se puede usar el dominio que ya tiene el negocio.
@@ -252,6 +256,13 @@ async function leerConIa(f: FilaRespuesta, c: Correo): Promise<void> {
   const { categoria, resumen, borrador } = r.data;
   // La red que no depende de adivinar cada frase: tampoco se guarda lo que haya escrito la IA (Ciberseguridad, 22-12-2026).
   if (categoria === 'datos') return apuntar(f.id, { estado: 'a_mano', motivo: 'datos' });
+  if (categoria === 'spam') {
+    if (!puedeSerSpam(f, c)) return apuntar(f.id, { estado: 'hecha', categoria: 'otro', resumen: f.no_spam ? undefined : 'Puede ser publicidad no solicitada.' });
+    apuntar(f.id, { estado: 'hecha', categoria, resumen: resumenSeguro(resumen, categoria) });
+    // Cerrada y sin aviso. Sigue en el buzón y en el panel, en «Spam», donde se puede recuperar.
+    atenderRespuesta(f.id);
+    return;
+  }
   // Antes de apuntarla: si el proceso se corta aquí, se lee otra vez. A soporte también escribe quien ya es cliente: lo suyo no detiene nada.
   if (categoria === 'queja' && (f.uso === 'captacion' || !esCliente(f.slug, c.de))) detenerEnvio({ causa: 'queja', clave: `queja:${f.uso}:${f.jmap_id}` });
   const deNegocio = f.uso === 'captacion' || f.slug !== null;
@@ -291,10 +302,20 @@ export async function respuestasIaTick(): Promise<void> {
   }
 }
 
+const CLAVE_RELECTURA = 'captacion.spam_releido';
+
+/** Una sola vez: lo que ya estaba pendiente sin una clase clara se lee de nuevo, ahora que existe «Spam». */
+function releerSinClase(): void {
+  if (getSetting(CLAVE_RELECTURA)) return;
+  negocioRun("UPDATE captacion_respuestas SET ia_estado = NULL, ia_intentos = 0 WHERE atendida_at IS NULL AND ia_estado = 'hecha' AND categoria = 'otro' AND slug IS NULL");
+  setSetting(CLAVE_RELECTURA, String(Date.now()));
+}
+
 async function leerLoQueFalta(): Promise<void> {
   try {
     const parada = paradaIaInterna();
     if (parada?.code === 'sin_clave') return void resolveAlertsByDedupe(AVISO_IA_INTERNA);
+    if (!parada) releerSinClase();
     const filas = negocioAll<FilaRespuesta>(
       "SELECT * FROM captacion_respuestas WHERE atendida_at IS NULL AND (ia_estado IS NULL OR ia_estado = 'error') ORDER BY recibida_at ASC LIMIT ?",
       POR_PASADA,

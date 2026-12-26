@@ -4153,6 +4153,24 @@ esa copia nace atendida (`esCopiaDeCaptacion`), porque ya se trata en captación
   registran igual que antes.
 - Al actualizar, lo automático que estuviera pendiente se aparta una sola vez, sin
   borrarlo ni contestarlo; queda la cifra en la actividad y en un aviso.
+- El spam se aparta en «Spam» del panel: cerrado, con su motivo en `resumen` y sin
+  aviso. Nunca se elimina ni se mueve en el buzón. Llega por dos vías: lo que el
+  servidor de correo dejó en su carpeta de spam (`leerSpam`, los últimos 30 días, sin
+  pasar por la IA) y lo que la IA clasifica como `spam`. En la duda no se aparta
+  (`puedeSerSpam`): un negocio con propuesta, un cliente, una administración, un
+  proveedor, una respuesta a un correo nuestro, lo que dice ser una respuesta
+  («Re:»), lo que lleva el código de una solicitud y lo dirigido a `privacidad@` o
+  `abuse@` siguen pendientes, con la nota «Puede ser publicidad no solicitada». De
+  lo que apartó el servidor vuelve a los pendientes (`tratarSpam`) lo de alguien
+  conocido, lo dirigido a esos buzones, una solicitud sobre datos, una reclamación, una
+  baja y una respuesta a un correo nuestro. Un remitente es falso solo con `dmarc=fail`
+  (`remitenteFalso`), nunca por no poder comprobarlo: entonces no basta con parecer
+  conocido, y lo demás queda pendiente sin registrar ninguna baja. Si falla la lectura
+  de esa carpeta, la bandeja de entrada consta como leída y se avisa a la hora.
+- «No es spam» lo dice solo una persona (`…/no-spam`): el mensaje vuelve a los
+  pendientes y se guarda la huella de quien escribe (`no_spam`, HMAC), para que lo
+  siguiente que envíe no se aparte. Al recuperarlo se repiten las comprobaciones de la
+  llegada (datos, reclamación y baja) y lo lee la IA, que ya no puede apartarlo. Un agente no puede poner esa categoría ni quitarla.
 - Una baja inequívoca (el asunto «baja» o una de las tres primeras frases que lo
   pide, o un rechazo sin nada más: «no me interesa») se registra sola, aunque no se
   pueda comprobar el remitente: ante la duda no se le vuelve a escribir. Si no se
@@ -4234,6 +4252,7 @@ sesiones de agente no pueden ver datos personales de los clientes:
 | `POST /api/captacion-admin/respuestas/:id/vista` | Una persona: `{ texto? }` → `{ html }`, el correo como lo recibirá. Sin `texto`, el de la respuesta sugerida. No envía nada. |
 | `POST /api/captacion-admin/respuestas/:id/enviar` | Una persona: `{ texto, remitenteComprobado?, excepcionBaja?, presupuesto? }`. Activa el presupuesto que lleva el texto (`presupuesto`, su huella), la contesta en su hilo y la da por atendida. |
 | `POST /api/captacion-admin/respuestas/:id/atendida`, `…/baja` | Una persona: la cierra sin contestar o registra la baja de quien escribió. |
+| `POST /api/captacion-admin/respuestas/:id/no-spam` | Una persona: la saca de «Spam» y la deja pendiente. `409 no_es_spam` si no estaba ahí. |
 | `POST /api/captacion-admin/respuestas/:id/negocio` | Una persona: `{ slug }` dice de quién es una sin identificar. Si era una baja, queda de baja el negocio; si no, cuenta como que respondió. |
 | `POST /api/captacion/respuestas/:id/atendida` | La da por atendida. Con `{ slug }` dice de quién era una sin identificar. Si el mensaje es reservado, `423`: lo cierra una persona con la ruta de arriba. |
 | `POST /api/captacion/oportunidades/:slug/respondio` | Apunta a mano que respondió (por teléfono o WhatsApp). |
@@ -4362,7 +4381,7 @@ token `sky_` de un administrador; ninguna otra clave la abre.
 |---|---|
 | `GET /api/agentes/correo?pendientes=1&antes=` | Lista, de 50 en 50: buzón, fecha, categoría, resumen, automático, adjuntos, si está reservado y `solicitud` (la petición del cliente, por el código del asunto). Sin remitente ni asunto |
 | `GET /api/agentes/correo/:id?motivo=` | Abre uno. `motivo`: `resumen_insuficiente`, `incidencia`, `seguridad` o `peticion_de_eduardo` |
-| `POST /api/agentes/correo/:id/clasificar` | `{ categoria }`, de la lista de `respuestasia.ts`. `datos` lo reserva |
+| `POST /api/agentes/correo/:id/clasificar` | `{ categoria }`, de `CATEGORIAS_DE_AGENTES` (sin `spam`; un mensaje que ya está en «Spam», `409 es_spam`). `datos` lo reserva |
 | `POST /api/agentes/correo/:id/atendido` | `{ atendido }`, por defecto `true`. Solo avisos automáticos |
 | `GET /api/agentes/solicitudes/:id/cambio` y `…/imagenes/:numero` | Un cambio de la web y sus fotografías (§6.13, «Fotografías de un cambio»). Mismo interruptor y mismos topes |
 | `GET` y `PUT /api/correo-agentes` | Interruptor `{ activa }`. Nace activo; volver a activarlo exige la sesión del navegador |
