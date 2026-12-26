@@ -24,7 +24,7 @@ import { aceptacionesDe, getDocumentosLegales, guardarDocumentoLegal, registrarA
 import { getQuote } from '../src/quotes';
 import { guardarAjustesRegistrador } from '../src/registrador';
 import { renovacionesDominioTick } from '../src/renovaciones';
-import { trasladosEntradaTick } from '../src/trasladoentrada';
+import { iniciarTrasladosEntrada, trasladosEntradaTick } from '../src/trasladoentrada';
 import type { UserRow, WorkspaceRow } from '../src/types';
 import { hashPassword } from '../src/util';
 
@@ -406,6 +406,14 @@ describe('qué ha sido del código', () => {
     await trasladosEntradaTick(Date.now() + 31 * MIN, true);
     expect(entregas('olvidado.es')).toHaveLength(0);
     expect((await suyo(d)).codigo).toBe('no_valido');
+  });
+
+  it('tiene su propio reloj: el planificador pasa cada diez minutos y el código no puede esperar tanto', () => {
+    const reloj = vi.spyOn(globalThis, 'setInterval');
+    iniciarTrasladosEntrada();
+    expect(reloj.mock.calls.map((x) => x[1])).toEqual([MIN]);
+    clearInterval(reloj.mock.results[0]!.value);
+    reloj.mockRestore();
   });
 
   it('uno que sin respuesta no se sabe si llegó también se entrega después', async () => {

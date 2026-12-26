@@ -37,6 +37,7 @@ import { productoDominio } from './provision';
 import { isWorkspaceActive } from './quota';
 import { QuoteError, createQuote, enviarPresupuestoPendiente, getQuote, getQuoteSettings, registrarEnvio } from './quotes';
 import { NombreRegistrador, RegistradorError, Titular, buscarEnRegistradores, cambiarCodigoEnDondominio, datosQueFaltan, desactivarRenovacionAutomatica, extensionDe, registradorConfigurado, renovacionManualDondominio, titularDeCuenta, trasladarADondominio } from './registrador';
+import { cuandoActivo, siActivo } from './esperavigia';
 import { accountCurrency, customerFromWorkspace } from './routes/launch';
 import type { ProductRow, WorkspaceRow } from './types';
 import { id as newId, safeParse } from './util';
@@ -880,6 +881,12 @@ async function revisar(f: Fila, ahora: number): Promise<void> {
 let ultima = 0;
 let ultimaDeCodigos = 0;
 let enCurso = false;
+
+/** Con su propio reloj: el planificador pasa cada diez minutos, y quien acaba de enviar su código está esperando. */
+export function iniciarTrasladosEntrada(): void {
+  cuandoActivo(() => trasladosEntradaTick());
+  setInterval(() => void siActivo(() => trasladosEntradaTick()).catch(() => undefined), 60_000).unref();
+}
 
 /** Añade a cada cuenta los dominios que ya han llegado y, entre pasadas, pregunta por los códigos recién enviados. Nunca lanza ni se solapa. */
 export async function trasladosEntradaTick(ahora = Date.now(), forzar = false): Promise<void> {

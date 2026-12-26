@@ -4,6 +4,7 @@ import { iniciarRepasoCuadreStripe } from './stripecuadre';
 import { iniciarRepasoPagosStripe } from './routes/billing';
 import { iniciarRepasoQonto } from './transferencias';
 import { iniciarLegalWeb } from './legalweb';
+import { iniciarTrasladosEntrada } from './trasladoentrada';
 import { iniciarIncidenciasCorreo } from './incidenciascorreo';
 import { iniciarMedicion } from './medicion/webs';
 import { iniciarTrasReinicio } from './trasreinicio';
@@ -161,6 +162,8 @@ async function main(): Promise<void> {
   iniciarRepasoQonto();
   // Versión de los documentos legales: se lee de la web al arrancar y cada 15 minutos.
   iniciarLegalWeb();
+  // Dominios que traen los clientes: qué ha sido de su código y cuáles han llegado ya.
+  iniciarTrasladosEntrada();
   // Lo que cayó con un reinicio y Docker no vuelve a encender; y Traefik, siempre en marcha.
   if (conDocker) iniciarTrasReinicio((msg) => app.log.warn(msg));
   // Visitas de las webs: el registro de Traefik se lee y se cuenta cada minuto.
