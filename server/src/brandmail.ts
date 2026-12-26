@@ -608,7 +608,8 @@ export function renderBrandMail(
   const entrada = conAccion || destacados.length > 0 ? parrafos.slice(0, corte + 1) : parrafos;
   const despues = parrafos.slice(entrada.length);
 
-  const P = (texto: string) => `<p class="txt" style="margin:0 0 16px;font-size:16px;line-height:1.6;color:${TINTA};">${msg.respuesta ? conEnlaces(texto) : parrafoHtml(texto)}</p>`;
+  // `word-break`: un buzón o un dominio largo se parte; si no, ensancharía la tarjeta en un móvil.
+  const P = (texto: string) => `<p class="txt" style="margin:0 0 16px;font-size:16px;line-height:1.6;color:${TINTA};word-break:break-word;">${msg.respuesta ? conEnlaces(texto) : parrafoHtml(texto)}</p>`;
   const nombreDeFicha = (texto: string) => texto.replace(/^\d+\. /, '');
   const boton = (url: string, texto: string, clase: 'principal' | 'secundario' | 'ficha', leido = '') => {
     const lleno = clase !== 'secundario';
@@ -669,10 +670,10 @@ export function renderBrandMail(
     }</tr></table></td></tr>`;
   };
 
-  const nota14 = (html: string) => `<p class="sub" style="margin:18px 0 0;font-size:14px;line-height:1.55;color:${GRIS};">${html}</p>`;
+  const nota14 = (html: string) => `<p class="sub" style="margin:18px 0 0;font-size:14px;line-height:1.55;color:${GRIS};word-break:break-word;">${html}</p>`;
   const cuerpo = [
     '<tr><td class="pad" style="padding:38px 40px 40px;">',
-    msg.respuesta ? '' : `<h1 style="margin:0 0 16px;font-size:30px;line-height:1.2;font-weight:700;letter-spacing:-.02em;color:${TINTA};">${tituloHtml(heading)}</h1>`,
+    msg.respuesta ? '' : `<h1 style="margin:0 0 16px;font-size:30px;line-height:1.2;font-weight:700;letter-spacing:-.02em;color:${TINTA};word-break:break-word;">${tituloHtml(heading)}</h1>`,
     ...entrada.flatMap((p) => (msg.respuesta ? conBotonDePresupuesto(p) : [P(p)])),
     destacados.length > 0 ? panelDestacados() : '',
     eligiendo ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:8px 0 20px;">${opciones.map(ficha).join('')}</table>` : '',
@@ -700,7 +701,7 @@ export function renderBrandMail(
     '</td></tr>',
   ].join('');
   const pieHtml = (conLogo: boolean) =>
-    `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:${ANCHO_CAJA}px;"><tr><td class="pad sub" style="padding:24px 40px 8px;font-size:13px;line-height:1.7;color:${GRIS};">` +
+    `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:${ANCHO_CAJA}px;"><tr><td class="pad sub" style="word-break:break-word;padding:24px 40px 8px;font-size:13px;line-height:1.7;color:${GRIS};">` +
     `${msg.noReply ? `<span style="display:block;margin-bottom:12px;">${AVISO_SIN_RESPUESTA}</span>` : ''}${pie(conLogo).html}</td></tr></table>`;
 
   const montar = (conLogo: boolean) =>

@@ -166,6 +166,15 @@ describe('renderBrandMail', () => {
     orden(renderBrandMail({ ...msg, paragraphs: ['Han llegado estas solicitudes:', '· Una', '· Otra', 'Fin.'] }, 'Marca').html, ['· Una', '· Otra', '>Revisar y aceptar', 'Fin.']);
   });
 
+  it('un buzón o un dominio largo se parte en el título, los párrafos y la nota: no ensancha la tarjeta en un móvil', () => {
+    const { html } = renderBrandMail({ ...msg, paragraphs: ['Tu buzón **administracion.general@asesoria-fernandez-villaverde.es** está activo.'], footnote: 'Nota' }, 'Marca');
+    for (const etiqueta of ['<h1 ', '<p class="txt" style="margin:0 0 16px', '<p class="sub" style="margin:18px']) {
+      const i = html.indexOf(etiqueta);
+      expect(i).toBeGreaterThan(-1);
+      expect(html.slice(i, html.indexOf('>', i))).toContain('word-break:break-word;');
+    }
+  });
+
   it('el botón no es tinta ni blanco: los modos oscuros que no leen los estilos lo dejarían del color del fondo', () => {
     const { html } = renderBrandMail(msg, contextoMarca());
     const color = /class="btn"[^>]*><tr><td align="center" bgcolor="(#[0-9a-f]{6})"/.exec(html)![1]!;
