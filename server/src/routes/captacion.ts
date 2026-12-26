@@ -524,8 +524,8 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
     persona.post('/api/captacion-admin/respuestas/:id/no-spam', async (req, reply) => {
       const f = filaRespuesta((req.params as { id: string }).id);
       if (!f) return reply.code(404).send({ error: 'No existe esa respuesta.', code: 'not_found' });
-      const de = (await correosDe(f.uso, [f]).catch(() => null))?.get(f.id)?.de ?? null;
-      if (!recuperarDeSpam(f, de)) return reply.code(409).send({ error: 'Este mensaje no está en «Spam».', code: 'no_es_spam' });
+      const c = (await correosDe(f.uso, [f]).catch(() => null))?.get(f.id) ?? null;
+      if (!recuperarDeSpam(f, c)) return reply.code(409).send({ error: 'Este mensaje no está en «Spam».', code: 'no_es_spam' });
       anotarCaptacion(req, 'captacion_respuesta_no_spam', { type: 'captacion_respuesta', id: f.id, detail: f.uso });
       return { ok: true };
     });

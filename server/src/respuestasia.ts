@@ -257,7 +257,7 @@ async function leerConIa(f: FilaRespuesta, c: Correo): Promise<void> {
   // La red que no depende de adivinar cada frase: tampoco se guarda lo que haya escrito la IA (Ciberseguridad, 22-12-2026).
   if (categoria === 'datos') return apuntar(f.id, { estado: 'a_mano', motivo: 'datos' });
   if (categoria === 'spam') {
-    if (!puedeSerSpam(f, c)) return apuntar(f.id, { estado: 'hecha', categoria: 'otro', resumen: 'Puede ser publicidad no solicitada.' });
+    if (!puedeSerSpam(f, c)) return apuntar(f.id, { estado: 'hecha', categoria: 'otro', resumen: f.no_spam ? undefined : 'Puede ser publicidad no solicitada.' });
     apuntar(f.id, { estado: 'hecha', categoria, resumen: resumenSeguro(resumen, categoria) });
     // Cerrada y sin aviso. Sigue en el buzón y en el panel, en «Spam», donde se puede recuperar.
     atenderRespuesta(f.id);

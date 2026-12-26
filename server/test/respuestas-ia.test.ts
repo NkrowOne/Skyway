@@ -10,6 +10,7 @@ import * as avisoseguro from '../src/avisoseguro';
 import { savePortalSettings } from '../src/brandmail';
 import { hashCaptacion } from '../src/captacionauth';
 import { bajaLeidaPorIa, filaRespuesta, respuestasCaptacionTick, textoAviso, vistaSegura } from '../src/captacionrespuestas';
+import { motivosDeBaja } from '../src/captacionbajas';
 import {
   closeDb,
   createProduct,
@@ -64,7 +65,8 @@ async function call(method: 'GET' | 'POST' | 'PUT', url: string, headers: Record
   return { status: r.statusCode, body: r.body, json: r.json() as Json };
 }
 
-const correos: { id: string; de: string; asunto: string; texto: string; at: number; dmarc: boolean; para?: string; spam?: boolean; responde?: string }[] = [];
+let falloSpam = false;
+const correos: { id: string; de: string; asunto: string; texto: string; at: number; dmarc: boolean | 'none'; para?: string; spam?: boolean; responde?: string }[] = [];
 const ia = {
   peticiones: [] as { clave: string; cuerpo: Json }[],
   estado: 200,
@@ -82,6 +84,7 @@ function jmap(url: string, init?: RequestInit): Response {
   if (url.endsWith('/.well-known/jmap')) return Response.json({ apiUrl: 'https://mail.example.com/jmap/', primaryAccounts: { 'urn:ietf:params:jmap:mail': 'c' } });
   let carpeta: string | null = null;
   const methodResponses = (JSON.parse(String(init?.body)).methodCalls as [string, Json, string][]).map(([m, args, tag]) => {
+    if (falloSpam && m === 'Mailbox/query' && args.filter.role === 'junk') return ['error', { type: 'serverFail' }, tag];
     if (m === 'Mailbox/query') return [m, { ids: [args.filter.role] }, tag];
     if (m === 'Email/query') {
       carpeta = args.filter.inMailbox;
@@ -100,7 +103,7 @@ function jmap(url: string, init?: RequestInit): Response {
         references: [c.responde ?? 'propuesta@web.nubimio.test'],
         textBody: [{ partId: '1' }],
         bodyValues: { 1: { value: c.texto } },
-        'header:Authentication-Results:asText:all': [c.dmarc ? 'mail.example.com; dmarc=pass' : 'mail.example.com; dmarc=fail'],
+        'header:Authentication-Results:asText:all': [c.dmarc === 'none' ? 'mail.example.com; spf=pass; dmarc=none' : c.dmarc ? 'mail.example.com; dmarc=pass' : 'mail.example.com; dmarc=fail'],
       }));
     return [m, { list }, tag];
   });
@@ -129,13 +132,13 @@ function anthropic(url: string, init?: RequestInit): Response {
 
 let n = 0;
 /** Llega un correo, Skyway lo lee y, después, la IA. Devuelve el id de la respuesta. */
-async function llega(c: { slug?: string; spam?: boolean; responde?: string; de?: string; asunto?: string; texto: string; dmarc?: boolean; sector?: string; para?: string }): Promise<string> {
+async function llega(c: { slug?: string; spam?: boolean; responde?: string; de?: string; asunto?: string; texto: string; dmarc?: boolean | 'none'; sector?: string; para?: string }): Promise<string> {
   const id = `m${++n}`;
   const slug = c.slug ?? `negocio-${n}`;
   if (!c.de) {
     guardarCaptacionOportunidad({ slug, id_fuente: `osm:${slug}`, nombre: `Negocio ${slug}`, estado: 'presentada', datos: JSON.stringify({ correo: `ana.lopez@${slug}.es`, sector: c.sector ?? 'taller' }) });
   }
-  correos.push({ id, de: c.de ?? `ana.lopez@${slug}.es`, asunto: c.asunto ?? 'Re: Su web', texto: c.texto, at: Date.now() - 1000, dmarc: c.dmarc !== false, para: c.para, spam: c.spam, responde: c.responde });
+  correos.push({ id, de: c.de ?? `ana.lopez@${slug}.es`, asunto: c.asunto ?? 'Re: Su web', texto: c.texto, at: Date.now() - 1000, dmarc: c.dmarc ?? true, para: c.para, spam: c.spam, responde: c.responde });
   await respuestasCaptacionTick();
   await respuestasIaTick();
   return negocioAll<{ id: string }>('SELECT id FROM captacion_respuestas WHERE jmap_id = ?', id)[0].id;
@@ -1048,6 +1051,7 @@ describe('se avisa antes de contestar', () => {
 });
 
 describe('el spam', () => {
+  const estaDeBaja = (correo: string) => motivosDeBaja([correo], []).size > 0;
   const VENTA = 'Hola: ofrecemos posicionamiento web para tu negocio con resultados en tres meses.';
   const SPAM = { categoria: 'spam', resumen: 'Ofrece posicionamiento en buscadores.', borrador: '' };
   const fila = (id: string) => filaRespuesta(id)!;
@@ -1080,11 +1084,11 @@ describe('el spam', () => {
     // Un agente no decide qué es spam ni lo recupera.
     expect((await noSpam(id, con(claveLee) as never)).status).not.toBe(200);
     expect((await noSpam(id)).status).toBe(200);
-    expect(fila(id)).toMatchObject({ categoria: 'otro', atendida_at: null, resumen: null });
+    expect(fila(id)).toMatchObject({ categoria: null, atendida_at: null, resumen: null });
     expect(listPendientesDe(id)).toBe(true);
-    // Lo recuperado no se vuelve a leer, y repetirlo no hace nada.
+    // La IA lo lee, pero ya no puede apartarlo ni ponerle la nota; repetirlo no hace nada.
     await respuestasIaTick();
-    expect(fila(id).categoria).toBe('otro');
+    expect(fila(id)).toMatchObject({ categoria: 'otro', resumen: null, atendida_at: null });
     expect((await noSpam(id)).json.code).toBe('no_es_spam');
     // Lo siguiente de esa dirección ya no se aparta; la dirección no se guarda en claro.
     expect(JSON.stringify(fila(id))).not.toContain('agencia-uno');
@@ -1121,6 +1125,63 @@ describe('el spam', () => {
     expect(fila(falso).categoria).toBe('spam');
     const datos = await deSoporte({ spam: true, de: 'x@alguien.test', texto: 'Quiero que eliminéis todos mis datos personales.' });
     expect(fila(datos)).toMatchObject({ atendida_at: null, ia_motivo: 'datos' });
+  });
+
+  it('no poder comprobar al remitente no lo hace falso, y un buzón reservado no se cierra nunca', async () => {
+    const cliente = await deSoporte({ spam: true, de: 'ana@cliente-spam.test', texto: 'No me funciona el correo.', dmarc: 'none' });
+    expect(fila(cliente).atendida_at).toBeNull();
+    for (const dmarc of ['none', false] as const) {
+      const abuso = await deSoporte({ spam: true, de: 'x@denuncia.test', para: 'abuse@nubimio.test', texto: 'Una web vuestra envía mensajes falsos.', dmarc });
+      expect(fila(abuso)).toMatchObject({ atendida_at: null, ia_motivo: 'legal' });
+    }
+  });
+
+  it('una reclamación o una baja en la carpeta de spam no se cierran sin leer', async () => {
+    for (const dmarc of [true, 'none', false] as const) {
+      const denuncia = await deSoporte({ spam: true, de: 'x@enfadado.test', texto: 'Voy a presentar una denuncia.', dmarc });
+      expect(fila(denuncia)).toMatchObject({ atendida_at: null, categoria: null, ia_motivo: 'legal' });
+    }
+    ia.salida = { categoria: 'baja', resumen: 'Pide que no se le escriba.', borrador: '' };
+    const baja = await deCaptacion({ spam: true, de: 'x@basta-uno.test', texto: 'No me escribáis más.', dmarc: 'none' });
+    expect(fila(baja).tipo).toBe('baja');
+    expect(estaDeBaja('x@basta-uno.test')).toBe(true);
+    expect(fila(baja).atendida_at).toBeNull();
+  });
+
+  it('con el remitente falso, lo que cita un mensaje nuestro queda pendiente y no registra una baja al llegar', async () => {
+    ia.salida = { categoria: 'otro', resumen: 'No está claro qué quiere.', borrador: '' };
+    const id = await deCaptacion({ spam: true, de: 'x@victima.test', responde: 'propuesta@web.nubimio.test', texto: 'No me escribáis más.', dmarc: false });
+    expect(fila(id)).toMatchObject({ atendida_at: null, tipo: 'sin_identificar' });
+    expect(estaDeBaja('x@victima.test')).toBe(false);
+  });
+
+  it('al recuperarlo se repite lo que nadie había mirado', async () => {
+    const apartado = async (texto: string) => {
+      const id = await deCaptacion({ spam: true, de: 'x@luego-si.test', texto: VENTA });
+      expect(fila(id)).toMatchObject({ categoria: 'spam', ia_estado: null });
+      // Como si lo hubiera apartado una versión anterior, que no miraba el texto.
+      correos.find((c) => c.id === fila(id).jmap_id)!.texto = texto;
+      expect((await noSpam(id)).status).toBe(200);
+      return fila(id);
+    };
+    expect(await apartado('Voy a presentar una denuncia.')).toMatchObject({ atendida_at: null, ia_estado: 'a_mano', ia_motivo: 'legal' });
+    negocioRun('UPDATE captacion_respuestas SET no_spam = NULL');
+    expect(await apartado('No me escribáis más.')).toMatchObject({ atendida_at: null, tipo: 'baja' });
+    expect(estaDeBaja('x@luego-si.test')).toBe(true);
+  });
+
+  it('si falla la carpeta de spam, la bandeja de entrada consta como leída', async () => {
+    falloSpam = true;
+    try {
+      const id = await deSoporte({ de: 'x@entra.test', texto: 'Hola, ¿tenéis horario de tarde?' });
+      expect(fila(id)).toBeDefined();
+      expect(JSON.parse(getSetting('captacion.buzon.soporte')!)).toMatchObject({ error: null });
+      expect(getSetting('captacion.spam_error.soporte')).not.toBeNull();
+    } finally {
+      falloSpam = false;
+    }
+    await respuestasCaptacionTick();
+    expect(getSetting('captacion.spam_error.soporte')).toBeNull();
   });
 
   function listPendientesDe(id: string): boolean {

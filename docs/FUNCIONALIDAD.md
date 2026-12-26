@@ -4160,12 +4160,17 @@ esa copia nace atendida (`esCopiaDeCaptacion`), porque ya se trata en captación
   (`puedeSerSpam`): un negocio con propuesta, un cliente, una administración, un
   proveedor, una respuesta a un correo nuestro, lo que dice ser una respuesta
   («Re:»), lo que lleva el código de una solicitud y lo dirigido a `privacidad@` o
-  `abuse@` siguen pendientes, con la nota «Puede ser publicidad no solicitada». Lo
-  que el servidor apartó de alguien conocido, o que pide algo sobre sus datos, vuelve
-  a los pendientes, salvo que el servidor dé al remitente por falso.
+  `abuse@` siguen pendientes, con la nota «Puede ser publicidad no solicitada». De
+  lo que apartó el servidor vuelve a los pendientes (`tratarSpam`) lo de alguien
+  conocido, lo dirigido a esos buzones, una solicitud sobre datos, una reclamación, una
+  baja y una respuesta a un correo nuestro. Un remitente es falso solo con `dmarc=fail`
+  (`remitenteFalso`), nunca por no poder comprobarlo: entonces no basta con parecer
+  conocido, y lo demás queda pendiente sin registrar ninguna baja. Si falla la lectura
+  de esa carpeta, la bandeja de entrada consta como leída y se avisa a la hora.
 - «No es spam» lo dice solo una persona (`…/no-spam`): el mensaje vuelve a los
   pendientes y se guarda la huella de quien escribe (`no_spam`, HMAC), para que lo
-  siguiente que envíe no se aparte. Un agente no puede poner esa categoría ni quitarla.
+  siguiente que envíe no se aparte. Al recuperarlo se repiten las comprobaciones de la
+  llegada (datos, reclamación y baja) y lo lee la IA, que ya no puede apartarlo. Un agente no puede poner esa categoría ni quitarla.
 - Una baja inequívoca (el asunto «baja» o una de las tres primeras frases que lo
   pide, o un rechazo sin nada más: «no me interesa») se registra sola, aunque no se
   pueda comprobar el remitente: ante la duda no se le vuelve a escribir. Si no se
