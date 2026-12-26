@@ -76,7 +76,7 @@ import { cobroDeFactura, cobroPrevisto } from '../cobroprevisto';
 import { cycleAnchor, lastCutoff } from '../ciclo';
 import { conservarMarcas } from '../lineaseditadas';
 import { anotarPrecioFacturado, precioDeHoy, precioDeRenovacion } from '../cuotavigente';
-import { Permiso, QuienPermite, apuntarPermiso, nombreTarjeta, pagadaPorDomiciliacion, tarjetaActiva, sesionCompletada, tarjetaDeSesionPedida, textoDelPermiso } from '../tarjetaguardada';
+import { Permiso, QuienPermite, apuntarPermiso, enlaceSinGuardar, guardadaAlPagar, nombreTarjeta, pagadaPorDomiciliacion, tarjetaActiva, sesionCompletada, tarjetaDeSesionPedida, textoDelPermiso } from '../tarjetaguardada';
 import { ETIQUETA_PREMIO, descuentoAplicable, esRenovacionConPremio, premioPendiente, premiosValidos } from '../recomendaciones';
 import {
   StripeCheckoutSession,
@@ -738,7 +738,8 @@ export async function sendInvoiceEmail(factura: InvoiceRow, opts: EnvioFactura =
   const transferencia = aPagar && !cargo && !!profile.iban;
   const retirado = aPagar ? cobrosRetiradosDe(inv.id).at(-1) : undefined;
   // Un pago que el banco devolvió se pide por transferencia: con tarjeta podría reclamarse otra vez.
-  const tarjeta = aPagar && !cargo && !!inv.stripe_url && stripeAdmiteCuenta(inv.workspace_id) && !(retirado && transferencia);
+  const enlace = enlaceSinGuardar(inv);
+  const tarjeta = aPagar && !cargo && !!enlace && stripeAdmiteCuenta(inv.workspace_id) && !(retirado && transferencia);
   const rectificativa = inv.invoice_type === 'rectificativa';
   const titulo = `${rectificativa ? 'Factura rectificativa' : 'Factura'} ${numero}`;
   // De una factura corregida se ha pagado otro importe: lo dice el PDF de cada una, no este resumen.
@@ -763,9 +764,10 @@ export async function sendInvoiceEmail(factura: InvoiceRow, opts: EnvioFactura =
           ? textoCobroRetirado(inv, retirado, dinero(pendiente), vencimiento, transferencia ? 'transferencia' : tarjeta ? 'tarjeta' : null)
           : [
               opts.pago ? `El pago de la factura ${numero} ya está registrado. Te la adjuntamos en PDF. Gracias por tu confianza.` : 'Te adjuntamos la factura en PDF.',
+              opts.pago && guardadaAlPagar(inv.id) ? 'La tarjeta se ha guardado para los próximos cobros. Puedes eliminarla desde el Área de clientes.' : '',
               sinCargo ? 'Esta factura no se cobrará automáticamente.' : '',
               cargo
-                ? `El ${fechaCorreo(Math.max(cargo.at, Date.now()))} cargaremos ${dinero(pendiente)} en ${nombreTarjeta(cargo.tarjeta)}. No tienes que hacer nada.`
+                ? `El ${fechaCorreo(Math.max(cargo.at, Date.now()))} cargaremos ${dinero(pendiente)} en ${nombreTarjeta(cargo.tarjeta)}. No es necesaria ninguna gestión.`
                 : tarjeta && transferencia
                 ? 'Puedes pagarla con tarjeta desde el enlace de pago o por transferencia bancaria con los datos del resumen.'
                 : tarjeta
@@ -788,7 +790,7 @@ export async function sendInvoiceEmail(factura: InvoiceRow, opts: EnvioFactura =
         ...(transferencia && profile.bankName ? [{ label: 'Banco', value: profile.bankName }] : []),
         ...(transferencia ? [{ label: 'Concepto', value: conceptoTransferencia(numero) }] : []),
       ],
-      action: tarjeta ? { label: 'Pagar con tarjeta', url: inv.stripe_url! } : facturas ? { label: 'Ver mis facturas', url: facturas } : undefined,
+      action: tarjeta ? { label: 'Pagar con tarjeta', url: enlace! } : facturas ? { label: 'Ver mis facturas', url: facturas } : undefined,
       attachments: [{ filename: invoiceFilename(inv), contentType: 'application/pdf', content: await invoicePdf(inv) }],
       // Determinista: reenviar la misma factura no la duplica en Mailway durante 24 h.
       // Un reenvío manual necesita otra clave, o Mailway devolvería el envío anterior.
@@ -897,7 +899,7 @@ function publicInvoice(inv: InvoiceRow, refs?: Map<string, InvoiceQuoteRef>, pen
     client_address: inv.client_address,
     client_country: inv.client_country,
     payment_method: inv.payment_method,
-    stripe_url: inv.stripe_url,
+    stripe_url: enlaceSinGuardar(inv),
     issued_at: inv.issued_at,
     // Vencimiento congelado al emitir: es el que imprime el PDF y el que usa la
     // morosidad; sin exponerlo el panel no podía mostrar cuándo vence.
@@ -2050,8 +2052,11 @@ export async function enlaceStripeFactura(
       // anulado su rectificativa) y ese enlace cobraría lo que no es.
       const guardaba = tarjetaDeSesionPedida(inv.stripe_session_id);
       // Un permiso anulado al quitar la tarjeta no vale para el que se da ahora.
-      const vigente = guardaba?.retirada_at === null ? guardaba.permiso_texto : null;
-      const otroPermiso = opts.guardar ? vigente !== textoDelPermiso(opts.guardar.permiso) : !!guardaba;
+      const vigente = guardaba?.retirada_at === null ? guardaba : null;
+      // La versión lleva el importe, que la cláusula del presupuesto no dice.
+      const otroPermiso = opts.guardar
+        ? vigente?.permiso_texto !== textoDelPermiso(opts.guardar.permiso) || vigente.permiso_version !== opts.guardar.permiso.version
+        : !!guardaba;
       if (!sesion && otroPermiso) return { ok: false, motivo: 'stripe', error: 'Stripe no responde y el enlace abierto no coincide con lo que ha elegido el cliente sobre su tarjeta.' };
       const otroImporte = sesion?.status === 'open' && (otroPermiso || (sesion.amountTotal !== null && sesion.amountTotal !== stripeAmount(importe, inv.currency)));
       if (!sesion || (sesion.status === 'open' && !otroImporte)) return { ok: true, url: inv.stripe_url, invoice: inv, reused: true };

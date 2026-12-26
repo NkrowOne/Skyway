@@ -18,8 +18,8 @@
 import { fireAlert } from './alerts';
 import { CONDICIONES_CORREO_CON_DOMINIO, CONDICIONES_CORREO_CON_TRASLADO, CONDICIONES_DOMINIO, CONDICIONES_SOLO_CORREO, CONDICIONES_TRASLADO } from './condicionescorreo';
 import { baseAnualCobrable, cuotaMensual, tieneCuotaMensual } from './cuotascobrables';
-import { Permiso, casilla, permisoTarjeta, permisosCuota, tarjetaActiva } from './tarjetaguardada';
-import { conClausulasDeRenovacion } from './condicionesrenovacion';
+import { Permiso, casilla, enlaceSinGuardar, permisoAceptado, permisoTarjeta, permisosCuota, quitadaDesde, tarjetaActiva } from './tarjetaguardada';
+import { clausulaDeCobro, conClausulasDeRenovacion } from './condicionesrenovacion';
 import { nifEspanolValido } from './nif';
 import crypto from 'crypto';
 import fs from 'fs';
@@ -517,8 +517,8 @@ export function getQuoteSettings(): QuoteSettings {
   const raw = safeParse<Partial<QuoteSettings>>(getSetting(SETTINGS_KEY), {});
   const int = (v: unknown, min: number, max: number, def: number): number =>
     typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max ? v : def;
-  const { cardRenewal, monthlyAutopay } = getBillingAutomation();
-  const conClausulas = (texto: string): string => conClausulasDeRenovacion(texto, cardRenewal, monthlyAutopay);
+  const { cardRenewal } = getBillingAutomation();
+  const conClausulas = (texto: string): string => conClausulasDeRenovacion(texto, cardRenewal);
   return {
     validDays: int(raw.validDays, 1, 365, DEFAULT_QUOTE_SETTINGS.validDays),
     defaultIntro: typeof raw.defaultIntro === 'string' ? raw.defaultIntro.slice(0, 4000) : '',
@@ -1188,8 +1188,44 @@ function cuotaTrasPagar(ws: WorkspaceRow, q: QuoteRow | null | undefined, c: Quo
   return { monthlyBaseCents: (base?.monthlyBaseCents ?? 0) + nueva, precios: { ...base?.precios, ...(plan ? { [`plan:${plan.id}`]: plan.price_cents } : {}) } };
 }
 
-/** La casilla para quien paga esa factura; null si ya tiene una tarjeta guardada o no renueva nada cada año. */
+/** Lo que tarda en crear las cuotas de un presupuesto, de sobra. */
+const MARGEN_ALTA_MS = 5 * 60_000;
+
+/**
+ * El presupuesto con el que el cliente ya autorizó guardar la tarjeta al pagar esa factura, o null si hace
+ * falta la casilla. Solo vale para lo que se paga al aceptarlo (punto 1 de las condiciones; Legal, 25-12-2026) y si lo
+ * aceptó el cliente, no la administración por él. El permiso cubre todo lo que se cobra a la cuenta: si algo
+ * se contrató sin esa cláusula, o si ha quitado una tarjeta después de aceptarla, se le pregunta.
+ */
+function cobroAceptado(ws: WorkspaceRow, inv: InvoiceRow): { numero: string; clausula: string } | null {
+  const conCuotas = negocioAll<QuoteRow>("SELECT * FROM quotes WHERE workspace_id = ? AND status = 'accepted' ORDER BY accepted_at", ws.id)
+    .map((q) => ({ q, c: acceptedContent(q) }))
+    .filter(({ c }) => !!c.planId || c.lines.some((l) => l.period !== 'once'));
+  const este = conCuotas.find(({ q }) => q.deposit_invoice_id === inv.id);
+  if (!este) return null;
+  for (const { q, c } of conCuotas) {
+    const via = acceptanceOf(q)?.via;
+    if ((via !== 'client_link' && via !== 'client_portal') || !clausulaDeCobro(c.terms)) return null;
+  }
+  if (ws.plan_id && !conCuotas.some(({ c }) => c.planId)) return null;
+  // Las cuotas que no nacen de esos presupuestos: anteriores o añadidas a mano.
+  const altas = conCuotas.flatMap(({ q }) => (q.recurring_activated_at ? [q.recurring_activated_at] : []));
+  const cuotas = negocioAll<{ created_at: number }>("SELECT created_at FROM workspace_subscriptions WHERE workspace_id = ? AND status <> 'cancelled'", ws.id);
+  if (cuotas.some((s) => !altas.some((a) => Math.abs(s.created_at - a) <= MARGEN_ALTA_MS))) return null;
+  if (quitadaDesde(ws.id, este.q.accepted_at ?? 0)) return null;
+  return { numero: este.q.number, clausula: clausulaDeCobro(este.c.terms)! };
+}
+
+/** Lo que autoriza quien paga esa factura: con la casilla o, si ya lo aceptó con su presupuesto, sin ella. */
 export function permisoDeFactura(inv: InvoiceRow): Permiso | null {
+  const permiso = permisoAlPagar(inv);
+  const ws = permiso && getWorkspace(inv.workspace_id);
+  const aceptado = ws ? cobroAceptado(ws, inv) : null;
+  return permiso && aceptado ? permisoAceptado(permiso, aceptado.numero, aceptado.clausula) : permiso;
+}
+
+/** null si ya tiene una tarjeta guardada o no hay nada que cobrar cada mes o cada año. */
+function permisoAlPagar(inv: InvoiceRow): Permiso | null {
   const ws = getWorkspace(inv.workspace_id);
   if (!ws || tarjetaActiva(ws.id)) return null;
   const q = negocioGet<QuoteRow>("SELECT * FROM quotes WHERE deposit_invoice_id = ? AND status = 'accepted' AND recurring_activated_at IS NULL LIMIT 1", inv.id);
@@ -1241,7 +1277,7 @@ export function paymentInstructions(q: QuoteRow): PaymentInstructions | null {
     holder: titularCuenta(profile),
     concept: conceptoTransferencia(emitida?.number ?? q.number),
     invoiceNumber: emitida?.number ?? null,
-    stripeUrl: viva && stripeAdmiteCuenta(viva.workspace_id) ? viva.stripe_url : null,
+    stripeUrl: viva && stripeAdmiteCuenta(viva.workspace_id) ? enlaceSinGuardar(viva) : null,
     // Solo con la factura ya emitida (el cliente no emite borradores) y sin un
     // cobro de Stripe en curso sin conciliar (sería un segundo cobro).
     cardPayment,

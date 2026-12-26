@@ -27,8 +27,8 @@ const PREGUNTAR_TRAS_MS = 25 * HORA;
 const DESCARTAR_TRAS_MS = 72 * HORA;
 
 /** Cambian con el texto de su casilla o con la versión de las condiciones. */
-export const PERMISO_VERSION = '3';
-export const CUOTA_VERSION = 'C1';
+export const PERMISO_VERSION = '4';
+export const CUOTA_VERSION = 'C2';
 /** Lo que se enseña antes de eliminar una forma de pago que cobra la cuota. */
 export const TEXTO_QUITAR_CUOTA: Record<TipoPago, string> = {
   card: 'Si eliminas la tarjeta, tus facturas no se cobrarán automáticamente. Recibirás un enlace de pago con cada una.',
@@ -89,6 +89,8 @@ export interface Permiso {
   kind: TipoPago;
   /** Si autoriza también la factura de cada mes: la cuota de hoy, sin IVA, y lo que cuesta cada parte. */
   cuota: { monthlyBaseCents: number; precios: Record<string, number> } | null;
+  /** La cláusula del presupuesto con la que ya lo ha autorizado: al pagar no hay casilla ni aviso (Eduardo, 25-12-2026). */
+  aceptado?: string;
 }
 
 const NOMBRES_MARCA: Record<string, string> = {
@@ -128,6 +130,13 @@ export const getTarjeta = (id: string): TarjetaRow | null => negocioGet<TarjetaR
 export const tarjetaDeSesionPedida = (sessionId: string): TarjetaRow | null =>
   negocioGet<TarjetaRow>('SELECT * FROM tarjetas_guardadas WHERE session_id = ?', sessionId) ?? null;
 
+/**
+ * El enlace de pago abierto de una factura, para enseñarlo o enviarlo; null si esa sesión guarda la tarjeta. El
+ * permiso es de quien lo dio: si lo abriera otra persona, se guardaría la suya. Al pedirlo de nuevo, se crea otro.
+ */
+export const enlaceSinGuardar = (inv: { stripe_url: string | null; stripe_session_id: string | null }): string | null =>
+  inv.stripe_url && !(inv.stripe_session_id && tarjetaDeSesionPedida(inv.stripe_session_id)) ? inv.stripe_url : null;
+
 /** ¿Se puede ofrecer guardar una tarjeta a esa cuenta? */
 export const guardarDisponible = (workspaceId: string | null): boolean => getBillingAutomation().cardRenewal && stripeDisponible(workspaceId);
 
@@ -158,7 +167,7 @@ function euros(cents: number): string {
  * dominios (`cuotascobrables.ts`). Un cambio de texto cambia `PERMISO_VERSION`.
  */
 export function textoPermiso(yearlyBaseCents: number, soloDominios: boolean): string {
-  return `Autorizo a Nubimio a cobrar cada año en esta tarjeta la renovación de mis ${soloDominios ? 'dominios' : 'servicios'} (precio actual: ${euros(yearlyBaseCents)} + IVA), con aviso por correo al menos 30 días antes, según las ${CONDICIONES_COBRO.titulo}.`;
+  return `Autorizo el cobro anual de mis ${soloDominios ? 'dominios' : 'servicios'} en esta tarjeta (${euros(yearlyBaseCents)} + IVA) según las ${CONDICIONES_COBRO.titulo}.`;
 }
 
 /**
@@ -173,8 +182,8 @@ export function permisoTarjeta(workspaceId: string | null, yearlyBaseCents: numb
 
 /** La casilla para la factura de cada mes. Un cambio de texto cambia `CUOTA_VERSION`. */
 export function textoPermisoCuota(kind: TipoPago, monthlyBaseCents: number): string {
-  const medio = kind === 'card' ? 'en esta tarjeta' : 'por domiciliación en mi cuenta';
-  return `Autorizo a Nubimio a cobrar cada mes ${medio} el importe de mis facturas (cuota actual: ${euros(monthlyBaseCents)} + IVA), con aviso por correo al menos 5 días antes, según las ${CONDICIONES_COBRO.titulo}.`;
+  const medio = kind === 'card' ? 'en esta tarjeta' : 'por domiciliación bancaria';
+  return `Autorizo el cobro mensual de mis facturas ${medio} (cuota actual: ${euros(monthlyBaseCents)} + IVA) según las ${CONDICIONES_COBRO.titulo}.`;
 }
 
 /** Las casillas de una cuenta con cuota mensual, una por forma de pago; ninguna si no está activado. */
@@ -192,12 +201,29 @@ export function permisosCuota(workspaceId: string | null, cuota: Permiso['cuota'
   }));
 }
 
-/** La casilla tal como la enseña la web. */
-export const casilla = (p: Permiso | null) =>
-  p && { version: p.version, title: p.title, text: p.text, kind: p.kind, yearlyBaseCents: p.yearlyBaseCents, monthlyBaseCents: p.cuota?.monthlyBaseCents ?? 0 };
+const ACEPTADO = 'P1.';
 
-/** Lo que se guarda como prueba: la frase de la casilla y las condiciones que enlaza, con su versión. */
-export const textoDelPermiso = (p: Permiso): string => `${p.title} Versión ${CONDICIONES_COBRO.version} de ${CONDICIONES_COBRO.donde}.`;
+/** El mismo permiso, dado al aceptar el presupuesto que lleva esa cláusula. */
+export const permisoAceptado = (p: Permiso, presupuesto: string, clausula: string): Permiso => ({
+  ...p,
+  version: `${ACEPTADO}${p.version}`,
+  aceptado: `Presupuesto ${presupuesto}, ${clausula}`,
+});
+
+/** ¿Se ha guardado al pagar esa factura, sin casilla? El correo del pago lo dice (Legal). */
+export const guardadaAlPagar = (invoiceId: string): boolean =>
+  !!negocioGet("SELECT 1 FROM tarjetas_guardadas WHERE invoice_id = ? AND estado IN ('por_leer', 'activa') AND retirada_at IS NULL AND substr(permiso_version, 1, 3) = ?", invoiceId, ACEPTADO);
+
+/** ¿Ha quitado el cliente una tarjeta después de esa fecha? */
+export const quitadaDesde = (workspaceId: string, desde: number): boolean =>
+  !!negocioGet("SELECT 1 FROM tarjetas_guardadas WHERE workspace_id = ? AND retirada_por = 'cliente' AND retirada_at >= ?", workspaceId, desde);
+
+/** La casilla tal como la enseña la web; con `accepted` no la enseña, solo devuelve la versión: ya se aceptó con el presupuesto. */
+export const casilla = (p: Permiso | null) =>
+  p && { version: p.version, title: p.title, text: p.text, kind: p.kind, yearlyBaseCents: p.yearlyBaseCents, monthlyBaseCents: p.cuota?.monthlyBaseCents ?? 0, accepted: !!p.aceptado };
+
+/** Lo que se guarda como prueba: la frase de la casilla (o la cláusula aceptada con el presupuesto) y las condiciones que enlaza, con su versión. */
+export const textoDelPermiso = (p: Permiso): string => `${p.aceptado ?? p.title} Versión ${CONDICIONES_COBRO.version} de ${CONDICIONES_COBRO.donde}.`;
 
 /** Apunta el permiso con la sesión en la que se ha dado. Todavía no hay tarjeta. */
 export function apuntarPermiso(p: { workspaceId: string; sessionId: string; invoiceId: string | null; customerId: string; permiso: Permiso; quien: QuienPermite }): void {

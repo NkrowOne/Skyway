@@ -93,8 +93,8 @@ function motivoDeEspera(inv: InvoiceRow, ahora: number): string | null {
   if (pago) return pago;
   // También una de menos: con la tarjeta se cobraría otra vez esa parte.
   if (ingresosPorResolver(inv.id).length > 0) return 'se ha recibido una transferencia para esta factura que está sin resolver';
-  if (lecturaDeCobros([f], ahora) !== 'reciente') return 'falta leer los últimos ingresos del banco';
-  if (correoSinAtender(inv.workspace_id)) return 'hay un correo del cliente sin atender, que puede pedir la baja';
+  if (lecturaDeCobros([f], ahora) !== 'reciente') return 'falta consultar los últimos ingresos bancarios';
+  if (correoSinAtender(inv.workspace_id)) return 'hay un correo del cliente sin atender que puede solicitar la baja';
   const buzon = buzonDeClientes();
   if (!buzon?.leidoAt || buzon.error || ahora - buzon.leidoAt > BUZON_LEIDO_MS) return 'el buzón en el que contestan los clientes no se está leyendo';
   return null;
@@ -224,7 +224,7 @@ async function cobrar(secret: string, id: string, ahora: number): Promise<void> 
   if (espera) {
     const p = cobroPrevisto(inicial, ahora);
     // Una lectura que llega en la pasada siguiente no se avisa.
-    if (p?.estado === 'previsto' && ahora - p.at > DAY) alertar({ invoice_id: id, workspace_id: inicial.workspace_id }, `${queEs(inicial, !!p.tarjeta.cuota)} espera para cobrarse`, `Motivo: ${espera}.`, 'No se ha cobrado nada. Se cobra al resolverlo y, si pasan 15 días desde la fecha avisada, ya no se cobra automáticamente.');
+    if (p?.estado === 'previsto' && ahora - p.at > DAY) alertar({ invoice_id: id, workspace_id: inicial.workspace_id }, `${queEs(inicial, !!p.tarjeta.cuota)}: cobro pendiente`, `Motivo: ${espera}.`, 'No se ha cobrado nada. Se cobra al resolverlo y, si pasan 15 días desde la fecha avisada, ya no se cobra automáticamente.');
     return;
   }
   if (!(await cerrarEnlaceParaCobrar(inicial))) return;
@@ -280,7 +280,7 @@ async function avisarCliente(c: CobroTarjetaRow): Promise<void> {
     return;
   }
   if (!ws || !destino || !mailReady()) {
-    alertar(c, `Falta avisar a ${ws?.name ?? 'un cliente'} de que una factura no se ha cobrado`, destino ? 'No hay correo saliente configurado.' : 'La cuenta no tiene correo de facturación.', 'La factura sigue pendiente y el cliente no lo sabe.');
+    alertar(c, `Falta avisar a ${ws?.name ?? 'un cliente'} de que una factura no se ha cobrado`, destino ? 'No hay correo saliente configurado.' : 'La cuenta no tiene correo de facturación.', 'La factura sigue pendiente y no se ha informado al cliente.');
     return;
   }
   // Uno cada hora, y nunca dos a la vez: se apunta antes de enviarlo.
@@ -305,7 +305,7 @@ async function avisarCliente(c: CobroTarjetaRow): Promise<void> {
     antesDeEnviar: () => void negocioRun('UPDATE cobros_tarjeta SET updated_at = ? WHERE id = ?', Date.now(), c.id),
   });
   // Sin confirmar no se repite: mejor uno de menos que dos.
-  if (!r.ok && r.incierto) alertar(c, `Correo sin confirmar a ${ws.name}`, 'No consta si ha salido el correo que dice que la factura no se ha cobrado.', 'Compruébalo en el registro de correos. No se envía otra vez.');
+  if (!r.ok && r.incierto) alertar(c, `Correo sin confirmar a ${ws.name}`, 'No consta que el correo que informa de que la factura no se ha cobrado se haya enviado.', 'Compruébalo en el registro de correos. No se envía otra vez.');
   const fin = r.ok || r.incierto || c.cliente_intentos + 1 >= MAX_INTENTOS_CORREO;
   if (fin) negocioRun('UPDATE cobros_tarjeta SET cliente_por_avisar = 0, cliente_avisado_at = ? WHERE id = ?', r.ok ? Date.now() : null, c.id);
 }
@@ -332,7 +332,7 @@ export async function cobrosTarjetaTick(ahora = Date.now()): Promise<void> {
       if (p?.estado === 'retenido') {
         await aislar(inv.id, async () => {
           anotarRetenido(inv, p.motivo, !p.baja);
-          alertar({ invoice_id: inv.id, workspace_id: inv.workspace_id }, `${queEs(inv, !!tarjetaActiva(inv.workspace_id)?.cuota)} no se cobra automáticamente`, `Motivo: ${p.motivo}.`, p.baja ? 'Al cliente no se le escribe. Anula la factura si no procede o acuerda con él cómo pagarla.' : 'Se avisa al cliente por correo para que la pague con el enlace o por transferencia.');
+          alertar({ invoice_id: inv.id, workspace_id: inv.workspace_id }, `${queEs(inv, !!tarjetaActiva(inv.workspace_id)?.cuota)} no se cobra automáticamente`, `Motivo: ${p.motivo}.`, p.baja ? 'No se envía ningún correo al cliente. Anula la factura si no procede o acuerda con el cliente la forma de pago.' : 'Se avisa al cliente por correo para que la pague con el enlace o por transferencia.');
         });
       } else if (secret && p && p.at <= ahora) await aislar(inv.id, () => cobrar(secret, inv.id, ahora));
     }
