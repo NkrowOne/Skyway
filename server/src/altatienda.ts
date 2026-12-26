@@ -14,7 +14,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import os from 'node:os';
-import { AltaRow, FalloPaso, actualizarAlta, buzonesCreados, correoCliente, getAlta, recortarNombre, registrarEventoAlta } from './altaweb';
+import { AltaRow, FalloPaso, REINTENTO_DEL_PANEL, actualizarAlta, buzonesCreados, cobroRetirado, correoCliente, getAlta, recortarNombre, registrarEventoAlta } from './altaweb';
 import { auditSystem } from './audit';
 import { asegurarClienteCorreo } from './buzonescontratados';
 import {
@@ -82,6 +82,23 @@ const baseDe = (proyectoId: string): ServiceRow | undefined => listServices(proy
 
 const marcada = (altaId: string, tipo: string): boolean => !!negocioGet('SELECT 1 FROM altas_web_eventos WHERE alta_id = ? AND tipo = ? LIMIT 1', altaId, tipo);
 
+/**
+ * ¿La tienda se montó, ya no existe y nadie del equipo ha pedido otra? El cliente puede
+ * eliminar sus servicios: montarla otra vez sin más le daría una nueva cada vez que lo haga.
+ */
+const desaparecida = (altaId: string): boolean =>
+  marcada(altaId, 'tienda') &&
+  !negocioGet(
+    `SELECT 1 FROM altas_web_eventos WHERE alta_id = ? AND tipo = 'reintento_manual' AND mensaje = ?
+      AND rowid > (SELECT MAX(rowid) FROM altas_web_eventos WHERE alta_id = ? AND tipo = 'tienda') LIMIT 1`,
+    altaId,
+    REINTENTO_DEL_PANEL,
+    altaId,
+  );
+
+/** WordPress quita de un correo lo que no admite, y el enlace de acceso llegaría a otra persona. */
+const CORREO_TIENDA = /^[a-z0-9!#$%&'*+/=?^_`{|}~.-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
+
 /** Monta lo que falte. La tienda está entera cuando la fila vuelve con `web_at`. */
 export async function asegurarTienda(a: AltaRow): Promise<AltaRow> {
   if (a.web_at && a.servicio_id && getService(a.servicio_id)) return a;
@@ -94,6 +111,8 @@ export async function asegurarTienda(a: AltaRow): Promise<AltaRow> {
 
   let tienda = a.servicio_id ? getService(a.servicio_id) : undefined;
   if (!tienda) {
+    if (cobroRetirado(a)) throw new FalloPaso('La factura de la tienda no está cobrada: la tienda no se monta hasta que lo esté.', true);
+    if (desaparecida(a.id)) throw new FalloPaso('La tienda se montó y ya no existe. Si se ha eliminado por error, pulsa «Reintentar» para montar otra vacía.', false);
     tienda = crearTienda(a, ws, remitente.email);
     a = getAlta(a.id)!;
   }
@@ -129,10 +148,13 @@ function crearTienda(a: AltaRow, ws: WorkspaceRow, correo: string): ServiceRow {
   if (libre < MEMORIA_LIBRE_MB) throw new FalloPaso(`El servidor tiene ${libre} MB de memoria libre y una tienda nueva necesita ${MEMORIA_LIBRE_MB} MB.`, true);
   const dueno = correoCliente(a);
   if (!dueno) throw new FalloPaso('No hay un correo del cliente para darle acceso a su tienda.', false);
+  if (!CORREO_TIENDA.test(dueno)) throw new FalloPaso('El correo del cliente tiene caracteres que su tienda no admite. Cámbialo por otro en su cuenta y pulsa «Reintentar».', false);
+  if (a.proyecto_id && baseDe(a.proyecto_id)) throw new FalloPaso('El proyecto conserva la base de datos de la tienda anterior. Elimínala o recupera la tienda antes de continuar.', false);
   const dominio = a.dominio!;
   try {
     return transaction(() => {
-      ampliarCuenta(a.id, ws, a.proyecto_id === null || !getProject(a.proyecto_id));
+      // Una vez por alta: si se vuelve a montar, el sitio ya se le dio con la primera.
+      if (!marcada(a.id, 'tienda')) ampliarCuenta(a.id, ws, a.proyecto_id === null || !getProject(a.proyecto_id));
       let proyecto = a.proyecto_id ? getProject(a.proyecto_id) : undefined;
       if (!proyecto) {
         const raiz = slugify(`tienda-${a.negocio}`).slice(0, 40) || 'tienda';

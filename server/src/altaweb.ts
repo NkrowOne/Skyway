@@ -1190,6 +1190,12 @@ function ventaCobrada(a: Pick<AltaRow, 'quote_id'>): boolean {
   return !!q?.paid_at && (factura?.status === 'paid' || factura?.status === 'draft');
 }
 
+/** ¿Se cobró lo que contrató y ese cobro se ha retirado o devuelto? Sin importe inicial, no hay nada que retirar. */
+export function cobroRetirado(a: Pick<AltaRow, 'quote_id'>): boolean {
+  const factura = a.quote_id ? getQuote(a.quote_id)?.deposit_invoice_id : null;
+  return !!factura && (!ventaCobrada(a) || listRectificationsOf(factura).some((r) => r.total_cents < 0));
+}
+
 /**
  * Por qué no se puede comprar ahora un dominio, o null. La compra no tiene vuelta
  * atrás: ni con la cuenta suspendida ni con su coste adicional devuelto o
@@ -2649,7 +2655,10 @@ async function pedirDominioIncluido(a: AltaRow, producto: ProductRow, pedido: st
 // Administración
 // ---------------------------------------------------------------------------
 
-export async function reintentarAlta(altaId: string, motivo = 'Reintento solicitado desde el panel.'): Promise<AltaRow> {
+/** El único reintento que decide una persona del equipo: los demás salen de algo que hace el cliente. */
+export const REINTENTO_DEL_PANEL = 'Reintento solicitado desde el panel.';
+
+export async function reintentarAlta(altaId: string, motivo = REINTENTO_DEL_PANEL): Promise<AltaRow> {
   const a = getAlta(altaId);
   if (!a) throw new AltaError(404, 'not_found', 'El alta no existe.');
   asegurarAbierta(a);

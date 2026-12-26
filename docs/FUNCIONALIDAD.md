@@ -4731,6 +4731,9 @@ seguir: repetir no duplica nada.
   - El dominio .es va incluido: se registra al elegir el nombre, con la factura de la tienda cobrada, y su
     cuota nace a 0 € y empieza a los 12 meses.
   - Sin 1.536 MB de memoria libre en el servidor no se crea: espera y avisa.
+  - Se monta una vez, y la cuenta se amplía solo entonces. Si el cliente la elimina antes de terminar el alta,
+    esta pasa a `atencion`: otra tienda la decide una persona con «Reintentar», y tiene que caber en su cuota.
+    Con el cobro retirado o devuelto no se monta.
   - Un cambio de la plantilla no llega solo a las tiendas ya montadas (`autoDeploy: false`): se despliega
     cada una. Cambiar de dónde sale el código retira las credenciales del servidor (`cambiaPlantilla`).
   - `SKYWAY_TIENDA_REPO` y `SKYWAY_TIENDA_RAMA` cambian la plantilla, solo para ensayos.

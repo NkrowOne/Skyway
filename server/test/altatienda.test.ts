@@ -126,7 +126,7 @@ import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile, setSmtpSettings } from '../src/company';
-import { closeDb, createUser, getEnv, getService, getWorkspace, initDb, insertApiToken, insertPortalKey, listServices, negocioAll, negocioRun, setSetting, updateWorkspace } from '../src/db';
+import { closeDb, createUser, deleteService, getEnv, getService, getWorkspace, initDb, insertApiToken, insertPortalKey, listServices, negocioAll, negocioRun, setSetting, updateWorkspace } from '../src/db';
 import { MAILWAY_SETTING, resetMailwayCaches } from '../src/mailway';
 import { generatePortalKey } from '../src/portalauth';
 import { runProvisionJobs } from '../src/provision';
@@ -517,6 +517,63 @@ describe('lo que falla', () => {
     expect(defectos(c)).toEqual([]);
     expect(getWorkspace(c.ws)).toMatchObject({ cpu_cores: 1, memory_mb: 1024, max_projects: 1, max_services: 2 });
     expect(eventosDeAlta(c.altaId).filter((e: Json) => e.tipo === 'cuota')).toHaveLength(1);
+  });
+
+  it('si el cliente elimina su tienda, no se monta otra ni crece su cuenta: lo decide una persona', async () => {
+    const c = await cliente('net');
+    updateWorkspace(c.ws, { cpu_cores: 1, memory_mb: 1024, max_projects: 1, max_services: 2 });
+    await conectar(c);
+    await pasadas(c.altaId, 3);
+    const proyecto = getAlta(c.altaId)!.proyecto_id!;
+    const eliminar = (tipo?: string) => listServices(proyecto).filter((s) => !tipo || s.type === tipo).forEach((s) => deleteService(s.id));
+    const cuota = () => getWorkspace(c.ws);
+    const antes = cuota();
+    eliminar();
+    await pasadas(c.altaId, 4);
+    expect(listServices(proyecto)).toEqual([]);
+    expect(getAlta(c.altaId)).toMatchObject({ estado: 'atencion', ultimo_error: expect.stringContaining('ya no existe') });
+    // Con el sitio ocupado, ni siquiera el reintento la amplía.
+    updateWorkspace(c.ws, { cpu_cores: 0.5 });
+    await post(`/api/altas-web/${c.altaId}/reintentar`, admin);
+    expect(listServices(proyecto)).toEqual([]);
+    expect(cuota()).toMatchObject({ cpu_cores: 0.5, memory_mb: antes!.memory_mb, max_services: antes!.max_services });
+    // Con sitio, «Reintentar» la monta una vez; si vuelve a desaparecer, se vuelve a parar.
+    updateWorkspace(c.ws, { cpu_cores: 1 });
+    await post(`/api/altas-web/${c.altaId}/reintentar`, admin);
+    expect(listServices(proyecto)).toHaveLength(2);
+    eliminar('git');
+    await pasadas(c.altaId, 4);
+    expect(getAlta(c.altaId)).toMatchObject({ estado: 'atencion', ultimo_error: expect.stringContaining('ya no existe') });
+    // Con la base de datos anterior todavía ahí, no se crea otra al lado.
+    await post(`/api/altas-web/${c.altaId}/reintentar`, admin);
+    expect(getAlta(c.altaId)!.ultimo_error).toContain('conserva la base de datos');
+    eliminar();
+    await post(`/api/altas-web/${c.altaId}/reintentar`, admin);
+    anadirRegistros(c);
+    await pasadas(c.altaId);
+    expect(getAlta(c.altaId)).toMatchObject({ estado: 'hecho' });
+    expect(cuota()).toMatchObject({ cpu_cores: 1, memory_mb: 1024, max_projects: 1, max_services: 2 });
+  });
+
+  it('con el cobro retirado después de empezar, la tienda espera; cobrada otra vez, termina', async () => {
+    const c = await cliente('net');
+    const factura = getQuote(getAlta(c.altaId)!.quote_id)!.deposit_invoice_id;
+    negocioRun("UPDATE workspace_invoices SET status = 'issued' WHERE id = ?", factura);
+    await conectar(c);
+    await pasadas(c.altaId, 3);
+    expect(getAlta(c.altaId)).toMatchObject({ servicio_id: null, ultimo_error: 'La factura de la tienda no está cobrada: la tienda no se monta hasta que lo esté.' });
+    negocioRun("UPDATE workspace_invoices SET status = 'paid' WHERE id = ?", factura);
+    anadirRegistros(c);
+    await pasadas(c.altaId);
+    expect(defectos(c)).toEqual([]);
+  });
+
+  it('con un correo que WordPress cambiaría, no se monta: el acceso llegaría a otra persona', async () => {
+    const c = await cliente('es');
+    negocioRun("UPDATE users SET email = 'peña@negocio.test' WHERE email = ?", c.email);
+    await pedir(c);
+    await pasadas(c.altaId, 2);
+    expect(getAlta(c.altaId)).toMatchObject({ estado: 'atencion', servicio_id: null, ultimo_error: expect.stringContaining('caracteres que su tienda no admite') });
   });
 });
 
