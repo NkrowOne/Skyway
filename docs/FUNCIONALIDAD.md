@@ -4897,6 +4897,8 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
   - Cada caducidad la paga una sola anualidad (`anualidadDeCaducidad`), aunque la
     caducidad y el aniversario de la cuota no coincidan: facturada por la caducidad,
     el aniversario siguiente no emite otra.
+  - Con la cuenta suspendida por impago la factura del dominio sale igual, con sus avisos de
+    caducidad: el dominio caduca aunque el servicio esté parado (Legal, 26-12-2026).
   - Una factura que solo cobra dominios (`esFacturaSoloDeDominio`) no cuenta para
     la morosidad: su impago no suspende la web ni el correo. Si lleva algo más,
     sigue las reglas de lo demás.
@@ -5084,7 +5086,9 @@ factura entera.
   administración, una línea añadida o encarecida al editar el borrador (`lineaseditadas.ts`) y
   una cuota posterior al permiso, hasta que la paga una vez. La subida se mira en lo que se
   paga, con su cantidad y su descuento. Con la cuenta suspendida, el contrato terminado o la
-  baja pedida, nada.
+  baja pedida, nada. Suspendida incluye el impago (`suspendidaPorImpago`): ni cuotas nuevas ni
+  renovaciones avisadas, y ningún aviso ni pantalla anuncia un cargo. El cliente paga con el enlace o por transferencia y, al pagar, se reactiva. El cargo
+  retenido de una factura no se retoma aunque se reactive ese mismo día: esa la paga el cliente.
 - **Con el cobro en trámite**, la factura no se anula, no se marca como pagada ni se rectifica
   (`409 cobro_en_curso`): se podría cobrar dos veces.
 - **Recibo rechazado o devuelto.** Se elimina la domiciliación guardada: para volver a cobrar así

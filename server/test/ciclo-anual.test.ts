@@ -39,7 +39,7 @@ import { DEFAULT_PROFILE, setBillingProfile, setSmtpSettings } from '../src/comp
 import { cortesImpagoTick, programarCorte } from '../src/corteimpago';
 import {
   closeDb, createInvoice, createUser, createProduct, createProject, createService, createSubscription, createWorkspaceRow, getService, getWorkspace, initDb, listWorkspaceAlerts,
-  negocioAll, negocioGet, negocioRun, setSetting, updateInvoice, updateProduct, updateWorkspace,
+  negocioAll, negocioGet, negocioRun, setSetting, setWorkspaceSubscriptionsStatus, updateInvoice, updateProduct, updateWorkspace,
 } from '../src/db';
 import { MAILWAY_SETTING } from '../src/mailway';
 import { guardarAjustesRegistrador } from '../src/registrador';
@@ -545,6 +545,31 @@ describe('baja', () => {
     expect(facturas(c).length).toBeGreaterThan(0);
     expect(avisosDominio(c)).toHaveLength(0);
     expect(alAdmin(c).some((e) => e.subject.startsWith('Dominio trasladado a otro proveedor'))).toBe(true);
+  });
+
+  it('si se va con la cuenta suspendida por impago tampoco se factura; si reaparece, su cuota sigue en pausa', async () => {
+    const c = cliente();
+    const cuota = () => negocioGet<{ status: string; paused_by: string | null }>('SELECT status, paused_by FROM workspace_subscriptions WHERE id = ?', c.cuotaDominio)!;
+    await vivirHasta(c.expira - 50 * DAY);
+    // Debe una factura del mes: sin deuda, las tareas levantarían la suspensión.
+    createInvoice({ workspace_id: c.ws.id, period_start: 1, period_end: 2, currency: 'EUR', subtotal_cents: 1000, tax_cents: 210, tax_rate: 21, total_cents: 1210, lines: '[]', status: 'issued', number: `DEUDA-${c.dominio}`, issued_at: Date.now() - 22 * DAY, due_at: Date.now() - 15 * DAY, locked: 1 });
+    updateWorkspace(c.ws.id, { dunning_stage: 2, dunning_since: Date.now() });
+    setWorkspaceSubscriptionsStatus(c.ws.id, 'active', 'paused');
+    const suyo = registro.caducidad.get(c.dominio)!;
+    registro.caducidad.delete(c.dominio);
+    await vivirHasta(Date.now() + 5 * DAY);
+    expect(cuota().status).toBe('cancelled');
+    registro.caducidad.set(c.dominio, suyo);
+    await vivirHasta(Date.now() + 3 * DAY);
+    expect(getWorkspace(c.ws.id)!.dunning_stage).toBe(2);
+    expect(fila(c)?.trasladado_at).toBeNull();
+    expect(cuota()).toEqual({ status: 'paused', paused_by: 'dunning' });
+    registro.caducidad.delete(c.dominio);
+    // Pasado el día en que saldría su factura, 30 antes de caducar.
+    await vivirHasta(c.expira - 26 * DAY);
+    expect(getWorkspace(c.ws.id)!.dunning_stage).toBe(2);
+    expect(cuota().status).toBe('cancelled');
+    expect(facturas(c).filter((f) => f.lines.includes(c.cuotaDominio))).toHaveLength(0);
   });
 
   it.each([

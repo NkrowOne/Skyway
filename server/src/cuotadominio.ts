@@ -30,6 +30,7 @@ export interface CuotaDominio {
   id: string;
   workspace_id: string;
   status: 'active' | 'paused' | 'cancelled';
+  paused_by: 'dunning' | 'manual' | null;
   qty: number;
   currency: string;
   started_at: number;
@@ -48,7 +49,7 @@ export interface CuotaDominio {
 /** Cuotas anuales de dominio, de una cuenta o de todas, de la más antigua a la más reciente. */
 export function cuotasDeDominio(workspaceId?: string): CuotaDominio[] {
   return negocioAll<CuotaDominio & { provision: string }>(
-    `SELECT s.id, s.workspace_id, s.status, s.qty, s.currency, s.started_at, s.created_at, s.unit_cents,
+    `SELECT s.id, s.workspace_id, s.status, s.paused_by, s.qty, s.currency, s.started_at, s.created_at, s.unit_cents,
             p.price_cents, p.name AS producto, p.tax_rate, p.tax_exempt, p.irpf_rate, p.provision
        FROM workspace_subscriptions s JOIN catalog_products p ON p.id = s.product_id
       WHERE s.interval = 'yearly' AND json_extract(p.provision, '$.kind') = 'domain'${workspaceId ? ' AND s.workspace_id = ?' : ''}
@@ -200,7 +201,10 @@ export function borradorRenovacionDominio(ws: WorkspaceRow, cuotas: CuotaDominio
   let moneda = '';
   const descuento = ws.discount_pct ?? (ws.plan_id ? getPlan(ws.plan_id)?.discount_pct : 0) ?? 0;
   for (const c of cuotas) {
-    if (c.status !== 'active' || estaIncluida(c)) continue;
+    // Con la cuenta suspendida por impago, el dominio sigue caducando: sin su factura, el
+    // cliente no sabría que tiene que pagarlo ni podría conservarlo (Legal, 26-12-2026).
+    const vigente = c.status === 'active' || (c.status === 'paused' && c.paused_by === 'dunning');
+    if (!vigente || estaIncluida(c)) continue;
     const d = dominios.get(c.id);
     const caduca = d?.expira_at && d.expira_at > nowMs ? d.expira_at : null;
     const vence = caduca ? anualidadDeCaducidad(c, d!.dominio, caduca) : proximaRenovacionDominio(c, nowMs);
