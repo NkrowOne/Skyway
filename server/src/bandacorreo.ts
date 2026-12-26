@@ -9,6 +9,13 @@
  * - toda la cabecera son imágenes opacas con la tinta dentro: el logotipo, el
  *   tipo de comunicación y un relleno liso que se estira entre los dos. Así
  *   mide siempre 80 px de alto, en el móvil y en el ordenador;
+ * - hay correos web (Bulwark) que imponen `height:auto` y `max-width:100%` a
+ *   toda imagen. Por eso el relleno es muy ancho (un cuadrado estirado al 100 %
+ *   daba un bloque en tinta de 600 px de alto) y las demás piezas fijan su
+ *   `max-width` en px (sin él, su celda se encogía a cero y no se veían);
+ *   El modo oscuro de Bulwark además aclara el color de la celda, que asomaba a
+ *   franjas alrededor del relleno: la tinta va también como degradado liso, que
+ *   no toca;
  * - el logotipo del pie es transparente, en un tono medio que se lee sobre
  *   blanco y sobre el fondo oscuro que ponga cada programa.
  *
@@ -29,6 +36,8 @@ export const CID_LOGO_PIE = 'logo-pie@correo';
 export const ALTO_CABECERA = 80;
 /** Lo que cabe entre los márgenes de un móvil de 320 px, con algo de aire entre las dos piezas. */
 const ANCHO_UTIL = 320 - 2 * 22 - 12;
+/** Ancho del PNG de relleno: más que cualquier celda, para que con `height:auto` nunca pase de 80 px de alto. */
+const ANCHO_RELLENO = 1200;
 /** Alto del logotipo del pie: sus letras quedan del tamaño del texto que lo rodea (12 px). */
 const ALTO_LOGO_PIE = 12;
 const ANCHO_MAX_LOGO_PIE = 110;
@@ -350,7 +359,7 @@ export function piezasCorreo(logo: Buffer, anchoLogo: number, nombre: string, ti
   if (!piezas) return null;
   const pintado = tipo ? pintarTipo(tipo) : null;
   const tipoPintado = pintado && anchoLogo + pintado.ancho <= ANCHO_UTIL ? pintado : null;
-  fondo ??= escribirPng(2, 2, 3, Uint8Array.from([...TINTA, ...TINTA, ...TINTA, ...TINTA]));
+  fondo ??= sobreTinta(ANCHO_RELLENO, ALTO_CABECERA, { ancho: 0, alto: 0, rgba: new Uint8Array(0) }, 0);
 
   const imagenes: ImagenCorreo[] = [
     { cid: CID_LOGO, filename: 'logo.png', content: piezas.cabecera },
@@ -361,15 +370,15 @@ export function piezasCorreo(logo: Buffer, anchoLogo: number, nombre: string, ti
 
   const base = `display:block;height:${ALTO_CABECERA}px;line-height:${ALTO_CABECERA}px;border:0;`;
   const relleno = (ancho: string, clase = ''): string =>
-    `<img src="cid:${CID_FONDO}" width="${ancho}" height="${ALTO_CABECERA}" alt=""${clase} style="${base}width:${ancho.endsWith('%') ? ancho : `${ancho}px`};">`;
+    `<img src="cid:${CID_FONDO}" width="${ancho}" height="${ALTO_CABECERA}" alt=""${clase} style="${base}${ancho.endsWith('%') ? `width:${ancho}` : `width:${ancho}px;max-width:${ancho}px`};">`;
   // Mismo margen que el texto del correo: 36 px, y 22 en el móvil (`.mar`).
   const margen = `<td style="padding:0;">${relleno('36', ' class="mar"')}</td>`;
   const cabecera =
-    `<tr><td bgcolor="#131928" style="background:#131928;padding:0;"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;"><tr>${margen}` +
-    `<td style="padding:0;"><img src="cid:${CID_LOGO}" width="${anchoLogo}" height="${ALTO_CABECERA}" alt="${escapar(nombre)}" style="${base}width:${anchoLogo}px;font-size:20px;font-weight:700;color:#ffffff;"></td>` +
+    `<tr><td bgcolor="#131928" style="background:#131928;background-image:linear-gradient(#131928,#131928);padding:0;"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;"><tr>${margen}` +
+    `<td style="padding:0;"><img src="cid:${CID_LOGO}" width="${anchoLogo}" height="${ALTO_CABECERA}" alt="${escapar(nombre)}" style="${base}width:${anchoLogo}px;max-width:${anchoLogo}px;font-size:20px;font-weight:700;color:#ffffff;"></td>` +
     `<td width="100%" style="padding:0;width:100%;">${relleno('100%')}</td>` +
     (tipoPintado
-      ? `<td style="padding:0;"><img src="cid:${CID_TIPO}" width="${tipoPintado.ancho}" height="${ALTO_CABECERA}" alt="${escapar(tipo)}" style="${base}width:${tipoPintado.ancho}px;font-size:12px;color:#a3aab8;"></td>`
+      ? `<td style="padding:0;"><img src="cid:${CID_TIPO}" width="${tipoPintado.ancho}" height="${ALTO_CABECERA}" alt="${escapar(tipo)}" style="${base}width:${tipoPintado.ancho}px;max-width:${tipoPintado.ancho}px;font-size:12px;color:#a3aab8;"></td>`
       : '') +
     `${margen}</tr></table></td></tr>`;
   const logoPie = piezas.pie
