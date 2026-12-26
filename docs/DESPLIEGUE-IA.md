@@ -200,6 +200,7 @@ efectiva y su motivo.
 | `SKYWAY_VALIDATION` | `1` | solo en la copia `--next` |
 | `RAILWAY_*` | equivalentes de Railway (`RAILWAY_PUBLIC_DOMAIN`, `RAILWAY_PRIVATE_DOMAIN`, `RAILWAY_GIT_COMMIT_SHA`…) | si no las defines |
 | `SKYWAY_AI_API_KEY`, `SKYWAY_AI_GEMINI_BASE_URL`, `SKYWAY_AI_OPENAI_BASE_URL`, `SKYWAY_AI_ANTHROPIC_BASE_URL` | clave de IA del proyecto y direcciones del gateway | con la IA del proyecto activada, si no las defines; no en bases de datos |
+| `SKYWAY_CODIGO_URL`, `SKYWAY_CODIGO_KEY` | dirección y clave para solicitar el código por SMS del dueño ([AREA-CLIENTES.md](AREA-CLIENTES.md), «Al restablecer una contraseña») | solo en las tiendas (WordPress con `OWNER_EMAIL`) |
 | `ANTHROPIC_API_KEY` + `ANTHROPIC_BASE_URL`, `GEMINI_API_KEY` + `GOOGLE_GEMINI_BASE_URL`, `OPENAI_API_KEY` + `OPENAI_BASE_URL` | lo mismo con los nombres que leen los SDK oficiales | con la IA del proyecto activada, si no defines ninguna variable de ese SDK; las de OpenAI, solo si el operador tiene clave de OpenAI |
 
 **IA del proyecto.** Si la aplicación usa Gemini, Anthropic u OpenAI, no pidas una clave del

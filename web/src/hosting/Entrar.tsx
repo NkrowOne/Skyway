@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../api';
-import { CodigoPendiente, fraseDelCodigo, textoReenvio, useCodigoAcceso } from '../components/CodigoAcceso';
+import { CodigoPendiente, PasoCodigo, fraseDelCodigo, pasoDeAcceso, textoReenvio, useCodigoAcceso } from '../components/CodigoAcceso';
+import { Me } from '../types';
 import { loginWithPasskey, passkeysSupported } from '../webauthn';
 import { Marca, usePaginaPropia } from './HostingApp';
 import { Boton } from './piezas';
@@ -18,7 +19,11 @@ export default function Entrar() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [codigo, setCodigo] = useState<CodigoPendiente | null>(null);
+  const [restablecer, setRestablecer] = useState(false);
   const [entrando, setEntrando] = useState<'clave' | 'passkey' | null>(null);
+
+  // La misma consulta que ya ha hecho App: dice si el servidor puede enviar el enlace por correo.
+  const recuperacion = useQuery({ queryKey: ['me'], queryFn: () => api.get<Me>('/auth/me'), staleTime: 60_000 }).data?.recuperacion?.enlacePorCorreo ?? false;
 
   const entrar = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -61,6 +66,7 @@ export default function Entrar() {
         </div>
         {codigo ? (
           <ConCodigo
+            {...pasoDeAcceso}
             inicial={codigo}
             alEntrar={() => queryClient.clear()}
             alVolver={(motivo) => {
@@ -69,6 +75,8 @@ export default function Entrar() {
               setError(motivo ?? '');
             }}
           />
+        ) : restablecer ? (
+          <Restablecer correo={email} alVolver={() => setRestablecer(false)} />
         ) : (
           <form onSubmit={entrar} className="mw-tarjeta flex flex-col gap-4" style={{ padding: 28 }}>
             <h1 className="mw-h2 mb-1 text-center">Iniciar sesión</h1>
@@ -103,6 +111,11 @@ export default function Entrar() {
             <Boton type="submit" variante="principal" cargando={entrando === 'clave'} disabled={entrando !== null}>
               Iniciar sesión
             </Boton>
+            {recuperacion && (
+              <button type="button" className="mw-enlace mx-auto" onClick={() => setRestablecer(true)} disabled={entrando !== null}>
+                Restablecer la contraseña
+              </button>
+            )}
             {passkeysSupported() && (
               <button type="button" className="mw-enlace mx-auto" onClick={conPasskey} disabled={entrando !== null}>
                 Usar llave de acceso
@@ -115,8 +128,62 @@ export default function Entrar() {
   );
 }
 
+/** El enlace por correo para elegir otra contraseña. La respuesta es la misma exista o no la cuenta. */
+function Restablecer({ correo, alVolver }: { correo: string; alVolver: () => void }) {
+  const [email, setEmail] = useState(correo);
+  const [error, setError] = useState('');
+  const [enviando, setEnviando] = useState(false);
+  const [enviado, setEnviado] = useState(false);
+
+  const enviar = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setEnviando(true);
+    try {
+      await api.post('/auth/recovery-link', { email });
+      setEnviado(true);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'No se ha podido enviar el enlace. Vuelve a intentarlo.');
+    } finally {
+      setEnviando(false);
+    }
+  };
+
+  return (
+    <form onSubmit={enviar} className="mw-tarjeta flex flex-col gap-4" style={{ padding: 28 }}>
+      <h1 className="mw-h2 mb-1 text-center">{enviado ? 'Revisa tu correo' : 'Restablecer la contraseña'}</h1>
+      {enviado ? (
+        <p role="status" className="text-center" style={{ margin: 0, overflowWrap: 'anywhere' }}>
+          Si hay una cuenta con {email}, recibirás un enlace en unos minutos. Caduca en 2 horas.
+        </p>
+      ) : (
+        <>
+          <p className="text-center" style={{ margin: 0 }}>
+            Te enviaremos un enlace para elegir una contraseña nueva.
+          </p>
+          <label className="mw-campo">
+            <span className="mw-etiqueta">Correo electrónico</span>
+            <input className="mw-input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" required autoFocus />
+          </label>
+          {error && (
+            <p className="mw-aviso mw-aviso-mal" role="alert" style={{ margin: 0 }}>
+              {error}
+            </p>
+          )}
+          <Boton type="submit" variante="principal" cargando={enviando}>
+            Enviar el enlace
+          </Boton>
+        </>
+      )}
+      <button type="button" className="mw-enlace mx-auto" onClick={alVolver}>
+        Volver
+      </button>
+    </form>
+  );
+}
+
 /** El segundo paso, con las piezas de este panel. */
-function ConCodigo(props: Parameters<typeof useCodigoAcceso>[0]) {
+function ConCodigo(props: PasoCodigo<CodigoPendiente>) {
   const c = useCodigoAcceso(props);
   return (
     <form

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate } from 'react-router-dom';
 import { AlertCircle, CheckCircle2, Eye, EyeOff } from 'lucide-react';
 import { api, ApiError } from '../api';
+import { CodigoAcceso, CodigoEnviado } from '../components/CodigoAcceso';
 import { Marca } from '../components/Marca';
 import { Button, Field, Skeleton } from '../components/ui';
 
@@ -12,7 +13,8 @@ import { Button, Field, Skeleton } from '../components/ui';
  * El token se lee una vez y se quita de la dirección: no debe quedar en el
  * historial ni viajar en el Referer. Es de un solo uso, así que se guarda en
  * una referencia y no se vuelve a leer de la URL. La política de longitud es la
- * del servidor (8 a 200 caracteres). Canjear el enlace no inicia sesión.
+ * del servidor (8 a 200 caracteres). Con el móvil verificado, después de la contraseña se pide un
+ * código por SMS, y al acertarlo se inicia sesión. Sin él, canjear el enlace no la inicia.
  *
  * La marca va igual que en `Acceso.tsx`: si cambia allí, hay que cambiarla aquí.
  */
@@ -50,6 +52,9 @@ export default function CrearContrasenaPage() {
   const [error, setError] = useState('');
   const [enviando, setEnviando] = useState(false);
   const [hecho, setHecho] = useState(false);
+  const [codigo, setCodigo] = useState<CodigoEnviado | null>(null);
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const campo = useRef<HTMLInputElement>(null);
 
   const enlace = useQuery({
@@ -71,14 +76,17 @@ export default function CrearContrasenaPage() {
   const errRepetida = repetida && repetida !== password ? 'Las contraseñas no coinciden.' : null;
   const valido = password.length >= MIN && password.length <= MAX && repetida === password;
 
+  const guardar = (cifras?: string) => api.post<{ codigo?: CodigoEnviado }>(`/auth/password-link/${encodeURIComponent(t)}`, { password, codigo: cifras });
+
   const enviar = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!valido) return;
     setError('');
     setEnviando(true);
     try {
-      await api.post(`/auth/password-link/${encodeURIComponent(t)}`, { password });
-      setHecho(true);
+      const r = await guardar();
+      if (r.codigo) setCodigo(r.codigo);
+      else setHecho(true);
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) {
         // El enlace se ha usado o caducado mientras escribías.
@@ -147,6 +155,33 @@ export default function CrearContrasenaPage() {
           <Skeleton className="h-9 w-full" />
           <Skeleton className="h-9 w-full" />
         </div>
+      </Marco>
+    );
+  }
+
+  if (codigo) {
+    return (
+      <Marco>
+        <h1 className="mb-4 text-center text-lg font-semibold">Confirma que eres tú</h1>
+        <CodigoAcceso
+          boton="Guardar contraseña y acceder"
+          inicial={codigo}
+          comprobar={(cifras) => guardar(cifras)}
+          reenviar={async () => {
+            const r = await guardar();
+            // Sin código es que ya no hace falta (se acaba de retirar el móvil): ha quedado guardada.
+            if (!r.codigo) setHecho(true);
+            return r.codigo ?? codigo;
+          }}
+          alEntrar={() => {
+            queryClient.clear();
+            navigate('/');
+          }}
+          alVolver={(motivo) => {
+            setCodigo(null);
+            if (motivo) void enlace.refetch();
+          }}
+        />
       </Marco>
     );
   }

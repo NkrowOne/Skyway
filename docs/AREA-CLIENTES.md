@@ -1130,12 +1130,37 @@ Verificación del móvil; apagado de fábrica), lo delicado pide además un cód
   (`DELETE /api/workspaces/:id/movil-verificado`), y se avisa al cliente por correo.
 
 **En el panel de Skyway** (`accesopanel.ts`), a quien no es administrador se le pide también al entrar
-con contraseña: si no, «Recuperar el acceso» abriría con el buzón lo mismo que el Área protege.
+con contraseña: si no, «Restablecer la contraseña» abriría con el buzón lo mismo que el Área protege.
 `POST /api/auth/login` devuelve entonces `{ codigo: { solicitud, canal, destino, caduca } }` y ninguna
 sesión; se entra con `POST /api/auth/login/codigo` (`{ solicitud, codigo, recordar? }`) y se reenvía con
 `/reenviar`. No se pide con una llave de acceso ni con un código de recuperación. Un equipo recordado
 no lo pide en 30 días; se olvida al cambiar la contraseña, con «Olvidar todos» en Mi perfil, o si se
 recordó con un código del correo y después se verifica el móvil.
+
+**Al restablecer una contraseña** (Eduardo, 26-12-2026), el enlace del correo basta salvo que la persona
+tenga el móvil verificado y los SMS activados: entonces hace falta además un código por SMS
+(`codigoParaContrasena`). Se envía al guardar la contraseña nueva, con el enlace ya abierto: nadie de
+fuera gasta un SMS ni sabe si una cuenta existe. Si falla LabsMobile, va al correo (`reserva`); un tope
+no lo salta. Los topes son los de arriba.
+
+- **Panel de Skyway.** `POST /api/auth/password-link/:token` con `{ password }` devuelve
+  `{ codigo: { canal, destino, caduca } }` y no cambia nada; con `{ password, codigo }`, la cambia e
+  inicia sesión (ya ha demostrado lo mismo que pide el acceso). Repetirlo sin código, pasado un
+  minuto, envía otro.
+- **Tienda** (`accesotienda.ts`). Es un WordPress aparte (`tienda/`, en skyway-tools), que envía su
+  propio enlace. Cada tienda con `OWNER_EMAIL` recibe al desplegar `SKYWAY_CODIGO_URL` y
+  `SKYWAY_CODIGO_KEY` (`skt_…`): una clave que se calcula, no se guarda, y solo abre estas dos rutas
+  para su dueño. La persona sale de `OWNER_EMAIL`; si ese correo no es de nadie de la cuenta, de quien
+  verificó el móvil. La tienda no recibe el teléfono ni la clave de LabsMobile.
+
+  | Ruta (`Authorization: Bearer skt_…`) | Respuesta |
+  | --- | --- |
+  | `POST {URL}/enviar`, sin cuerpo | `{ necesario: false }`, o `{ necesario: true, canal: 'sms' \| 'reserva', destino, caduca }`. Antes de un minuto no envía otro |
+  | `POST {URL}/comprobar`, `{ codigo }` | `{ ok: true }`, una vez; `400 codigo_incorrecto`, `409 codigo_caducado`, `429 codigo_bloqueado` |
+
+  Con las variables puestas, cualquier otra respuesta o un fallo de red no cambia la contraseña; sin
+  ellas, basta el correo. Si cambia el secreto de las sesiones o el proyecto pasa a otra cuenta, `401 clave_no_valida`
+  hasta volver a desplegar la tienda.
 
 Motivos: NIST SP 800-63B-4 admite el SMS como segundo factor «restringido» y descarta el correo
 como tal; OWASP pide el factor en vigor para cambiarlo por otro y avisar de cada cambio.

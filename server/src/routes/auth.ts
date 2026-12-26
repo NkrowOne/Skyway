@@ -15,6 +15,7 @@ import { codigoAlEntrar, entrarConCodigo, equiposRecordados, olvidarEquipos, ree
 import { audit } from '../audit';
 import { brandName, canSendMail, saludoCorreo, sendBrandMail } from '../brandmail';
 import { claveIp } from '../claveip';
+import { codigoParaContrasena, comprobarCodigoSeguridad, movilParaCodigos } from '../codigoseguridad';
 import { cerrarSesionesDeCorreo } from '../cuentanubimio';
 import { countUsers, createUser, getUser, getUserByEmail, getWorkspace, revocarCredencialesDeUsuario, updateUserPassword } from '../db';
 import {
@@ -144,26 +145,39 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/auth/password-link/:token', { preHandler: limiteEnlaces }, async (req, reply) => {
     const { token } = req.params as { token: string };
     const parsed = z
-      .object({
-        password: z
-          .string()
-          .min(PASSWORD_MIN, `La contraseña debe tener al menos ${PASSWORD_MIN} caracteres.`)
-          .max(PASSWORD_MAX, `La contraseña no puede superar los ${PASSWORD_MAX} caracteres.`),
-      })
+      .object({ password: passwordSchema, codigo: z.string().trim().regex(/^\d{6}$/, 'Escribe las 6 cifras del código.').optional() })
       .safeParse(req.body ?? {});
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0].message, code: 'validation' });
     // Antes del hash (caro) se descarta lo que no puede ser un enlace vigente.
-    if (!lookupPasswordLink(token)) return reply.code(404).send(ENLACE_NO_VALIDO);
+    const enlace = lookupPasswordLink(token);
+    if (!enlace) return reply.code(404).send(ENLACE_NO_VALIDO);
+    // Con el móvil verificado, el enlace del correo no basta: quien tuviera el buzón se quedaría con la cuenta.
+    const ws = enlace.user.workspace_id ? getWorkspace(enlace.user.workspace_id) : undefined;
+    const conCodigo = !!ws && !!movilParaCodigos(ws.id, enlace.user.id);
+    try {
+      if (conCodigo && !parsed.data.codigo) {
+        const codigo = await codigoParaContrasena(enlace.user, ws, 'contrasena');
+        if (codigo) {
+          audit(req, 'password_link_codigo', { type: 'user', id: enlace.user.id, detail: codigo.canal }, enlace.user.email);
+          return { codigo };
+        }
+      }
+      if (conCodigo && parsed.data.codigo) comprobarCodigoSeguridad(enlace.user, 'contrasena', parsed.data.codigo);
+    } catch (err) {
+      return falloDeCodigo(reply, err);
+    }
     const passwordHash = await hashPasswordAsync(parsed.data.password);
     const r = redeemPasswordLink(token, passwordHash);
     if (!r) return reply.code(404).send(ENLACE_NO_VALIDO);
     audit(
       req,
       'password_link_redeemed',
-      { type: 'user', id: r.user.id, detail: `${r.purpose === 'invite' ? 'invitación' : 'restablecimiento'}: ${r.revocadas.tokens} tokens, ${r.revocadas.llaves} llaves de acceso y ${r.revocadas.codigos} códigos de recuperación revocados` },
+      { type: 'user', id: r.user.id, detail: `${r.purpose === 'invite' ? 'invitación' : 'restablecimiento'}${conCodigo ? ' con código' : ''}: ${r.revocadas.tokens} tokens, ${r.revocadas.llaves} llaves de acceso y ${r.revocadas.codigos} códigos de recuperación revocados` },
       r.user.email,
     );
     await cerrarSesionesDeCorreo(r.user.email);
+    // Ha demostrado las dos cosas que pide el acceso: sin esto, recibiría otro SMS un momento después.
+    if (conCodigo) setAuthCookie(reply, signToken(r.user.id), req.protocol === 'https');
     return { ok: true };
   });
 

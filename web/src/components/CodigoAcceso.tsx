@@ -2,27 +2,47 @@ import { useEffect, useState } from 'react';
 import { api, ApiError } from '../api';
 import { Button, Field } from './ui';
 
-/** Lo que devuelve el acceso con contraseña cuando falta el código. */
-export interface CodigoPendiente {
-  solicitud: string;
+/** Adónde ha llegado el código que hay que escribir. */
+export interface CodigoEnviado {
   canal: 'sms' | 'correo' | 'reserva';
   destino: string;
   caduca: number;
 }
 
+/** Lo que devuelve el acceso con contraseña cuando falta el código. */
+export interface CodigoPendiente extends CodigoEnviado {
+  solicitud: string;
+}
+
+/** Qué hace el paso del código. */
+export interface PasoCodigo<T extends CodigoEnviado> {
+  inicial: T;
+  comprobar: (codigo: string, pendiente: T, recordar: boolean) => Promise<unknown>;
+  /** Envía otro y devuelve adónde ha llegado. */
+  reenviar: (pendiente: T) => Promise<T>;
+  alEntrar: () => void;
+  alVolver: (motivo?: string) => void;
+}
+
+/** El segundo paso del acceso con contraseña. */
+export const pasoDeAcceso: Pick<PasoCodigo<CodigoPendiente>, 'comprobar' | 'reenviar'> = {
+  comprobar: (codigo, { solicitud }, recordar) => api.post('/auth/login/codigo', { solicitud, codigo, recordar }),
+  reenviar: async ({ solicitud }) => (await api.post<{ codigo: CodigoPendiente }>('/auth/login/reenviar', { solicitud })).codigo,
+};
+
 const SEGUNDOS_REENVIO = 60;
 
-export function fraseDelCodigo({ canal, destino }: Pick<CodigoPendiente, 'canal' | 'destino'>): string {
+export function fraseDelCodigo({ canal, destino }: Pick<CodigoEnviado, 'canal' | 'destino'>): string {
   if (canal === 'sms') return `Hemos enviado un código por SMS al ${destino}.`;
   if (canal === 'reserva') return `No hemos podido enviarte el SMS. Hemos enviado el código a ${destino}.`;
   return `Hemos enviado un código a ${destino}.`;
 }
 
 /**
- * El segundo paso del acceso, igual en las dos entradas (`Login` y `hosting/Entrar`). No se envía solo
- * con la sexta cifra: quien pega el código no llegaría a marcar que se recuerde el equipo.
+ * El paso del código, igual en las dos entradas (`Login` y `hosting/Entrar`) y al cambiar la contraseña.
+ * No se envía solo con la sexta cifra: quien pega el código no llegaría a marcar que se recuerde el equipo.
  */
-export function useCodigoAcceso({ inicial, alEntrar, alVolver }: { inicial: CodigoPendiente; alEntrar: () => void; alVolver: (motivo?: string) => void }) {
+export function useCodigoAcceso<T extends CodigoEnviado>({ inicial, comprobar: enviar, reenviar: enviarOtro, alEntrar, alVolver }: PasoCodigo<T>) {
   const [pendiente, setPendiente] = useState(inicial);
   const [codigo, setCodigo] = useState('');
   const [recordar, setRecordar] = useState(false);
@@ -37,7 +57,8 @@ export function useCodigoAcceso({ inicial, alEntrar, alVolver }: { inicial: Codi
   }, [espera]);
 
   const fallo = (err: unknown) => {
-    if (err instanceof ApiError && err.code === 'acceso_caducado') return alVolver(err.message);
+    // La contraseña o el enlace ya no valen: hay que empezar de nuevo.
+    if (err instanceof ApiError && (err.code === 'acceso_caducado' || err.code === 'invalid_link')) return alVolver(err.message);
     setError(err instanceof ApiError ? err.message : 'No se ha podido comprobar el código. Vuelve a intentarlo.');
   };
 
@@ -46,7 +67,7 @@ export function useCodigoAcceso({ inicial, alEntrar, alVolver }: { inicial: Codi
     setError('');
     setOcupado('comprobar');
     try {
-      await api.post('/auth/login/codigo', { solicitud: pendiente.solicitud, codigo: valor, recordar });
+      await enviar(valor, pendiente, recordar);
       alEntrar();
     } catch (err) {
       setCodigo('');
@@ -62,7 +83,7 @@ export function useCodigoAcceso({ inicial, alEntrar, alVolver }: { inicial: Codi
     setError('');
     setOcupado('reenviar');
     try {
-      setPendiente((await api.post<{ codigo: CodigoPendiente }>('/auth/login/reenviar', { solicitud: pendiente.solicitud })).codigo);
+      setPendiente(await enviarOtro(pendiente));
       setCodigo('');
       setEspera(SEGUNDOS_REENVIO);
     } catch (err) {
@@ -77,8 +98,8 @@ export function useCodigoAcceso({ inicial, alEntrar, alVolver }: { inicial: Codi
 
 export const textoReenvio = (espera: number): string => (espera > 0 ? `Reenviar en ${espera} s` : 'Reenviar el código');
 
-/** El segundo paso en la entrada del panel principal. */
-export function CodigoAcceso(props: Parameters<typeof useCodigoAcceso>[0]) {
+/** El paso del código con las piezas del panel principal. Sin `recordable`, no ofrece recordar el equipo. */
+export function CodigoAcceso<T extends CodigoEnviado>({ boton, recordable, ...props }: PasoCodigo<T> & { boton: string; recordable?: boolean }) {
   const c = useCodigoAcceso(props);
   return (
     <form
@@ -102,17 +123,19 @@ export function CodigoAcceso(props: Parameters<typeof useCodigoAcceso>[0]) {
           autoFocus
         />
       </Field>
-      <label className="flex min-h-9 cursor-pointer items-center gap-2 text-sm text-sub">
-        <input type="checkbox" checked={c.recordar} onChange={(e) => c.setRecordar(e.target.checked)} />
-        No volver a solicitarlo en este equipo durante 30 días
-      </label>
+      {recordable && (
+        <label className="flex min-h-9 cursor-pointer items-center gap-2 text-sm text-sub">
+          <input type="checkbox" checked={c.recordar} onChange={(e) => c.setRecordar(e.target.checked)} />
+          No volver a solicitarlo en este equipo durante 30 días
+        </label>
+      )}
       {c.error && (
         <p role="alert" className="tab-in text-sm text-err">
           {c.error}
         </p>
       )}
       <Button type="submit" size="lg" loading={c.ocupado === 'comprobar'} disabled={c.codigo.length !== 6} className="w-full">
-        Acceder
+        {boton}
       </Button>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Button type="button" variant="ghost" onClick={() => props.alVolver()}>

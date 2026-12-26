@@ -4,7 +4,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { Eye, EyeOff, Fingerprint, ShieldCheck } from 'lucide-react';
 import { api, ApiError } from '../api';
 import { destinoTrasAcceder, fraseDeAcceso } from '../cuentanubimio';
-import { CodigoAcceso, CodigoPendiente } from '../components/CodigoAcceso';
+import { CodigoAcceso, CodigoPendiente, pasoDeAcceso } from '../components/CodigoAcceso';
 import { Marca } from '../components/Marca';
 import { RecuperarAcceso } from '../components/RecuperarAcceso';
 import { Button, Field } from '../components/ui';
@@ -107,6 +107,9 @@ export default function Login() {
           </div>
           {codigo ? (
             <CodigoAcceso
+              {...pasoDeAcceso}
+              boton="Acceder"
+              recordable
               inicial={codigo}
               alEntrar={entrar}
               alVolver={(motivo) => {
@@ -133,7 +136,7 @@ export default function Login() {
                     autoFocus
                   />
                 </Field>
-                {/* Sin Field: su <label> envolvería el botón «Recuperar el acceso» y el rótulo
+                {/* Sin Field: su <label> envolvería el botón «Restablecer la contraseña» y el rótulo
                     «Contraseña» pasaría a nombrar ese botón, no el campo. */}
                 <div className="block min-w-0">
                   <div className="mb-1.5 flex items-center justify-between gap-1.5 text-xs font-medium text-sub">
@@ -147,7 +150,7 @@ export default function Login() {
                       }}
                       className="-mb-1.5 -mt-2.5 pb-1.5 pt-2.5 font-normal text-subtle transition-colors hover:text-acc-soft"
                     >
-                      Recuperar el acceso
+                      Restablecer la contraseña
                     </button>
                   </div>
                   <div className="relative">

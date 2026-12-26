@@ -31,7 +31,16 @@ const ESPERA_MS = MINUTO;
 export const TOPE_FALLOS_DIA = 15;
 const TOPE_CORREOS_HORA = 6;
 
-export type Ambito = 'area' | 'panel';
+/** `contrasena`: al restablecer la del panel. `tienda`: al restablecer la de su tienda (`accesotienda.ts`). */
+export type Ambito = 'area' | 'panel' | 'contrasena' | 'tienda';
+
+/** Para qué es el código: en el SMS, sin acentos (GSM-7), y en el correo. */
+const PARA_QUE: Record<Ambito, [sms: string, correo: string]> = {
+  area: ['confirmar que eres tu', 'confirmar que eres tú'],
+  panel: ['acceder al panel', 'acceder al panel'],
+  contrasena: ['cambiar tu contrasena del panel', 'cambiar tu contraseña del panel'],
+  tienda: ['cambiar la contrasena de tu tienda', 'cambiar la contraseña de tu tienda'],
+};
 /** `acceso`: acaba de entrar con el enlace de su correo. `reserva`: al correo porque ha fallado el SMS. */
 export type Canal = 'sms' | 'correo' | 'reserva' | 'acceso';
 
@@ -159,9 +168,9 @@ export async function pedirCodigoSeguridad(user: UserRow, ws: WorkspaceRow, ambi
     user.id, ws.id, ambito, movil ? 'sms' : 'correo', destino, huella(user.id, ambito, ahora, codigo), ahora,
   );
   const { id } = negocioGet<{ id: number }>('SELECT MAX(id) AS id FROM codigos_seguridad WHERE user_id = ?', user.id)!;
-  const paraQue = ambito === 'panel' ? 'acceder al panel' : 'confirmar que eres tu';
+  const [paraQueSms, paraQue] = PARA_QUE[ambito];
   try {
-    const canal = await entregarCodigo(ws.id, movil, `${codigo} es tu codigo de Nubimio para ${paraQue}. Caduca en ${MINUTOS_CODIGO} minutos. No lo compartas con nadie.`, async (reserva) => {
+    const canal = await entregarCodigo(ws.id, movil, `${codigo} es tu codigo de Nubimio para ${paraQueSms}. Caduca en ${MINUTOS_CODIGO} minutos. No lo compartas con nadie.`, async (reserva) => {
       const correo = await sendBrandMail({
         to: user.email,
         kind: 'access_codigo',
@@ -174,7 +183,7 @@ export async function pedirCodigoSeguridad(user: UserRow, ws: WorkspaceRow, ambi
         preheader: `Es válido durante ${MINUTOS_CODIGO} minutos y solo se puede utilizar una vez.`,
         paragraphs: [
           ...(reserva ? ['No hemos podido enviarte un SMS, así que te lo enviamos por correo.'] : []),
-          ambito === 'panel' ? 'Escribe este código para acceder al panel:' : 'Escribe este código para confirmar que eres tú:',
+          `Escribe este código para ${paraQue}:`,
         ],
         details: [{ label: 'Código', value: codigo }],
         footnote: `Es válido durante ${MINUTOS_CODIGO} minutos y solo se puede utilizar una vez. Si no lo has solicitado tú, no lo compartas y avísanos respondiendo a este correo.`,
@@ -196,6 +205,17 @@ export function codigoReciente(user: UserRow, ambito: Ambito, ahora = Date.now()
     user.id, ambito, MAX_INTENTOS, ahora - ESPERA_MS,
   );
   return fila ? { canal: fila.canal, destino: fila.canal === 'sms' ? movilTapado(fila.destino) : correoTapado(fila.destino), caduca: fila.enviado_at + MINUTOS_CODIGO * MINUTO } : null;
+}
+
+/**
+ * El código que falta al restablecer una contraseña con el enlace del correo; `null` si basta el enlace.
+ * Solo con el móvil verificado: otro código al mismo correo no demostraría nada más. Se envía con el
+ * enlace ya abierto, así que nadie de fuera gasta un SMS ni sabe si una cuenta existe. Repetirlo antes
+ * de un minuto no envía otro.
+ */
+export async function codigoParaContrasena(user: UserRow, ws: WorkspaceRow, ambito: 'contrasena' | 'tienda', ahora = Date.now()): Promise<CodigoEnviado | null> {
+  if (!movilParaCodigos(ws.id, user.id)) return null;
+  return codigoReciente(user, ambito, ahora) ?? pedirCodigoSeguridad(user, ws, ambito, ahora);
 }
 
 /** Comprueba el código y devuelve por dónde llegó. El intento se gasta antes de comparar. */
