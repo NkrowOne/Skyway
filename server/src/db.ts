@@ -1303,6 +1303,7 @@ export function initDb(): void {
   ensureRenovacionesSchema();
   // WhatsApp de Nubimio: código de cliente, números, conversaciones, acciones y cola de salida (bloque propio al final).
   ensureWhatsappSchema();
+  ensureWhatsappBandejaSchema();
 
   // Documentos aceptados al contratar: contrato de encargo y condiciones de dominios (bloque propio al final).
   ensureAceptacionesLegalesSchema();
@@ -7454,6 +7455,37 @@ function ensureWhatsappSchema(): void {
   // Todas las cuentas que ya existían reciben su código (idempotente: solo las que no lo tienen).
   const sinCodigo = stmt('SELECT id FROM workspaces WHERE client_code IS NULL').all() as { id: string }[];
   for (const w of sinCodigo) asignarCodigoCliente(w.id);
+}
+
+/**
+ * Lo que la bandeja añade a cada conversación (`whatsappbandeja.ts`). Sin
+ * `workspace_id`: todo se borra con su conversación, que sí lo lleva.
+ */
+function ensureWhatsappBandejaSchema(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS whatsapp_bandeja (
+      conversation_id TEXT PRIMARY KEY REFERENCES whatsapp_conversations(id) ON DELETE CASCADE,
+      leida_at INTEGER NOT NULL DEFAULT 0,
+      atendida_at INTEGER NOT NULL DEFAULT 0,
+      mantener_abierta INTEGER NOT NULL DEFAULT 0,
+      recordatorio_at INTEGER,
+      cerrada_at INTEGER,
+      cerrada_por TEXT CHECK (cerrada_por IN ('persona', 'automatico')),
+      etiquetas TEXT NOT NULL DEFAULT '[]',
+      tema TEXT,
+      resumen TEXT,
+      resumen_at INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS whatsapp_notas (
+      id TEXT PRIMARY KEY,
+      conversation_id TEXT NOT NULL REFERENCES whatsapp_conversations(id) ON DELETE CASCADE,
+      texto TEXT NOT NULL,
+      autor TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_whatsapp_notas_conv ON whatsapp_notas(conversation_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_whatsapp_salida_conv ON whatsapp_salida(conversation_id, created_at);
+  `);
 }
 
 export interface WhatsappKeyRow {

@@ -51,6 +51,7 @@ import { pruebasIaTick } from './pruebaia';
 import { envioComercialTick } from './enviocomercial';
 import { respuestasIaTick } from './respuestasia';
 import { whatsappTick } from './whatsapp';
+import { bandejaWhatsappTick } from './whatsappresumen';
 import { saldoDondominioTick } from './registrador';
 import { cortesImpagoTick } from './corteimpago';
 import { finesDeContratoTick } from './fincontrato';
@@ -250,6 +251,8 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   void asistenteTick(nowDate.getTime());
   // WhatsApp: purga a los 12 meses y altas atascadas. Nunca lanza.
   void whatsappTick(nowDate.getTime());
+  // Su bandeja: recordatorios y cierres por falta de respuesta, y los resúmenes. Sin esperarla y nunca lanza.
+  void bandejaWhatsappTick(nowDate.getTime());
   // Conexiones: que cada clave guardada siga valiendo, cada 6 h. Sin esperarla (habla con cada servicio) y nunca lanza.
   void conexionesTick(nowDate.getTime());
   // Saldo de Dondominio cada 6 h: sin saldo no se compran ni se renuevan los .es. Nunca lanza.

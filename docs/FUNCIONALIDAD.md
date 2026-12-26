@@ -5409,6 +5409,34 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
   defecto). Secretos comparados en tiempo constante. Todo lo que cambia algo
   queda en la auditoría (`whatsapp_*`).
 
+**Bandeja** (`whatsappbandeja.ts`, `whatsappbandejaajustes.ts`, `whatsappresumen.ts`,
+`routes/whatsappbandeja.ts`). Lo que añade a cada conversación va en `whatsapp_bandeja` y
+`whatsapp_notas`, que se borran con ella y salen en la exportación de la cuenta.
+
+- **Montones**: `por_responder` (el cliente ha escrito después de lo último que hizo el
+  equipo), `en_espera`, `asistente` y `resueltas`. Se calculan con los mensajes, no se
+  guardan. Una respuesta en la cola cuenta como contestada; si Meta la rechaza, la
+  conversación vuelve a `por_responder`. Orden: lo prioritario (reclamaciones y derechos sobre
+  los datos) y después quien más tiempo espera.
+- **Recordatorio y cierre** (`bandejaTick`, solo en el servidor activo): únicamente si lo
+  último es nuestro y la atiende una persona. Un recordatorio a las 20 h del último mensaje del
+  cliente, dentro de las 24 h de Meta, fuera del silencio y no antes de 4 h desde la respuesta;
+  se anota antes de encolarlo, así que nunca se repite. `tomarSalida` lo cancela si el
+  cliente ya ha escrito o han pasado las 24 h: no sale como plantilla de pago. El cierre, a las
+  48 h de la respuesta y sin enviar nada. Las horas y el texto están en los ajustes; el texto
+  lo revisa Legal.
+- **Sin recordatorio** (condición de Legal): lo reservado (`motivoReservado`) y quien ha pedido que
+  no se le escriba (`pideBaja`). Tampoco se cierran automáticamente las reclamaciones, las
+  peticiones sobre datos, las de un negocio con propuesta ni las marcadas «Mantener abierta».
+  Cerrar una conversación no cierra su solicitud.
+- **Escribir primero** (`escribirPrimero`): solo a un cliente que acepta los avisos, con un
+  texto de `PLANTILLAS_MENSAJE` (avisos de su servicio, nunca una oferta). El número sale de la
+  conversación. 20 al día, una vez por `Idempotency-Key`, y el permiso se comprueba otra vez al
+  enviar.
+- **Resumen y tema**: con la IA interna, para las que esperan una persona, con las reglas y los
+  topes de la IA del bot (`usarIa`): número con cuenta, diez mensajes, 24 horas y nada
+  reservado. El tema sale de una lista cerrada. No cambian el estado ni envían nada.
+
 **Avisos a la administración** (`avisarAdminWhatsapp`, sin repetir por
 clave): derivaciones, bloqueos, pagos recibidos, altas que piden atención y
 saldo de Dondominio. El saldo (`account/info`) se consulta cada 6 h y antes de
@@ -5456,7 +5484,13 @@ clave, con las reglas de `managedenv`: una variable puesta a mano gana):
 | `POST /api/whatsapp/meta/retirar` | Retira el número de Meta para volver a la aplicación del móvil (sesión del navegador). El asistente deja de atender al momento; el número y su historial siguen en Meta. |
 | `PUT /api/whatsapp/pin` | PIN de la administración (sesión del navegador). |
 | `POST/DELETE /api/whatsapp/clave` | Emite (o renueva) y revoca la clave `skw_` (sesión del navegador; `409 sin_servicio` sin servicio del bot). |
-| `GET /api/whatsapp/conversaciones[?estado=]`, `GET /:id`, `POST /:id/responder`, `POST /:id/cerrar` | Bandeja: derivadas primero. Estas cuatro están también en `RUTAS_GESTION`. |
+| `GET /api/whatsapp/conversaciones[?estado=]`, `GET /:id`, `POST /:id/responder`, `POST /:id/cerrar` | Bandeja: derivadas primero. Estas cuatro están también en `RUTAS_GESTION`; con un token de API, `403 session_required`. |
+| `GET /api/whatsapp/bandeja[?monton=&buscar=&etiqueta=]` | Un montón (o todos), hasta 100, con `recuento`, `etiquetas` en uso y `hayMas`. Esta y las siguientes, solo con la sesión del navegador. |
+| `GET /api/whatsapp/bandeja/:id`, `GET /:id/ficha` | Conversación con sus mensajes, notas, resumen y `envios` (lo que espera en la cola o no ha salido); y su teléfono y ficha común. |
+| `POST /:id/leida`, `POST /:id/estado`, `PUT /:id/mantener-abierta`, `PUT /:id/etiquetas` | `{ leida }`, `{ estado: 'resuelta'\|'asistente'\|'persona' }`, `{ activa }`, `{ etiquetas }` (8 como máximo). |
+| `POST /:id/notas`, `DELETE /:id/notas/:notaId` | Notas internas. Se les retiran los números de documentos, tarjetas y cuentas. |
+| `GET/POST /api/whatsapp/mensajes-nuevos` | Escribir primero: destinatarios con su `impedimento`, plantillas y cuántos quedan hoy; y `{ conversacionId, plantilla }` con `Idempotency-Key` (un UUID). |
+| `GET/PUT /api/whatsapp/bandeja-ajustes`, `PUT /api/whatsapp/respuestas-rapidas` | Cierre, recordatorio, resumen y respuestas rápidas. |
 | `GET /api/workspaces/:id/whatsapp`, `DELETE /api/workspaces/:id/whatsapp/numeros/:numeroId` | Código de cliente y números vinculados. |
 | `GET /api/workspaces/:id/ficha` | La misma ficha común que ve el bot. |
 | `GET /api/portal/accounts/:ws/whatsapp`, `DELETE /api/portal/accounts/:ws/whatsapp/numeros/:id` | Área de clientes (`requirePortalOwner`): código, número público, enlace `wa.me` y números vinculados. |

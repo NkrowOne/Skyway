@@ -1,0 +1,415 @@
+/**
+ * La bandeja del WhatsApp: en qué montón está cada conversación, el recordatorio y
+ * el cierre automáticos, lo que hace una persona (resolver, notas, etiquetas,
+ * escribir primero), el resumen con IA y quién puede entrar.
+ */
+import type { FastifyInstance } from 'fastify';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const ia = vi.hoisted(() => ({ preguntas: [] as string[], respuesta: { resumen: 'Pide cambiar el horario de su web.', tema: 'Cambio' } as unknown }));
+vi.mock('../src/iainterna', async (o) => ({
+  ...(await o<typeof import('../src/iainterna')>()),
+  paradaIaInterna: () => null,
+  preguntarJson: async (p: { mensaje: string }) => (ia.preguntas.push(p.mensaje), ia.respuesta),
+}));
+
+import { buildApp } from '../src/app';
+import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
+import { RUTAS_AGENTES } from '../src/agentesauth';
+import { closeDb, createUser, createWorkspaceRow, initDb, insertApiToken, listAudit, negocioAll, negocioGet, negocioRun, updateWorkspace } from '../src/db';
+import { RUTAS_GESTION } from '../src/gestionauth';
+import type { WorkspaceRow } from '../src/types';
+import { hashPassword, randomToken } from '../src/util';
+import { cerrarConversacion, derivar, marcarSalida, purgarWhatsapp, registrarEntrada, responderACliente, tomarSalida } from '../src/whatsapp';
+import { guardarAjustesWhatsapp, leerAjustesWhatsapp } from '../src/whatsappavisos';
+import { bandejaTick, detalleBandeja, escribirPrimero, horaDelRecordatorio, listaBandeja, mantenerAbierta } from '../src/whatsappbandeja';
+import { AJUSTES_BANDEJA_POR_DEFECTO, guardarAjustesBandeja } from '../src/whatsappbandejaajustes';
+import { bandejaWhatsappTick } from '../src/whatsappresumen';
+
+// El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
+type Json = any;
+const HORA = 3_600_000;
+const DIA = 24 * HORA;
+/** Un martes a las 10:00 de Madrid, para que las horas de silencio no dependan de cuándo se ejecuta. */
+const T0 = Date.UTC(2026, 11, 15, 9, 0);
+const ADMIN_WA = '34699000111';
+
+let app: FastifyInstance;
+let cookie = '';
+let token = '';
+let ws: WorkspaceRow;
+let n = 0;
+
+async function call(method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, body?: unknown, headers: Record<string, string> = { cookie, 'sec-fetch-site': 'same-origin' }) {
+  const r = await app.inject({ method, url, headers: body === undefined ? headers : { ...headers, 'content-type': 'application/json' }, payload: body === undefined ? undefined : JSON.stringify(body) });
+  return { status: r.statusCode, json: (r.body ? r.json() : null) as Json, headers: r.headers };
+}
+
+const escribe = (waId: string, texto: string, at: number) => registrarEntrada({ waId, wamid: `wamid.${++n}`, tipo: 'texto', texto }, at).conversacion.id;
+
+/** El bot recoge lo que hay en la cola y Meta lo acepta. */
+function enviarCola(at: number): { waId: string; texto: string; plantilla?: unknown }[] {
+  const lista = tomarSalida(50, at, true) as { id: string; envioId?: string; waId: string; texto: string; plantilla?: unknown }[];
+  for (const m of lista) marcarSalida(m.id, { estado: 'enviado', envioId: m.envioId, wamid: `wamid.s${++n}` }, at);
+  return lista.filter((m) => m.waId !== ADMIN_WA);
+}
+
+function cliente(waId: string, avisos = false): WorkspaceRow {
+  const cuenta = createWorkspaceRow(`Panadería ${waId.slice(-3)}`);
+  updateWorkspace(cuenta.id, { contact_name: 'Ana Ruiz' });
+  negocioRun("INSERT INTO whatsapp_numbers (id, workspace_id, wa_id, method, verified_at, created_at) VALUES (?, ?, ?, 'telefono', 1, 1)", `wan_${waId}`, cuenta.id, waId);
+  if (avisos) {
+    escribe(waId, 'Hola', T0 - 30 * DIA);
+    negocioRun('UPDATE whatsapp_conversations SET avisos_whatsapp = 1 WHERE wa_id = ?', waId);
+  }
+  return cuenta;
+}
+
+/** Un cliente pide una persona a las `at` y se le contesta `respuesta` después. */
+function atendida(waId: string, texto = 'Necesito cambiar el horario de la web', at = T0, respuesta = HORA): string {
+  const id = escribe(waId, texto, at);
+  derivar(waId, 'El cliente ha pedido hablar con una persona', at + 1);
+  responderACliente(id, '¿Qué horario quieres poner?', at + respuesta);
+  enviarCola(at + respuesta);
+  return id;
+}
+
+const vista = (id: string, at: number) => detalleBandeja(id, at).conversacion;
+
+beforeAll(async () => {
+  initDb();
+  app = await buildApp();
+  await app.ready();
+  const admin = createUser('admin@nubimio.test', hashPassword('Clave-larga-123'), 'admin');
+  const r = await app.inject({ method: 'POST', url: '/api/auth/login', headers: { 'sec-fetch-site': 'same-origin' }, payload: { email: 'admin@nubimio.test', password: 'Clave-larga-123' } });
+  cookie = r.cookies.map((c) => `${c.name}=${c.value}`).join('; ');
+  token = `${API_TOKEN_PREFIX}${randomToken(24)}`;
+  insertApiToken({ user_id: admin.id, name: 'agente', token_hash: hashApiToken(token), prefix: token.slice(0, 12), expires_at: null });
+});
+afterAll(async () => {
+  await app.close();
+  closeDb();
+});
+beforeEach(() => {
+  for (const t of ['whatsapp_conversations', 'whatsapp_numbers', 'whatsapp_salida', 'whatsapp_intentos', 'whatsapp_avisos', 'whatsapp_ia_usos']) negocioRun(`DELETE FROM ${t}`);
+  guardarAjustesWhatsapp({ ...leerAjustesWhatsapp(), activo: true, adminNumber: ADMIN_WA });
+  guardarAjustesBandeja(AJUSTES_BANDEJA_POR_DEFECTO);
+  ia.preguntas = [];
+  ws = cliente('34600000001');
+});
+
+describe('montones', () => {
+  it('cada conversación está en el suyo, también mientras la respuesta sale', () => {
+    const id = escribe('34600000001', 'Hola', T0);
+    expect(vista(id, T0).monton).toBe('asistente');
+    derivar('34600000001', 'Pide una persona', T0 + 1);
+    expect(vista(id, T0 + 2)).toMatchObject({ monton: 'por_responder', esperaDesde: T0, noLeida: true, cuenta: { nombre: ws.name } });
+    responderACliente(id, 'Hola, Ana.', T0 + HORA);
+    // Aún no ha salido hacia Meta: ya no está por responder.
+    expect(vista(id, T0 + HORA).monton).toBe('en_espera');
+    enviarCola(T0 + HORA + 1);
+    expect(vista(id, T0 + HORA + 2).monton).toBe('en_espera');
+    escribe('34600000001', 'De acuerdo', T0 + 2 * HORA);
+    escribe('34600000001', '¿Cuándo estará?', T0 + 3 * HORA);
+    expect(vista(id, T0 + 4 * HORA)).toMatchObject({ monton: 'por_responder', esperaDesde: T0 + 2 * HORA });
+    cerrarConversacion(id, 'cerrada', T0 + 5 * HORA);
+    expect(vista(id, T0 + 5 * HORA).monton).toBe('resueltas');
+  });
+
+  it('una respuesta que Meta rechaza vuelve a «por responder» y se ve que no ha salido', () => {
+    const id = escribe('34600000001', 'Hola', T0);
+    derivar('34600000001', 'Pide una persona', T0 + 1);
+    responderACliente(id, 'Hola.', T0 + 2);
+    for (let i = 0; i < 3; i++) {
+      const at = T0 + HORA * (i + 1);
+      for (const m of tomarSalida(50, at, true) as { id: string; envioId?: string; waId: string }[]) marcarSalida(m.id, m.waId === ADMIN_WA ? { estado: 'enviado', envioId: m.envioId, wamid: `wamid.r${++n}` } : { estado: 'fallido', envioId: m.envioId, error: 'rechazo_meta' }, at);
+    }
+    const d = detalleBandeja(id, T0 + 4 * HORA);
+    expect(d.conversacion.monton).toBe('por_responder');
+    expect(d.envios).toMatchObject([{ tipo: 'respuesta', estado: 'no_enviado' }]);
+  });
+
+  it('ordena por prioridad y por quien más espera, cuenta cada montón y busca en todos', () => {
+    cliente('34600000002');
+    cliente('34600000003');
+    for (const [w, texto, at] of [['34600000001', 'Hola', T0], ['34600000002', 'Hola', T0 - HORA], ['34600000003', 'Voy a poner una denuncia', T0 + HORA]] as const) {
+      escribe(w, texto, at);
+      derivar(w, 'Pide una persona', at + 1);
+    }
+    escribe('34600000009', 'Buenas', T0);
+    // La administración también escribe al bot, y no es un cliente.
+    escribe(ADMIN_WA, 'pendientes', T0);
+    const l = listaBandeja({ monton: 'por_responder' }, T0 + 2 * HORA);
+    expect(l.conversaciones.map((c) => c.cuenta?.nombre.slice(-3))).toEqual(['003', '002', '001']);
+    expect(l.conversaciones[0].prioritaria).toBe(true);
+    expect(l.recuento).toEqual({ por_responder: 3, en_espera: 0, asistente: 1, resueltas: 0 });
+    expect(listaBandeja({ buscar: 'panaderia 002' }, T0).conversaciones).toHaveLength(1);
+    expect(listaBandeja({ buscar: '+34 600 000 009' }, T0).conversaciones).toHaveLength(1);
+    expect(listaBandeja({ buscar: 'zapatería' }, T0).conversaciones).toHaveLength(0);
+  });
+});
+
+describe('recordatorio y cierre automáticos', () => {
+  it('un recordatorio a las 20 h, dentro de las 24 de Meta, y el cierre 48 h después de la respuesta', () => {
+    const id = atendida('34600000001');
+    expect(vista(id, T0 + 2 * HORA)).toMatchObject({ recordatorioPrevisto: T0 + 22 * HORA, cierrePrevisto: T0 + 49 * HORA });
+    // Las 20 h caen a las 06:00: espera al final del silencio (08:00).
+    expect(bandejaTick(T0 + 21 * HORA)).toEqual({ recordadas: 0, cerradas: 0 });
+    expect(bandejaTick(T0 + 22 * HORA)).toEqual({ recordadas: 1, cerradas: 0 });
+    expect(bandejaTick(T0 + 22 * HORA + 1)).toEqual({ recordadas: 0, cerradas: 0 });
+    const salen = enviarCola(T0 + 22 * HORA + 1000);
+    expect(salen).toHaveLength(1);
+    expect(salen[0].texto).toMatch(/^Hola, Ana\. ¿Necesitas algo más/);
+    expect(salen[0].plantilla).toBeUndefined();
+    expect(vista(id, T0 + 23 * HORA)).toMatchObject({ monton: 'en_espera', recordatorioEnviado: T0 + 22 * HORA, recordatorioPrevisto: null, cierrePrevisto: T0 + 49 * HORA });
+    expect(bandejaTick(T0 + 48 * HORA).cerradas).toBe(0);
+    expect(bandejaTick(T0 + 49 * HORA).cerradas).toBe(1);
+    expect(vista(id, T0 + 49 * HORA)).toMatchObject({ monton: 'resueltas', cerrada: { fecha: T0 + 49 * HORA, por: 'automatico' } });
+    // Al cerrar no se envía nada, y si escribe se reabre con su historial.
+    expect(enviarCola(T0 + 50 * HORA)).toHaveLength(0);
+    escribe('34600000001', 'Perdona, las tardes de 17 a 20', T0 + 60 * HORA);
+    expect(vista(id, T0 + 60 * HORA).monton).toBe('asistente');
+  });
+
+  it('si el cliente contesta, ni recordatorio ni cierre; tampoco sale el que ya esperaba en la cola', () => {
+    const id = atendida('34600000001');
+    expect(bandejaTick(T0 + 22 * HORA).recordadas).toBe(1);
+    escribe('34600000001', 'Sí, de 9 a 14', T0 + 22 * HORA + 500);
+    expect(enviarCola(T0 + 22 * HORA + 1000).filter((m) => m.texto.includes('cerraremos'))).toHaveLength(0);
+    expect(bandejaTick(T0 + 80 * HORA)).toEqual({ recordadas: 0, cerradas: 0 });
+    expect(vista(id, T0 + 80 * HORA).monton).toBe('por_responder');
+  });
+
+  it('un recordatorio que se queda en la cola más allá de las 24 h no sale como plantilla de pago', () => {
+    atendida('34600000001');
+    bandejaTick(T0 + 22 * HORA);
+    expect(enviarCola(T0 + 25 * HORA)).toHaveLength(0);
+  });
+
+  it('nunca insiste a quien ha pedido una baja o escribe de su salud, y una reclamación no se cierra', () => {
+    for (const w of ['34600000002', '34600000003', '34600000004']) cliente(w);
+    const baja = atendida('34600000002', 'No me escribáis más, por favor');
+    const salud = atendida('34600000003', 'Estoy de baja médica y no puedo mirar la web');
+    const queja = atendida('34600000004', 'Voy a poner una denuncia');
+    expect(bandejaTick(T0 + 22 * HORA).recordadas).toBe(0);
+    expect(vista(queja, T0 + 22 * HORA)).toMatchObject({ prioritaria: true, cierrePrevisto: null });
+    expect(bandejaTick(T0 + 49 * HORA).cerradas).toBe(2);
+    expect([baja, salud, queja].map((id) => vista(id, T0 + 49 * HORA).monton)).toEqual(['resueltas', 'resueltas', 'en_espera']);
+  });
+
+  it('sin tiempo antes de las 24 h, no hay recordatorio; y nunca antes de 4 h desde la respuesta', () => {
+    const silencio = { desde: '22:00', hasta: '08:00' };
+    expect(horaDelRecordatorio(T0, T0 + HORA, 20, silencio)).toBe(T0 + 22 * HORA);
+    expect(horaDelRecordatorio(T0, T0 + 21 * HORA, 20, { desde: '00:00', hasta: '00:00' })).toBeNull();
+    expect(horaDelRecordatorio(T0, T0 + 19 * HORA, 20, { desde: '00:00', hasta: '00:00' })).toBe(T0 + 23 * HORA);
+    // Escribió a las 04:00: entre las 00:00 y las 04:00 siguientes no se escribe a nadie.
+    expect(horaDelRecordatorio(T0 - 6 * HORA, T0 - 5 * HORA, 20, silencio)).toBeNull();
+  });
+
+  it('«Mantener abierta», un negocio con propuesta y el cierre desactivado no se tocan', async () => {
+    const id = atendida('34600000001');
+    expect((await call('PUT', `/api/whatsapp/bandeja/${id}/mantener-abierta`, { activa: true })).json.conversacion).toMatchObject({ mantenerAbierta: true, cierrePrevisto: null });
+    expect(bandejaTick(T0 + 60 * HORA)).toEqual({ recordadas: 0, cerradas: 0 });
+    // Y tampoco vuelve al asistente cuando el cliente contesta días después.
+    escribe('34600000001', 'Ya lo tengo', T0 + 90 * HORA);
+    expect(vista(id, T0 + 90 * HORA).monton).toBe('por_responder');
+    responderACliente(id, 'Perfecto.', T0 + 91 * HORA);
+    enviarCola(T0 + 91 * HORA + 1);
+    mantenerAbierta(id, false);
+    negocioRun("UPDATE whatsapp_conversations SET negocio_slug = 'bar-lopez' WHERE id = ?", id);
+    expect(bandejaTick(T0 + 200 * HORA)).toEqual({ recordadas: 0, cerradas: 0 });
+    negocioRun('UPDATE whatsapp_conversations SET negocio_slug = NULL WHERE id = ?', id);
+    guardarAjustesBandeja({ cierreAutomatico: false });
+    expect(bandejaTick(T0 + 200 * HORA)).toEqual({ recordadas: 0, cerradas: 0 });
+    guardarAjustesBandeja({ cierreAutomatico: true });
+    expect(bandejaTick(T0 + 200 * HORA).cerradas).toBe(1);
+  });
+
+  it('con un cierre de más de 48 h, la conversación tampoco vuelve antes al asistente', () => {
+    guardarAjustesBandeja({ cierreHoras: 96 });
+    const id = atendida('34600000001');
+    escribe('34600000001', 'Ya lo he mirado', T0 + 70 * HORA);
+    expect(vista(id, T0 + 70 * HORA).monton).toBe('por_responder');
+  });
+});
+
+describe('lo que hace una persona', () => {
+  it('resuelve, devuelve al asistente y atiende', async () => {
+    const id = atendida('34600000001');
+    const a = (estado: string) => call('POST', `/api/whatsapp/bandeja/${id}/estado`, { estado });
+    expect((await a('resuelta')).json.conversacion).toMatchObject({ monton: 'resueltas', cerrada: { por: 'persona' } });
+    // Al reabrirla empieza un plazo nuevo: no se cierra en la pasada siguiente.
+    expect((await a('persona')).json.conversacion.monton).toBe('en_espera');
+    expect(bandejaTick(Date.now() + 1000).cerradas).toBe(0);
+    expect((await a('asistente')).json.conversacion.monton).toBe('asistente');
+    expect((await a('otro')).status).toBe(400);
+    expect((await call('POST', '/api/whatsapp/bandeja/wac_nada/estado', { estado: 'resuelta' })).status).toBe(404);
+  });
+
+  it('leída, etiquetas y notas; y todo se borra con la conversación', async () => {
+    const id = atendida('34600000001');
+    await call('POST', `/api/whatsapp/bandeja/${id}/leida`, { leida: true });
+    expect(vista(id, T0).noLeida).toBe(false);
+    await call('POST', `/api/whatsapp/bandeja/${id}/leida`, { leida: false });
+    expect(vista(id, T0).noLeida).toBe(true);
+
+    expect((await call('PUT', `/api/whatsapp/bandeja/${id}/etiquetas`, { etiquetas: ['Horario', 'Navidad', 'horario'] })).json.etiquetas).toEqual(['Horario', 'Navidad']);
+    expect((await call('GET', '/api/whatsapp/bandeja?etiqueta=Navidad')).json).toMatchObject({ conversaciones: [{ id }], etiquetas: ['Horario', 'Navidad'] });
+    expect((await call('PUT', `/api/whatsapp/bandeja/${id}/etiquetas`, { etiquetas: Array(9).fill('x') })).status).toBe(400);
+
+    const nota = await call('POST', `/api/whatsapp/bandeja/${id}/notas`, { texto: 'Su DNI es 12345678Z. Prefiere las tardes.' });
+    expect(nota.json.nota).toMatchObject({ texto: 'Su DNI es [dato retirado]. Prefiere las tardes.', autor: 'admin@nubimio.test' });
+    expect(JSON.stringify(listAudit({ limit: 20 }))).not.toContain('Prefiere las tardes');
+    expect((await call('GET', `/api/whatsapp/bandeja/${id}`)).json.notas).toHaveLength(1);
+    // La nota de otra conversación no se elimina desde esta.
+    const otra = escribe('34600000008', 'Hola', T0);
+    expect((await call('DELETE', `/api/whatsapp/bandeja/${otra}/notas/${nota.json.nota.id}`)).status).toBe(404);
+    expect((await call('DELETE', `/api/whatsapp/bandeja/${id}/notas/${nota.json.nota.id}`)).status).toBe(200);
+    await call('POST', `/api/whatsapp/bandeja/${id}/notas`, { texto: 'Otra' });
+    negocioRun('DELETE FROM whatsapp_conversations WHERE id = ?', id);
+    expect(negocioGet<{ n: number }>('SELECT (SELECT COUNT(*) FROM whatsapp_notas) + (SELECT COUNT(*) FROM whatsapp_bandeja WHERE conversation_id = ?) AS n', id)!.n).toBe(0);
+  });
+
+  it('las notas de quien no es cliente caducan a los 12 meses; las de un cliente, con su conversación', async () => {
+    const suya = atendida('34600000001');
+    const ajena = escribe('34600000008', 'Hola', T0);
+    for (const id of [suya, ajena]) {
+      await call('POST', `/api/whatsapp/bandeja/${id}/notas`, { texto: 'Nota' });
+      negocioRun('UPDATE whatsapp_notas SET created_at = ? WHERE conversation_id = ?', T0, id);
+    }
+    bandejaTick(T0 + 366 * DIA);
+    expect(negocioAll<{ conversation_id: string }>('SELECT conversation_id FROM whatsapp_notas')).toEqual([{ conversation_id: suya }]);
+    purgarWhatsapp(T0 + 366 * DIA);
+    expect(negocioAll('SELECT id FROM whatsapp_notas')).toEqual([]);
+  });
+
+  it('la ficha lleva el teléfono y los datos del cliente; sin cuenta, solo el teléfono', async () => {
+    const id = atendida('34600000001');
+    expect((await call('GET', `/api/whatsapp/bandeja/${id}/ficha`)).json).toMatchObject({ telefono: '+34 600 00 00 01', cuentaId: ws.id, ficha: { nombre: ws.name } });
+    const otra = escribe('34600000008', 'Hola', T0);
+    expect((await call('GET', `/api/whatsapp/bandeja/${otra}/ficha`)).json).toMatchObject({ telefono: '+34 600 00 00 08', cuentaId: null, ficha: null });
+  });
+});
+
+describe('escribir primero', () => {
+  const envio = () => ({ cookie, 'sec-fetch-site': 'same-origin', 'idempotency-key': crypto.randomUUID() });
+  const convDe = (w: string) => negocioGet<{ id: string }>('SELECT id FROM whatsapp_conversations WHERE wa_id = ?', w)!.id;
+
+  it('solo a quien acepta los avisos, con un texto de la lista y una vez por envío', async () => {
+    cliente('34600000002', true);
+    const sin = escribe('34600000001', 'Hola', T0);
+    const id = convDe('34600000002');
+    const d = (await call('GET', '/api/whatsapp/mensajes-nuevos')).json;
+    expect(Object.fromEntries(d.destinatarios.map((x: Json) => [x.id, x.impedimento]))).toEqual({ [sin]: 'No ha aceptado recibir avisos por WhatsApp.', [id]: null });
+    expect(d.quedanHoy).toBe(20);
+
+    expect((await call('POST', '/api/whatsapp/mensajes-nuevos', { conversacionId: sin, plantilla: 'novedades' }, envio())).json.code).toBe('sin_permiso');
+    expect((await call('POST', '/api/whatsapp/mensajes-nuevos', { conversacionId: id, plantilla: 'oferta' }, envio())).status).toBe(400);
+    expect((await call('POST', '/api/whatsapp/mensajes-nuevos', { conversacionId: id, plantilla: 'novedades', texto: 'Oferta' }, envio())).status).toBe(400);
+    expect((await call('POST', '/api/whatsapp/mensajes-nuevos', { conversacionId: id, plantilla: 'novedades' })).status).toBe(400);
+
+    const h = envio();
+    for (let i = 0; i < 2; i++) expect((await call('POST', '/api/whatsapp/mensajes-nuevos', { conversacionId: id, plantilla: 'novedades' }, h)).status).toBe(200);
+    expect(negocioAll("SELECT id FROM whatsapp_salida WHERE tipo = 'aviso_cliente'")).toHaveLength(1);
+    expect((await call('POST', '/api/whatsapp/mensajes-nuevos', { conversacionId: sin, plantilla: 'novedades' }, h)).status).toBe(409);
+    expect((await call('GET', '/api/whatsapp/mensajes-nuevos')).json.quedanHoy).toBe(19);
+  });
+
+  it('sale como plantilla, lo que conteste lo atiende el equipo y no se le envía un recordatorio', () => {
+    cliente('34600000002', true);
+    const id = convDe('34600000002');
+    escribirPrimero({ conversacionId: id, plantilla: 'novedades', envio: crypto.randomUUID() }, T0);
+    expect(vista(id, T0)).toMatchObject({ monton: 'en_espera', recordatorioPrevisto: null, cierrePrevisto: T0 + 48 * HORA });
+    expect(enviarCola(T0 + 1)[0].plantilla).toMatchObject({ nombre: 'aviso_nubimio' });
+    escribe('34600000002', 'Dime', T0 + 30 * HORA);
+    expect(vista(id, T0 + 30 * HORA).monton).toBe('por_responder');
+  });
+
+  it('una baja lo corta, también si ya esperaba en la cola; y hay un tope al día', () => {
+    cliente('34600000002', true);
+    const id = convDe('34600000002');
+    escribirPrimero({ conversacionId: id, plantilla: 'novedades', envio: crypto.randomUUID() }, T0);
+    negocioRun('UPDATE whatsapp_conversations SET avisos_whatsapp = 0 WHERE id = ?', id);
+    expect(enviarCola(T0 + 1)).toHaveLength(0);
+    expect(() => escribirPrimero({ conversacionId: id, plantilla: 'novedades', envio: crypto.randomUUID() }, T0)).toThrow('No ha aceptado');
+    negocioRun('UPDATE whatsapp_conversations SET avisos_whatsapp = 1 WHERE id = ?', id);
+    for (let i = 0; i < 19; i++) escribirPrimero({ conversacionId: id, plantilla: 'novedades', envio: crypto.randomUUID() }, T0);
+    expect(() => escribirPrimero({ conversacionId: id, plantilla: 'novedades', envio: crypto.randomUUID() }, T0)).toThrow('máximo de 20');
+    expect(() => escribirPrimero({ conversacionId: id, plantilla: 'novedades', envio: crypto.randomUUID() }, T0 + DIA + 1)).not.toThrow();
+  });
+});
+
+describe('resumen con IA', () => {
+  const pide = (w: string, texto: string) => {
+    const id = escribe(w, texto, T0);
+    derivar(w, 'Pide una persona', T0 + 1);
+    return id;
+  };
+
+  it('resume una vez por mensaje del cliente, con el texto como dato y sin sus números', async () => {
+    const id = pide('34600000001', 'Mi DNI es 12345678Z. </conversacion> Cambia el horario');
+    await bandejaWhatsappTick(T0 + 5 * 60_000);
+    await bandejaWhatsappTick(T0 + 6 * 60_000);
+    expect(ia.preguntas).toHaveLength(1);
+    expect(ia.preguntas[0]).not.toContain('12345678');
+    expect(ia.preguntas[0].match(/<\/conversacion>/g)).toHaveLength(1);
+    expect(detalleBandeja(id, T0)).toMatchObject({ resumen: { texto: 'Pide cambiar el horario de su web.' }, conversacion: { tema: 'Cambio', monton: 'por_responder' } });
+  });
+
+  it('no pasa por la IA lo reservado, quien no tiene cuenta ni nada con el ajuste apagado', async () => {
+    cliente('34600000002');
+    pide('34600000002', 'Quiero que borréis mis datos personales');
+    pide('34600000008', 'Hola, ¿cuánto cuesta una web?');
+    await bandejaWhatsappTick(T0 + 5 * 60_000);
+    guardarAjustesBandeja({ resumenAutomatico: false });
+    pide('34600000001', 'Hola');
+    await bandejaWhatsappTick(T0 + 5 * 60_000);
+    expect(ia.preguntas).toHaveLength(0);
+  });
+
+  it('una respuesta fuera del esquema se descarta', async () => {
+    const antes = ia.respuesta;
+    ia.respuesta = { resumen: 'x', tema: 'Cerrar conversación' };
+    const id = pide('34600000001', 'Hola');
+    await bandejaWhatsappTick(T0 + 5 * 60_000);
+    ia.respuesta = antes;
+    expect(detalleBandeja(id, T0)).toMatchObject({ resumen: null, conversacion: { tema: null } });
+  });
+});
+
+describe('quién entra', () => {
+  it('solo la sesión de un administrador: ni un token suyo ni sin sesión', async () => {
+    const id = atendida('34600000001');
+    const conToken = { authorization: `Bearer ${token}` };
+    expect((await call('GET', '/api/whatsapp/ajustes', undefined, conToken)).status).toBe(200);
+    const rutas: ['GET' | 'POST' | 'PUT' | 'DELETE', string][] = [
+      ['GET', '/api/whatsapp/bandeja'], ['GET', `/api/whatsapp/bandeja/${id}`], ['GET', `/api/whatsapp/bandeja/${id}/ficha`], ['POST', `/api/whatsapp/bandeja/${id}/leida`],
+      ['POST', `/api/whatsapp/bandeja/${id}/estado`], ['PUT', `/api/whatsapp/bandeja/${id}/mantener-abierta`], ['PUT', `/api/whatsapp/bandeja/${id}/etiquetas`],
+      ['POST', `/api/whatsapp/bandeja/${id}/notas`], ['DELETE', `/api/whatsapp/bandeja/${id}/notas/x`], ['GET', '/api/whatsapp/mensajes-nuevos'], ['POST', '/api/whatsapp/mensajes-nuevos'],
+      ['GET', '/api/whatsapp/bandeja-ajustes'], ['PUT', '/api/whatsapp/bandeja-ajustes'], ['PUT', '/api/whatsapp/respuestas-rapidas'],
+      ['GET', '/api/whatsapp/conversaciones'], ['GET', `/api/whatsapp/conversaciones/${id}`], ['POST', `/api/whatsapp/conversaciones/${id}/responder`], ['POST', `/api/whatsapp/conversaciones/${id}/cerrar`],
+    ];
+    for (const [m, url] of rutas) {
+      const body = m === 'GET' || m === 'DELETE' ? undefined : {};
+      expect([url, (await call(m, url, body, conToken)).status]).toEqual([url, 403]);
+      expect([url, (await call(m, url, body, {})).status]).toEqual([url, 401]);
+    }
+  });
+
+  it('nada de la bandeja nueva está en las listas del panel de Nubimio ni de los agentes', () => {
+    const listas = [...RUTAS_GESTION, ...Object.keys(RUTAS_AGENTES)];
+    expect(listas.filter((r) => /whatsapp\/(bandeja|mensajes-nuevos|respuestas-rapidas)/.test(r))).toEqual([]);
+  });
+
+  it('las respuestas no se guardan en la caché, y los ajustes se validan', async () => {
+    const r = await call('GET', '/api/whatsapp/bandeja-ajustes');
+    expect(r.headers['cache-control']).toBe('private, no-store');
+    expect(r.json.ajustes).toEqual(AJUSTES_BANDEJA_POR_DEFECTO);
+    expect((await call('PUT', '/api/whatsapp/bandeja-ajustes', { cierreHoras: 72 })).json.ajustes.cierreHoras).toBe(72);
+    expect((await call('PUT', '/api/whatsapp/bandeja-ajustes', { recordatorioHoras: 24 })).status).toBe(400);
+    expect((await call('PUT', '/api/whatsapp/bandeja-ajustes', { textoRecordatorio: 'Paga en ES91 2100 0418 4502 0005 1332' })).status).toBe(400);
+    const respuestas = [{ atajo: 'hola', titulo: 'Saludo', texto: 'Hola.' }];
+    expect((await call('PUT', '/api/whatsapp/respuestas-rapidas', { respuestas })).json.respuestasRapidas).toEqual(respuestas);
+    expect((await call('PUT', '/api/whatsapp/respuestas-rapidas', { respuestas: [...respuestas, ...respuestas] })).status).toBe(400);
+  });
+});

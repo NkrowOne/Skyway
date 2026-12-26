@@ -313,6 +313,10 @@ identificador nuevo se apunta en `SEGMENTOS`.
   `whatsappservicios.ts`, siempre con el precio del catálogo. A un negocio que contesta a
   una propuesta le atiende una persona y el bot no le escribe (`whatsappnegocios.ts`): ante
   la duda, una persona. Si tocas la lista, actualiza `server/test/whatsapp.test.ts`.
+- **Bandeja de WhatsApp** (`whatsappbandeja.ts`, `routes/whatsappbandeja.ts`,
+  [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.13): solo con la sesión de una persona;
+  nunca la abras a un token, a `RUTAS_GESTION` ni a `RUTAS_AGENTES`. A quién no se le envía el
+  recordatorio, su texto y los de `PLANTILLAS_MENSAJE` son de Legal.
 - **Contrato de encargo** (`legal.ts`, `routes/legal.ts`,
   [docs/AREA-CLIENTES.md](docs/AREA-CLIENTES.md), «Contrato de encargo»):
   ningún alta sin el contrato de encargo y las condiciones de dominios

@@ -77,6 +77,7 @@ import {
   olvidarAviso,
   telefonoEnmascarado,
 } from './whatsappavisos';
+import { leerAjustesBandeja } from './whatsappbandejaajustes';
 
 const MIN = 60_000;
 const HORA = 60 * MIN;
@@ -606,9 +607,11 @@ export function registrarEntrada(e: Entrada, ahora = Date.now()) {
     // La de un negocio con propuesta no caduca: puede contestar días después y nunca le atiende el bot.
     if (conv.estado === 'persona' && conv.persona_fija !== 1) {
       const atendida = personaHaContestado(conv.id, conv.derivada_at ?? 0);
-      if (ahora - ultimaActividad(conv) >= (atendida ? VUELTA_ATENDIDA_MS : VUELTA_SIN_ATENDER_MS)) {
+      const bandeja = leerAjustesBandeja();
+      const plazo = bandeja.cierreAutomatico ? Math.max(VUELTA_ATENDIDA_MS, bandeja.cierreHoras * HORA) : VUELTA_ATENDIDA_MS;
+      if (ahora - ultimaActividad(conv) >= (atendida ? plazo : VUELTA_SIN_ATENDER_MS)) {
         cerrarConversacion(conv.id, 'bot', ahora);
-        anotarSistema(conv, atendida ? 'Vuelve al asistente tras 48 horas sin mensajes.' : 'Vuelve al asistente: en 12 horas no ha contestado ninguna persona.', ahora);
+        anotarSistema(conv, atendida ? `Vuelve al asistente tras ${plazo / HORA} horas sin mensajes.` : 'Vuelve al asistente: en 12 horas no ha contestado ninguna persona.', ahora);
         if (!atendida) avisarAdminWhatsapp({ conversationId: conv.id, texto: `La conversación de ${quienEs(conv)} ha vuelto al asistente sin que ninguna persona haya contestado.\n\n${CITAR}` });
       }
     }
@@ -1292,7 +1295,7 @@ const SALIDA_CANCELADA = 'cancelada_por_destino_o_consentimiento';
 function cancelarSalidasNumero(waId: string, incluirRespuestas: boolean, ahora = Date.now()): void {
   negocioRun(
     `UPDATE whatsapp_salida SET estado = 'fallido', error = ?, enviando_hasta = NULL, updated_at = ?
-      WHERE wa_id = ? AND estado IN ('pendiente', 'enviando') AND (tipo = 'aviso_cliente' OR (? = 1 AND tipo = 'respuesta'))`,
+      WHERE wa_id = ? AND estado IN ('pendiente', 'enviando') AND (tipo IN ('aviso_cliente', 'recordatorio') OR (? = 1 AND tipo = 'respuesta'))`,
     SALIDA_CANCELADA, ahora, waId, incluirRespuestas ? 1 : 0,
   );
 }
@@ -1340,8 +1343,13 @@ export function tomarSalida(limite: number, ahora = Date.now(), confirmacionV2 =
           OR (tipo = 'aviso_cliente' AND NOT EXISTS (
             SELECT 1 FROM whatsapp_conversations c JOIN whatsapp_numbers n ON n.wa_id = c.wa_id AND n.workspace_id = c.workspace_id
              WHERE c.wa_id = whatsapp_salida.wa_id AND c.avisos_whatsapp = 1
+          ))
+          OR (tipo = 'recordatorio' AND NOT EXISTS (
+            SELECT 1 FROM whatsapp_conversations c
+             WHERE c.id = whatsapp_salida.conversation_id AND c.estado = 'persona' AND c.last_inbound_at < whatsapp_salida.created_at AND c.last_inbound_at > ?
           )))`,
-    SALIDA_CANCELADA, ahora, ajustes.adminNumber,
+    // Un recordatorio no sale si el cliente ya ha escrito ni como plantilla de pago.
+    SALIDA_CANCELADA, ahora, ajustes.adminNumber, ahora - VENTANA_MS,
   );
   const filas = negocioAll<SalidaRow>(
     `SELECT * FROM whatsapp_salida

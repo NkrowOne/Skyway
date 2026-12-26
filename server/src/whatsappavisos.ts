@@ -229,8 +229,8 @@ export interface NuevoMensajeSalida {
   waId: string;
   texto: string;
   botones?: Boton[];
-  /** `aviso_admin` (a Eduardo), `respuesta` (de Eduardo a un cliente) o `aviso_cliente`. */
-  tipo: 'aviso_admin' | 'respuesta' | 'aviso_cliente';
+  /** `aviso_admin` (a Eduardo), `respuesta` (de Eduardo a un cliente), `aviso_cliente` o `recordatorio` (antes de cerrar una conversación). */
+  tipo: 'aviso_admin' | 'respuesta' | 'aviso_cliente' | 'recordatorio';
   conversationId?: string | null;
   urgente?: boolean;
 }

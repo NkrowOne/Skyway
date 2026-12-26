@@ -444,6 +444,7 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
       'SELECT direccion, autor, tipo, texto, created_at AS fecha FROM whatsapp_messages WHERE conversation_id = ? ORDER BY created_at',
       c.id,
     ).map((m) => ({ ...m, texto: mensajeSinCodigos(m.texto) })),
+    ...deLaBandeja(c.id),
   }));
   yield json('whatsapp.json', {
     numeros: numeros.map((n) => ({ numero: n.wa_id, verificadoPor: n.method, verificado: n.verified_at })),
@@ -706,4 +707,15 @@ export async function exportacionesTick(ahora = Date.now()): Promise<void> {
       e.id,
     );
   }
+}
+
+/** Lo que el equipo ha anotado de una conversación de WhatsApp: también son datos de esa persona. */
+function deLaBandeja(conversacionId: string) {
+  const b = negocioGet<{ etiquetas: string; tema: string | null; resumen: string | null }>('SELECT etiquetas, tema, resumen FROM whatsapp_bandeja WHERE conversation_id = ?', conversacionId);
+  return {
+    etiquetas: safeParse<string[]>(b?.etiquetas, []),
+    tema: b?.tema ?? null,
+    resumen: b?.resumen ?? null,
+    notas: negocioAll<{ texto: string; fecha: number }>('SELECT texto, created_at AS fecha FROM whatsapp_notas WHERE conversation_id = ? ORDER BY created_at', conversacionId),
+  };
 }
