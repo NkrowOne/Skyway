@@ -12,7 +12,7 @@ import type { FichaAprobacion, Preparada } from './aprobaciones';
 import { AprobacionError } from './aprobaciones';
 import { PRECIO_ADICIONAL_CENTS, vistaDeProyecto } from './asistente';
 import { avisaAlResolver } from './cierresolicitud';
-import { cambiosDeSolicitud } from './gestiontienda';
+import { CON_COBRO, cambiosDeSolicitud, tieneCobro } from './gestiontienda';
 import { nombreFactura } from './avisoprecios';
 import { avisoSinRecibir } from './avisosimpago';
 import { fechaCorreo } from './brandmail';
@@ -728,6 +728,7 @@ export const ACCIONES: Readonly<Record<string, Accion>> = {
   borrar_solicitud: accion('eliminar una solicitud', z.object({ requestId: id }).strict(), (d) => {
     const r = getRequest(d.requestId);
     if (!r) throw no(404, 'not_found', 'La solicitud no existe.');
+    if (tieneCobro(r.id)) throw no(409, 'request_charged', CON_COBRO);
     return {
       ficha: {
         titulo: `Eliminar la solicitud de ${r.name || r.company || r.email}`,

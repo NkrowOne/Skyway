@@ -39,6 +39,7 @@ import {
   transaction,
   updateWorkspace,
 } from './db';
+import { repasarCobros } from './gestiontienda';
 import { InvoiceRow, WorkspaceRow } from './types';
 import { MILLARES_SIEMPRE } from './util';
 
@@ -533,6 +534,7 @@ export function billingCycleTick(now: Date): void {
         const facturado = facturar(ws, auto, 'borrador del ciclo', () => {
           if (previo) {
             deleteInvoice(previo.id);
+            repasarCobros(ws.id);
             auditSystem('invoice_draft_replaced', `${ws.name} · borrador parcial sustituido por la factura del ciclo cerrado`, { type: 'workspace', id: ws.id });
           }
           return generateCycleDraft(ws, cycle);

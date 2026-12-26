@@ -47,6 +47,7 @@ import {
   workspaceOverageRange,
   workspaceUsageRange,
 } from '../db';
+import { repasarCobros } from '../gestiontienda';
 import { getBillingProfile, getStripeSecretKey, stripeAdmiteCuenta, stripeDisponible } from '../company';
 import { brandName, fechaCorreo, portalPublicUrl, saludoCorreo, sendBrandMail } from '../brandmail';
 import { mailReady } from '../correo';
@@ -2514,6 +2515,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
           // facturado en una factura que ya no lo contenía: se perdía sin traza.
           if (body.lines !== undefined) {
             reopenChargesNotIn(id, totals.lines.map((l) => l.chargeId).filter((c): c is string => !!c));
+            repasarCobros(inv.workspace_id);
           }
         }
         if (body.notes !== undefined) fields.notes = body.notes;
@@ -2531,6 +2533,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
           // pierden) y el periodo vuelve a estar sin facturar.
           if (target === 'void' && inv.status !== 'void') {
             reopenChargesForInvoice(id);
+            repasarCobros(inv.workspace_id);
             rewindAnchorIfLast(inv);
             cerrarSesionStripe(inv);
             // Sin su rectificativa, la original vuelve a deber su total: el enlace con el importe rebajado ya no vale.
@@ -2594,6 +2597,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
     // De una vez: un borrado sin su marca volvería a calcular el periodo.
     transaction(() => {
       deleteInvoice(id); // devuelve además sus cargos puntuales a 'pending'
+      repasarCobros(inv.workspace_id);
       if (!noFacturar) return rewindAnchorIfLast(inv);
       skipBillingPeriod({
         workspace_id: inv.workspace_id,
