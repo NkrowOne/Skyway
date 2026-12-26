@@ -227,7 +227,7 @@ async function automaticamente(ws: WorkspaceRow, dominio: string, codigo: string
   try {
     titular = titularDeCuenta(ws, correo);
   } catch (e) {
-    if (e instanceof RegistradorError) throw new TrasladoError(409, 'transfer_holder_data', 'Faltan datos del titular: completa el NIF, el teléfono y el domicilio en «Mis datos».');
+    if (e instanceof RegistradorError) throw new TrasladoError(409, 'transfer_holder_data', 'Faltan datos del titular: completa el NIF/CIF, el teléfono y el domicilio en «Mis datos».');
     throw e;
   }
   // La fila antes de pedir nada: dos pulsaciones no piden dos traslados.
