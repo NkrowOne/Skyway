@@ -27,6 +27,12 @@
   background-color: transparent;
   padding-block: 0.125rem 0.5rem;
 }
+/* La ficha ya marca el foco en la celda: sin esto, `.input:focus` (index.css, que va después) dibuja
+   un segundo contorno recto dentro de la casilla. */
+.celda > .input:focus,
+.celda > .relative > .input:focus {
+  outline: 0;
+}
 .celda > .input:not(textarea),
 .celda > .relative > .input {
   height: auto;
