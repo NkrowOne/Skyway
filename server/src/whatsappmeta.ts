@@ -23,7 +23,7 @@ export const PLANTILLA_AVISO = 'aviso_nubimio';
 export const PLANTILLA_RESPUESTA = 'respuesta_nubimio';
 const PLANTILLAS = [
   { nombre: PLANTILLA_AVISO, texto: 'Tienes un aviso de Nubimio sobre tu servicio:\n\n{{1}}\n\nSi necesitas algo, responde a este mensaje.', ejemplo: 'La factura F-2027-0012 vence el 15 de enero.' },
-  { nombre: PLANTILLA_RESPUESTA, texto: 'El equipo de Nubimio responde a tu mensaje:\n\n{{1}}\n\nPuedes contestar en este chat.', ejemplo: 'El cambio de horario ya se ha publicado en tu web.' },
+  { nombre: PLANTILLA_RESPUESTA, texto: 'El equipo de Nubimio ha respondido a tu consulta:\n\n{{1}}\n\nPuedes responder en este chat.', ejemplo: 'El cambio de horario ya se ha publicado en tu web.' },
 ] as const;
 /** Lo que el bot necesita del token. */
 const PERMISOS = ['whatsapp_business_messaging', 'whatsapp_business_management'];

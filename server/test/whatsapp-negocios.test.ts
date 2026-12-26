@@ -73,7 +73,7 @@ describe('un negocio contesta a su propuesta', () => {
     const r = escribe('34600112255', 'No me escribáis más. ¿De dónde habéis sacado mi número?');
     expect(getCaptacionOportunidad('sanz')?.no_contactar).toBe(1);
     expect(getConversacion(r.conversacion.id)!.estado).toBe('persona');
-    expect(avisos()[0].texto).toContain('Ha pedido la baja y dice algo más');
+    expect(avisos()[0].texto).toContain('Ha solicitado la baja y añade más información');
   });
 
   it('un «no» a lo que le ha preguntado una persona no es una baja; pedir que no se le escriba, sí', () => {
@@ -103,6 +103,49 @@ describe('un negocio contesta a su propuesta', () => {
     expect(escribe('34600112288', `Mi código es ${codigo}`).conversacion.estado).toBe('bot');
     expect(await verificarNumero('34600112288', codigo)).toBe('vinculado');
     expect(getConversacion(escribe('34600112288', 'Hola').conversacion.id)).toMatchObject({ estado: 'bot', negocio_slug: null, persona_fija: null });
+  });
+
+  it('si dice que no le escriban antes de que le contesten, se avisa a quien atiende', () => {
+    negocio('lopez', '600112233');
+    escribe('34600112233', 'Hola, ¿cuánto cuesta?');
+    escribe('34600112233', 'No me escribáis más', T0 + 60_000);
+    expect(avisos()).toHaveLength(2);
+    expect(avisos()[1].texto).toContain('No le respondas');
+  });
+
+  it('una baja que lleva un número no se toma por un código', () => {
+    negocio('lopez', '600112233');
+    escribe('34600112233', 'No me escribáis más. Expediente 123456');
+    expect(getCaptacionOportunidad('lopez')?.no_contactar).toBe(1);
+    expect(escribe('34611000003', 'No me escribáis más. Expediente 123456').conversacion.estado).toBe('persona');
+    expect(avisos().at(-1)!.texto).toContain('falta registrar la baja');
+    expect(escribe('34611000004', '123 456').conversacion.estado).toBe('bot');
+  });
+
+  it('con el mismo teléfono en dos negocios, la baja la registra una persona y el aviso lo dice', () => {
+    negocio('lopez', '600112233');
+    negocio('perez', '600112233');
+    escribe('34600112233', 'Hola, ¿cuánto cuesta?');
+    escribe('34600112233', 'No me escribáis más', T0 + 60_000);
+    expect(getCaptacionOportunidad('lopez')?.no_contactar).toBeFalsy();
+    expect(getCaptacionOportunidad('perez')?.no_contactar).toBeFalsy();
+    expect(avisos()).toHaveLength(2);
+    expect(avisos()[1].texto).toContain('varios negocios');
+    expect(avisos()[1].texto).toContain('falta registrarla');
+    expect(escribe('34600112233', 'Hola', T0 + 120_000).conversacion.estado).toBe('persona');
+  });
+
+  it('tras volver al asistente, un «no» suelto no es una baja', () => {
+    negocio('lopez', '600112233');
+    escribe('34600112233', 'Buenas');
+    volverAlAsistente('34600112233', T0 + 1000);
+    expect(escribe('34600112233', 'no', T0 + 2000).conversacion.estado).toBe('bot');
+    expect(getCaptacionOportunidad('lopez')?.no_contactar).toBeFalsy();
+  });
+
+  it('quien ha visto nubimio.com no viene de una propuesta', () => {
+    expect(escribe('34611000001', 'Hola, he visto vuestra web y quiero información').conversacion.estado).toBe('bot');
+    expect(escribe('34611000002', 'He visto la web que me habéis preparado').conversacion.estado).toBe('persona');
   });
 
   it('sin propuesta enviada, o ya cliente, lo atiende el bot', () => {
@@ -165,7 +208,7 @@ describe('avisos a quien atiende', () => {
     escribe('34615000001', 'Hola');
     derivar('34615000001', 'Pide una persona', T0);
     expect(escribe('34615000001', 'Hola', T0 + 13 * HORA).conversacion.estado).toBe('bot');
-    expect(avisos().some((a) => a.texto.includes('sin que ninguna persona haya contestado'))).toBe(true);
+    expect(avisos().some((a) => a.texto.includes('sin que ninguna persona haya respondido'))).toBe(true);
     derivar('34615000001', 'Pide una persona', T0 + 14 * HORA);
     const conv = getConversacion(escribe('34615000001', 'Hola', T0 + 14 * HORA).conversacion.id)!;
     // En la cola todavía: cuenta igual.
