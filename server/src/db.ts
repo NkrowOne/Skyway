@@ -6639,6 +6639,8 @@ function ensureAltaWebSchema(): void {
   ensureColumn('altas_web', 'buzones_extra', 'TEXT');
   ensureColumn('altas_web', 'buzones_quote_id', 'TEXT');
   ensureColumn('altas_web', 'correo_fuera_at', 'INTEGER');
+  // Dónde están las fotografías que el cliente envió por otra vía (`contenidos.ts`); null = no consta.
+  ensureColumn('altas_web', 'contenidos_donde', 'TEXT');
   // Desde cuándo se está publicando y cuándo se avisó a la administración del retraso.
   ensureColumn('altas_web', 'publicando_at', 'INTEGER');
   ensureColumn('altas_web', 'retraso_avisado_at', 'INTEGER');
@@ -6657,6 +6659,17 @@ function ensureAltaWebSchema(): void {
     UPDATE altas_web SET dns_web_at = (SELECT MAX(created_at) FROM altas_web_eventos e WHERE e.alta_id = altas_web.id AND e.tipo = 'dns_web' AND e.mensaje LIKE 'DNS de la web creado%')
      WHERE dns_web_at IS NULL AND web_at IS NOT NULL;
     UPDATE altas_web SET publicando_at = updated_at WHERE publicando_at IS NULL AND estado = 'publicando';
+    -- La contraseña la crea el cliente (altaactivar.ts): el enlace que la llevaba dentro ya no se guarda. Solo puede
+    -- crearla en los buzones con la marca «nuevo». No la reciben las altas cerradas (al cerrarse perdían cuáles ya
+    -- utilizaba) ni los que tenían aquel enlace, que pudo utilizar: se cambiaría la contraseña de un buzón en uso.
+    -- «yaExistia» se conserva: es lo que mira la versión anterior, si hay que volver a ella.
+    UPDATE altas_web SET buzones_creados = (
+        SELECT json_group_array(json(CASE WHEN json_type(value, '$.nuevo') IS NOT NULL THEN value
+          WHEN altas_web.estado NOT IN ('hecho', 'cancelada') AND json_extract(value, '$.yaExistia') IS NULL AND json_extract(value, '$.enlace_enc') IS NULL
+            THEN json_set(json_remove(value, '$.enlace_enc'), '$.nuevo', json('true'))
+          ELSE json_set(json_remove(value, '$.enlace_enc'), '$.nuevo', json('false'), '$.yaExistia', json('true')) END))
+          FROM json_each(altas_web.buzones_creados))
+     WHERE EXISTS (SELECT 1 FROM json_each(altas_web.buzones_creados) WHERE json_type(value, '$.nuevo') IS NULL);
   `);
 }
 

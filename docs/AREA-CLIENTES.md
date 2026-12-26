@@ -704,6 +704,20 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
     - `POST …/correo-fuera` (`{}`), con `puedeDejarCorreo`: prefiere seguir en su proveedor.
       La web se publica igual y la vista trae `correoFuera: true`; con `…/correo` lo cambia
       después. En «Solo correo» no se ofrece.
+    - `dominioSinRegistrar`: el registro de su terminación dice que ese dominio no existe (mal
+      escrito o recién comprado). Se le avisa y puede continuar; si no se ha podido saber, `false`.
+    - `activarCorreo`: `null` hasta que están creados todos sus buzones (y si deja el correo en
+      su proveedor), o `{ buzones: [{ email, estado }], correoWeb }`. `estado` es `pendiente` (falta
+      la contraseña), `creada` (la ha creado aquí) o `suya` (un buzón que ya utilizaba). `correoWeb`
+      es la dirección de su correo web, solo sin contraseñas pendientes.
+    - `POST …/contrasena` (`{ buzon, contrasena }`), una vez por buzón y también con el alta
+      terminada, mientras valga el enlace. De 10 a 200 caracteres. Errores: `contrasena_invalida`,
+      `contrasena_debil`, `contrasena_creada`, `buzon_no_disponible` y `correo_sin_respuesta`.
+    - `POST …/dispositivos` (`{ buzon }`) devuelve `{ url }`: los pasos de Mailway para el móvil o
+      el ordenador, sin la contraseña. Vale 24 horas. Sin contraseña creada, `falta_contrasena`; en
+      un buzón que ya utilizaba, `buzon_en_uso`.
+    - Solo se pide en los buzones que ha creado el alta (la marca `nuevo` de `buzones_creados`); sin
+      ella, el buzón cuenta como en uso. El titular recibe después un correo que dice que se ha creado.
     - Una zona que nadie utiliza se retira a los 30 días (`retirarZonasSinUsar`): Cloudflare
       no admite más si hay más pendientes que activas. Se avisa al cliente una semana antes, y sin ese
       aviso no se retira; al retirarla se le dice que no utilice ya esos servidores, y a la administración. Si la rechaza, avisa a la administración.
@@ -757,7 +771,9 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
     (JPEG, PNG o WebP, 10 MB cada una, 10 por envío) y `declaracion`, la versión
     del texto de la casilla que ha marcado. Se guarda todo el envío o nada.
     `DELETE …/contenidos/:id` elimina uno. La vista lleva `contenidos`
-    (`puedeSubir`, `declaracion` y `archivos`, sin huella ni dirección), o `null`
+    (`puedeSubir`, `declaracion`, `archivos`, sin huella ni dirección, y `recibidas`
+    `{ imagenes, otraVia }`: cuántas envió con su presupuesto o con un cambio, y si
+    constan por otra vía; nunca cuáles ni dónde están), o `null`
     si la cuenta no ha aceptado el contrato de encargo 1.2 o posterior.
     `400 contenidos_vacio`, `foto_grande` o `foto_invalida`; `409
     contenidos_cerrado`, `declaracion_cambiada` o `contenidos_tope`.

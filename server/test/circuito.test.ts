@@ -392,7 +392,7 @@ describe('del negocio encontrado a la renovación', () => {
     expect(portada).not.toMatch(/noindex|nubimio:propuesta/);
     expect(cf.records.find((r) => r.name === DOMINIO)).toMatchObject({ type: 'A', content: IP });
     expect(mw.mailboxes.map((b) => b.email)).toEqual([`info@${DOMINIO}`]);
-    expect(correos().at(-1)!.html).toContain('/conectar/');
+    expect(correos().at(-1)!.html).toContain('Crear mi contraseña');
     // La maqueta ya no hace falta.
     await pasada();
     expect(docker.borrados).toEqual([`maqueta-${SLUG}`]);

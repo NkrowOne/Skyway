@@ -447,7 +447,8 @@ contenido, se guardan sin datos ocultos y cifradas en `DATA_DIR/solicitudes`
 (`solicitudes.key`), sin el nombre original y sin dirección pública. La clave de la
 web solo puede subir. Se ven en `GET /api/requests/:id` (`imagenes`) y se descargan
 en `GET /api/requests/:id/imagenes/:imagen`, auditado. Se eliminan con la solicitud y
-a los 90 días de recibirlas o, si se contrata, de aceptar el presupuesto.
+a los 90 días de recibirlas o, si se contrata, de aceptar el presupuesto. Mientras el alta
+de su web siga en curso se conservan, y se eliminan 90 días después de publicarla o de cancelarla.
 
 ## Lanzar cliente
 

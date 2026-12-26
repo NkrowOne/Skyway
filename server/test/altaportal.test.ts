@@ -116,12 +116,12 @@ describe('el resumen de la cuenta', () => {
     expect((await resumen(otra.id, ajeno)).json().altas).toEqual([]);
   });
 
-  it('terminada: el enlace deja de darse a los 7 días; cancelada: no aparece', () => {
+  it('terminada: el enlace deja de darse a los 14 días; cancelada: no aparece', () => {
     alta({ estado: 'hecho', dominio: 'ruiz.es', hecha_at: Date.now() });
     alta({ estado: 'cancelada' });
     const [a, ...resto] = altasDeCuenta(ws.id);
     expect(resto).toEqual([]);
     expect(a.url).toContain('/dominio/');
-    expect(altasDeCuenta(ws.id, Date.now() + 8 * DIA)[0].url).toBeNull();
+    expect(altasDeCuenta(ws.id, Date.now() + 15 * DIA)[0].url).toBeNull();
   });
 });

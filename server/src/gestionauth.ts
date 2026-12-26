@@ -216,6 +216,7 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'POST /api/altas-web/:id/codigo-traslado',
   'POST /api/altas-web/:id/primeros-pasos',
   'GET /api/altas-web/:id/contenidos/:contenido',
+  'POST /api/altas-web/:id/contenidos-recibidos',
   // Compra de dominios: ver el estado (nunca los secretos) y el tope. Las claves
   // del registrador solo se cambian en Skyway con sesión de navegador.
   'GET /api/registrador/ajustes',

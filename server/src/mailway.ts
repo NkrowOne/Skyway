@@ -1618,6 +1618,11 @@ export function resetMailboxPassword(mailboxId: string): Promise<{ ok: boolean; 
   return mailwayFetch(`/api/mailboxes/${enc(mailboxId)}/password`, { method: 'POST', body: {} });
 }
 
+/** Pone la contraseña que ha elegido el titular. Quien la pide es quien la conoce: no se devuelve. */
+export async function setMailboxPassword(mailboxId: string, password: string): Promise<void> {
+  await mailwayFetch(`/api/mailboxes/${enc(mailboxId)}/password`, { method: 'POST', body: { password } });
+}
+
 /**
  * Elimina un dominio de correo con sus buzones (RGPD 2, `supresion.ts`). La
  * confirmación es el propio dominio, como en el panel de Mailway. Mailway
