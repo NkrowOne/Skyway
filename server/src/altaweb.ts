@@ -982,7 +982,7 @@ function avisarSinRegistrador(a: AltaRow, motivo: string): void {
     label: 'Alta web',
     preheader: 'El cliente quiere un dominio y espera una respuesta.',
     heading: 'Un cliente quiere un dominio nuevo',
-    paragraphs: ['La página del alta no le ha podido ofrecer uno y le ha dicho que le escribirá una persona del equipo. Corrige el motivo y escríbele.'],
+    paragraphs: ['La página del alta no ha podido ofrecer ningún dominio al cliente y le ha indicado que una persona del equipo se pondrá en contacto. Corrige la causa y escríbele.'],
     details: detallesAviso(a, motivo),
     workspaceId: a.workspace_id,
     type: 'alta_web',

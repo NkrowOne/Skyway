@@ -87,7 +87,7 @@ export async function crearContrasena(a: AltaRow, email: string, contrasena: str
     throw yaCreada();
   }
   if (contrasenaDebil(contrasena, b.enMailway.email)) {
-    throw new AltaError(400, 'contrasena_debil', 'Es fácil de adivinar. Evita tu dirección, el nombre de tu negocio y las series de números.');
+    throw new AltaError(400, 'contrasena_debil', 'La contraseña es fácil de adivinar. Evita tu dirección, el nombre de tu negocio y las series de números.');
   }
   enCurso.add(b.id);
   try {
