@@ -101,7 +101,7 @@ async function abrir(webhookUrl: string | null): Promise<{ puntos: Punto[]; ctx:
     const dias = Math.floor((caduca - Date.now()) / DIA_MS);
     puntos.push(
       sin.length
-        ? { id: 'token', titulo: 'Token de acceso', estado: 'falta', detalle: `Le falta el permiso ${sin.join(' y ')}.` }
+        ? { id: 'token', titulo: 'Token de acceso', estado: 'falta', detalle: sin.length > 1 ? `Le faltan los permisos ${sin.join(' y ')}.` : `Le falta el permiso ${sin[0]}.` }
         : caduca && dias < 30
           ? { id: 'token', titulo: 'Token de acceso', estado: 'aviso', detalle: dias < 1 ? 'Caduca en menos de un día. Es válido para pruebas; después, sustitúyelo por el de un usuario del sistema.' : `Caduca dentro de ${dias} ${dias === 1 ? 'día' : 'días'}.` }
           : { id: 'token', titulo: 'Token de acceso', estado: 'bien', detalle: 'Válido y con los permisos necesarios.' },

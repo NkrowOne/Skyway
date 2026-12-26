@@ -732,9 +732,11 @@ function ConexionMeta() {
           registrar.mutate();
         }}
       >
-        <Field label="Registrar un número nuevo" hint="Elige un PIN de 6 cifras y guárdalo: Meta lo pide si el número cambia de sistema. Los mensajes se guardan en Alemania. El número de prueba no lo necesita.">
-          <input className="input w-48" type="password" inputMode="numeric" autoComplete="new-password" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} maxLength={6} />
-        </Field>
+        <div className="w-full max-w-sm">
+          <Field label="Registrar un número nuevo" hint="Elige un PIN de 6 cifras y guárdalo: Meta lo pide si el número cambia de sistema. Los mensajes se guardan en Alemania. El número de prueba no lo necesita.">
+            <input className="input w-48" type="password" inputMode="numeric" autoComplete="new-password" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} maxLength={6} />
+          </Field>
+        </div>
         <Button type="submit" size="sm" variant="secondary" loading={registrar.isPending} disabled={pin.length !== 6 || ocupado}>
           Registrar número
         </Button>
