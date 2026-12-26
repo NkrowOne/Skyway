@@ -50,10 +50,12 @@ export function liberarPagosExtra(now = Date.now()): number {
       // El alta vuelve a escribir al cliente (`recordatorio_at` vacío) y, si no
       // contesta, manda un solo recordatorio antes de avisar a una persona.
       const n = negocioRun(
-        `UPDATE altas_web SET estado = 'esperando_dominio', modo = ?, dominio = NULL, extra_quote_id = NULL,
+        `UPDATE altas_web SET estado = 'esperando_dominio', modo = ?, dominio = NULL, dominio_pedido = NULL, extra_quote_id = NULL, extension = CASE WHEN ? THEN extension END,
                 siguiente_at = ?, recordatorio_at = NULL, recordatorios = 1, intentos = 0, ultimo_error = NULL, updated_at = ?
           WHERE id = ? AND estado = 'esperando_pago_extra' AND extra_quote_id IS ?`,
         eraSobrecoste ? 'nuevo' : 'pendiente',
+        // La terminación era la de ese presupuesto: sin pagarlo, puede solicitar otra.
+        eraSobrecoste ? 1 : 0,
         now,
         now,
         a.id,

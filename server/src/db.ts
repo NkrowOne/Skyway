@@ -1,14 +1,16 @@
 import Database from 'better-sqlite3';
 import { crearEsquemaCobrosRetirados } from './cobroretiradoesquema';
 import { crearEsquemaConfirmaciones } from './confirmacionesesquema';
-import { crearEsquemaDocumentos } from './documentosesquema';
+import { crearDisparadoresEnlaceFirma, crearEsquemaDocumentos } from './documentosesquema';
 import { crearEsquemaAsistente } from './asistenteesquema';
 import { crearEsquemaContenidos } from './contenidosesquema';
 import { crearEsquemaAvisosBuzon } from './avisosbuzonesquema';
 import { crearEsquemaBuzonesContratados } from './buzonescontratadosesquema';
+import { crearEsquemaAprobaciones } from './aprobacionesesquema';
 import { crearEsquemaCorreosPreparados } from './correospreparadosesquema';
 import { crearEsquemaGastos } from './gastosesquema';
 import { crearEsquemaRecomendaciones } from './recomendacionesesquema';
+import { crearEsquemaTarjetaGuardada } from './tarjetaguardadaesquema';
 import { crearEsquemaPlazos } from './plazosfiscalesesquema';
 import { crearEsquemaRegistrosDespliegue } from './registrosdespliegueesquema';
 import { exigirCambioPermitido, exigirCuentaViva } from './cuentasuprimida';
@@ -65,7 +67,7 @@ import { crearEsquemaAvisosPorEnviar } from './avisosporenviaresquema';
 import { crearEsquemaEnviosGestion } from './enviosgestionesquema';
 import { crearEsquemaEncargosWeb } from './encargoswebesquema';
 import { crearEsquemaMinutos } from './minutostrabajo';
-import { id, now, PROJECT_SLUGS_RESERVADOS, safeParse, slugify } from './util';
+import { id, nombreBaseDocker, nombresDockerChocan, now, PROJECT_SLUGS_RESERVADOS, safeParse, slugify } from './util';
 
 /**
  * Cuotas y módulos amplios para las cuentas creadas al migrar el campo antiguo
@@ -771,6 +773,24 @@ export function initDb(): void {
   ensureColumn('workspaces', 'dunning_since', 'INTEGER');
   ensureColumn('workspaces', 'last_dunning_action_at', 'INTEGER');
   ensureColumn('workspaces', 'dunning_exempt', 'INTEGER NOT NULL DEFAULT 0');
+  // «Sin facturación» (cuentas propias o personales): no se generan facturas
+  // automáticas. No toca límites ni servicios.
+  ensureColumn('workspaces', 'billing_exempt', 'INTEGER NOT NULL DEFAULT 0');
+  // Periodos que el operador decidió no facturar al eliminar su borrador: sin
+  // esta marca, el ciclo lo volvería a calcular en la pasada siguiente.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS billing_skipped_periods (
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      period_start INTEGER NOT NULL,
+      period_end   INTEGER NOT NULL,
+      reason       TEXT NOT NULL,
+      base_cents   INTEGER NOT NULL,
+      currency     TEXT NOT NULL,
+      created_by   TEXT NOT NULL,
+      created_at   INTEGER NOT NULL,
+      PRIMARY KEY (workspace_id, period_start)
+    )
+  `);
   // Fecha de contratación del plan actual: ancla el aniversario de las cuotas
   // ANUALES (una cuota anual solo se factura en el ciclo que contiene su
   // aniversario, no en cada ciclo mensual). Se refresca al cambiar de plan, así
@@ -1175,6 +1195,13 @@ export function initDb(): void {
   // Acuse de recibo a quien rellena el formulario: 'pendiente', 'enviado' u 'omitido'; vacío, no se pidió.
   ensureColumn('requests', 'acuse', 'TEXT');
   ensureColumn('requests', 'acuse_at', 'INTEGER');
+  // El número que ve el cliente, «SOL-7K4Q» (`requests.ts`). Las anteriores a esto no tienen.
+  ensureColumn('requests', 'numero', 'TEXT');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_requests_numero ON requests(numero) WHERE numero IS NOT NULL');
+  // Correo de «solicitud resuelta» (`cierresolicitud.ts`): 'pendiente', 'enviado' u 'omitido'; vacío, no toca.
+  ensureColumn('requests', 'cierre', 'TEXT');
+  ensureColumn('requests', 'cierre_at', 'INTEGER');
+  db.exec("CREATE INDEX IF NOT EXISTS idx_requests_cierre ON requests(cierre, cierre_at) WHERE cierre = 'pendiente'");
   // La última vez que se contestó desde el panel (`respuestasolicitud.ts`).
   ensureColumn('requests', 'respondida_at', 'INTEGER');
   ensureColumn('requests', 'auto_quote_estado', 'TEXT');
@@ -1267,13 +1294,21 @@ export function initDb(): void {
   crearEsquemaGastos(db);
   // Recomendaciones entre clientes (esquema en `recomendacionesesquema.ts`).
   crearEsquemaRecomendaciones(db);
+  // Tarjeta guardada con permiso del cliente y cobro de las renovaciones (esquema en `tarjetaguardadaesquema.ts`).
+  crearEsquemaTarjetaGuardada(db);
+  ensureColumn('tarjetas_guardadas', 'tipo', "TEXT NOT NULL DEFAULT 'card'");
+  ensureColumn('tarjetas_guardadas', 'cuota', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('tarjetas_guardadas', 'cuota_precios', 'TEXT');
+  ensureColumn('tarjetas_guardadas', 'banco', 'TEXT');
+  ensureColumn('tarjetas_guardadas', 'mandato', 'TEXT');
+  ensureColumn('pending_charges', 'aceptado', 'INTEGER NOT NULL DEFAULT 0');
   crearEsquemaAvisosBuzon(db);
   crearEsquemaPlazos(db);
   // Conversaciones del asistente con IA (esquema en `asistenteesquema.ts`).
   crearEsquemaAsistente(db);
   // Fotografías y textos que sube el cliente para su web (esquema en `contenidosesquema.ts`).
   crearEsquemaContenidos(db);
-  // La declaración de un cambio pedido por WhatsApp (`declaracioncambio.ts`): de qué solicitud, por dónde y desde qué número.
+  // La declaración de un cambio solicitado por WhatsApp (`declaracioncambio.ts`): de qué solicitud, por dónde y desde qué número.
   ensureColumn('declaraciones_contenidos', 'solicitud_id', 'TEXT');
   ensureColumn('declaraciones_contenidos', 'canal', 'TEXT');
   ensureColumn('declaraciones_contenidos', 'numero', 'TEXT');
@@ -1291,12 +1326,16 @@ export function initDb(): void {
   crearEsquemaRegistrosDespliegue(db);
   // Correos sueltos que se revisan antes de enviarlos (esquema en `correospreparadosesquema.ts`).
   crearEsquemaCorreosPreparados(db);
+  // Lo que espera el «sí» de una persona (esquema en `aprobacionesesquema.ts`).
+  crearEsquemaAprobaciones(db);
 
   // Exportaciones de los datos de una cuenta (RGPD 1, bloque propio al final).
   ensureExportacionesSchema();
 
   // Supresiones de los datos de una cuenta (RGPD 2, bloque propio al final).
   ensureSupresionesSchema();
+  // El enlace del aviso de firma se borra al cambiar quien firma o la cuenta (necesita las tablas de las bajas).
+  crearDisparadoresEnlaceFirma(db);
 
   // Transferencias recibidas en Qonto y su conciliación (bloque propio al final).
   ensureQontoSchema();
@@ -2179,6 +2218,9 @@ export function createService(
   identidad: Identidad = { id: id('svc'), created_at: now() },
 ): ServiceRow {
   guardaServicios?.alCrear(projectId, type, cfg);
+  if (nombreDockerOcupado(projectId, slug)) {
+    throw Object.assign(new Error('Ya hay un servicio con un nombre equivalente en el servidor. Elige otro nombre.'), { statusCode: 409 });
+  }
   // Toda web nueva mide sus visitas sin que nadie lo active (visitas.ts).
   if (type !== 'database' && (cfg as { visitas?: unknown }).visitas === undefined) cfg = { ...cfg, visitas: 'auto' } as ServiceConfig;
   const row = { ...identidad, project_id: projectId, name, slug, type, config: cfg };
@@ -2220,12 +2262,25 @@ export function serviceSlugExists(projectId: string, slug: string): boolean {
   return !!stmt('SELECT 1 FROM services WHERE project_id = ? AND slug = ?').get(projectId, slug);
 }
 
+/**
+ * ¿Otro servicio, de cualquier proyecto, usaría ese nombre en Docker? Sin esto, el despliegue de uno
+ * sustituye el contenedor del otro y comparten volumen, aunque sean de cuentas distintas.
+ */
+export function nombreDockerOcupado(projectId: string, slug: string): boolean {
+  const proyecto = getProject(projectId);
+  if (!proyecto) return false;
+  const base = nombreBaseDocker(proyecto.slug, slug);
+  const filas = stmt('SELECT s.project_id AS id, p.slug AS p, s.slug AS s FROM services s JOIN projects p ON p.id = s.project_id')
+    .all() as { id: string; p: string; s: string }[];
+  return filas.some((f) => !(f.id === projectId && f.s === slug) && nombresDockerChocan(base, nombreBaseDocker(f.p, f.s)));
+}
+
 /** Slug libre en el proyecto para un servicio con ese nombre (`web`, `web-2`…). */
 export function uniqueServiceSlug(projectId: string, name: string): string {
   const base = slugify(name);
   let slug = base;
   let i = 2;
-  while (serviceSlugExists(projectId, slug)) slug = `${base}-${i++}`;
+  while (serviceSlugExists(projectId, slug) || nombreDockerOcupado(projectId, slug)) slug = `${base}-${i++}`;
   return slug;
 }
 
@@ -4352,6 +4407,7 @@ export function createWorkspaceRow(name: string, init: WorkspaceInit = {}): Work
     dunning_since: null,
     last_dunning_action_at: null,
     dunning_exempt: 0,
+    billing_exempt: 0,
     ai_suspended: 0,
     notes: init.notes ?? null,
     // Sin modo propio: la cuenta nueva hereda el modo de consumo de su plan.
@@ -4398,7 +4454,7 @@ const WORKSPACE_COLUMNS = new Set([
   'name', 'plan_id', 'cpu_cores', 'memory_mb', 'disk_mb', 'max_projects', 'max_services',
   'max_members', 'modules_override', 'owner_disabled_modules', 'status', 'billing_email',
   'billing_tax_id', 'billing_address', 'billing_country', 'billing_day', 'discount_pct', 'notes',
-  'ai_suspended', 'dunning_stage', 'dunning_since', 'last_dunning_action_at', 'dunning_exempt',
+  'ai_suspended', 'dunning_stage', 'dunning_since', 'last_dunning_action_at', 'dunning_exempt', 'billing_exempt',
   'plan_since', 'last_billed_period_end',
   // Presupuestos y solicitudes: persona de contacto de la cuenta.
   'contact_name', 'contact_phone',
@@ -5141,6 +5197,42 @@ export function openDraftForCycle(workspaceId: string, periodStart: number): Inv
     .get(workspaceId, periodStart) as InvoiceRow | undefined;
 }
 
+/** Periodo que se decidió no facturar, con lo que pide Finanzas para justificarlo. */
+export interface SkippedPeriodRow {
+  workspace_id: string;
+  period_start: number;
+  period_end: number;
+  reason: string;
+  /** Base que se deja sin facturar (sin IVA). */
+  base_cents: number;
+  currency: string;
+  created_by: string;
+  created_at: number;
+}
+
+export function skipBillingPeriod(row: Omit<SkippedPeriodRow, 'created_at'>): void {
+  stmt(
+    `INSERT OR REPLACE INTO billing_skipped_periods (workspace_id, period_start, period_end, reason, base_cents, currency, created_by, created_at)
+     VALUES (@workspace_id, @period_start, @period_end, @reason, @base_cents, @currency, @created_by, @created_at)`,
+  ).run({ ...row, created_at: now() });
+}
+
+export function listSkippedBillingPeriods(workspaceId: string): SkippedPeriodRow[] {
+  return stmt('SELECT * FROM billing_skipped_periods WHERE workspace_id = ? ORDER BY period_start ASC').all(workspaceId) as SkippedPeriodRow[];
+}
+
+export function deleteSkippedBillingPeriod(workspaceId: string, periodStart: number): void {
+  stmt('DELETE FROM billing_skipped_periods WHERE workspace_id = ? AND period_start = ?').run(workspaceId, periodStart);
+}
+
+/** ¿El inicio de ese periodo cae en uno que no se factura? Devuelve el fin del tramo sin facturar. */
+export function skippedBillingPeriodEnd(workspaceId: string, periodStart: number): number | null {
+  const row = stmt(
+    'SELECT MAX(period_end) AS fin FROM billing_skipped_periods WHERE workspace_id = ? AND period_start <= ? AND period_end > ?',
+  ).get(workspaceId, periodStart, periodStart) as { fin: number | null };
+  return row.fin;
+}
+
 /** Rectificativas vivas (no anuladas) que corrigen una factura dada. */
 export function listRectificationsOf(invoiceId: string): InvoiceRow[] {
   return stmt("SELECT * FROM workspace_invoices WHERE rectifies_invoice_id = ? AND status <> 'void' ORDER BY created_at ASC")
@@ -5161,10 +5253,10 @@ export function getPendingCharge(chargeId: string): PendingChargeRow | undefined
 }
 
 export function createPendingCharge(row: Omit<PendingChargeRow, 'id' | 'created_at' | 'status' | 'invoice_id'>): PendingChargeRow {
-  const full: PendingChargeRow = { ...row, id: id('chg'), status: 'pending', invoice_id: null, created_at: now() };
+  const full: PendingChargeRow = { ...row, aceptado: row.aceptado ?? 0, id: id('chg'), status: 'pending', invoice_id: null, created_at: now() };
   stmt(
-    `INSERT INTO pending_charges (id, workspace_id, product_id, label, kind, qty, unit_cents, tax_rate, irpf_rate, status, invoice_id, created_at)
-     VALUES (@id, @workspace_id, @product_id, @label, @kind, @qty, @unit_cents, @tax_rate, @irpf_rate, @status, @invoice_id, @created_at)`,
+    `INSERT INTO pending_charges (id, workspace_id, product_id, label, kind, qty, unit_cents, tax_rate, irpf_rate, status, aceptado, invoice_id, created_at)
+     VALUES (@id, @workspace_id, @product_id, @label, @kind, @qty, @unit_cents, @tax_rate, @irpf_rate, @status, @aceptado, @invoice_id, @created_at)`,
   ).run(full);
   return full;
 }
@@ -6216,6 +6308,8 @@ function ensureProvisionSchema(): void {
   // Minutos de cambios: los que incluye una cuota cada mes o los que cubre un pago único (`minutoscuenta.ts`).
   ensureColumn('catalog_products', 'change_minutes', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('quotes', 'provision_notified_at', 'INTEGER');
+  // A quién confirmó una persona dar acceso al enviarlo (`accesoConfirmado`, quotes.ts).
+  ensureColumn('quotes', 'acceso_confirmado', 'TEXT');
   db.exec(`
     CREATE TABLE IF NOT EXISTS provision_jobs (
       id TEXT PRIMARY KEY,
@@ -6368,10 +6462,12 @@ function ensureCobroEnCursoSchema(): void {
  * - `workspaces.stripe_customer_id`: el cliente de Stripe de la cuenta (la
  *   transferencia de Stripe lo exige y le da siempre el mismo IBAN).
  * - `quotes.propuesta_slug`: la maqueta que acompaña al presupuesto.
+ * - `quotes.preview_url`: la vista previa de la web, si no es esa maqueta.
  */
 function ensureAltaWebSchema(): void {
   ensureColumn('workspaces', 'stripe_customer_id', 'TEXT');
   ensureColumn('quotes', 'propuesta_slug', 'TEXT');
+  ensureColumn('quotes', 'preview_url', 'TEXT');
   db.exec(`
     CREATE TABLE IF NOT EXISTS altas_web (
       id TEXT PRIMARY KEY,
@@ -6452,6 +6548,10 @@ function ensureAltaWebSchema(): void {
   // corresponde) o `no_enviar` (el cliente no lo quiere), y el último intento.
   ensureColumn('altas_web', 'primeros_pasos', 'TEXT');
   ensureColumn('altas_web', 'primeros_pasos_at', 'INTEGER');
+  // Tras cobrar, la web no se publica hasta que consta su revisión completa, atada a los ficheros que se miraron.
+  ensureColumn('altas_web', 'revisada_at', 'INTEGER');
+  ensureColumn('altas_web', 'revisada_por', 'TEXT');
+  ensureColumn('altas_web', 'revisada_huella', 'TEXT');
   // Cuándo quedó entera y desplegada la web, y cuándo se puso su DNS en Cloudflare:
   // sin la fecha, el paso se repite (un corte a mitad dejaba la web sin archivos).
   ensureColumn('altas_web', 'web_at', 'INTEGER');
@@ -6470,6 +6570,8 @@ function ensureAltaWebSchema(): void {
   ensureColumn('altas_web', 'retraso_cliente_at', 'INTEGER');
   // Sobrecostes ya cobrados: si el nombre se pierde antes de comprarlo, valen para el siguiente.
   ensureColumn('altas_web', 'sobrecoste_pagado_cents', 'INTEGER NOT NULL DEFAULT 0');
+  // El nombre que solicita el cliente con su presupuesto: se registra al cobrarlo, sin volver a preguntar.
+  ensureColumn('altas_web', 'dominio_pedido', 'TEXT');
   // El aviso de cookies de la web publicada está cambiando: si se corta, se repite entero.
   ensureColumn('altas_web', 'cookies_pendiente', 'INTEGER NOT NULL DEFAULT 0');
   // Las altas anteriores a estas columnas: su historial dice hasta dónde llegaron.
@@ -6618,6 +6720,7 @@ function ensureCaptacionSchema(): void {
   ensureColumn('captacion_respuestas', 'enviada_at', 'INTEGER');
   // La solicitud a la que responde, por el código del asunto (`solicitudDelCorreo`).
   ensureColumn('captacion_respuestas', 'solicitud_id', 'TEXT');
+  ensureColumn('captacion_respuestas', 'cuentas', 'TEXT');
   db.exec('CREATE INDEX IF NOT EXISTS idx_captacion_resp_solicitud ON captacion_respuestas(solicitud_id) WHERE solicitud_id IS NOT NULL');
   // Cuándo salió el correo que avisa a la administración; vacío, falta por avisar.
   if (ensureColumn('captacion_respuestas', 'aviso_at', 'INTEGER')) db.exec('UPDATE captacion_respuestas SET aviso_at = created_at');
@@ -7005,9 +7108,10 @@ export interface StripeCobroRow {
 export function apuntarStripeCobro(c: { invoice_id: string; workspace_id: string | null; session_id: string; paid_at: number }): StripeCobroRow {
   const ts = now();
   stmt(
-    `INSERT OR IGNORE INTO stripe_cobros (id, invoice_id, workspace_id, session_id, paid_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
-  ).run(id('scb'), c.invoice_id, c.workspace_id, c.session_id, c.paid_at, ts, ts);
+    `INSERT OR IGNORE INTO stripe_cobros (id, invoice_id, workspace_id, session_id, payment_intent_id, paid_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    // Un cobro con la tarjeta guardada no tiene sesión: su id es ya el del pago, y así una devolución temprana encuentra la factura.
+  ).run(id('scb'), c.invoice_id, c.workspace_id, c.session_id, c.session_id.startsWith('pi_') ? c.session_id : null, c.paid_at, ts, ts);
   return stmt('SELECT * FROM stripe_cobros WHERE session_id = ?').get(c.session_id) as StripeCobroRow;
 }
 
@@ -7300,6 +7404,8 @@ function ensureAceptacionesLegalesSchema(): void {
   ensureColumn('aceptaciones_legales', 'casilla', "casilla TEXT NOT NULL DEFAULT ''");
   // Solo las cláusulas, sin los datos de Nubimio: no cambia dentro de una versión.
   ensureColumn('textos_legales', 'huella_texto', "huella_texto TEXT NOT NULL DEFAULT ''");
+  // El documento con sus títulos y párrafos: la copia que va en el correo de aceptación.
+  ensureColumn('textos_legales', 'cuerpo', "cuerpo TEXT NOT NULL DEFAULT ''");
 }
 // ---------- fin de Documentos legales ----------
 // ---------- Exportaciones de los datos de una cuenta ----------

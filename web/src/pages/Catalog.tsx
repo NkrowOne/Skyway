@@ -229,7 +229,7 @@ export default function CatalogPage() {
   const metered = draft && (draft.billingModel === 'metered' || draft.billingModel === 'tiered');
 
   return (
-    <div className="mx-auto max-w-[1000px] px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-[62.5rem] px-4 py-7 sm:px-6 sm:py-10">
       <Link to="/workspaces" className="mb-4 inline-flex items-center gap-1.5 text-xs text-subtle hover:text-txt max-sm:-mt-2 max-sm:mb-2 max-sm:py-2">
         <ArrowLeft size={13} /> Cuentas y clientes
       </Link>
@@ -297,7 +297,7 @@ export default function CatalogPage() {
         {draft && (
           <div className="flex flex-col gap-3.5">
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div className="col-span-2"><Field label="Nombre"><input className="input" value={draft.name} onChange={(e) => set({ name: e.target.value })} autoFocus placeholder="Hosting Pro, IA GPT-4o" /></Field></div>
+              <div className="col-span-2"><Field label="Nombre"><input className="input" value={draft.name} onChange={(e) => set({ name: e.target.value })} autoFocus placeholder="Ej.: Hosting Pro, IA GPT-4o" /></Field></div>
               <Field label="Categoría">
                 <select className="input" value={draft.category} onChange={(e) => set({ category: e.target.value as ProductCategory })}>
                   {CATEGORIA_ORDEN.map((c) => <option key={c} value={c}>{CATEGORIA_LABEL[c]}</option>)}
@@ -311,7 +311,7 @@ export default function CatalogPage() {
             </div>
 
             <Field label="Servicio" hint="Nombre común del pago único y las cuotas de una misma venta. Vacío: el producto es un servicio por sí mismo">
-              <input className="input" maxLength={80} list="servicios-del-catalogo" value={draft.serviceGroup} onChange={(e) => set({ serviceGroup: e.target.value })} placeholder="Solo correo Negocio" />
+              <input className="input" maxLength={80} list="servicios-del-catalogo" value={draft.serviceGroup} onChange={(e) => set({ serviceGroup: e.target.value })} placeholder="Ej.: Solo correo Negocio" />
               <datalist id="servicios-del-catalogo">{servicios.map((n) => <option key={n} value={n} />)}</datalist>
             </Field>
 
@@ -391,11 +391,11 @@ export default function CatalogPage() {
             {draft.billingModel === 'tiered' && (
               <Field label="Tramos de precio" hint="Si «hasta» se deja vacío, es el último tramo (sin límite)">
                 <div className="flex flex-col gap-1.5">
-                  <div className="grid grid-cols-[1fr_1fr_36px] items-center gap-2 px-1 text-xs text-subtle">
+                  <div className="grid grid-cols-[1fr_1fr_2.25rem] items-center gap-2 px-1 text-xs text-subtle">
                     <span>Hasta (unidades)</span><span>Precio / unidad</span><span />
                   </div>
                   {draft.tiers.map((t, i) => (
-                    <div key={t.id} className="grid grid-cols-[1fr_1fr_36px] items-center gap-2">
+                    <div key={t.id} className="grid grid-cols-[1fr_1fr_2.25rem] items-center gap-2">
                       <input className="input tnum" type="number" inputMode="numeric" min={1} placeholder="∞" value={t.upTo} onChange={(e) => setTier(i, { upTo: e.target.value })} />
                       <input className="input tnum" type="number" inputMode="decimal" min={0} step="0.001" value={t.unitUnits} onChange={(e) => setTier(i, { unitUnits: e.target.value })} />
                       <button type="button" onClick={() => set({ tiers: draft.tiers.filter((_, idx) => idx !== i) })} className="justify-self-center rounded-md p-1.5 text-subtle hover:bg-err/[.12] hover:text-err disabled:opacity-30 max-sm:p-2.5" disabled={draft.tiers.length <= 1} title="Eliminar tramo" aria-label="Eliminar tramo"><Trash2 size={13} /></button>
@@ -633,7 +633,7 @@ function AlContratarlo({
 
         {!usoOTramos && b.kind === 'web' && (
           <p className="text-xs leading-5 text-sub">
-            Al cobrarse, publica la maqueta del presupuesto en la cuenta del cliente, le pide el dominio y crea el buzón.
+            Al cobrarse, publica la maqueta del presupuesto en la cuenta del cliente, le solicita el dominio y crea el buzón.
           </p>
         )}
 
@@ -654,7 +654,7 @@ function AlContratarlo({
 
         {!usoOTramos && b.kind === 'mailboxes' && (
           <p className="text-xs leading-5 text-sub">
-            Al cobrarse, pide al cliente su dominio y sus direcciones, crea los buzones contratados y le envía los registros DNS. El correo no se cambia hasta que los buzones existen.
+            Al cobrarse, solicita al cliente su dominio y sus direcciones, crea los buzones contratados y le envía los registros DNS. El correo no se cambia hasta que los buzones existen.
           </p>
         )}
 

@@ -8,6 +8,7 @@
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { assertProjectAccess, assertProjectManage, currentUser, requireAuth } from '../auth';
+import { pideAprobacion } from '../borradosintoken';
 import {
   actualizarPersona,
   calcularPlan,
@@ -32,6 +33,7 @@ import { getProject } from '../db';
 import { MailwayError } from '../mailway';
 import { rateLimit } from '../ratelimit';
 import { ProjectRow } from '../types';
+import { planDeVariablesPara } from '../valorestapados';
 import { domainSchema } from './services';
 
 const hostSchema = z.object({
@@ -165,6 +167,7 @@ export async function domainMigrationRoutes(app: FastifyInstance): Promise<void>
     // Sin promesas: un `onSend` asíncrono deja que el manejador se ejecute tras un rechazo (ver `anotarEnvio`).
     r.addHook('onSend', (_req, reply, payload, seguir) => seguir(null, conCodigo(reply.statusCode, payload)));
     r.addHook('preHandler', requireAuth);
+    r.addHook('preSerialization', (req, _reply, payload, seguir) => seguir(null, planDeVariablesPara(req, payload)));
 
     /** Vista previa: mapa de nombres, correo de Mailway y variables, con su huella. Sin efectos. */
     r.post(
@@ -297,6 +300,7 @@ export async function domainMigrationRoutes(app: FastifyInstance): Promise<void>
         const project = proyecto(req, reply);
         if (!project) return reply;
         const { mid } = req.params as { mid: string };
+        if (pideAprobacion(req, reply, 'baja_dominio')) return reply;
         const { confirm } = confirmSchema.parse(req.body ?? {});
         const vista = await darDeBajaCambio(req, project, mid, confirm);
         reply.code(202);

@@ -24,7 +24,7 @@ import { EnvImportReport, EnvImportResponse, EnvSkipReason } from '../../types';
 import { EnvSuggestion } from '../../types';
 import { copyToClipboard, cx, EMPTY_LIST, EMPTY_RECORD, tieneClave } from '../../utils';
 import { IntegrationsPanel } from '../IntegrationPlan';
-import { Button, CopyButton, EditorBar, ErrorState, Modal, Segmented, Skeleton, useToast } from '../ui';
+import { Button, CopyButton, EditorBar, ErrorState, Modal, Segmented, Skeleton, StatusBadge, useToast } from '../ui';
 
 /** Por qué se dejó fuera una clave del .env del repositorio, en palabras. */
 const SKIP_REASON_LABEL: Record<EnvSkipReason, string> = {
@@ -88,7 +88,7 @@ function ImportRepoModal({
             </div>
           )}
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <Button variant="ghost" onClick={onClose} className="max-sm:h-11">
+            <Button variant="ghost" onClick={onClose}>
               Cerrar
             </Button>
             {done.report.pending.length > 0 && (
@@ -97,7 +97,6 @@ function ImportRepoModal({
                   onAddPending(done.report.pending.map((p) => p.key));
                   onClose();
                 }}
-                className="max-sm:h-11"
               >
                 <Plus size={13} /> Añadir pendientes como filas vacías
               </Button>
@@ -213,7 +212,7 @@ function ImportRepoModal({
           )}
 
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end">
-            <Button variant="ghost" onClick={onClose} className="max-sm:h-11">
+            <Button variant="ghost" onClick={onClose}>
               Cancelar
             </Button>
             {pendingKeys.length > 0 && (
@@ -223,13 +222,13 @@ function ImportRepoModal({
                   onAddPending(pendingKeys);
                   onClose();
                 }}
-                className="max-sm:h-11"
+               
                 title="Inserta las claves sin valor en la tabla para completarlas"
               >
                 <Plus size={13} /> Añadir pendientes como filas vacías
               </Button>
             )}
-            <Button onClick={onApply} loading={applying} disabled={n === 0} className="max-sm:h-11">
+            <Button onClick={onApply} loading={applying} disabled={n === 0}>
               <FileDown size={13} /> {n === 1 ? 'Importar 1 variable' : `Importar ${n} variables`}
             </Button>
           </div>
@@ -589,7 +588,7 @@ function focusField(el: FieldEl | undefined) {
 const SUGGEST_LIST = 'divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface';
 /** Con el pulgar, 40px de alto; con ratón, compacto. */
 const SUGGEST_BTN =
-  'press flex h-8 shrink-0 items-center justify-center gap-1 rounded-md border border-line bg-surface px-2.5 text-xs font-medium text-sub transition-colors hover:border-acc/40 hover:text-txt disabled:cursor-not-allowed disabled:opacity-60 max-sm:h-10 max-sm:px-3';
+  'press flex h-mini shrink-0 items-center justify-center gap-1 rounded-md border border-line bg-surface px-2.5 text-xs font-medium text-sub transition-colors hover:border-acc/40 hover:text-txt disabled:cursor-not-allowed disabled:opacity-60 max-sm:px-3';
 
 /** Una variable sugerida: su nombre, para qué sirve y su acción. */
 function SuggestionItem({ name, detail, children }: { name: string; detail: React.ReactNode; children: React.ReactNode }) {
@@ -638,8 +637,6 @@ function fitHeight(el: HTMLTextAreaElement) {
   el.style.height = `${el.scrollHeight}px`;
   if (parent && parent.scrollTop !== scrollTop) parent.scrollTop = scrollTop;
 }
-
-const BADGE = 'shrink-0 rounded px-1.5 py-0.5 text-micro';
 
 /**
  * Una variable de la tabla. Va en `memo`: cada tecla actualiza una sola fila
@@ -734,15 +731,13 @@ const VariableRow = memo(function VariableRow({
   const placeholder = isRef ? '${{Servicio.VAR}}' : 'valor';
 
   const badge = isDup ? (
-    <span className={cx(BADGE, 'bg-err/15 font-bold text-err')}>Duplicada</span>
+    <StatusBadge size="sm" tone="err" label="Duplicada" />
   ) : isInvalid ? (
-    <span className={cx(BADGE, 'bg-err/15 font-bold text-err')} title="Usa solo letras, números y guiones bajos, sin empezar por un número">
-      No válido
-    </span>
+    <StatusBadge size="sm" tone="err" label="No válido" title="Usa solo letras, números y guiones bajos, sin empezar por un número" />
   ) : status === 'new' ? (
-    <span className={cx(BADGE, 'bg-acc/20 font-semibold text-acc-soft')}>Nueva</span>
+    <StatusBadge size="sm" tone="warn" label="Nueva" />
   ) : status === 'changed' ? (
-    <span className={cx(BADGE, 'bg-warn/15 font-semibold text-warn')}>Cambiada</span>
+    <StatusBadge size="sm" tone="warn" label="Cambiada" />
   ) : null;
 
   const iconBtn =
@@ -762,7 +757,7 @@ const VariableRow = memo(function VariableRow({
         flagged && 'bg-err/[.04]',
       )}
     >
-      <span aria-hidden className={cx('absolute inset-y-0 left-0 w-[3px]', rail)} />
+      <span aria-hidden className={cx('absolute inset-y-0 left-0 w-[0.1875rem]', rail)} />
 
       {/* Nombre */}
       <div className="flex min-w-0 items-center gap-2 pl-1.5 pr-2 pt-1 sm:w-[40%] sm:items-start sm:border-r sm:border-line sm:p-0">
@@ -1604,7 +1599,7 @@ export default function VariablesTab({
 
   // En móvil, a la altura del selector Tabla/.env y con objetivo de dedo.
   const toolBtn =
-    'press flex h-8 items-center justify-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-xs font-medium text-sub transition-colors hover:bg-surface2 hover:text-txt max-sm:h-10 max-sm:min-w-10';
+    'press flex h-mini items-center justify-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-xs font-medium text-sub transition-colors hover:bg-surface2 hover:text-txt max-sm:min-w-11';
 
   return (
     <div className="flex min-h-0 flex-1 flex-col justify-between">
@@ -1894,7 +1889,7 @@ export default function VariablesTab({
               contenido completo de un archivo .env. Los nombres nuevos se guardan en mayúsculas.
             </p>
             <textarea
-              className="input min-h-[320px] w-full rounded-xl border border-line bg-term p-3.5 font-mono leading-relaxed text-txt/95 outline-none focus:border-acc sm:text-xs"
+              className="input min-h-[20rem] w-full rounded-xl border border-line bg-term p-3.5 font-mono leading-relaxed text-txt/95 outline-none focus:border-acc sm:text-xs"
               value={rawText}
               onChange={(e) => {
                 setRawText(e.target.value);

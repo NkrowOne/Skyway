@@ -13,7 +13,7 @@ import path from 'path';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app';
-import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
+import { signToken } from '../src/auth';
 import {
   closeDb,
   createProject,
@@ -24,7 +24,6 @@ import {
   getManagedEnv,
   getService,
   initDb,
-  insertApiToken,
   listAudit,
   listServices,
   setEnv,
@@ -41,7 +40,7 @@ import { mailTargets, mailVarsOf } from '../src/mailenv';
 import { parseManifest } from '../src/manifest';
 import { adviseNeeds, detectNeeds } from '../src/needs';
 import type { DetectedNeeds, GitConfig, ProjectRow, ServiceRow, UserRow } from '../src/types';
-import { hashPassword, randomToken } from '../src/util';
+import { hashPassword } from '../src/util';
 import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
@@ -87,10 +86,8 @@ async function githubFetch(input: string | URL | Request, init: RequestInit = {}
 
 // ---------- utilidades ----------
 
-function bearerFor(user: UserRow): Record<string, string> {
-  const secret = `${API_TOKEN_PREFIX}${randomToken(24)}`;
-  insertApiToken({ user_id: user.id, name: 'pruebas', token_hash: hashApiToken(secret), prefix: secret.slice(0, 12), expires_at: null });
-  return { authorization: `Bearer ${secret}` };
+function sesionDe(user: UserRow): Record<string, string> {
+  return { cookie: `skyway_token=${signToken(user.id)}`, 'sec-fetch-site': 'same-origin' };
 }
 
 async function call(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, headers: Record<string, string>, body?: unknown) {
@@ -192,14 +189,14 @@ beforeAll(async () => {
   const modules = JSON.stringify(['mail', 'domains', 'databases']);
   const wsA = createWorkspaceRow('Tienda', { cpu_cores: 64, memory_mb: 131072, modules_override: modules, max_services: 100 });
   projA = createProject('Tienda', 'tienda', null, wsA.id);
-  ownerA = bearerFor(createUser('owner@example.com', hashPassword('contraseña1'), 'owner', wsA.id));
+  ownerA = sesionDe(createUser('owner@example.com', hashPassword('contraseña1'), 'owner', wsA.id));
   const member = createUser('member@example.com', hashPassword('contraseña1'), 'member', wsA.id);
   setUserProjects(member.id, [projA.id]);
-  memberA = bearerFor(member);
+  memberA = sesionDe(member);
 
   const wsB = createWorkspaceRow('Otro', { cpu_cores: 64, memory_mb: 131072, modules_override: modules });
   projB = createProject('Otro', 'otro', null, wsB.id);
-  ownerB = bearerFor(createUser('ownerb@example.com', hashPassword('contraseña1'), 'owner', wsB.id));
+  ownerB = sesionDe(createUser('ownerb@example.com', hashPassword('contraseña1'), 'owner', wsB.id));
   // Una base de OTRO proyecto: el plan de A no puede reutilizarla jamás.
   dbB = createService(projB.id, 'PostgreSQL', 'postgresql', 'database', { template: 'postgres', version: '16-alpine' });
   setEnv(dbB.id, { DATABASE_URL: 'postgresql://b' });
@@ -367,6 +364,16 @@ describe('manifiesto skyway.json', () => {
     [{ version: 1, integrations: { mail: { mode: 'api' } }, env: { P: { from: 'mail.password' } } }, /mail\.password no existe en el modo API/],
     [{ version: 1, integrations: { mail: { mailbox: 'a+b' } } }, /Buzón no válido/],
     [{ version: 1, integrations: { mongo: {} } }, /campo no admitido \(mongo\)/],
+    [{ version: 1, env: { X: { from: 'mysql.root_password' } } }, /Origen desconocido/],
+    [{ version: 1, integrations: { volumes: [] } }, /al menos una carpeta/],
+    [{ version: 1, integrations: { volumes: ['uploads'] } }, /Carpeta no válida/],
+    [{ version: 1, integrations: { volumes: ['/app/../etc'] } }, /Carpeta no válida/],
+    [{ version: 1, integrations: { volumes: ['/'] } }, /Carpeta no válida/],
+    [{ version: 1, integrations: { volumes: ['/app:/host'] } }, /Carpeta no válida/],
+    [{ version: 1, integrations: { volumes: ['/var/run/docker.sock'] } }, /carpeta del sistema/],
+    [{ version: 1, integrations: { volumes: ['/etc/nginx'] } }, /carpeta del sistema/],
+    [{ version: 1, integrations: { volumes: ['/app/a', '/app/a/b'] } }, /repetida o dentro de otra/],
+    [{ version: 1, integrations: { volumes: ['/a', '/b', '/c', '/d', '/e'] } }, /Como máximo 4 carpetas/],
   ])('rechaza %j', (raw, error) => {
     const r = parseManifest(JSON.stringify(raw));
     expect(r.manifest).toBeNull();
@@ -680,7 +687,7 @@ describe('plan de integraciones', () => {
   it('con la propiedad del dominio pendiente, el correo queda pendiente con su motivo', async () => {
     const ws = createWorkspaceRow('Pendiente', { cpu_cores: 64, memory_mb: 131072, modules_override: JSON.stringify(['mail', 'databases']) });
     const proj = createProject('Pendiente', 'pendiente', null, ws.id);
-    const owner = bearerFor(createUser('owner-p@example.com', hashPassword('contraseña1'), 'owner', ws.id));
+    const owner = sesionDe(createUser('owner-p@example.com', hashPassword('contraseña1'), 'owner', ws.id));
     expect((await call('POST', `/api/projects/${proj.id}/mail/link`, owner, { mode: 'create' })).status).toBe(201);
     mw.requireOwnership = true;
     try {
@@ -699,7 +706,7 @@ describe('plan de integraciones', () => {
   it('sin el módulo «Correo» el correo se bloquea, y sin «Bases de datos» la base', async () => {
     const ws = createWorkspaceRow('Sin módulos', { cpu_cores: 64, memory_mb: 131072, modules_override: JSON.stringify(['domains']) });
     const proj = createProject('Sin módulos', 'sin-modulos', null, ws.id);
-    const owner = bearerFor(createUser('owner-s@example.com', hashPassword('contraseña1'), 'owner', ws.id));
+    const owner = sesionDe(createUser('owner-s@example.com', hashPassword('contraseña1'), 'owner', ws.id));
     const svc = webService(proj, 'Web', { 'skyway.json': MANIFIESTO });
     const r = await call('POST', `/api/services/${svc.id}/integrations/apply`, owner, {});
     expect(r.status, r.raw).toBe(200);
@@ -717,6 +724,84 @@ describe('plan de integraciones', () => {
     expect(r.json.plan.manifestError).toMatch(/PORT/);
     expect(r.json.result.applied).toEqual([]);
     expect(getEnv(svc.id)).toEqual({});
+  });
+});
+
+describe('tienda online: MySQL por partes y carpetas que se conservan', () => {
+  const SUBIDAS = '/srv/tienda/wp-content/uploads';
+  const TIENDA = JSON.stringify({
+    version: 1,
+    integrations: { volumes: [SUBIDAS] },
+    env: {
+      WORDPRESS_DB_HOST: { from: 'mysql.host' },
+      WORDPRESS_DB_USER: { from: 'mysql.user' },
+      WORDPRESS_DB_PASSWORD: { from: 'mysql.password' },
+      WORDPRESS_DB_NAME: { from: 'mysql.database' },
+    },
+  });
+
+  it('con una aprobación, la base y el volumen quedan hechos; repetirlo no crea nada', async () => {
+    const svc = webService(projA, 'Zapatería', { 'skyway.json': TIENDA });
+    const antes = await call('GET', `/api/services/${svc.id}/integrations`, memberA);
+    expect(antes.json.plan.resources).toMatchObject([
+      { key: 'mysql', action: 'create', status: 'apply', canApprove: true },
+      { key: 'volumes', action: 'create', status: 'apply', folders: [SUBIDAS], canApprove: true },
+    ]);
+    expect((getService(svc.id)!.config as GitConfig).volumes).toBeUndefined();
+
+    // Sin la huella no se aprueba.
+    const sin = await call('POST', `/api/services/${svc.id}/integrations/apply`, memberA, {});
+    expect(sin.json.result.pending).toContain(SUBIDAS);
+    expect((getService(svc.id)!.config as GitConfig).volumes).toBeUndefined();
+    expect((getService(svc.id)!.config as GitConfig).integrationsPending).toContain(SUBIDAS);
+
+    const r = await approve(svc.id, memberA);
+    expect(r.status, r.raw).toBe(200);
+    expect(r.json.result.created).toEqual(['MySQL']);
+    expect(r.json.result.pending).toEqual([]);
+    expect(getEnv(svc.id)).toEqual({
+      WORDPRESS_DB_HOST: '${{MySQL.MYSQL_HOST}}',
+      WORDPRESS_DB_USER: '${{MySQL.MYSQL_USER}}',
+      WORDPRESS_DB_PASSWORD: '${{MySQL.MYSQL_PASSWORD}}',
+      WORDPRESS_DB_NAME: '${{MySQL.MYSQL_DATABASE}}',
+    });
+    const cfg = getService(svc.id)!.config as GitConfig;
+    expect(cfg.volumes).toEqual([{ name: `skyway-tienda-${svc.slug}-data`, containerPath: SUBIDAS }]);
+    expect(cfg.integrationsPending).toBeUndefined();
+
+    expect(r.json.plan.resources.map((x: Json) => x.status)).toEqual(['done', 'done']);
+    const otra = await approve(svc.id, memberA);
+    expect(otra.json.result.applied).toEqual([]);
+    expect((getService(svc.id)!.config as GitConfig).volumes).toEqual(cfg.volumes);
+  });
+
+  it('otra carpeta en un despliegue queda pendiente; conserva la que ya había', async () => {
+    const svc = webService(projA, 'Carpetas', { 'skyway.json': JSON.stringify({ version: 1, integrations: { volumes: ['/app/a', '/app/b'] } }) });
+    const cfg = { ...(getService(svc.id)!.config as GitConfig), volumes: [{ name: 'skyway-tienda-carpetas-data', containerPath: '/app/a' }] };
+    updateService(svc.id, svc.name, cfg);
+    const log: string[] = [];
+    reconcileOnDeploy(getService(svc.id)!, getService(svc.id)!.config as GitConfig, (l) => log.push(l));
+    expect(log.join('\n')).toMatch(/requieren aprobación \(Carpetas persistentes: \/app\/b\)/);
+    expect((getService(svc.id)!.config as GitConfig).volumes).toHaveLength(1);
+    await approve(svc.id, memberA);
+    expect((getService(svc.id)!.config as GitConfig).volumes).toEqual([
+      { name: 'skyway-tienda-carpetas-data', containerPath: '/app/a' },
+      { name: 'skyway-tienda-carpetas-data2', containerPath: '/app/b' },
+    ]);
+  });
+
+  it('con varias réplicas no se crea, y «skip» la deja pendiente', async () => {
+    const files = { 'skyway.json': JSON.stringify({ version: 1, integrations: { volumes: ['/app/a'] } }) };
+    const varias = webService(projA, 'Varias', files);
+    updateService(varias.id, varias.name, { ...(getService(varias.id)!.config as GitConfig), replicas: 2 });
+    const r = await approve(varias.id, memberA);
+    expect(r.json.result.blocked[0].reason).toMatch(/varias réplicas/);
+    expect((getService(varias.id)!.config as GitConfig).volumes).toBeUndefined();
+
+    const omitida = webService(projA, 'Omitida', files);
+    const o = await approve(omitida.id, memberA, { skip: ['volumes'] });
+    expect(o.json.result.pending).toEqual(['/app/a']);
+    expect((getService(omitida.id)!.config as GitConfig).volumes).toBeUndefined();
   });
 });
 

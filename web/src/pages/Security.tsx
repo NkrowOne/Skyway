@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { ChevronDown, KeyRound, ScrollText } from 'lucide-react';
 import { api } from '../api';
 import { useMediaQuery } from '../hooks';
-import { Button, Chip, ErrorState, Field, Skeleton, StatusBadge, useToast } from '../components/ui';
+import { Button, ErrorState, Field, Skeleton, StatusBadge, useToast } from '../components/ui';
 import { AuditEntry, SecurityFinding, SecurityReport } from '../types';
 import { cx, fmtDateTime, SEVERITY_LABEL, SEVERITY_TONE } from '../utils';
 
@@ -25,8 +25,8 @@ function ScoreRing({ score, grade }: { score: number; grade: string }) {
     return () => cancelAnimationFrame(raf);
   }, []);
   return (
-    <div className="relative h-[88px] w-[88px] shrink-0">
-      <svg viewBox="0 0 88 88" aria-hidden="true" className="block h-[88px] w-[88px] -rotate-90">
+    <div className="relative h-[5.5rem] w-[5.5rem] shrink-0">
+      <svg viewBox="0 0 88 88" aria-hidden="true" className="block h-[5.5rem] w-[5.5rem] -rotate-90">
         <circle cx="44" cy="44" r="38" fill="none" stroke="var(--color-line)" strokeWidth="7" />
         <circle
           cx="44"
@@ -68,13 +68,13 @@ function SectionHeader({ icon, title, description }: { icon: React.ReactNode; ti
 
 function SecuritySkeleton() {
   return (
-    <div aria-busy className="mx-auto flex max-w-[880px] flex-col gap-5 px-4 py-7 sm:px-6 sm:py-10">
+    <div aria-busy className="mx-auto flex max-w-[55rem] flex-col gap-5 px-4 py-7 sm:px-6 sm:py-10">
       <div>
         <Skeleton className="h-7 w-64" />
         <Skeleton className="mt-2.5 h-4 w-96 max-w-full" />
       </div>
       <div className="card flex items-center gap-6 p-6">
-        <Skeleton className="h-[88px] w-[88px] rounded-full" />
+        <Skeleton className="h-[5.5rem] w-[5.5rem] rounded-full" />
         <div className="flex-1">
           <div className="flex gap-2">
             <Skeleton className="h-6 w-20 rounded-full" />
@@ -166,7 +166,7 @@ export default function SecurityPage() {
   }
 
   return (
-    <div className="mx-auto flex max-w-[880px] flex-col gap-5 px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto flex max-w-[55rem] flex-col gap-5 px-4 py-7 sm:px-6 sm:py-10">
       <div className="mb-2">
         <h1 className="text-2xl font-semibold">Panel de seguridad</h1>
         <p className="mt-1.5 text-sm text-sub">Revisión continua de la configuración de todos los proyectos</p>
@@ -174,27 +174,19 @@ export default function SecurityPage() {
 
       <section className="card flex flex-wrap items-center gap-6 p-6">
         <ScoreRing score={score} grade={grade} />
-        <div className="min-w-[240px] flex-1">
+        <div className="min-w-[15rem] flex-1">
           <div className="flex flex-wrap gap-2">
             {counts.critical > 0 && (
-              <Chip tone="err">
-                <span className="tnum">{counts.critical}</span> crítico{counts.critical !== 1 && 's'}
-              </Chip>
+              <StatusBadge tone="err" label={<><span className="tnum">{counts.critical}</span> crítico{counts.critical !== 1 && 's'}</>} />
             )}
             {counts.warning > 0 && (
-              <Chip tone="warn">
-                <span className="tnum">{counts.warning}</span> advertencia{counts.warning !== 1 && 's'}
-              </Chip>
+              <StatusBadge tone="warn" label={<><span className="tnum">{counts.warning}</span> advertencia{counts.warning !== 1 && 's'}</>} />
             )}
             {counts.info > 0 && (
-              <Chip tone="info">
-                <span className="tnum">{counts.info}</span> informativo{counts.info !== 1 && 's'}
-              </Chip>
+              <StatusBadge tone="neutral" label={<><span className="tnum">{counts.info}</span> informativo{counts.info !== 1 && 's'}</>} />
             )}
             {findings.length === 0 && (
-              <Chip tone="ok" dot>
-                Sin hallazgos
-              </Chip>
+              <StatusBadge tone="ok" label="Sin hallazgos" />
             )}
           </div>
           <p className="mt-2.5 text-xs text-sub">Cada hallazgo crítico resta 25 puntos y cada advertencia, 10.</p>
@@ -217,7 +209,7 @@ export default function SecurityPage() {
                   )}
                 >
                   <summary className="flex cursor-pointer items-center gap-3">
-                    <StatusBadge tone={SEVERITY_TONE[f.severity]} label={SEVERITY_LABEL[f.severity]} dot={false} className="font-semibold" />
+                    <StatusBadge tone={SEVERITY_TONE[f.severity]} label={SEVERITY_LABEL[f.severity]} className="font-semibold" />
                     <span className="min-w-0 flex-1 truncate text-sm font-semibold">{g.base}</span>
                     <span className="tnum ml-auto shrink-0 rounded-md border border-line bg-surface2 px-1.5 py-0.5 text-xs font-medium text-sub">
                       {g.items.length} servicios
@@ -267,7 +259,7 @@ export default function SecurityPage() {
                 )}
               >
                 <summary className="flex cursor-pointer items-center gap-3">
-                  <StatusBadge tone={SEVERITY_TONE[f.severity]} label={SEVERITY_LABEL[f.severity]} dot={false} className="font-semibold" />
+                  <StatusBadge tone={SEVERITY_TONE[f.severity]} label={SEVERITY_LABEL[f.severity]} className="font-semibold" />
                   <span className="min-w-0 flex-1 truncate text-sm font-semibold">{f.title}</span>
                   {f.projectId && (
                     <Link
@@ -362,7 +354,7 @@ export default function SecurityPage() {
             description="Últimos 100 eventos"
           />
           {/* En móvil el select va a 16px: por debajo iOS hace zoom al enfocarlo. */}
-          <select className="input w-auto sm:text-xs" value={auditFilter} onChange={(e) => setAuditFilter(e.target.value)}>
+          <select className="input w-auto" value={auditFilter} onChange={(e) => setAuditFilter(e.target.value)}>
             <option value="">Todo</option>
             <option value="login">Accesos</option>
             <option value="service">Servicios</option>
@@ -387,7 +379,7 @@ export default function SecurityPage() {
             retrying={auditLog.isFetching}
           />
         ) : (
-          <div className="max-h-[380px] overflow-y-auto rounded-lg border border-line">
+          <div className="max-h-[23.75rem] overflow-y-auto rounded-lg border border-line">
             {/*
              * Móvil: cinco columnas no caben en 360px y la tabla obligaba a arrastrar de
              * lado para leer la acción. Cada entrada es una tarjeta con los mismos datos
@@ -435,14 +427,14 @@ export default function SecurityPage() {
                     return (
                       <tr key={entry.id} className={cx('border-t border-line', failed && 'bg-err/[.04]')}>
                         <td className="whitespace-nowrap px-3.5 py-2 font-mono text-xs text-subtle">{fmtDateTime(entry.ts)}</td>
-                        <td className="max-w-[170px] truncate px-3.5 py-2" title={entry.actor}>{entry.actor}</td>
+                        <td className="max-w-[10.625rem] truncate px-3.5 py-2" title={entry.actor}>{entry.actor}</td>
                         <td className="px-3.5 py-2">
                           <span className={cx(failed && 'font-medium text-err')}>
                             {entry.title}
                           </span>
                         </td>
-                        <td className="max-w-[140px] truncate px-3.5 py-2 text-sub lg:max-w-[240px]" title={entry.detail ?? undefined}>{entry.detail ?? entry.target_id ?? ''}</td>
-                        <td className="max-w-[140px] truncate px-3.5 py-2 font-mono text-xs text-subtle" title={entry.ip ?? undefined}>{entry.ip ?? ''}</td>
+                        <td className="max-w-[8.75rem] truncate px-3.5 py-2 text-sub lg:max-w-[15rem]" title={entry.detail ?? undefined}>{entry.detail ?? entry.target_id ?? ''}</td>
+                        <td className="max-w-[8.75rem] truncate px-3.5 py-2 font-mono text-xs text-subtle" title={entry.ip ?? undefined}>{entry.ip ?? ''}</td>
                       </tr>
                     );
                   })}

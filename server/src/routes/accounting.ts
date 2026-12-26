@@ -1,3 +1,4 @@
+import { buzonDeClientes } from '../captacionrespuestas';
 import { guardarSecreto, leerSecreto } from '../ajustessecretos';
 import crypto from 'crypto';
 import { FastifyInstance } from 'fastify';
@@ -5,6 +6,7 @@ import { z } from 'zod';
 import { currentUser, requireAdmin, requireAuth, requireSession } from '../auth';
 import { audit } from '../audit';
 import { anotarRebaja, rebajaDeAutomatizacion } from '../avisoprecios';
+import { avisarSinSesion, diferencias, exigeSesion, sesionOToken } from '../sinsesion';
 import { exigirSesionDeSkyway } from '../gestionauth';
 import { retiradosPorSesion } from '../cobroretirado';
 import { getInvoice, getSetting, getWorkspace, listAllInvoices, listStripeCobros, quoteRefsByInvoice, setSetting } from '../db';
@@ -183,6 +185,8 @@ export function isOverdue(inv: Pick<InvoiceRow, 'status' | 'total_cents' | 'issu
   return due != null && due < nowMs;
 }
 
+const NOMBRE_COBRO = { cardRenewal: 'renovaciones con la tarjeta guardada', monthlyAutopay: 'cobro automático de la cuota mensual', directDebit: 'domiciliación bancaria' } as const;
+
 export async function accountingRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('preHandler', requireAuth);
   app.addHook('preHandler', requireAdmin);
@@ -278,8 +282,8 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     // Con Mailway como transporte el correo sigue saliendo y no se toca.
     if (body.smtpHost !== undefined && !body.smtpHost.trim() && !mailReady()) {
       const auto = getBillingAutomation();
-      if (auto.emailOnIssue || auto.emailOnOverdue || auto.emailOnRenewal || auto.emailOnPaid || auto.emailOnMailboxFull) {
-        setBillingAutomation({ emailOnIssue: false, emailOnOverdue: false, emailOnRenewal: false, emailOnPaid: false, emailOnMailboxFull: false });
+      if (auto.emailOnIssue || auto.emailOnOverdue || auto.emailOnRenewal || auto.emailOnPaid || auto.emailOnMailboxFull || auto.cardRenewal || auto.monthlyAutopay || auto.directDebit) {
+        setBillingAutomation({ emailOnIssue: false, emailOnOverdue: false, emailOnRenewal: false, emailOnPaid: false, emailOnMailboxFull: false, cardRenewal: false, monthlyAutopay: false, directDebit: false });
         audit(req, 'billing_email_on_issue_off', { type: 'system', id: 'billing', detail: 'sin correo saliente' });
       }
     }
@@ -303,8 +307,18 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
         emailOnRenewal: z.boolean().optional(),
         emailOnPaid: z.boolean().optional(),
         emailOnMailboxFull: z.boolean().optional(),
+        cardRenewal: z.boolean().optional(),
+        monthlyAutopay: z.boolean().optional(),
+        directDebit: z.boolean().optional(),
       })
       .parse(req.body ?? {});
+    // Empezar a cobrar automáticamente lo decide una persona; dejar de hacerlo, también un token.
+    const cobros = ['cardRenewal', 'monthlyAutopay', 'directDebit'] as const;
+    const previos = getBillingAutomation();
+    if (req.authMethod !== 'cookie' && cobros.some((k) => body[k] === true && !previos[k])) {
+      const texto = 'Activar el cobro automático exige la sesión del navegador en Skyway.';
+      return req.authMethod === 'gestion' ? exigirSesionDeSkyway(reply, texto) : exigeSesion(reply, 'Activar el cobro automático');
+    }
     // La cancelación nunca puede preceder a la suspensión: se validan los valores ya fusionados.
     const merged = { ...getBillingAutomation(), ...body };
     if (merged.dunningCancelDays < merged.dunningGraceDays) {
@@ -329,9 +343,28 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     if (body.emailOnMailboxFull === true && !mailReady()) {
       return reply.code(400).send({ error: 'Configura primero el correo saliente para poder avisar a los clientes.' });
     }
+    if (body.cardRenewal === true && !mailReady()) {
+      return reply.code(400).send({ error: 'Configura primero el correo saliente: sin el aviso previo no se puede cobrar con la tarjeta guardada.' });
+    }
+    if (body.cardRenewal === true && !getStripeSecretKey()) {
+      return reply.code(400).send({ error: 'Configura primero la clave de Stripe para poder cobrar con la tarjeta guardada.' });
+    }
+    if (body.cardRenewal === true && !buzonDeClientes()) {
+      return reply.code(400).send({ error: 'Conecta primero el buzón de clientes o el general en Captación: las bajas que se piden por correo tienen que leerse antes de cobrar.' });
+    }
+    // Se apoya en lo mismo que las renovaciones: correo, Stripe y el buzón de clientes.
+    if (body.monthlyAutopay === true && !merged.cardRenewal) {
+      return reply.code(400).send({ error: 'Activa primero «Cobrar las renovaciones con la tarjeta guardada».' });
+    }
+    if (body.directDebit === true && !merged.monthlyAutopay) {
+      return reply.code(400).send({ error: 'Activa primero «Cobrar la cuota mensual automáticamente».' });
+    }
+    // Quitar el de abajo quita los que dependen de él.
+    if (body.cardRenewal === false) body.monthlyAutopay = false;
+    if (body.monthlyAutopay === false) body.directDebit = false;
     const antes = getBillingAutomation();
     const automation = setBillingAutomation(body);
-    audit(req, 'billing_automation_updated', { type: 'system', id: 'billing', detail: `auto-emisión ${automation.autoIssue ? 'on' : 'off'}` });
+    audit(req, 'billing_automation_updated', { type: 'system', id: 'billing', detail: [`auto-emisión ${automation.autoIssue ? 'on' : 'off'}`, ...cobros.filter((k) => antes[k] !== automation[k]).map((k) => `${NOMBRE_COBRO[k]}: ${automation[k] ? 'activado' : 'desactivado'}`)].join(' · ') });
     anotarRebaja(req, 'Facturación automática', rebajaDeAutomatizacion(antes, automation), { type: 'system', id: 'billing' });
     return { ok: true, automation };
   });
@@ -620,12 +653,14 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
   });
 
   // Actividad del libro (código, tipo y epígrafe). Fuera de `RUTAS_GESTION`: se
-  // cambia con la sesión de Skyway.
+  // cambia con la sesión de Skyway o con un token de la administración.
   app.get('/api/accounting/actividad', async () => ({ actividad: getActividad() }));
-  app.put('/api/accounting/actividad', { preHandler: requireSession }, async (req, reply) => {
+  app.put('/api/accounting/actividad', { preHandler: sesionOToken }, async (req, reply) => {
     const r = actividadSchema.safeParse(req.body ?? {});
     if (!r.success) return reply.code(400).send({ error: r.error.issues[0]?.message ?? 'Revisa la actividad.', code: 'validation' });
+    const antes = getActividad();
     setActividad(r.data);
+    avisarSinSesion(req, 'Actividad del libro registro cambiada', diferencias({ ...antes }, { ...getActividad() }));
     audit(req, 'accounting_activity_updated', { type: 'system', id: 'accounting', detail: r.data.codigo ? `${r.data.codigo}${r.data.tipo} ${r.data.epigrafe}`.trim() : 'sin actividad' });
     return { actividad: getActividad() };
   });
@@ -647,22 +682,26 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     return { plazo };
   });
 
-  // Las fechas y el régimen, fuera de `RUTAS_GESTION`: solo con la sesión de Skyway.
-  app.put('/api/accounting/plazos/:id', { preHandler: requireSession }, async (req, reply) => {
+  // Las fechas y el régimen, fuera de `RUTAS_GESTION`: con la sesión de Skyway o un token de la administración.
+  app.put('/api/accounting/plazos/:id', { preHandler: sesionOToken }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const r = plazoSchema.safeParse(req.body ?? {});
     if (!r.success) return reply.code(400).send({ error: r.error.issues[0]?.message ?? 'Revisa las fechas.', code: 'validation' });
+    const antes = listarPlazos(Number(/20\d{2}/.exec(id)?.[0] ?? 0)).find((p) => p.id === id);
     const cambio = cambiarPlazo(id, r.data);
     if (cambio === null) return reply.code(404).send({ error: 'El plazo no existe.', code: 'not_found' });
     if (typeof cambio === 'string') return reply.code(400).send({ error: cambio, code: 'validation' });
     audit(req, 'tax_deadline_updated', { type: 'system', id: 'accounting', detail: `${id}: ${cambio.desde} a ${cambio.hasta}` });
+    avisarSinSesion(req, `Plazo fiscal cambiado: ${id}`, antes ? diferencias(antes, cambio) : `${cambio.desde} a ${cambio.hasta}`);
     return { plazo: cambio };
   });
 
-  app.put('/api/accounting/regimen-iva', { preHandler: requireSession }, async (req, reply) => {
+  app.put('/api/accounting/regimen-iva', { preHandler: sesionOToken }, async (req, reply) => {
     const r = z.object({ regimen: z.enum(['trimestral', 'anual']) }).strict().safeParse(req.body ?? {});
     if (!r.success) return reply.code(400).send({ error: 'El régimen de IVA es trimestral o anual.', code: 'validation' });
+    const antes = getRegimenIva();
     setRegimenIva(r.data.regimen);
+    avisarSinSesion(req, 'Régimen de IVA cambiado', diferencias({ regimen: antes }, { regimen: r.data.regimen }));
     audit(req, 'tax_vat_period_updated', { type: 'system', id: 'accounting', detail: r.data.regimen });
     return { regimenIva: getRegimenIva() };
   });

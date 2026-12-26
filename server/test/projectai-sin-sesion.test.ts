@@ -291,7 +291,11 @@ describe('un token no anula el tope por otra vía', () => {
     expect([esCuentaPropia(otra), esCuentaPropia(empresa)]).toEqual([false, true]);
     expect((await activar(suyo.id, { budgetCentsMonth: 100 })).status).toBe(403);
 
-    // La cambia una persona al guardar la dirección, y nunca a la de un cliente con contrato.
+    // Guardar los ajustes sin cambiar la dirección tampoco.
+    expect((await pedir('PUT', ajustes, { publicUrl: 'https://otra.test' }, true)).status).toBe(200);
+    expect(esCuentaPropia(empresa)).toBe(true);
+    savePortalSettings({ publicUrl: 'https://www.nubimio.test' });
+    // La cambia una persona al cambiar la dirección, y nunca a la de un cliente con contrato.
     expect((await pedir('PUT', ajustes, { publicUrl: 'https://otra.test' }, true)).status).toBe(200);
     expect([esCuentaPropia(otra), esCuentaPropia(empresa)]).toEqual([true, false]);
     setSetting('cuentaPropia', cliente);

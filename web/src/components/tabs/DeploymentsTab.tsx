@@ -3,11 +3,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { Check, ChevronDown, Hammer, History, LifeBuoy, Lightbulb, RotateCcw, ScrollText, Sparkles, Terminal, Wrench, XCircle } from 'lucide-react';
 import { api, ApiError, openStream } from '../../api';
-import { Deployment, Diagnosis, DiagnosticoEnVivo, ExplicacionIA } from '../../types';
-import { cx, DEPLOY_STATUS_LABEL, DEPLOY_TRIGGER_LABEL, EMPTY_LIST, fmtDuration, isActiveDeploy, ServiceStatusKind, timeAgo } from '../../utils';
+import { Deployment, Diagnosis, DiagnosticoEnVivo, ExplicacionIA, Me } from '../../types';
+import { AVISO_NO_PUBLICADO, cx, DEPLOY_STATUS_LABEL, DEPLOY_STATUS_TONE, DEPLOY_TRIGGER_LABEL, EMPTY_LIST, esFalloDelServidor, fmtDuration, isActiveDeploy, leerDiagnostico, ServiceStatusKind, timeAgo, Tone } from '../../utils';
 import { createBatcher } from '../../logbatch';
 import LogViewer from '../LogViewer';
-import { Button, ConfirmModal, EmptyState, ErrorState, Skeleton, useToast } from '../ui';
+import { Button, ConfirmModal, EmptyState, ErrorState, Skeleton, StatusBadge, useToast } from '../ui';
 
 /**
  * Acordeón mantequilla: crece y se pliega animando grid-template-rows
@@ -82,7 +82,7 @@ function DeployProgress({ deployment }: { deployment: Deployment }) {
       <div className="flex items-center justify-between gap-2 pb-1.5">
         <div className="flex items-center gap-2">
           <div className="relative flex h-3.5 w-3.5 shrink-0 items-center justify-center">
-            <svg className="h-3.5 w-3.5 animate-spin text-warn" viewBox="0 0 24 24" fill="none" aria-hidden>
+            <svg className="h-3.5 w-3.5 animate-spin text-info" viewBox="0 0 24 24" fill="none" aria-hidden>
               <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
               <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
             </svg>
@@ -95,7 +95,7 @@ function DeployProgress({ deployment }: { deployment: Deployment }) {
                 : 'Iniciando el contenedor y comprobando su estado…'}
           </span>
         </div>
-        <span className="text-micro font-semibold tabular-nums text-warn">
+        <span className="text-micro font-semibold tabular-nums text-info">
           Etapa {currentStep} de 4
         </span>
       </div>
@@ -111,7 +111,7 @@ function DeployProgress({ deployment }: { deployment: Deployment }) {
         aria-label={`Etapa ${currentStep} de 4`}
       >
         <div
-          className="h-full w-full origin-left rounded-full bg-warn transition-transform duration-[--dur-3]"
+          className="h-full w-full origin-left rounded-full bg-info transition-transform duration-[--dur-3]"
           style={{ transform: `scaleX(${currentStep / 4})` }}
         />
       </div>
@@ -119,13 +119,13 @@ function DeployProgress({ deployment }: { deployment: Deployment }) {
       {/* Mini etapas compactas. En el drawer de un móvil (~330px) las cuatro no
           caben en una línea sin pisarse: se envuelven con un poco de aire. */}
       <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-micro text-subtle">
-        <span className={cx(currentStep >= 1 ? (currentStep === 1 ? 'text-warn font-semibold' : 'text-ok') : 'text-subtle')}>
+        <span className={cx(currentStep >= 1 ? (currentStep === 1 ? 'text-info font-semibold' : 'text-ok') : 'text-subtle')}>
           1. Cola
         </span>
-        <span className={cx(currentStep >= 2 ? (currentStep === 2 ? 'text-warn font-semibold' : 'text-ok') : 'text-subtle')}>
+        <span className={cx(currentStep >= 2 ? (currentStep === 2 ? 'text-info font-semibold' : 'text-ok') : 'text-subtle')}>
           2. Compilación
         </span>
-        <span className={cx(currentStep >= 3 ? (currentStep === 3 ? 'text-warn font-semibold' : 'text-ok') : 'text-subtle')}>
+        <span className={cx(currentStep >= 3 ? (currentStep === 3 ? 'text-info font-semibold' : 'text-ok') : 'text-subtle')}>
           3. Despliegue
         </span>
         <span className={cx(currentStep >= 4 ? 'text-ok' : 'text-subtle')}>
@@ -134,16 +134,6 @@ function DeployProgress({ deployment }: { deployment: Deployment }) {
       </div>
     </div>
   );
-}
-
-/** Lee el diagnóstico guardado al fallar (vale mientras llega el recalculado). */
-function parseDiagnosis(raw: string | null): Diagnosis | null {
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as Diagnosis;
-  } catch {
-    return null;
-  }
 }
 
 /**
@@ -156,7 +146,7 @@ function DiagnosisCard({ deployment, serviceId }: { deployment: Deployment; serv
   const toast = useToast();
   const queryClient = useQueryClient();
   // Se parsea una vez por texto, no en cada repintado del acordeón.
-  const stored = useMemo(() => parseDiagnosis(deployment.diagnosis), [deployment.diagnosis]);
+  const stored = useMemo(() => leerDiagnostico(deployment.diagnosis), [deployment.diagnosis]);
   const live = useQuery({
     queryKey: ['deploymentDiagnosis', deployment.id],
     queryFn: () => api.get<DiagnosticoEnVivo>(`/deployments/${deployment.id}/diagnostico`),
@@ -220,7 +210,7 @@ function DiagnosisCard({ deployment, serviceId }: { deployment: Deployment; serv
       {diagnosis.evidence && (
         <div className="mt-2">
           <p className="font-semibold text-txt">Línea del error en el registro:</p>
-          <pre className="mt-1 whitespace-pre-wrap break-words rounded-md border border-line bg-bg/60 px-2 py-1.5 font-mono text-[11px] leading-relaxed text-err">
+          <pre className="mt-1 whitespace-pre-wrap break-words rounded-md border border-line bg-bg/60 px-2 py-1.5 font-mono text-[0.6875rem] leading-relaxed text-err">
             {diagnosis.evidence}
           </pre>
         </div>
@@ -280,7 +270,7 @@ function DiagnosisCard({ deployment, serviceId }: { deployment: Deployment; serv
               ))}
             </ol>
           )}
-          <p className="mt-2 text-[11px] text-subtle">
+          <p className="mt-2 text-[0.6875rem] text-subtle">
             Generada con {explicacion.modelo}. Puede contener errores: compruébala antes de realizar cambios.
           </p>
         </div>
@@ -395,7 +385,7 @@ function DeploymentLogs({
         emptyMessage={isLive ? 'Esperando la primera línea de la compilación…' : 'Este despliegue no ha generado ningún registro.'}
         downloadName={`deploy-${deployment.id}.txt`}
         // En el móvil algo más alta: la barra de la consola ocupa dos filas.
-        className="h-[min(60dvh,440px)] overflow-hidden rounded-lg border border-line sm:h-[min(52dvh,420px)]"
+        className="h-[min(60dvh,27.5rem)] overflow-hidden rounded-lg border border-line sm:h-[min(52dvh,26.25rem)]"
       />
       {onOpenAppLogs && deployment.status === 'success' && (
         <button
@@ -418,16 +408,16 @@ function DeploymentLogs({
  * «En producción» en verde con el servicio parado era mentir dos veces: la
  * versión estará lista, pero no está sirviendo nada.
  */
-function currentPill(kind: ServiceStatusKind | undefined): { label: string; cls: string; dot: string } {
+function currentPill(kind: ServiceStatusKind | undefined): { label: string; tone: Tone } {
   switch (kind) {
     case 'stopped':
-      return { label: 'Detenido', cls: 'border-line bg-surface2 text-sub', dot: 'bg-subtle' };
+      return { label: 'Detenido', tone: 'neutral' };
     case 'down':
-      return { label: 'Interrumpido', cls: 'border-err/25 bg-err/10 text-err', dot: 'bg-err' };
+      return { label: 'Interrumpido', tone: 'err' };
     case 'none':
-      return { label: 'Sin contenedor', cls: 'border-line bg-surface2 text-sub', dot: 'bg-subtle' };
+      return { label: 'Sin contenedor', tone: 'neutral' };
     default:
-      return { label: 'En producción', cls: 'border-ok/25 bg-ok/10 text-ok', dot: 'bg-ok' };
+      return { label: 'En producción', tone: 'ok' };
   }
 }
 
@@ -446,40 +436,8 @@ function DeployPill({
   // que esta es la versión que se está sirviendo (o la que se serviría).
   const current = isCurrent ? currentPill(serviceKind) : null;
   const label = current ? current.label : DEPLOY_STATUS_LABEL[deployment.status];
-  const dot = active
-    ? 'bg-warn'
-    : current
-      ? current.dot
-      : deployment.status === 'failed'
-        ? 'bg-err'
-        : 'bg-subtle';
-  return (
-    <span
-      key={label}
-      className={cx(
-        'badge-in inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-1.5 py-0.5 text-xs font-medium transition-colors',
-        // El estado es lo que se viene a mirar a esta lista: «Completado»,
-        // «Fallido» y «Cancelado» compartían el mismo gris.
-        active
-          ? 'border-warn/25 bg-warn/10 text-warn'
-          : current
-            ? current.cls
-            : deployment.status === 'failed'
-              ? 'border-err/25 bg-err/10 text-err'
-              : 'border-line bg-surface2 text-sub',
-      )}
-    >
-      {active ? (
-        <svg className="h-3 w-3 animate-spin text-warn" viewBox="0 0 24 24" fill="none" aria-hidden>
-          <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
-          <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
-        </svg>
-      ) : (
-        <span className={cx('h-1.5 w-1.5 shrink-0 rounded-full', dot)} />
-      )}
-      {label}
-    </span>
-  );
+  const tone = active || !current ? DEPLOY_STATUS_TONE[deployment.status] : current.tone;
+  return <StatusBadge key={label} tone={tone} label={label} pulse={active} className="badge-in" />;
 }
 
 export default function DeploymentsTab({
@@ -497,6 +455,9 @@ export default function DeploymentsTab({
   serviceStatus?: ServiceStatusKind;
   onNavigateToLogs?: (deploymentId: string) => void;
 }) {
+  const me = useQuery({ queryKey: ['me'], queryFn: () => api.get<Me>('/auth/me'), staleTime: 60_000 });
+  const isAdmin = me.data?.user?.role === 'admin';
+  const delServidor = (d: Deployment) => !isAdmin && esFalloDelServidor(d);
   const [openId, setOpenId] = useState<string | null>(null);
   // Volver a una versión anterior es un cambio en producción: como el resto de
   // acciones de ese calado, pasa por una confirmación.
@@ -709,7 +670,7 @@ export default function DeploymentsTab({
                 />
               </button>
               <span className="flex shrink-0 items-center gap-1">
-                {onNavigateToLogs && (
+                {onNavigateToLogs && !delServidor(d) && (
                   <button
                     type="button"
                     onClick={() => onNavigateToLogs(d.id)}
@@ -770,11 +731,19 @@ export default function DeploymentsTab({
                     registro: el ojo baja de la conclusión al detalle, no al revés. */}
                 <div className="flex flex-col gap-2.5 border-t border-line p-3">
                   <DeployProgress deployment={d} />
-                  {d.error && (
-                    <p className="rounded-lg border border-err/30 bg-err/[.08] px-3 py-2 text-xs text-err">{d.error}</p>
+                  {delServidor(d) ? (
+                    <p className="rounded-lg border border-err/30 bg-err/[.08] px-3 py-2 text-xs text-err">
+                      {AVISO_NO_PUBLICADO}
+                    </p>
+                  ) : (
+                    <>
+                      {d.error && (
+                        <p className="rounded-lg border border-err/30 bg-err/[.08] px-3 py-2 text-xs text-err">{d.error}</p>
+                      )}
+                      <DiagnosisCard deployment={d} serviceId={serviceId} />
+                    </>
                   )}
-                  <DiagnosisCard deployment={d} serviceId={serviceId} />
-                  <DeploymentLogs deployment={d} onOpenAppLogs={onNavigateToLogs} />
+                  {!delServidor(d) && <DeploymentLogs deployment={d} onOpenAppLogs={onNavigateToLogs} />}
                 </div>
               </Collapse>
             )}

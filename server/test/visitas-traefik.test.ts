@@ -144,8 +144,9 @@ describe.skipIf(!BIN)('visitas con Traefik', () => {
 
     const reabrir = async () => traefik.kill('SIGUSR1');
     expect(await leerVisitas(path.join(dir, 'visitas'), reabrir)).toBe(4);
-    expect(detalleDeWeb(entera, 1)).toMatchObject({ total: { visits: 1 }, pages: [{ path: '/servicios' }], sources: [{ source: 'Google' }] });
-    expect(detalleDeWeb(porRutas, 1).total.visits).toBe(2);
+    // Dos días: las peticiones de justo antes de la medianoche de Madrid cuentan en el día anterior.
+    expect(detalleDeWeb(entera, 2)).toMatchObject({ total: { visits: 1 }, pages: [{ path: '/servicios' }], sources: [{ source: 'Google' }] });
+    expect(detalleDeWeb(porRutas, 2).total.visits).toBe(2);
     // Traefik sigue escribiendo en el fichero nuevo, y el contado ya no está.
     expect(await pedir('entera.test', '/otra')).toBe(200);
     await espera(() => fs.statSync(registro()).size > 0, 'registro nuevo');

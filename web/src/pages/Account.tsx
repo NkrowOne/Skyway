@@ -101,7 +101,7 @@ export default function AccountPage() {
   });
 
   return (
-    <div className="mx-auto flex max-w-[780px] flex-col gap-5 px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto flex max-w-[48.75rem] flex-col gap-5 px-4 py-7 sm:px-6 sm:py-10">
       <div className="mb-2">
         <h1 className="text-2xl font-semibold">Mi perfil</h1>
         <p className="mt-1.5 text-sm text-sub">
@@ -279,7 +279,7 @@ export default function AccountPage() {
               className="input"
               value={pkName}
               onChange={(e) => setPkName(e.target.value)}
-              placeholder="Mi passkey"
+              placeholder="Ej.: Mi passkey"
               maxLength={60}
               autoFocus
             />

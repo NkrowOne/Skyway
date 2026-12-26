@@ -189,11 +189,11 @@ function HistoryChartImpl({
       </div>
 
       {!hasData ? (
-        <div className="flex h-[140px] items-center justify-center text-xs text-subtle">
+        <div className="flex h-[8.75rem] items-center justify-center text-xs text-subtle">
           Sin datos de consumo en este periodo.
         </div>
       ) : table ? (
-        <div className="max-h-[176px] overflow-y-auto rounded-lg border border-line">
+        <div className="max-h-[11rem] overflow-y-auto rounded-lg border border-line">
           <table className="w-full text-left text-xs">
             <thead className="sticky top-0 bg-surface text-subtle">
               <tr>
@@ -389,9 +389,9 @@ function NetBarsImpl({
       </div>
 
       {!hasData ? (
-        <div className="flex h-[140px] items-center justify-center text-xs text-subtle">Sin tráfico de red en este periodo.</div>
+        <div className="flex h-[8.75rem] items-center justify-center text-xs text-subtle">Sin tráfico de red en este periodo.</div>
       ) : table ? (
-        <div className="max-h-[176px] overflow-y-auto rounded-lg border border-line">
+        <div className="max-h-[11rem] overflow-y-auto rounded-lg border border-line">
           <table className="w-full text-left text-xs">
             <thead className="sticky top-0 bg-surface text-subtle">
               <tr>

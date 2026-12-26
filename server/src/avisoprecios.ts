@@ -148,6 +148,7 @@ export function rebajaDeCuenta(antes: WorkspaceRow, despues: WorkspaceRow, plan:
   partes.push(...masCuota(effectiveQuota(antes, plan), effectiveQuota(despues, plan)));
   if (modo(antes) !== modo(despues)) partes.push(`modo de consumo ${MODO[modo(antes)]} → ${MODO[modo(despues)]}`);
   if (despues.dunning_exempt && !antes.dunning_exempt) partes.push('exenta de la suspensión por impago');
+  if (despues.billing_exempt && !antes.billing_exempt) partes.push('sin facturación');
   return partes;
 }
 

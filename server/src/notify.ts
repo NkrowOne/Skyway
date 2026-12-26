@@ -157,7 +157,7 @@ async function enviarAGithub(token: string, repo: string, alert: OutgoingAlert):
   const previa = abiertas.find((i) => i.title === titulo && !i.pull_request);
   if (previa) {
     await github(token, 'POST', `/repos/${repo}/issues/${previa.number}/comments`, {
-      body: `Ha vuelto a saltar: ${alert.message}`,
+      body: `Se ha vuelto a producir: ${alert.message}`,
     });
     return;
   }

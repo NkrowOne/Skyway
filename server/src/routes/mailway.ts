@@ -142,6 +142,7 @@ import { configuracionDeMedicion } from '../medicion/webs';
 import { configuracionDeResenas } from '../resenasgoogle';
 import { panelExtraTraefikConfig } from '../paneldomain';
 import { configuracionTraefikSkyway, mezclarConfiguracion } from '../redirecciones';
+import { pideAprobacion } from '../borradosintoken';
 import { anotarLecturaDeTraefik, configuracionDeRelevos } from '../relevotraefik';
 import { config } from '../config';
 import { ipsDeTraefik, normalizarIp, refrescarIpsTraefik } from '../proxyconfianza';
@@ -2433,11 +2434,11 @@ export async function mailwayRoutes(app: FastifyInstance): Promise<void> {
     /**
      * Crear un buzón da una identidad nueva en el dominio y su contraseña: lo
      * hacen el propietario de la cuenta o un administrador, como el resto de
-     * acciones que entregan credenciales.
+     * acciones que entregan credenciales, y con su sesión: un token no las recibe.
      */
     secured.post(
       '/api/projects/:id/mail/mailboxes',
-      { preHandler: rateLimit({ max: 30, windowMs: 60_000 }) },
+      { preHandler: [requireSession, rateLimit({ max: 30, windowMs: 60_000 })] },
       guarded(async (req, reply) => {
         const ctx = projectCtx(req, reply, { manage: true });
         if (!ctx) return reply;
@@ -2478,7 +2479,7 @@ export async function mailwayRoutes(app: FastifyInstance): Promise<void> {
 
     secured.post(
       '/api/projects/:id/mail/mailboxes/:mailboxId/password',
-      { preHandler: rateLimit({ max: 10, windowMs: 60_000 }) },
+      { preHandler: [requireSession, rateLimit({ max: 10, windowMs: 60_000 })] },
       guarded(async (req, reply) => {
         const ctx = projectCtx(req, reply, { manage: true });
         if (!ctx) return reply;
@@ -2501,7 +2502,7 @@ export async function mailwayRoutes(app: FastifyInstance): Promise<void> {
 
     secured.post(
       '/api/projects/:id/mail/mailboxes/:mailboxId/setup-link',
-      { preHandler: rateLimit({ max: 30, windowMs: 60_000 }) },
+      { preHandler: [requireSession, rateLimit({ max: 30, windowMs: 60_000 })] },
       guarded(async (req, reply) => {
         const ctx = projectCtx(req, reply);
         if (!ctx) return reply;
@@ -2547,6 +2548,7 @@ export async function mailwayRoutes(app: FastifyInstance): Promise<void> {
       guarded(async (req, reply) => {
         const ctx = projectCtx(req, reply, { manage: true });
         if (!ctx) return reply;
+        if (pideAprobacion(req, reply, 'borrar_buzon')) return reply;
         const { mailboxId } = req.params as { mailboxId: string };
         const summary = await ownedSummary(ctx.project, requireLink(ctx.project));
         const mailbox = ownMailbox(summary, mailboxId);

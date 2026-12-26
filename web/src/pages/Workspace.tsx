@@ -42,7 +42,7 @@ import { ServiciosCuenta } from '../components/cuenta/ServiciosCuenta';
 import { ServidorCuenta } from '../components/cuenta/ServidorCuenta';
 import { estadoDeCuenta } from '../cuentas';
 import { ImporteCobrado } from '../components/contabilidad/ImporteCobrado';
-import { importesDeCobro } from '../components/contabilidad/contabilidad';
+import { importesDeCobro, venceEnBreve } from '../components/contabilidad/contabilidad';
 // La ficha abre en «Resumen»: las demás pestañas se descargan al abrirlas.
 const PresupuestosCuenta = lazy(() => import('../components/negocio/PresupuestosCuenta').then((m) => ({ default: m.PresupuestosCuenta })));
 const ActividadTab = lazy(() => import('../components/cuenta/ActividadTab').then((m) => ({ default: m.ActividadTab })));
@@ -76,7 +76,7 @@ import {
 } from '../types';
 import { SIN_INFORMAR } from '../datosCliente';
 import { cobroDe } from '../lanzamiento';
-import { cx, fmtAxisTime, fmtDate, fmtMb, fmtMoney, fmtNum, fmtPct, timeAgo } from '../utils';
+import { cx, fmtAxisTime, fmtDate, fmtMb, fmtMoney, fmtNum, fmtPct, timeAgo, Tone } from '../utils';
 import { EnLinea, MenuFila, descargar } from '../components/listas';
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -242,7 +242,7 @@ function ResumenTab({ detail, isAdmin, plans, onSaved }: { detail: Detail; isAdm
           <h2 className="min-w-0 text-base font-semibold">Cuota de recursos</h2>
           {isAdmin && (
             <select
-              className="input h-8 w-auto py-0 text-sm"
+              className="input h-mini w-auto py-0"
               value={planId}
               onChange={(e) => setPlanId(e.target.value)}
               aria-label="Plan de la cuenta"
@@ -350,14 +350,14 @@ function ResumenTab({ detail, isAdmin, plans, onSaved }: { detail: Detail; isAdm
           <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
             <h3 className="text-sm font-semibold">Modo de consumo</h3>
             {isAdmin ? (
-              <select className="input h-8 w-auto py-0 text-sm" value={modo} onChange={(e) => setModo(e.target.value as ModoSel)} aria-label="Modo de consumo">
+              <select className="input h-mini w-auto py-0" value={modo} onChange={(e) => setModo(e.target.value as ModoSel)} aria-label="Modo de consumo">
                 <option value="heredar">Heredar del plan</option>
                 <option value="cerrado">Cerrado</option>
                 <option value="ampliable">Ampliable</option>
                 <option value="sin_tope">Sin tope</option>
               </select>
             ) : (
-              <Chip tone={consumo.mode === 'sin_tope' ? 'warn' : 'neutral'}>{MODO_TXT[consumo.mode]}</Chip>
+              <Chip>{MODO_TXT[consumo.mode]}</Chip>
             )}
           </div>
           <p className="mt-1 text-xs text-subtle">
@@ -420,7 +420,7 @@ function ResumenTab({ detail, isAdmin, plans, onSaved }: { detail: Detail; isAdm
         message={
           previa?.error
             ? 'El cambio no se puede aplicar así.'
-            : 'Con el tope activo, todos los servicios llevan límite de CPU y de RAM. Los que no lo tienen reciben este; después se puede cambiar en los ajustes de cada servicio.'
+            : 'Con el tope activo, todos los servicios tienen límite de CPU y de RAM. Los que no lo tienen reciben este; después se puede cambiar en los ajustes de cada servicio.'
         }
         confirmLabel={previa?.error ? 'Entendido' : previa?.requiereForzar ? 'Aplicar de todos modos' : 'Aplicar'}
         confirmVariant={previa?.requiereForzar && !previa.error ? 'danger' : 'primary'}
@@ -464,7 +464,7 @@ function ResumenTab({ detail, isAdmin, plans, onSaved }: { detail: Detail; isAdm
         {previa?.reparto && !previa.error && (
           <p className="mt-2 text-xs text-subtle">
             Suma: {round2(previa.reparto.total.cpuCores)} de {round2(previa.reparto.cap.cpuCores)} núcleos y {fmtMb(previa.reparto.total.memoryMb)} de {fmtMb(previa.reparto.cap.memoryMb)}.
-            {previa.requiereForzar && ' Los servicios marcados pueden caerse por falta de memoria al aplicar el límite.'}
+            {previa.requiereForzar && ' Los servicios marcados pueden detenerse por falta de memoria al aplicar el límite.'}
           </p>
         )}
       </ConfirmModal>
@@ -543,7 +543,7 @@ function ModulosTab({ detail, isAdmin, modules, onSaved }: { detail: Detail; isA
                     >
                       <span
                         className={cx(
-                          'mt-0.5 flex h-[18px] w-8 shrink-0 items-center rounded-full p-0.5 transition-colors',
+                          'mt-0.5 flex h-[1.125rem] w-8 shrink-0 items-center rounded-full p-0.5 transition-colors',
                           checked ? 'bg-acc' : 'bg-surface2',
                         )}
                       >
@@ -938,15 +938,20 @@ function UsoTab({ detail }: { detail: Detail }) {
 
 // ---------------- Facturación ----------------
 
-const INV_TONE: Record<string, 'neutral' | 'info' | 'ok'> = {
-  draft: 'neutral',
-  issued: 'info',
-  paid: 'ok',
-  void: 'neutral',
-};
-/** El estado de una factura para quien lo lee: quien la cobra la ve «Cobrada»; el cliente, «Pagada». */
-const estadoDeFactura = (status: string, isAdmin: boolean): string =>
-  ({ draft: 'Borrador', issued: 'Emitida', paid: isAdmin ? 'Cobrada' : 'Pagada', void: 'Anulada' })[status] ?? status;
+/**
+ * El estado de una factura para quien la lee: quien la cobra la ve «Cobrada»; el
+ * cliente, «Pagada» y, mientras falte, «Pendiente de pago».
+ */
+function estadoDeFactura(inv: Invoice, isAdmin: boolean): { label: string; tone: Tone } {
+  if (inv.status === 'draft') return { label: 'Borrador', tone: 'neutral' };
+  if (inv.status === 'void') return { label: 'Anulada', tone: 'neutral' };
+  if (inv.status === 'paid') return { label: isAdmin ? 'Cobrada' : 'Pagada', tone: 'ok' };
+  if (inv.invoice_type === 'rectificativa' && inv.total_cents <= 0) return { label: 'Abono', tone: 'neutral' };
+  if (inv.overdue) return { label: 'Vencida', tone: 'err' };
+  if (isAdmin) return { label: 'Emitida', tone: venceEnBreve(inv.effective_due_at) ? 'warn' : 'info' };
+  if (inv.pending_cents === 0) return { label: 'Sin importe pendiente', tone: 'ok' };
+  return { label: 'Pendiente de pago', tone: 'warn' };
+}
 
 /**
  * Historial de plan por tramos. Explica por qué una factura reparte el mes entre
@@ -997,6 +1002,9 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
   // Borrar un borrador también se confirma: la papelera está pegada a «Emitir» y
   // un toque de más en móvil se llevaba el trabajo de revisar las líneas.
   const [deleting, setDeleting] = useState<Invoice | null>(null);
+  // Qué pasa con el periodo de un borrador del ciclo al eliminarlo.
+  const [periodo, setPeriodo] = useState<'recalcular' | 'no_facturar'>('recalcular');
+  const [motivo, setMotivo] = useState('');
 
   // Generar, anular o borrar una factura mueve también los CARGOS PUNTUALES (pasan
   // a facturados o vuelven a pendientes), así que hay que refrescar las dos listas:
@@ -1027,8 +1035,13 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
     onError: (err: Error) => toast(err.message, 'err'),
   });
   const remove = useMutation({
-    mutationFn: (id: string) => api.del(`/invoices/${id}`),
+    mutationFn: (id: string) => api.del(`/invoices/${id}${periodo === 'no_facturar' ? `?periodo=no_facturar&motivo=${motivo}` : ''}`),
     onSuccess: () => { toast('Factura eliminada', 'ok'); setDeleting(null); invalidate(); },
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+  const volverAFacturar = useMutation({
+    mutationFn: (start: number) => api.del<{ warning: string | null }>(`/workspaces/${ws.id}/skipped-periods/${start}`),
+    onSuccess: (r) => { toast(r.warning ?? 'El periodo se vuelve a facturar', r.warning ? 'err' : 'ok'); invalidate(); },
     onError: (err: Error) => toast(err.message, 'err'),
   });
   const stripeLink = useMutation({
@@ -1058,6 +1071,11 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
   const dunLabel = ws.dunning_stage >= 3 ? 'Cuenta cancelada por impago' : ws.dunning_stage === 2 ? 'Servicio suspendido por impago' : ws.dunning_stage === 1 ? 'Factura vencida' : null;
   return (
     <div className="flex flex-col gap-5">
+      {isAdmin && !!ws.billing_exempt && (
+        <p className="rounded-xl border border-line px-4 py-2.5 text-sm">
+          <span className="font-semibold">Sin facturación.</span> <span className="text-sub">No se generan facturas automáticas de esta cuenta.</span>
+        </p>
+      )}
       {dunLabel && (
         <p className={cx('rounded-xl border px-4 py-2.5 text-sm', ws.dunning_stage >= 2 ? 'border-err/40 bg-err/[.10] text-err' : 'border-warn/40 bg-warn/[.10] text-warn')}>
           <span className="font-semibold">{dunLabel}.</span>{' '}
@@ -1151,7 +1169,7 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
                   <EnLinea
                     datos={[
                       // Un borrador ya lo dice donde iría su número.
-                      inv.number && <StatusBadge tone={INV_TONE[inv.status]} label={estadoDeFactura(inv.status, isAdmin)} />,
+                      inv.number && <StatusBadge {...estadoDeFactura(inv, isAdmin)} />,
                       `${inv.invoice_type === 'rectificativa' ? 'Rectificativa: ' : ''}${periodoDe(inv)}`,
                       // !== 0: en una rectificativa el IVA y el IRPF son NEGATIVOS y con «> 0» desaparecían de la línea.
                       inv.tax_cents !== 0 && `IVA ${fmtMoney(inv.tax_cents, inv.currency)}`,
@@ -1198,7 +1216,7 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
                       ...((inv.status === 'issued' || inv.status === 'paid') && inv.invoice_type !== 'rectificativa'
                         ? [{ texto: 'Emitir rectificativa', icono: <Undo2 size={14} />, onClick: () => setRectifying(inv) }]
                         : []),
-                      ...(inv.status === 'draft' ? [{ texto: 'Eliminar borrador', icono: <Trash2 size={14} />, onClick: () => setDeleting(inv), peligro: true }] : []),
+                      ...(inv.status === 'draft' ? [{ texto: 'Eliminar borrador', icono: <Trash2 size={14} />, onClick: () => { setPeriodo('recalcular'); setMotivo(''); setDeleting(inv); }, peligro: true }] : []),
                     ]}
                   />
                 ) : (
@@ -1217,6 +1235,24 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
           ))
         )}
       </section>
+
+      {isAdmin && !!data?.skipped?.length && (
+        <section className="card p-4">
+          <h2 className="mb-2 text-sm font-semibold">Periodos sin facturar</h2>
+          <ul className="space-y-2">
+            {data.skipped.map((p) => (
+              <li key={p.start} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                <span className="min-w-0">
+                  {periodoDe({ period_start: p.start, period_end: p.end })}{p.base_cents > 0 && ` · ${fmtMoney(p.base_cents, p.currency)}`} <span className="text-subtle">· {p.reason_text}</span>
+                </span>
+                <Button size="sm" variant="ghost" onClick={() => volverAFacturar.mutate(p.start)} loading={volverAFacturar.isPending && volverAFacturar.variables === p.start}>
+                  Volver a facturar
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {isAdmin && <SubscriptionsSection workspaceId={ws.id} currency={ws.plan?.currency ?? 'EUR'} onChanged={invalidate} />}
 
@@ -1253,7 +1289,11 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
       <ConfirmModal
         open={!!deleting}
         onClose={() => setDeleting(null)}
-        onConfirm={() => deleting && remove.mutate(deleting.id)}
+        onConfirm={() => {
+          if (!deleting) return;
+          if (periodo === 'no_facturar' && !motivo) return toast('Elige el motivo', 'err');
+          remove.mutate(deleting.id);
+        }}
         title="Eliminar borrador"
         message={
           deleting
@@ -1261,7 +1301,39 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
             : ''
         }
         loading={remove.isPending}
-      />
+      >
+        {deleting?.cycle_draft && (
+          <div className="mt-3 space-y-3">
+            <Segmented
+              label="Periodo"
+              full
+              size="sm"
+              value={periodo}
+              onChange={setPeriodo}
+              options={[
+                { key: 'recalcular', label: 'Volver a calcular' },
+                { key: 'no_facturar', label: 'No facturar este periodo' },
+              ]}
+            />
+            {periodo === 'recalcular' ? (
+              <p className="text-xs text-subtle">El borrador se generará de nuevo en la siguiente ejecución.</p>
+            ) : (
+              <>
+                <Field label="Motivo">
+                  <select className="input" value={motivo} onChange={(e) => setMotivo(e.target.value)}>
+                    <option value="">Elegir</option>
+                    <option value="mes_regalo">Mes de regalo</option>
+                    <option value="no_prestado">Servicio no prestado o suspendido</option>
+                    <option value="error">Error o duplicado</option>
+                    <option value="personal">Cuenta personal, sin precio pactado</option>
+                  </select>
+                </Field>
+                <p className="text-xs text-subtle">No elimina el IVA de un servicio prestado y ya exigible.</p>
+              </>
+            )}
+          </div>
+        )}
+      </ConfirmModal>
 
       {viewing && data && <InvoiceView invoice={viewing} issuer={data.issuer} client={data.client} onClose={() => setViewing(null)} />}
       {editing && <InvoiceEditor invoice={editing} workspaceId={ws.id} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); invalidate(); }} />}
@@ -1324,15 +1396,15 @@ function RectifyModal({ invoice, onClose, onSaved }: { invoice: Invoice; onClose
           <div className="flex flex-col gap-2 rounded-lg border border-line p-3">
             <p className="text-xs text-subtle">Importes <strong>correctos</strong> (los que debería reflejar la factura). Se facturará la diferencia respecto a la original.</p>
             <div className="-mx-1 flex flex-col gap-2 overflow-x-auto px-1">
-            <div className="grid min-w-[420px] grid-cols-[1fr_64px_84px_64px_36px] items-center gap-2 px-1 text-xs font-medium text-subtle">
+            <div className="grid min-w-[26.25rem] grid-cols-[1fr_4rem_5.25rem_4rem_2.25rem] items-center gap-2 px-1 text-xs font-medium text-subtle">
               <span>Concepto</span><span className="text-right">Cant.</span><span className="text-right">Precio</span><span className="text-right">IVA%</span><span />
             </div>
             {lines.map((l, i) => (
-              <div key={l.uid} className="grid min-w-[420px] grid-cols-[1fr_64px_84px_64px_36px] items-center gap-2">
-                <input className="input h-9" value={l.label} onChange={(e) => setLine(i, { label: e.target.value })} placeholder="Concepto" />
-                <NumberInput className="input h-9 tnum text-right" inputMode="decimal" value={l.qty} min={0} onChange={(v) => setLine(i, { qty: v })} />
-                <NumberInput className="input h-9 tnum text-right" inputMode="decimal" value={l.unit} step="0.01" onChange={(v) => setLine(i, { unit: v })} />
-                <NumberInput className="input h-9 tnum text-right" inputMode="decimal" value={l.taxRate} min={0} max={100} onChange={(v) => setLine(i, { taxRate: v })} />
+              <div key={l.uid} className="grid min-w-[26.25rem] grid-cols-[1fr_4rem_5.25rem_4rem_2.25rem] items-center gap-2">
+                <input className="input" value={l.label} onChange={(e) => setLine(i, { label: e.target.value })} placeholder="Concepto" />
+                <NumberInput className="input tnum text-right" inputMode="decimal" value={l.qty} min={0} onChange={(v) => setLine(i, { qty: v })} />
+                <NumberInput className="input tnum text-right" inputMode="decimal" value={l.unit} step="0.01" onChange={(v) => setLine(i, { unit: v })} />
+                <NumberInput className="input tnum text-right" inputMode="decimal" value={l.taxRate} min={0} max={100} onChange={(v) => setLine(i, { taxRate: v })} />
                 <button onClick={() => setLines((ls) => ls.filter((_, idx) => idx !== i))} className="justify-self-center rounded-md p-1 text-subtle hover:text-err max-sm:p-2.5" title="Eliminar línea" aria-label="Eliminar línea">
                   <Trash2 size={13} />
                 </button>
@@ -1408,12 +1480,12 @@ function InvoiceView({ invoice, issuer, client, onClose }: { invoice: Invoice; i
               {invoice.operation_date ? ` · operación ${fmtDate(invoice.operation_date)}` : ''}
             </p>
             <p className="text-xs text-subtle">{invoice.period_end > invoice.period_start ? `Periodo ${periodoDe(invoice)}` : `Factura puntual ${periodoDe(invoice)}`}</p>
-            <StatusBadge tone={INV_TONE[invoice.status]} label={estadoDeFactura(invoice.status, false)} className="mt-1" />
+            <StatusBadge {...estadoDeFactura(invoice, false)} className="mt-1" />
           </div>
         </div>
 
         <div className="overflow-x-auto rounded-lg border border-line">
-          <table className="w-full min-w-[380px] text-left text-xs">
+          <table className="w-full min-w-[23.75rem] text-left text-xs">
             <thead className="bg-surface2 text-subtle">
               <tr>
                 <th className="px-3 py-1.5 font-medium">Concepto</th>
@@ -1441,7 +1513,7 @@ function InvoiceView({ invoice, issuer, client, onClose }: { invoice: Invoice; i
           <p className="rounded-md border border-line bg-bg px-3 py-2 text-xs leading-snug text-sub">{invoice.legal_mentions}</p>
         )}
 
-        <div className="ml-auto w-full max-w-[280px] text-sm tnum">
+        <div className="ml-auto w-full max-w-[17.5rem] text-sm tnum">
           <div className="flex justify-between py-0.5 text-sub"><span>Base imponible</span><span>{fmtMoney(invoice.subtotal_cents, invoice.currency)}</span></div>
           {/* Desglose de IVA por tipo (obligatorio si concurren varios tipos). */}
           {breakdown.filter((b) => b.quota_cents !== 0 || b.rate > 0).map((b) => (
@@ -1553,16 +1625,16 @@ function InvoiceEditor({ invoice, workspaceId, onClose, onSaved }: { invoice: In
             le da su propio carril horizontal. Los totales y los botones se
             quedan fuera, que esos sí caben. */}
         <div className="-mx-1 flex flex-col gap-2 overflow-x-auto px-1">
-        <div className="grid min-w-[520px] grid-cols-[1fr_64px_86px_62px_62px_88px_36px] items-center gap-2 px-1 text-xs font-medium text-subtle">
+        <div className="grid min-w-[32.5rem] grid-cols-[1fr_4rem_5.375rem_3.875rem_3.875rem_5.5rem_2.25rem] items-center gap-2 px-1 text-xs font-medium text-subtle">
           <span>Concepto</span><span className="text-right">Cant.</span><span className="text-right">Precio</span><span className="text-right">IVA %</span><span className="text-right">IRPF %</span><span className="text-right">Importe</span><span />
         </div>
         {lines.map((l, i) => (
-          <div key={l.uid} className="grid min-w-[520px] grid-cols-[1fr_64px_86px_62px_62px_88px_36px] items-center gap-2">
-            <input className="input h-9" value={l.label} onChange={(e) => setLine(i, { label: e.target.value })} placeholder="Por ejemplo: Plan Pro (mensual)" />
-            <NumberInput className="input h-9 tnum text-right" inputMode="decimal" value={l.qty} min={0} onChange={(v) => setLine(i, { qty: v })} />
-            <NumberInput className="input h-9 tnum text-right" inputMode="decimal" value={l.unit} step="0.01" onChange={(v) => setLine(i, { unit: v })} />
-            <NumberInput className="input h-9 tnum text-right" inputMode="decimal" value={l.taxRate} min={0} max={100} onChange={(v) => setLine(i, { taxRate: v })} />
-            <NumberInput className="input h-9 tnum text-right" inputMode="decimal" value={l.irpfRate} min={0} max={100} onChange={(v) => setLine(i, { irpfRate: v })} />
+          <div key={l.uid} className="grid min-w-[32.5rem] grid-cols-[1fr_4rem_5.375rem_3.875rem_3.875rem_5.5rem_2.25rem] items-center gap-2">
+            <input className="input" value={l.label} onChange={(e) => setLine(i, { label: e.target.value })} placeholder="Por ejemplo: Plan Pro (mensual)" />
+            <NumberInput className="input tnum text-right" inputMode="decimal" value={l.qty} min={0} onChange={(v) => setLine(i, { qty: v })} />
+            <NumberInput className="input tnum text-right" inputMode="decimal" value={l.unit} step="0.01" onChange={(v) => setLine(i, { unit: v })} />
+            <NumberInput className="input tnum text-right" inputMode="decimal" value={l.taxRate} min={0} max={100} onChange={(v) => setLine(i, { taxRate: v })} />
+            <NumberInput className="input tnum text-right" inputMode="decimal" value={l.irpfRate} min={0} max={100} onChange={(v) => setLine(i, { irpfRate: v })} />
             <span className="tnum text-right text-sm">{fmtMoney(Math.round(l.qty * l.unit * 100), invoice.currency)}</span>
             <button onClick={() => setLines((ls) => ls.filter((_, idx) => idx !== i))} className="justify-self-center rounded-md p-1 text-subtle hover:text-err max-sm:p-2.5" title="Eliminar línea" aria-label="Eliminar línea">
               <Trash2 size={13} />
@@ -1592,7 +1664,7 @@ function InvoiceEditor({ invoice, workspaceId, onClose, onSaved }: { invoice: In
 
 const SUB_STATUS: Record<Subscription['status'], { tone: 'ok' | 'warn' | 'neutral'; label: string }> = {
   active: { tone: 'ok', label: 'Activa' },
-  paused: { tone: 'warn', label: 'Pausada' },
+  paused: { tone: 'neutral', label: 'En pausa' },
   cancelled: { tone: 'neutral', label: 'Cancelada' },
 };
 
@@ -1807,7 +1879,7 @@ function AddChargeModal({ workspaceId, products, onClose, onSaved }: { workspace
             </select>
           </Field>
         )}
-        <Field label="Concepto"><input className="input" value={label} onChange={(e) => setLabel(e.target.value)} autoFocus placeholder="Consultoría, migración, dominio" /></Field>
+        <Field label="Concepto"><input className="input" value={label} onChange={(e) => setLabel(e.target.value)} autoFocus placeholder="Ej.: Consultoría, migración, dominio" /></Field>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <Field label="Cantidad"><input className="input tnum" type="number" inputMode="decimal" min={0} step="0.5" value={qty} onChange={(e) => setQty(e.target.value)} /></Field>
           <Field label="Precio unidad"><input className="input tnum" type="number" inputMode="decimal" step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} /></Field>
@@ -1897,7 +1969,7 @@ function AiKeysSection({ workspaceId, currency }: { workspaceId: string; currenc
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm font-medium">{k.name}</span>
                 <span className="font-mono text-xs text-subtle">{k.prefix}…</span>
-                <StatusBadge tone={KEY_STATUS[k.status].tone} label={KEY_STATUS[k.status].label} dot={false} className="text-micro" />
+                <StatusBadge tone={KEY_STATUS[k.status].tone} label={KEY_STATUS[k.status].label} size="sm" />
                 {k.project_id && <Chip size="sm" title="Clave de la IA de un proyecto">Proyecto</Chip>}
               </div>
               <p className="mt-0.5 text-xs text-subtle">
@@ -1906,7 +1978,7 @@ function AiKeysSection({ workspaceId, currency }: { workspaceId: string; currenc
                 {k.last_used_at ? `último uso: ${timeAgo(k.last_used_at)}` : 'sin uso'}
               </p>
               {k.budget_cents_month != null && (
-                <div className="mt-1.5 max-w-[220px]">
+                <div className="mt-1.5 max-w-[13.75rem]">
                   <div className="flex items-center justify-between text-micro text-subtle tnum">
                     <span>{fmtMoney(k.spend_cents_cycle, currency)} / {fmtMoney(k.budget_cents_month, currency)}</span>
                     <span>{Math.min(100, Math.round((k.spend_cents_cycle / Math.max(1, k.budget_cents_month)) * 100))}%</span>
@@ -2073,7 +2145,7 @@ function AiPricingSection({ workspaceId, currency }: { workspaceId: string; curr
               ) : (
                 <div className="flex shrink-0 items-center gap-1.5">
                   <div className="relative">
-                    <input className="input h-8 w-28 tnum pr-7" inputMode="decimal" value={val} placeholder={String(globalCents / 100)}
+                    <input className="input h-mini w-28 tnum pr-7" inputMode="decimal" value={val} placeholder={String(globalCents / 100)}
                       onChange={(e) => setDrafts((prev) => ({ ...prev, [s.id]: e.target.value }))} />
                     <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-xs text-subtle">{currency === 'EUR' ? '€' : currency}</span>
                   </div>
@@ -2107,7 +2179,9 @@ function BillingSettings({ detail, onSaved }: { detail: Detail; onSaved: () => v
   const [notes, setNotes] = useState(ws.notes ?? '');
   const [contactName, setContactName] = useState(ws.contact_name ?? '');
   const [contactPhone, setContactPhone] = useState(ws.contact_phone ?? '');
+  const [exempt, setExempt] = useState(!!ws.billing_exempt);
   const dirty =
+    exempt !== !!ws.billing_exempt ||
     contactName !== (ws.contact_name ?? '') ||
     contactPhone !== (ws.contact_phone ?? '') ||
     email !== (ws.billing_email ?? '') ||
@@ -2130,6 +2204,7 @@ function BillingSettings({ detail, onSaved }: { detail: Detail; onSaved: () => v
         notes: notes.trim() || null,
         contactName: contactName.trim() || null,
         contactPhone: contactPhone.trim() || null,
+        ...(exempt !== !!ws.billing_exempt && { billingExempt: exempt }),
       }),
     onSuccess: () => { toast('Datos de facturación guardados', 'ok'); onSaved(); },
     onError: (err: Error) => toast(err.message, 'err'),
@@ -2140,10 +2215,10 @@ function BillingSettings({ detail, onSaved }: { detail: Detail; onSaved: () => v
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Persona de contacto"><input className="input" value={contactName} onChange={(e) => setContactName(e.target.value)} /></Field>
         <Field label="Teléfono"><input className="input" type="tel" value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} /></Field>
-        <Field label="NIF / CIF" hint="Obligatorio en factura completa"><input className="input" value={taxId} onChange={(e) => setTaxId(e.target.value)} placeholder="B12345678" /></Field>
-        <Field label="Correo electrónico de facturación"><input className="input" type="email" autoComplete="email" autoCapitalize="none" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="pagos@cliente.com" /></Field>
+        <Field label="NIF / CIF" hint="Obligatorio en factura completa"><input className="input" value={taxId} onChange={(e) => setTaxId(e.target.value)} placeholder="Ej.: B12345678" /></Field>
+        <Field label="Correo electrónico de facturación"><input className="input" type="email" autoComplete="email" autoCapitalize="none" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Ej.: pagos@cliente.com" /></Field>
       </div>
-      <Field label="Domicilio fiscal"><textarea className="input min-h-14" value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Calle, nº · CP Población · Provincia" /></Field>
+      <Field label="Domicilio fiscal"><textarea className="input min-h-14" value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Ej.: Calle, nº · CP Población · Provincia" /></Field>
       <Field label="País" hint="Determina el régimen de IVA aplicable">
         <select className="input" value={country} onChange={(e) => setCountry(e.target.value)}>
           {COUNTRY_OPTIONS.map((c) => (
@@ -2156,6 +2231,16 @@ function BillingSettings({ detail, onSaved }: { detail: Detail; onSaved: () => v
         <Field label="Descuento (%)" hint="Si se deja vacío, se hereda el del plan"><input className="input tnum" type="number" inputMode="decimal" min={0} max={100} step="0.5" value={disc} onChange={(e) => setDisc(e.target.value)} placeholder="Del plan" /></Field>
       </div>
       <Field label="Notas internas"><textarea className="input min-h-16" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Condiciones, contacto, referencia" /></Field>
+      <label className="mt-3 flex items-start gap-2 text-sm">
+        <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-acc" checked={exempt} onChange={(e) => setExempt(e.target.checked)} />
+        <span>
+          Sin facturación
+          <span className="block text-xs text-subtle">
+            Para cuentas propias o personales: sin facturas automáticas ni avisos de renovación, tampoco de periodos pasados. Los límites y servicios no cambian.
+            Al desmarcar, se factura desde ese día.
+          </span>
+        </span>
+      </label>
       <div className="mt-3 flex justify-end">
         <Button size="sm" onClick={() => save.mutate()} loading={save.isPending} disabled={!dirty}>Guardar</Button>
       </div>
@@ -2273,7 +2358,7 @@ export default function WorkspacePage() {
 
   if (detail.isLoading) {
     return (
-      <div className="mx-auto max-w-[900px] px-4 py-8 sm:px-6">
+      <div className="mx-auto max-w-[56.25rem] px-4 py-8 sm:px-6">
         <Skeleton className="h-8 w-56" />
         <Skeleton className="mt-6 h-64 w-full" />
       </div>
@@ -2281,10 +2366,12 @@ export default function WorkspacePage() {
   }
   if (detail.isError || !detail.data) {
     return (
-      <div className="mx-auto max-w-[900px] px-4 py-8 sm:px-6">
-        <Link to="/workspaces" className="mb-4 inline-flex items-center gap-1.5 text-xs text-subtle hover:text-txt max-sm:-mt-2 max-sm:mb-2 max-sm:py-2">
-          <ArrowLeft size={13} /> Cuentas y clientes
-        </Link>
+      <div className="mx-auto max-w-[56.25rem] px-4 py-8 sm:px-6">
+        {isAdmin && (
+          <Link to="/workspaces" className="mb-4 inline-flex items-center gap-1.5 text-xs text-subtle hover:text-txt max-sm:-mt-2 max-sm:mb-2 max-sm:py-2">
+            <ArrowLeft size={13} /> Cuentas y clientes
+          </Link>
+        )}
         <div className="card">
           <ErrorState
             title="No se ha podido cargar la cuenta"
@@ -2316,10 +2403,12 @@ export default function WorkspacePage() {
   const tab = tabs.some((t) => t.key === pedida) ? pedida : 'resumen';
 
   return (
-    <div className="mx-auto max-w-[900px] px-4 py-7 sm:px-6 sm:py-9">
-      <Link to="/workspaces" className="mb-4 inline-flex items-center gap-1.5 text-xs text-subtle hover:text-txt max-sm:-mt-2 max-sm:mb-2 max-sm:py-2">
-        <ArrowLeft size={13} /> Cuentas y clientes
-      </Link>
+    <div className="mx-auto max-w-[56.25rem] px-4 py-7 sm:px-6 sm:py-9">
+      {isAdmin && (
+        <Link to="/workspaces" className="mb-4 inline-flex items-center gap-1.5 text-xs text-subtle hover:text-txt max-sm:-mt-2 max-sm:mb-2 max-sm:py-2">
+          <ArrowLeft size={13} /> Cuentas y clientes
+        </Link>
+      )}
       <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">

@@ -5,7 +5,7 @@
  * Acceso: administrador o propietario de la cuenta (`requireManager` +
  * `assertWorkspaceAccess`). Lo que devuelve una contraseña exige además sesión
  * de navegador (un token `sky_` robado no puede fabricarse credenciales de
- * correo). Un propietario está sujeto al autoservicio del correo (Área de
+ * correo); un token crea buzones solo en la cuenta de la empresa y sin recibirla. Un propietario está sujeto al autoservicio del correo (Área de
  * clientes), igual que en la web pública; la administración, no.
  * Activar el correo y ver la actividad en Mailway son solo de administración.
  */
@@ -13,6 +13,9 @@ import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { assertWorkspaceAccess, currentUser, requireAdmin, requireManager, requireSession } from '../auth';
 import { audit } from '../audit';
+import { esCuentaPropia } from '../cuentapropia';
+import { pideAprobacion } from '../borradosintoken';
+import { avisarSinSesion, conToken, exigeSesion, sesionOToken } from '../sinsesion';
 import { getPortalSettings } from '../brandmail';
 import {
   CuentaCorreoError,
@@ -24,6 +27,7 @@ import {
   eliminarAlias,
   eliminarBuzon,
   enlaceConfiguracion,
+  enviarConfiguracionBuzon,
   nuevaContrasenaBuzon,
   vistaCorreoCuenta,
 } from '../cuentacorreo';
@@ -34,7 +38,7 @@ const localPartSchema = z
   .string()
   .trim()
   .toLowerCase()
-  .min(1, 'Indica el nombre que va antes de la @.')
+  .min(1, 'Indica la parte anterior a la @.')
   .max(64, 'El nombre no puede superar los 64 caracteres.')
   .regex(/^[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?$/, 'Usa solo letras minúsculas, números, puntos, guiones y guiones bajos.')
   .refine((v) => !v.includes('..'), 'El nombre no puede contener dos puntos seguidos.');
@@ -133,15 +137,21 @@ export async function cuentaCorreoRoutes(app: FastifyInstance): Promise<void> {
     return { entries: await actividadCorreoCuenta(ws, q.data.limit) };
   });
 
-  app.post('/api/workspaces/:id/mail/mailboxes', { preHandler: requireSession }, async (req, reply) => {
+  app.post('/api/workspaces/:id/mail/mailboxes', { preHandler: sesionOToken }, async (req, reply) => {
     const ws = cuentaParaEscribir(req, reply);
     if (!ws) return reply;
+    if (conToken(req) && !esCuentaPropia(ws.id)) return exigeSesion(reply, 'Crear un buzón de un cliente');
     const body = parse(mailboxSchema, req.body, reply);
     if (!body) return reply;
     const r = await crearBuzon(ws, body);
     audit(req, 'workspace_mailbox_created', { type: 'workspace', id: ws.id, detail: r.mailbox.email });
     reply.code(201);
-    return { mailbox: r.mailbox, password: r.password };
+    if (!conToken(req)) return { mailbox: r.mailbox, password: r.password };
+    // Con un token, ni la contraseña ni el enlace salen aquí: Mailway los envía al
+    // administrador dueño del token, que es quien configura el buzón.
+    avisarSinSesion(req, 'Buzón nuevo de la empresa', r.mailbox.email);
+    const enviado = await enviarConfiguracionBuzon(ws, r.mailbox.id, { to: currentUser(req)!.email, includePassword: true }).then(() => true, () => false);
+    return { mailbox: r.mailbox, password: null, configuracionEnviada: enviado };
   });
 
   app.post('/api/workspaces/:id/mail/mailboxes/:mailboxId/password', { preHandler: requireSession }, async (req, reply) => {
@@ -165,7 +175,8 @@ export async function cuentaCorreoRoutes(app: FastifyInstance): Promise<void> {
     });
   }
 
-  app.post('/api/workspaces/:id/mail/mailboxes/:mailboxId/setup-link', async (req, reply) => {
+  // El enlace configura el buzón: abre su correo.
+  app.post('/api/workspaces/:id/mail/mailboxes/:mailboxId/setup-link', { preHandler: requireSession }, async (req, reply) => {
     const ws = cuentaParaEscribir(req, reply);
     if (!ws) return reply;
     const r = await enlaceConfiguracion(ws, mbId(req));
@@ -176,6 +187,7 @@ export async function cuentaCorreoRoutes(app: FastifyInstance): Promise<void> {
   app.delete('/api/workspaces/:id/mail/mailboxes/:mailboxId', async (req, reply) => {
     const ws = cuentaParaEscribir(req, reply);
     if (!ws) return reply;
+    if (pideAprobacion(req, reply, 'borrar_buzon')) return reply;
     const body = parse(confirmSchema, req.body, reply);
     if (!body) return reply;
     const r = await eliminarBuzon(ws, mbId(req), body.confirm);

@@ -49,6 +49,7 @@ import {
   vistaBuzones,
   vistaBuzonesConEnvio,
   vistaSegura,
+  sinRespuestaPosible,
   type SinRevocar,
 } from '../captacionrespuestas';
 import {
@@ -225,7 +226,7 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
       const actual = getCaptacionOportunidad(slug);
       // Quien pidió la baja no vuelve a ninguna fase de contacto.
       if (actual?.no_contactar && parsed.data.estado !== 'descartada') {
-        return reply.code(409).send({ error: 'Ese negocio ha pedido la baja: solo puede quedar descartado.', code: 'baja' });
+        return reply.code(409).send({ error: 'Ese negocio ha solicitado la baja: solo puede quedar descartado.', code: 'baja' });
       }
       const { version } = parsed.data;
       if (version !== undefined && version !== (actual ? versionFicha(actual) : null)) {
@@ -426,13 +427,16 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
         return reply.code(502).send({ error: err.message, code: 'buzon' });
       }
       const texto = textoSugerido(f, c);
+      // Lo envía un programa: el panel no ofrece contestarlo.
+      const automatico = !!c && sinRespuestaPosible(c);
       return {
+        automatico,
         respuesta: vistaDelPanel(f),
         // Null si alguien lo ha borrado del buzón.
         correo: c ? { de: c.de, asunto: c.asunto, ...mensajeParaLeer(c), autenticado: c.autenticado, adjuntos: c.adjuntos } : null,
         borrador: texto,
         importesPorRevisar: importesDesconocidos(texto),
-        puedeEnviar: vistaBuzones().some((b) => b.uso === f.uso && b.puedeEnviar),
+        puedeEnviar: !automatico && vistaBuzones().some((b) => b.uso === f.uso && b.puedeEnviar),
         // Sin negocio: entre cuáles elegir. Solo los que ya han recibido su propuesta.
         negocios:
           f.uso === 'captacion' && !f.slug

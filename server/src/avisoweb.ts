@@ -26,6 +26,9 @@ export interface ProfesionAviso {
 
 /** Lo que confirma el cliente. Se guarda en `altas_web.aviso_legal`. */
 export interface ConfirmacionAviso {
+  /** El titular y el NIF de la cuenta que el cliente vio al confirmar; si cambian antes de publicar, confirma otra vez. */
+  titular?: string;
+  nif?: string;
   /** El que se enseña: el de la actividad, que puede no ser el de facturación. */
   domicilio: string;
   /** Cuándo son obligatorios: `exigeRegistro`. */

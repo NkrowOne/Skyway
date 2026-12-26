@@ -727,7 +727,7 @@ const direccion = z
     return resto.length === 0 && parteLocal.safeParse(local).success && dominioTexto.safeParse(dominio).success;
   }, 'La dirección no es válida.');
 
-/** Un cambio pedido por el cliente: texto normal, con saltos de línea y sin caracteres de control. */
+/** Un cambio solicitado por el cliente: texto normal, con saltos de línea y sin caracteres de control. */
 const textoCambio = z
   .string()
   .trim()
@@ -906,7 +906,7 @@ function sinMasBuzones(ws: WorkspaceRow, creados: number): string {
   const oferta = ofertaBuzonAdicional(ws.id, accountCurrency(ws));
   const faltan = Math.max(1, creados - contratados + 1);
   // Sin un buzón adicional a la venta para esta cuenta, o con los que admite su plan, lo resuelve una persona.
-  if (!oferta || faltan > oferta.maxQty) return 'Ya has creado los buzones que tienes contratados. Para añadir otro, pídelo en el Área de clientes, en «Ayuda».';
+  if (!oferta || faltan > oferta.maxQty) return 'Ya has creado los buzones que tienes contratados. Para añadir otro, solicítalo en el Área de clientes, en «Ayuda».';
   const precio = `${euros(oferta.product.price_cents)} al año`;
   const iva = oferta.product.tax_exempt ? '' : ', más IVA';
   return faltan === 1
@@ -995,6 +995,7 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
         ...urls,
         emitirBorrador: false,
         soloTarjeta: true,
+        guardar: null,
         alRegistrar: (accion, detail) =>
           auditSystem(accion === 'caducado' ? 'whatsapp_enlace_pago_caducado' : 'whatsapp_enlace_pago', `${inv.number ?? inv.id} · ${detail}`, { type: 'invoice', id: inv.id }),
       });

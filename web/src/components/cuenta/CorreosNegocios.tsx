@@ -82,7 +82,7 @@ export function CorreosNegocios({ web }: { web?: string }) {
         onClose={() => setDeteniendo(false)}
         onConfirm={() => detener.mutate()}
         title="Detener los correos a negocios"
-        message="No saldrá ninguna propuesta desde ningún servidor hasta que una persona reanude el envío."
+        message="No se enviará ninguna propuesta desde ningún servidor hasta que una persona reanude el envío."
         confirmLabel="Detener el envío"
         loading={detener.isPending}
       />

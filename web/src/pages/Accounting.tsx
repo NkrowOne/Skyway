@@ -23,7 +23,7 @@ export default function AccountingPage() {
   const tab = pestanaDe(params.get('tab'), hash);
 
   return (
-    <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-6 sm:py-10">
       <PageHeader
         title="Contabilidad"
         actions={

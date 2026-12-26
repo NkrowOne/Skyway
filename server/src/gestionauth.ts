@@ -154,6 +154,7 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'POST /api/workspaces/:id/invoices',
   'PATCH /api/invoices/:id',
   'DELETE /api/invoices/:id',
+  'DELETE /api/workspaces/:id/skipped-periods/:start',
   'GET /api/invoices/:id/pdf',
   'POST /api/invoices/:id/email',
   'POST /api/invoices/:id/rectify',
@@ -209,6 +210,7 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'GET /api/altas-web',
   'GET /api/altas-web/:id',
   'POST /api/altas-web/:id/reintentar',
+  'POST /api/altas-web/:id/revisada',
   'POST /api/altas-web/:id/cancelar',
   'POST /api/altas-web/:id/codigo-traslado',
   'POST /api/altas-web/:id/primeros-pasos',
@@ -241,6 +243,8 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   // Solicitudes que llegan por la web.
   'GET /api/requests',
   'GET /api/requests/:id',
+  // El logotipo y las fotografías que añadió: solo descarga.
+  'GET /api/requests/:id/imagenes/:imagen',
   'PATCH /api/requests/:id',
   'DELETE /api/requests/:id',
   'POST /api/requests/:id/quote',

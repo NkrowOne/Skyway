@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ArrowLeftRight, BellRing, Database, FileText, KeyRound, Layers, Mail, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Signal, Sparkles, Trash2, X } from 'lucide-react';
 import { ApiError, api, openStream } from '../api';
 import { consultaDominios, useLatch, usePresence } from '../hooks';
-import { Button, Chip, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Menu, MenuItem, Modal, Skeleton, useToast } from '../components/ui';
+import { Button, Chip, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Menu, MenuItem, Modal, Skeleton, StatusBadge, useToast } from '../components/ui';
 import { ModuleLogo } from '../components/ModuleIcon';
 import ServiceCard from '../components/ServiceCard';
 import type { ImportReport } from '../components/RailwayImportModal';
@@ -193,26 +193,16 @@ const HealthChips = memo(function HealthChips({
       {/* Verde solo cuando están todos en pie: «3/20 activos» en
           verde decía justo lo contrario de lo que pasaba. Y rojo solo
           si alguno se cayó: parados a mano, en gris. */}
-      <Chip
-        tone={downCount > 0 ? 'err' : runningCount === totalServices ? 'ok' : runningCount === 0 ? 'neutral' : 'warn'}
-        dot
-      >
-        <span><span className="tnum font-semibold">{runningCount}</span>/{totalServices} activos</span>
-      </Chip>
+      <StatusBadge
+        tone={downCount > 0 ? 'err' : runningCount === totalServices ? 'ok' : runningCount === 0 ? 'neutral' : 'warn'} label={<><span><span className="tnum font-semibold">{runningCount}</span>/{totalServices} activos</span></>} />
       {downCount > 0 && (
-        <Chip tone="err" dot>
-          <span className="tnum font-semibold">{downCount}</span> {downCount === 1 ? 'interrumpido' : 'interrumpidos'}
-        </Chip>
+        <StatusBadge tone="err" label={<><span className="tnum font-semibold">{downCount}</span> {downCount === 1 ? 'interrumpido' : 'interrumpidos'}</>} />
       )}
       {deployServicesCount > 0 && (
-        <Chip tone="warn" dot pulse>
-          <span className="tnum font-semibold">{deployServicesCount}</span> desplegando
-        </Chip>
+        <StatusBadge tone="info" pulse label={<><span className="tnum font-semibold">{deployServicesCount}</span> desplegando</>} />
       )}
       {alertServicesCount > 0 && (
-        <Chip tone="err" icon={<BellRing size={11} aria-hidden />}>
-          <span className="tnum font-semibold">{alertServicesCount}</span> con alertas
-        </Chip>
+        <StatusBadge tone="err" label={<><span className="tnum font-semibold">{alertServicesCount}</span> con alertas</>} />
       )}
     </div>
   );
@@ -232,7 +222,7 @@ function CanvasSkeleton() {
           <Skeleton className="h-8 w-36" />
         </div>
       </div>
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-3.5">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(15.625rem,1fr))] gap-3.5">
         {Array.from({ length: 4 }).map((_, i) => (
           <div key={i} className="card p-4">
             <div className="flex items-start justify-between">
@@ -634,7 +624,7 @@ export default function ProjectPage() {
               )}
             </div>
 
-            <Button size="sm" className="max-sm:h-11 max-sm:flex-1" onClick={() => setNewOpen(true)}>
+            <Button size="sm" className="max-sm:flex-1" onClick={() => setNewOpen(true)}>
               <Plus size={14} /> Nuevo servicio
             </Button>
 
@@ -651,7 +641,7 @@ export default function ProjectPage() {
               >
                 <MoreHorizontal size={16} />
               </button>
-              <Menu open={menuOpen} onClose={() => setMenuOpen(false)} align="right" className="w-[240px]">
+              <Menu open={menuOpen} onClose={() => setMenuOpen(false)} align="right" className="w-[15rem]">
                 <div>
                   {hasDeployables && (
                     <MenuItem
@@ -798,7 +788,7 @@ export default function ProjectPage() {
         {/* Barra de búsqueda y filtros de servicios */}
         {services.length > 2 && (
           <div className="mb-4 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex min-w-[200px] max-w-sm flex-1 items-center gap-2 rounded-xl border border-line/80 bg-surface px-3 py-1.5 shadow-sm focus-within:border-acc">
+            <div className="flex min-w-[12.5rem] max-w-sm flex-1 items-center gap-2 rounded-xl border border-line/80 bg-surface px-3 py-1.5 shadow-sm focus-within:border-acc">
               <Search size={13} className="shrink-0 text-subtle" />
               <input
                 value={serviceQuery}
@@ -913,7 +903,7 @@ export default function ProjectPage() {
             />
           </div>
         ) : (
-          <div className="stagger grid grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-3.5">
+          <div className="stagger grid grid-cols-[repeat(auto-fill,minmax(15.625rem,1fr))] gap-3.5">
             {filteredServices.map((s) => (
               <ServiceCard
                 key={s.id}
@@ -1046,7 +1036,7 @@ export default function ProjectPage() {
           </Field>
           {isAdmin && (
             <Field label="Cuenta de cliente" hint="Si se deja vacío, el proyecto no se asigna a ninguna cuenta.">
-              <input className="input" value={editClient} onChange={(e) => setEditClient(e.target.value)} placeholder="Acme S.L." />
+              <input className="input" value={editClient} onChange={(e) => setEditClient(e.target.value)} placeholder="Ej.: Acme S.L." />
             </Field>
           )}
           <div className="flex justify-end gap-2">

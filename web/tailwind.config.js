@@ -35,6 +35,16 @@ export default {
         warn: '#ebb143',
         err: '#ff7a6e',
         info: '#8ad9ec', // informativo = el mismo cian aclarado: una familia, no dos
+        /*
+         * Fondo de la cápsula de estado: el tono al 14 % sobre una tarjeta, ya
+         * mezclado. Opaco para que el texto conserve 4,5:1 también en una fila
+         * señalada o pulsada.
+         */
+        'ok-fondo': '#23393e',
+        'warn-fondo': '#383636',
+        'err-fondo': '#3b2e3c',
+        'info-fondo': '#2b3c4e',
+        'neutro-fondo': '#2f3647',
         term: '#0d1220', // fondo de terminales/logs: más hondo que la noche
         term2: '#131928', // cromo de la consola (cabecera, canalón, barra)
         cursor: '#0bb5d8', // cian de marca: guion del logo, foco y entrada activa. Nada más.
@@ -45,11 +55,21 @@ export default {
          * desincronicen.
          */
       },
+      height: {
+        // Lo que se rellena y se pulsa: src/medidas.css, la misma escala que la web y Mailway.
+        campo: 'var(--alto-campo)',
+        mini: 'var(--alto-mini)',
+      },
+      minHeight: {
+        campo: 'var(--alto-campo)',
+        mini: 'var(--alto-mini)',
+        fila: 'var(--alto-fila)',
+      },
       borderRadius: {
         // Radios de Nubimio con la densidad del panel: piezas pequeñas 8px,
         // controles 10px, tarjetas 16px, overlays 20px. Chips y pastillas, full.
         md: '8px',
-        lg: '10px',
+        lg: 'var(--radio-campo)',
         xl: '16px',
         '2xl': '20px',
       },
@@ -66,13 +86,14 @@ export default {
          * negativo fuerte era para Inter: Figtree ya viene apretada y más
          * ancha, así que aquí solo se cierra un poco en los titulares.
          */
-        micro: ['11px', { lineHeight: '14px', letterSpacing: '0.01em' }],
-        xs: ['12px', { lineHeight: '17px', letterSpacing: '0' }],
-        sm: ['13px', { lineHeight: '18px', letterSpacing: '0' }],
-        base: ['14px', { lineHeight: '21px', letterSpacing: '0' }],
-        lg: ['16px', { lineHeight: '23px', letterSpacing: '-0.005em' }],
-        xl: ['20px', { lineHeight: '27px', letterSpacing: '-0.01em' }],
-        '2xl': ['26px', { lineHeight: '32px', letterSpacing: '-0.015em' }],
+        micro: ['0.6875rem', { lineHeight: '0.875rem', letterSpacing: '0.01em' }],
+        xs: ['0.75rem', { lineHeight: '1.0625rem', letterSpacing: '0' }],
+        sm: ['0.8125rem', { lineHeight: '1.125rem', letterSpacing: '0' }],
+        campo: ['var(--letra-campo)', { lineHeight: '1.4', letterSpacing: '0' }],
+        base: ['0.875rem', { lineHeight: '1.3125rem', letterSpacing: '0' }],
+        lg: ['1rem', { lineHeight: '1.4375rem', letterSpacing: '-0.005em' }],
+        xl: ['1.25rem', { lineHeight: '1.6875rem', letterSpacing: '-0.01em' }],
+        '2xl': ['1.625rem', { lineHeight: '2rem', letterSpacing: '-0.015em' }],
       },
       boxShadow: {
         /*

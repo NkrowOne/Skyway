@@ -11,11 +11,11 @@ import { erroresDeServicio } from '../paginaerrortraefik';
 import { RedCompartida, redesCompartidas } from '../shares';
 import { tlsEnabled } from '../tls';
 import { ContainerState, ProjectRow, ServiceRow, ServiceRuntime, ServiceStats } from '../types';
-import { lineSplitter } from '../util';
+import { lineSplitter, nombreBaseDocker } from '../util';
 import { mideVisitas, rutasMedidas } from '../visitasregla';
 
 export function containerName(project: ProjectRow, service: ServiceRow): string {
-  return `skyway-${project.slug}-${service.slug}`;
+  return nombreBaseDocker(project.slug, service.slug);
 }
 
 /** Nombre del contenedor de la réplica i (la 1 conserva el nombre canónico). */
@@ -57,7 +57,7 @@ export async function listServiceContainers(serviceId: string): Promise<{ id: st
 }
 
 export function volumeName(project: ProjectRow, service: ServiceRow, suffix = 'data'): string {
-  return `skyway-${project.slug}-${service.slug}-${suffix}`;
+  return `${nombreBaseDocker(project.slug, service.slug)}-${suffix}`;
 }
 
 /**

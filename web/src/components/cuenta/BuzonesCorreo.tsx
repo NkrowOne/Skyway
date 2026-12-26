@@ -152,7 +152,7 @@ export function BuzonesCorreo({ workspaceId, correo, onChanged }: Props) {
                 {b.displayName && <p className="truncate text-xs text-subtle">{b.displayName}</p>}
               </div>
               <div className="w-24 shrink-0 max-sm:order-3">
-                <StatusBadge tone={b.status === 'active' ? 'ok' : 'warn'} label={b.status === 'active' ? 'Activo' : 'Suspendido'} />
+                <StatusBadge tone={b.status === 'active' ? 'ok' : 'err'} label={b.status === 'active' ? 'Activo' : 'Suspendido'} />
               </div>
               <div className="shrink-0 max-sm:order-4 max-sm:flex-1">
                 <Ocupacion buzon={b} />
@@ -169,7 +169,7 @@ export function BuzonesCorreo({ workspaceId, correo, onChanged }: Props) {
                   >
                     <MoreHorizontal size={16} />
                   </button>
-                  <Menu open={menu === b.id} onClose={() => setMenu(null)} className="w-[240px]">
+                  <Menu open={menu === b.id} onClose={() => setMenu(null)} className="w-[15rem]">
                     <MenuItem icon={<KeyRound size={14} />} onClick={() => { setMenu(null); setARenovar(b); }}>
                       Crear contraseña nueva
                     </MenuItem>
@@ -334,7 +334,7 @@ function CrearBuzonModal({
           Dirección: <span className="font-mono text-sub">{direccion}</span>
         </p>
         <Field label="Nombre visible" hint="Opcional. Es el nombre que ven los destinatarios.">
-          <input className="input" value={displayName} onChange={(e) => setDisplayName(e.target.value)} maxLength={80} placeholder="Ana García" />
+          <input className="input" value={displayName} onChange={(e) => setDisplayName(e.target.value)} maxLength={80} placeholder="Ej.: Ana García" />
         </Field>
         <Field label="Cuota (MB)" hint="Opcional. Si se deja vacío, se aplica la del plan." error={tocado ? errQuota : null}>
           <input className="input tnum" inputMode="numeric" value={quota} onChange={(e) => setQuota(e.target.value)} placeholder="La del plan" />

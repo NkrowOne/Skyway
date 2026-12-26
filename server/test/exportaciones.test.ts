@@ -301,7 +301,7 @@ describe('exportación pedida por el propietario', () => {
     expect(zip.get(`documentos/${documentos[0].referencia}-acuerdo-firmado.pdf`)!.subarray(0, 5).toString()).toBe('%PDF-');
     expect(zip.has('servicios.json')).toBe(true);
     expect(zip.has('actividad.json')).toBe(true);
-    expect(zip.get('correo/LEEME.txt')!.toString()).toContain('se te entrega aparte');
+    expect(zip.get('correo/LEEME.txt')!.toString()).toContain('buzones por separado');
   });
 
   it('el LEEME explica para qué se usan los datos y enlaza la privacidad (art. 15.1)', () => {
@@ -341,7 +341,7 @@ describe('exportación pedida por el propietario', () => {
     expect(nombres.filter((n) => n.startsWith('web/') && esFicheroSensible(n))).toEqual([]);
     const todo = [...zip.values()].map((b) => b.toString('latin1')).join('\n');
     expect(todo).not.toMatch(/SECRETO-(ENV|PEM|KEY|GIT)/);
-    expect(zip.get('LEEME.txt')!.toString()).toContain('no van 7 ficheros de claves');
+    expect(zip.get('LEEME.txt')!.toString()).toContain('no se incluyen 7 ficheros de claves');
   });
 
   it('la copia temporal de cada base va en el ZIP y se borra del servidor', () => {

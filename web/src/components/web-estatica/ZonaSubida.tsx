@@ -75,7 +75,7 @@ export default function ZonaSubida({
     >
       {compacta ? (
         // Con ancho mínimo: en el móvil el texto ocupa su fila y los botones bajan a la siguiente.
-        <div className="flex min-w-[210px] flex-1 items-center gap-2.5">
+        <div className="flex min-w-[13.125rem] flex-1 items-center gap-2.5">
           <UploadCloud size={16} className="shrink-0 text-acc-soft" aria-hidden />
           <div className="min-w-0">
             <p className="text-xs text-txt">{titulo}</p>

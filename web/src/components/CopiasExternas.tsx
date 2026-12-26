@@ -6,7 +6,7 @@ import { cx, fmtBytes, timeAgo, Tone } from '../utils';
 import { useSinGuardar } from './ajustes/PaginaPestanas';
 import { ContrasenaParaGuardar, generarContrasena, SECRETO } from './ContrasenaCopias';
 import { SegundaContrasena, type EstadoSegundaContrasena } from './SegundaContrasena';
-import { Button, Chip, ConfirmModal, CopyButton, ErrorState, Field, NumberInput, Skeleton, useToast } from './ui';
+import { Button, ConfirmModal, CopyButton, ErrorState, Field, NumberInput, Skeleton, StatusBadge, useToast } from './ui';
 
 // ---------- lo que devuelve /system/copias-externas ----------
 
@@ -350,9 +350,7 @@ function LineaHoraria({ etiqueta, ultima }: { etiqueta: string; ultima?: UltimaH
 function ChipResultado({ resultado }: { resultado: string | null }) {
   const r = resultadoDe(resultado);
   return (
-    <Chip size="sm" tone={r.tono} dot>
-      {r.texto}
-    </Chip>
+    <StatusBadge size="sm" tone={r.tono} label={r.texto} />
   );
 }
 
@@ -536,7 +534,7 @@ function FormDestino({ datos, onCerrar }: { datos: SituacionCopias; onCerrar?: (
             </li>
             <li>
               Ejecuta esta orden en la terminal de tu ordenador e inicia sesión con la cuenta de Google donde se guardarán las
-              copias. Solo pide acceso a los ficheros que crean las propias copias.
+              copias. Solo requiere acceso a los ficheros que crean las propias copias.
               {clienteId.trim() && clienteSecreto.trim() ? (
                 <Orden orden={ordenAutorizarDrive(clienteId.trim(), clienteSecreto.trim())} />
               ) : (
@@ -752,9 +750,7 @@ function FormAjustes({ datos }: { datos: SituacionCopias }) {
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs font-medium text-sub">Vigilante externo</span>
-          <Chip size="sm" tone={estado?.avisoExterno ? 'ok' : 'neutral'} dot>
-            {estado?.avisoExterno ? 'Configurado' : 'Sin configurar'}
-          </Chip>
+          <StatusBadge size="sm" tone={estado?.avisoExterno ? 'ok' : 'neutral'} label={estado?.avisoExterno ? 'Configurado' : 'Sin configurar'} />
           {estado?.avisoExterno && (
             <Button
               type="button"
@@ -788,9 +784,7 @@ function FormAjustes({ datos }: { datos: SituacionCopias }) {
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-medium text-sub">Borrado completo del correo eliminado</span>
-            <Chip size="sm" tone={estado.borradoCorreo ? 'ok' : 'neutral'} dot>
-              {estado.borradoCorreo ? 'Activado' : 'Desactivado'}
-            </Chip>
+            <StatusBadge size="sm" tone={estado.borradoCorreo ? 'ok' : 'neutral'} label={estado.borradoCorreo ? 'Activado' : 'Desactivado'} />
             <Button
               type="button"
               size="sm"
@@ -1082,7 +1076,7 @@ function KitActual({
           <a
             href="/api/system/copias-externas/kit"
             download
-            className="inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-line bg-surface2 px-2.5 text-xs font-medium text-txt transition-colors hover:border-line2 hover:bg-surface3"
+            className="inline-flex h-mini items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-line bg-surface2 px-2.5 text-xs font-medium text-txt transition-colors hover:border-line2 hover:bg-surface3"
           >
             <Download size={13} /> Descargar
           </a>
@@ -1466,13 +1460,9 @@ export default function CopiasExternas() {
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
         {programacion?.activa ? (
-          <Chip size="sm" tone="ok" dot>
-            Copia diaria{programacion.hora ? ` a las ${programacion.hora}` : ' activada'}
-          </Chip>
+          <StatusBadge size="sm" tone="ok" label={<>Copia diaria{programacion.hora ? ` a las ${programacion.hora}` : ' activada'}</>} />
         ) : desactivada ? (
-          <Chip size="sm" tone="warn" dot>
-            Copia diaria desactivada
-          </Chip>
+          <StatusBadge size="sm" tone="warn" label="Copia diaria desactivada" />
         ) : null}
         {destinoTexto && (
           <span className="min-w-0 break-all font-mono text-xs text-subtle" title="Destino de las copias">
@@ -1590,7 +1580,7 @@ export default function CopiasExternas() {
           onClick={() => lanzar({ accion: 'copia' })}
           loading={cargando({ accion: 'copia' })}
           disabled={bloqueo !== null}
-          title={bloqueo ?? 'Pide al servidor una copia completa ahora'}
+          title={bloqueo ?? 'Solicita al servidor una copia completa ahora'}
         >
           <CloudUpload size={13} /> Hacer copia ahora
         </Button>

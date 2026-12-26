@@ -17,36 +17,27 @@ import {
 import { CloudflareConfigView, DnsAutoResult, DomainCheck, DomainsConfig, Me, PlanReemplazoDns } from '../types';
 import { cx, Tone } from '../utils';
 import { DnsAutoChip } from './DnsAutoResult';
-import { Button, Chip, ConfirmModal, CopyButton, ErrorState, Modal, Skeleton, useToast } from './ui';
+import { Button, Chip, ConfirmModal, CopyButton, ErrorState, IconoEstado, Modal, Skeleton, StatusBadge, useToast } from './ui';
 
 /*
- * El estado es un punto de color y una etiqueta corta, como en los paneles de
- * Vercel o Render: la superficie de la fila es siempre neutra y el color solo
- * dice cómo está el DNS. Las cajas teñidas con párrafos largos se leían como
- * alarmas aunque solo faltara esperar a la propagación.
+ * Una cápsula corta por dominio (`StatusBadge`): la superficie de la fila es
+ * neutra y el estado se lee sin abrir nada. Las cajas teñidas con párrafos
+ * largos se leían como alarmas aunque solo faltara esperar a la propagación.
  */
 const STATUS_META: Record<DomainCheck['status'], { label: string; tone: Tone }> = {
   ok: { label: 'Configurado', tone: 'ok' },
-  no_record: { label: 'Esperando DNS', tone: 'warn' },
+  no_record: { label: 'Pendiente de DNS', tone: 'warn' },
   wrong_ip: { label: 'Apunta a otra IP', tone: 'err' },
-  // Información y no aviso: la web funciona con el proxy de Cloudflare.
+  // Verde y no aviso: la web funciona con el proxy de Cloudflare.
   // Solo falta saber a dónde lleva el tráfico, que desde fuera
   // no se ve (a un administrador se le comprueba con la API de Cloudflare
   // cuando su token ve la zona, y entonces sale «Configurado»).
-  cloudflare_proxy: { label: 'Proxy de Cloudflare', tone: 'info' },
+  cloudflare_proxy: { label: 'Proxy de Cloudflare', tone: 'ok' },
   // Error: la web no carga (el navegador corta el bucle de redirecciones).
   cloudflare_flexible: { label: 'Bucle en Cloudflare', tone: 'err' },
   // Error: apunta aquí, pero un registro CAA impide el certificado.
   caa: { label: 'Certificado bloqueado (CAA)', tone: 'err' },
   unknown: { label: 'Sin verificar', tone: 'neutral' },
-};
-
-const TONE_DOT: Record<Tone, string> = {
-  ok: 'bg-ok',
-  warn: 'bg-warn',
-  err: 'bg-err',
-  info: 'bg-acc-soft',
-  neutral: 'bg-subtle',
 };
 
 /**
@@ -176,7 +167,7 @@ function MasInformacion({ children }: { children: ReactNode }) {
 function BotonProxy({ activar, onClick, loading, nota }: { activar: boolean; onClick: () => void; loading?: boolean; nota?: string }) {
   return (
     <div className="flex flex-col items-start gap-1">
-      <Button size="sm" variant="secondary" onClick={onClick} loading={loading} className="max-sm:h-10">
+      <Button size="sm" variant="secondary" onClick={onClick} loading={loading}>
         <Cloud size={12} /> {activar ? 'Activar proxy en Cloudflare' : 'Desactivar proxy en Cloudflare'}
       </Button>
       {nota && <p className="text-xs text-subtle">{nota}</p>}
@@ -430,9 +421,7 @@ function ReemplazoDialog({
                 <span className="w-12 shrink-0 font-mono font-semibold text-txt">{r.type}</span>
                 <span className="min-w-0 flex-1 break-all font-mono text-sub">{r.content}</span>
                 {r.proxied && (
-                  <Chip size="sm" tone="warn">
-                    Con proxy
-                  </Chip>
+                  <Chip size="sm">Con proxy</Chip>
                 )}
                 <span className="text-subtle">TTL {r.ttl === 1 ? 'automático' : `${r.ttl} s`}</span>
               </li>
@@ -663,13 +652,13 @@ function DomainRow({
             title={visible ? 'Ocultar detalle del DNS' : 'Ver detalle del DNS'}
             className="press mr-1 inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-xs text-sub transition-colors hover:bg-surface2 hover:text-txt max-sm:-ml-1.5 max-sm:mr-auto max-sm:py-2"
           >
-            <span
-              aria-hidden
-              className={cx('h-2 w-2 shrink-0 rounded-full', TONE_DOT[meta.tone], check.isPending && 'pulse-soft')}
-            />
             {/* Solo la primera vez: con la repetición automática, la etiqueta
                 parpadearía cada 15 s; el botón de comprobar ya gira. */}
-            {check.isPending ? 'Comprobando…' : meta.label}
+            <StatusBadge
+              tone={check.isPending ? 'info' : meta.tone}
+              label={check.isPending ? 'Comprobando…' : meta.label}
+              pulse={check.isPending}
+            />
             {/* Un icono y no texto: «con proxy de Cloudflare» no cabe junto al
                 dominio y las acciones sin partir la fila (en móvil, la etiqueta
                 en tres líneas). El detalle lo dice entero. */}
@@ -698,7 +687,7 @@ function DomainRow({
           >
             <RefreshCw size={14} className={cx((check.isFetching || recomprobar.isPending) && 'animate-spin')} />
             {restante > 0 && (
-              <span aria-hidden className="text-[11px] tabular-nums">
+              <span aria-hidden className="text-[0.6875rem] tabular-nums">
                 {restante}s
               </span>
             )}
@@ -726,10 +715,10 @@ function DomainRow({
       </div>
       {faltaPareja && (
         /* Una línea, no una fila sugerida: sin la pareja, quien escribe la otra
-           forma en el navegador no llega a la web. El punto y el texto van
+           forma en el navegador no llega a la web. El icono y el texto van
            juntos y el botón sigue al texto, también cuando en móvil parte. */
         <div className="mt-1 flex items-start gap-2 text-xs">
-          <span aria-hidden className="mt-[5px] h-1.5 w-1.5 shrink-0 rounded-full bg-warn" />
+          <IconoEstado tone="warn" size={14} className="mt-[0.1875rem] shrink-0 text-warn" />
           <p className="min-w-0 flex-1 break-words leading-5 text-warn">
             Sin <span className="font-mono">{faltaPareja.falta}</span>:{' '}
             {faltaPareja.tipo === 'www' ? 'la web no responde con www.' : 'la web no responde sin www.'}{' '}
@@ -811,7 +800,7 @@ function FilaSugerida({ domain, nota, title, onAdd }: { domain: string; nota: st
         <NombreDominio domain={domain} className="text-sm text-sub max-sm:text-xs" />
         <span className="text-xs text-subtle">{nota}</span>
       </span>
-      <Button size="sm" variant="secondary" onClick={onAdd} aria-label={`Añadir ${domain}`} className="shrink-0 max-sm:h-10">
+      <Button size="sm" variant="secondary" onClick={onAdd} aria-label={`Añadir ${domain}`} className="shrink-0">
         <Plus size={13} /> Añadir
       </Button>
     </li>
@@ -944,7 +933,7 @@ export default function DomainsEditor({
     if (d === generated || (rootDomain && d.endsWith(`.${rootDomain}`))) return '';
     const zona = zonas?.names.filter((z) => d === z || d.endsWith(`.${z}`)).sort((a, b) => b.length - a.length)[0];
     if (!zona || d === zona || !d.slice(0, -(zona.length + 1)).includes('.')) return null;
-    return `El certificado gratuito de Cloudflare solo cubre ${zona} y un nivel de subdominio: este nombre va sin proxy.`;
+    return `El certificado gratuito de Cloudflare solo cubre ${zona} y un nivel de subdominio: este nombre se publica sin proxy.`;
   };
 
   /** Toda edición pasa por aquí: la lista en el orden del principal y las renuncias limpias. */
@@ -1078,43 +1067,37 @@ export default function DomainsEditor({
       {/* Sin dominio raíz no hay subdominio que ofrecer. Hasta que llega la
           config no se pinta: si no, durante la carga asomaba el formulario
           aunque el dominio raíz ya estuviera configurado. */}
-      {config.data && !rootDomain && (
+      {isAdmin && config.data && !rootDomain && (
         <div className="rounded-lg border border-dashed border-line px-3 py-2.5 text-xs text-sub">
-          {isAdmin ? (
-            <div className="flex flex-col gap-2">
-              <p>
-                Configura un dominio raíz (por ejemplo, <span className="font-mono">apps.midominio.com</span>) para ofrecer un
-                subdominio a cada servicio.
-              </p>
-              <div className="flex gap-2">
-                <input
-                  className="input min-w-0 flex-1 font-mono sm:text-xs"
-                  placeholder="apps.midominio.com"
-                  aria-label="Dominio raíz"
-                  value={newRootDomain}
-                  onChange={(e) => setNewRootDomain(e.target.value)}
-                  inputMode="url"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                />
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  className="h-9"
-                  disabled={!newRootDomain.trim()}
-                  loading={saveRootDomain.isPending}
-                  onClick={() => saveRootDomain.mutate()}
-                >
-                  Guardar
-                </Button>
-              </div>
+          <div className="flex flex-col gap-2">
+            <p>
+              Configura un dominio raíz (por ejemplo, <span className="font-mono">apps.midominio.com</span>) para ofrecer un
+              subdominio a cada servicio.
+            </p>
+            <div className="flex gap-2">
+              <input
+                className="input min-w-0 flex-1 font-mono sm:text-xs"
+                placeholder="apps.midominio.com"
+                aria-label="Dominio raíz"
+                value={newRootDomain}
+                onChange={(e) => setNewRootDomain(e.target.value)}
+                inputMode="url"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+              />
+              <Button
+                size="sm"
+                variant="secondary"
+                className="h-campo"
+                disabled={!newRootDomain.trim()}
+                loading={saveRootDomain.isPending}
+                onClick={() => saveRootDomain.mutate()}
+              >
+                Guardar
+              </Button>
             </div>
-          ) : (
-            /* Un propietario no puede tocar los ajustes del servidor: se le
-               dice quién sí; el dominio propio del campo inferior sí es suyo. */
-            <p>El administrador del servidor aún no ha configurado un dominio raíz para los subdominios automáticos.</p>
-          )}
+          </div>
         </div>
       )}
 
@@ -1138,7 +1121,7 @@ export default function DomainsEditor({
               }
             }}
           />
-          <Button size="sm" variant="secondary" className="h-9" onClick={() => add(custom)}>
+          <Button size="sm" variant="secondary" className="h-campo" onClick={() => add(custom)}>
             <Plus size={13} /> Añadir
           </Button>
         </div>
@@ -1161,37 +1144,31 @@ export default function DomainsEditor({
           vistazo y el texto se queda con lo único que hay que saber. */}
       <div className="flex flex-wrap items-center gap-2 text-xs text-subtle">
         {tls ? (
-          <Chip size="sm" tone="ok" dot>
-            TLS automático
-          </Chip>
+          <StatusBadge size="sm" tone="ok" label="TLS automático" />
         ) : config.data?.tlsBlocked ? (
           // Activado en el panel, pero Traefik tiene un correo que Let's Encrypt
           // rechaza: se sirve por HTTP en vez de redirigir a un HTTPS sin
           // certificado válido.
           <>
-            <Chip size="sm" tone="err" dot>
-              TLS bloqueado
-            </Chip>
+            <StatusBadge size="sm" tone="err" label={isAdmin ? 'TLS bloqueado' : 'Sin HTTPS'} />
             {isAdmin ? (
               <Link to="/settings#dominios-tls" className="text-acc-soft hover:underline">
                 El correo de Let's Encrypt del servidor no es válido.
               </Link>
             ) : (
-              <span>El administrador debe corregir el correo de Let's Encrypt del servidor.</span>
+              <span>Nubimio está revisando la incidencia.</span>
             )}
           </>
         ) : (
           // La explicación va fuera del chip, que no se parte: dentro, a 320 px se salía de la pantalla.
           <>
-            <Chip size="sm" tone="warn" dot>
-              Sin TLS
-            </Chip>
+            <StatusBadge size="sm" tone="warn" label={isAdmin ? 'Sin TLS' : 'Sin HTTPS'} />
             {isAdmin ? (
               <Link to="/settings#dominios-tls" className="text-acc-soft hover:underline">
                 Ajustes → Dominios y TLS
               </Link>
             ) : (
-              <span>El administrador debe activar Let's Encrypt.</span>
+              <span>Nubimio está revisando la incidencia.</span>
             )}
           </>
         )}

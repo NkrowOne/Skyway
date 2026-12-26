@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Sparkles } from 'lucide-react';
 import { api } from '../../api';
-import { Button, ErrorState, Field, Segmented, Skeleton, Toggle, useToast } from '../ui';
+import { Button, ErrorState, Field, Segmented, Skeleton, StatusBadge, Toggle, useToast } from '../ui';
 import { AiUsageByModel, DateRangeFields, useDateRange } from './AiUsageTable';
 import { AiBillingMode, BILLING_MODE_LABEL, WorkspaceAiSettings } from '../../aitypes';
 import type { AiUsoDesglosado } from '../../cuenta';
@@ -64,7 +64,7 @@ export function WorkspaceAiSection({ workspaceId, currency, isAdmin }: { workspa
         <h2 className="flex min-w-0 items-center gap-2 text-base font-semibold"><Sparkles size={15} className="shrink-0 text-acc-soft" /> IA de la cuenta</h2>
         {s && isAdmin && (
           <div className="flex items-center gap-2 text-sm">
-            <span className="text-xs text-subtle">{s.enabled ? 'Activada' : 'Desactivada'}</span>
+            <StatusBadge tone={s.enabled ? 'ok' : 'neutral'} label={s.enabled ? 'Activada' : 'Desactivada'} />
             <Toggle checked={s.enabled} onChange={(v) => save.mutate({ enabled: v })} disabled={save.isPending} label="Activar la IA para esta cuenta" />
           </div>
         )}

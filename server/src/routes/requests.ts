@@ -6,21 +6,24 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { currentUser, requireAdmin, requireAuth } from '../auth';
+import { pideAprobacion } from '../borradosintoken';
 import { audit } from '../audit';
 import { createQuote, getQuote, getQuoteSettings, quoteAdminView } from '../quotes';
 import { EnvioRespuestaError, MAX_TEXTO_RESPUESTA } from '../respuestamarca';
 import { responderSolicitud, respuestaInicial, vistaDeSolicitud } from '../respuestasolicitud';
 import { rateLimit } from '../ratelimit';
 import { requirePersona } from './captacion';
+import { ImagenError, leerImagen, vistaImagenes } from '../imagenessolicitud';
 import { countNewRequests, deleteRequest, getRequest, linkRequestQuote, listRequests, updateRequest } from '../requests';
 import { QuoteError } from '../quotes';
-import { negocioErrorHandler, parseBody } from './quotes';
+import { exigeDuenoOSesion, negocioErrorHandler, parseBody } from './quotes';
 import { CatalogItem, accountCurrency, catalogQuoteLines, quotableProduct } from './launch';
 import { getProduct, getWorkspace } from '../db';
 import { QuoteLineInput } from '../quotes';
 import { RequestRow, requestItems } from '../requests';
 import { gestionAdministrativa } from '../gestioncontrato';
 import { cambioWebAdministrativo } from '../cambiowebportal';
+import { MINUTOS_HORA, tarifaCambios, tarifaHoraCambios } from '../minutoscuenta';
 
 export async function requestRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('preHandler', requireAuth);
@@ -46,7 +49,25 @@ export async function requestRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/api/requests/:id', async (req) => {
     const r = load((req.params as { id: string }).id);
-    return { request: r, respuesta: respuestaInicial(r), gestion: gestionAdministrativa(r), cambioWeb: cambioWebAdministrativo(r) };
+    return { request: r, imagenes: vistaImagenes(r.id), respuesta: respuestaInicial(r), gestion: gestionAdministrativa(r), cambioWeb: cambioWebAdministrativo(r) };
+  });
+
+  // Siempre como descarga, con el tipo que comprobó el servidor y sin caché.
+  app.get('/api/requests/:id/imagenes/:imagen', async (req, reply) => {
+    const { id, imagen } = req.params as { id: string; imagen: string };
+    try {
+      const { tipo, nombre, datos } = await leerImagen(load(id).id, imagen);
+      audit(req, 'request_image_downloaded', { type: 'request', id, detail: imagen });
+      return reply
+        .header('Content-Disposition', `attachment; filename="${nombre}"`)
+        .header('Cache-Control', 'no-store')
+        .header('Content-Security-Policy', "default-src 'none'")
+        .type(tipo)
+        .send(datos);
+    } catch (err) {
+      if (err instanceof ImagenError) return reply.code(err.status).send({ error: err.message, code: err.code });
+      throw err;
+    }
   });
 
   // El correo como lo recibirá quien la envió. Sin `texto`, el inicial.
@@ -79,8 +100,9 @@ export async function requestRoutes(app: FastifyInstance): Promise<void> {
     return { request: next };
   });
 
-  app.delete('/api/requests/:id', async (req) => {
+  app.delete('/api/requests/:id', async (req, reply) => {
     const r = load((req.params as { id: string }).id);
+    if (pideAprobacion(req, reply, 'borrar_solicitud')) return reply;
     deleteRequest(r.id);
     audit(req, 'request_deleted', { type: 'request', id: r.id });
     return { ok: true };
@@ -92,11 +114,12 @@ export async function requestRoutes(app: FastifyInstance): Promise<void> {
     const r = load((req.params as { id: string }).id);
     const existente = r.quoteId ? getQuote(r.quoteId) : null;
     if (existente && existente.status !== 'cancelled') return { quote: quoteAdminView(existente), created: false };
+    exigeDuenoOSesion(req, r.workspaceId);
     const u = currentUser(req);
     const settings = getQuoteSettings();
     // Lo que pidió el cliente desde el catálogo (`meta.items`) ya viene como
     // líneas; lo que ya no se puede presupuestar se queda fuera y se anota.
-    const { lines, omitidos } = linesFromRequest(r);
+    const { lines, omitidos, incluido } = linesFromRequest(r);
     const q = createQuote(
       {
         workspaceId: r.workspaceId,
@@ -110,6 +133,7 @@ export async function requestRoutes(app: FastifyInstance): Promise<void> {
         terms: settings.defaultTerms,
         notesInternal: [
           `Solicitud del ${new Date(r.createdAt).toISOString().slice(0, 10)}:\n${r.message}`,
+          incluido,
           omitidos.length ? `Productos solicitados que ya no se ofrecen: ${omitidos.join(', ')}.` : '',
         ]
           .filter(Boolean)
@@ -127,10 +151,27 @@ export async function requestRoutes(app: FastifyInstance): Promise<void> {
   });
 }
 
-/** Líneas del presupuesto con los productos que trae la solicitud (`meta.items`). */
-function linesFromRequest(r: RequestRow): { lines: QuoteLineInput[]; omitidos: string[] } {
+/**
+ * Un cambio que se cobra: el tramo mínimo de la hora de cambios. Al aceptarlo, el cliente
+ * lo paga con tarjeta o por transferencia. Si está incluido en su contrato, no lleva línea.
+ */
+function lineasDeCambio(r: RequestRow): { lines: QuoteLineInput[]; incluido: string } {
+  const hora = tarifaHoraCambios();
+  const t = r.kind === 'change' && r.workspaceId ? tarifaCambios(r.workspaceId) : null;
+  if (!t || !hora) return { lines: [], incluido: '' };
+  if (t.included) {
+    const motivo = t.included === 'minutes' ? `le quedan ${t.minutesLeft} minutos de cambios este mes` : 'su web está en construcción y lleva una ronda de ajustes';
+    return { lines: [], incluido: `Incluido en su contrato: ${motivo}. Solo se presupuesta el exceso.` };
+  }
+  const currency = accountCurrency(getWorkspace(r.workspaceId!));
+  if (!quotableProduct(hora) || t.currency !== currency) return { lines: [], incluido: '' };
+  return { lines: catalogQuoteLines([{ productId: hora.id, qty: t.blockMinutes / MINUTOS_HORA }], { currency }), incluido: '' };
+}
+
+/** Líneas del presupuesto con los productos que trae la solicitud (`meta.items`) o, en un cambio, su primer tramo. */
+function linesFromRequest(r: RequestRow): { lines: QuoteLineInput[]; omitidos: string[]; incluido: string } {
   const items = requestItems(r.meta);
-  if (items.length === 0) return { lines: [], omitidos: [] };
+  if (items.length === 0) return { ...lineasDeCambio(r), omitidos: [] };
   const ws = r.workspaceId ? getWorkspace(r.workspaceId) : undefined;
   const currency = accountCurrency(ws);
   const validos: CatalogItem[] = [];
@@ -140,5 +181,5 @@ function linesFromRequest(r: RequestRow): { lines: QuoteLineInput[]; omitidos: s
     if (quotableProduct(p) && p.currency.toUpperCase() === currency) validos.push({ productId: p.id, qty: it.qty });
     else omitidos.push(it.name || it.productId);
   }
-  return { lines: catalogQuoteLines(validos, { currency }), omitidos };
+  return { lines: catalogQuoteLines(validos, { currency }), omitidos, incluido: '' };
 }

@@ -80,8 +80,8 @@ describe('pestaña «Datos» de la cuenta', () => {
     const hoy = efectosDelFin(activa, null, AHORA).join('\n');
     expect(hoy).toMatch(/^Ahora, la web deja de estar publicada y se cierra el acceso a los buzones\. No se elimina nada\./);
     expect(hoy).not.toMatch(/IA|cuota anual/);
-    expect(hoy).toMatch(/El cliente tiene pagado hasta el .+\. Termina antes solo si lo ha pedido por escrito\./);
-    expect(efectosDelFin(activa, '2027-01-30', AHORA).join('\n')).toMatch(/La cuota anual «Web» vence el .+\. No se factura, porque la baja se ha pedido antes\./);
+    expect(hoy).toMatch(/El cliente tiene pagado hasta el .+\. Termina antes solo si lo ha solicitado por escrito\./);
+    expect(efectosDelFin(activa, '2027-01-30', AHORA).join('\n')).toMatch(/La cuota anual «Web» vence el .+\. No se factura, porque la baja se ha solicitado antes\./);
     expect(efectosDelFin(activa, '2027-01-30', AHORA).join('\n')).not.toContain('tiene pagado hasta');
     expect(efectosDelFin(activa, '2027-01-24', AHORA).join('\n')).not.toMatch(/La cuota anual|tiene pagado hasta/);
     // Un contrato que ya había terminado solo retira lo que seguía en marcha.
@@ -145,7 +145,7 @@ describe('pestaña «Datos» de la cuenta', () => {
 
   it('pasados los 30 días del traslado, dice cuántos paga el cliente y cuánto', () => {
     const con = (a: Partial<Anualidad>, dia: string) => efectosDelFin(estado({ finContrato: null, anualidades: [anual(a)] }), dia, AHORA).filter((x) => x.includes('«Web»'));
-    expect(con({}, '2027-02-23')[0]).toContain('No se factura, porque la baja se ha pedido antes.');
+    expect(con({}, '2027-02-23')[0]).toContain('No se factura, porque la baja se ha solicitado antes.');
     expect(con({}, '2027-03-05')[0]).toMatch(/tras 30 días sin coste, el cliente paga 10 días, 10,00\s€ \+ IVA\.$/);
     // El dominio se renueva si los servicios lo necesitan; después de la fecha, no.
     expect(con({ dominio: true }, '2027-01-30')[0]).toContain('su renovación se factura');
@@ -163,7 +163,7 @@ describe('pestaña «Datos» de la cuenta', () => {
 
   it('antes de anularlo dice cuándo se puede, qué vuelve y que con un impago espera al pago', () => {
     expect(efectosDeAnular(estado({ finContrato: null, finPrevisto: AHORA }))).toEqual([
-      'Anula el fin solo si el cliente lo ha pedido o si la fecha se puso por error.',
+      'Anula el fin solo si el cliente lo ha solicitado o si la fecha se puso por error.',
       'El contrato continúa sin fecha de fin, con el mismo plan y las mismas cuotas.',
     ]);
     expect(efectosDeAnular(estado())[0]).toMatch(/^Anula el fin solo/);

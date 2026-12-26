@@ -1,6 +1,7 @@
 import { avisosBuzonTick } from './avisosbuzon';
 import { buzonesContratadosTick } from './buzonescontratados';
 import { acusesTick } from './acusesolicitud';
+import { cierresTick } from './cierresolicitud';
 import { aiPricesTick } from './aiprices';
 import { cicloIaTick } from './aiciclo';
 import { serviciosSustitutosTick } from './aisustitutos';
@@ -8,12 +9,16 @@ import { asistenteTick, cerrarMeses } from './asistente';
 import { auditSystem } from './audit';
 import { fireAlert, resolveServiceAlerts } from './alerts';
 import { billingAutomationTick } from './billingauto';
+import { avisosRenovacionTick } from './avisorenovacion';
+import { cobrosTarjetaTick } from './cobrotarjeta';
+import { tarjetasTick } from './tarjetaguardada';
 import { conexionesTick } from './conexiones';
 import { sincronizarQonto } from './transferencias';
 import { repasarPagosStripe, repasarPagosStripeConEstado } from './routes/billing';
 import { comprobarCopiasExternas } from './copiasexternas';
 import { cacheCompilacionTick } from './cachecompilacion';
 import { backupSupported, createBackup, deleteBackup, listBackups } from './backups';
+import { COPIAS_POR_DEFECTO } from './borradosintoken';
 import { listProjects, listServicesForProjects, resolveAlertsByDedupe } from './db';
 import { dockerAvailable } from './docker/client';
 import { renovarContrasenasInvalidadas } from './mailwayrenovacion';
@@ -167,6 +172,13 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
     billingAutomationTick(nowDate);
     return { estado: 'checked' };
   });
+  // Renovaciones con la tarjeta guardada: leer las tarjetas nuevas, avisar 30 días antes y cobrar
+  // lo avisado. Sin esperarlas (hablan con Stripe y con el correo) y nunca lanzan ni se solapan.
+  void tarjetasTick()
+    .catch(() => undefined)
+    .then(() => avisosRenovacionTick())
+    .then(() => cobrosTarjetaTick())
+    .catch(() => undefined);
   // La vigilancia comprueba los ficheros; sus propias alertas siguen diciendo
   // si las copias externas están fallando, no el resultado de esta lectura.
   await registroScheduler.ejecutar('copias_externas', () => {
@@ -208,6 +220,8 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   // Los demás avisos a la administración que no salieron. Sin esperarla y nunca lanza.
   void avisosTick(nowDate.getTime());
   void acusesTick(nowDate.getTime());
+  // «Tu solicitud está resuelta», al cliente. Sin esperarla y nunca lanza.
+  void cierresTick(nowDate.getTime());
   // Paquete anual de facturas (una comprobación al día): el del año anterior,
   // para que el host lo suba a las copias externas con bloqueo de 6 años. Sin
   // esperarlo (pinta un PDF por factura) y nunca lanza ni se solapa.
@@ -319,7 +333,7 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
         auditSystem('backup_created', `${service.name}: ${entry.file} (programado ${schedule})`);
         resolveServiceAlerts(service.id, 'backup_failed', false);
 
-        const retention = cfg.backupRetention && cfg.backupRetention > 0 ? cfg.backupRetention : 7;
+        const retention = cfg.backupRetention && cfg.backupRetention > 0 ? cfg.backupRetention : COPIAS_POR_DEFECTO;
         const current = listBackups(service.id);
         for (const old of current.slice(retention)) {
           deleteBackup(service.id, old.file);

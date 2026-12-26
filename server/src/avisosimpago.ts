@@ -370,7 +370,7 @@ export function textoAvisoImpago(
         'La reactivación es automática al recibir el pago.',
         ...(a.limiteMs !== null
           ? [
-              `Si no recibimos el pago antes del **${fecha(a.limiteMs)}**, el contrato terminará. Después tendrás al menos 30 días para pedir y descargar una copia de tu web, tus correos y tus datos, sin coste.`,
+              `Si no recibimos el pago antes del **${fecha(a.limiteMs)}**, el contrato terminará. Después tendrás al menos 30 días para solicitar y descargar una copia de tu web, tus correos y tus datos, sin coste.`,
             ]
           : []),
       ],
@@ -382,11 +382,11 @@ export function textoAvisoImpago(
   return {
     subject: `Contrato terminado por falta de pago · ${marca}`,
     label: 'Pago',
-    preheader: 'Puedes pedir una copia de tu web, tus correos y tus datos, sin coste.',
+    preheader: 'Puedes solicitar una copia de tu web, tus correos y tus datos, sin coste.',
     heading: 'Contrato terminado por falta de pago',
     paragraphs: [
       `El contrato ha terminado porque ${varias ? 'las facturas indicadas siguen pendientes' : 'la factura indicada sigue pendiente'} de pago. La web y el acceso al correo continúan suspendidos.`,
-      `Puedes pedir y descargar una copia de tu web, tus correos y tus datos, sin coste, al menos hasta el **${fecha(a.intentoMs + PLAZO_DATOS_MS)}**, respondiendo a este correo. Después eliminaremos esos datos y te enviaremos un certificado.`,
+      `Puedes solicitar y descargar una copia de tu web, tus correos y tus datos, sin coste, al menos hasta el **${fecha(a.intentoMs + PLAZO_DATOS_MS)}**, respondiendo a este correo. Después eliminaremos esos datos y te enviaremos un certificado.`,
       'Si quieres seguir con el servicio, responde antes de esa fecha.',
       ...(deudaCents > 0
         ? [`Las cuotas anteriores a la suspensión y los trabajos entregados siguen pendientes de pago: **${importe(deudaCents, moneda)}**.`]
@@ -420,7 +420,7 @@ export async function enviarAvisoDeImpago(a: AvisoImpago): Promise<boolean> {
         ? 'Los buzones de la cuenta están cerrados. Indica otra dirección como correo de facturación y el aviso se enviará, o avisa al cliente por otra vía y confírmalo en la ficha de la cuenta.'
         : a.recordatorio
         ? 'El cliente ya tiene el primer aviso, así que la fecha de la suspensión no cambia. Se reintenta cada 6 horas: revisa el correo de facturación de la cuenta y el correo saliente.'
-        : 'No se ha podido enviar el aviso al cliente. Mientras no salga, la cuenta no pasa a la etapa siguiente de impago. Se reintenta cada 6 horas: revisa el correo de facturación de la cuenta y el correo saliente.',
+        : 'No se ha podido enviar el aviso al cliente. Mientras no se envíe, la cuenta no avanza a la etapa siguiente de impago. Se reintenta cada 6 horas: revisa el correo de facturación de la cuenta y el correo saliente.',
       dedupeKey: a.recordatorio ? claveFalloRecordatorio(ws.id) : `ws:${ws.id}:overdue_notice_failed`,
       quiet: true,
     });
@@ -504,7 +504,7 @@ export async function avisarReactivacion(workspaceId: string, { conCorreo, clave
     paragraphs: [
       saludoCorreo(ws.contact_name || ws.name),
       `Hemos reactivado la web${conCorreo ? ', el acceso al correo' : ''} y los demás servicios de tu cuenta.`,
-      ...(conCorreo ? ['Los mensajes recibidos durante la suspensión están en tus buzones. Si una aplicación de correo te pide la contraseña, introduce la misma que utilizabas antes.'] : []),
+      ...(conCorreo ? ['Los mensajes recibidos durante la suspensión están en tus buzones. Si una aplicación de correo te solicita la contraseña, introduce la misma que utilizabas antes.'] : []),
     ],
     action: base ? { label: 'Acceder al Área de clientes', url: `${base}/clientes` } : undefined,
     idempotencyKey: clave,

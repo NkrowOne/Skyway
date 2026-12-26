@@ -13,6 +13,7 @@
 import { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z, ZodError } from 'zod';
 import { audit } from '../audit';
+import { avisarSinSesion, conToken, diferencias, exigeSesion, sesionOToken } from '../sinsesion';
 import { currentUser, requireAdmin, requireSession } from '../auth';
 import { bumpConfigRev, getService, getWorkspace, negocioGet, negocioRun, WhatsappKeyRow, transaction, writeManagedEnv } from '../db';
 import { triggerDeploy } from '../deploy/deployer';
@@ -203,6 +204,8 @@ const telefonoOVacio = z
   .max(30)
   .refine((v) => v === '' || normalizarTelefono(v) !== null, 'El teléfono no es válido.');
 const hora = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'La hora debe tener el formato HH:MM.');
+
+const TOPES_WHATSAPP = ['topeIaDiario', 'topeIaPorNumero', 'topeAccionesDiario'] as const;
 
 const ajustesSchema = z
   .object({
@@ -511,9 +514,16 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
 
     admin.get('/api/whatsapp/ajustes', async () => vistaAjustes());
 
-    admin.put('/api/whatsapp/ajustes', { preHandler: requireSession }, async (req) => {
+    admin.put('/api/whatsapp/ajustes', { preHandler: sesionOToken }, async (req, reply) => {
       const b = parse(ajustesSchema, req.body);
       const actual = leerAjustesWhatsapp();
+      // Con un token: el silencio, la versión de la API y los topes a la baja. El
+      // resto decide quién recibe los mensajes o cuánto se gasta.
+      if (conToken(req)) {
+        const abiertos = new Set(['silencio', 'graphVersion', ...TOPES_WHATSAPP]);
+        if (Object.keys(b).some((k) => !abiertos.has(k))) return exigeSesion(reply, 'Este ajuste');
+        if (TOPES_WHATSAPP.some((k) => b[k] !== undefined && b[k]! > actual[k])) return exigeSesion(reply, 'Subir un tope');
+      }
       if (b.serviceId && !getService(b.serviceId)) throw new WhatsappError(404, 'servicio_no_encontrado', 'El servicio no existe.');
       const siguiente: WhatsappAjustes = {
         ...actual,
@@ -532,6 +542,14 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
         ...(b.correoCambios !== undefined ? { correoCambios: b.correoCambios } : {}),
       };
       guardarAjustesWhatsapp(siguiente);
+      const visibles = (a: WhatsappAjustes) => ({
+        'horas de silencio': `${a.silencio.desde} a ${a.silencio.hasta}`,
+        'versión de la API': a.graphVersion,
+        'respuestas con IA al día': a.topeIaDiario,
+        'respuestas con IA al día por número': a.topeIaPorNumero,
+        'acciones al día': a.topeAccionesDiario,
+      });
+      avisarSinSesion(req, 'Ajustes de WhatsApp cambiados', diferencias(visibles(actual), visibles(siguiente)));
       if (b.token !== undefined) guardarSecretoWhatsapp('token', b.token);
       if (b.appSecret !== undefined) guardarSecretoWhatsapp('appSecret', b.appSecret);
       asegurarVerifyToken();

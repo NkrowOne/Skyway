@@ -291,7 +291,7 @@ export function darPermiso(slug: string, servidor: Servidor, proveedor: string, 
   return transaction(() => {
     const o = getCaptacionOportunidad(slug);
     if (!o) throw new EnvioComercialError(404, 'not_found', 'No existe esa oportunidad.');
-    if (o.no_contactar) throw new EnvioComercialError(409, 'baja', 'Ese negocio ha pedido la baja: no se le escribe.');
+    if (o.no_contactar) throw new EnvioComercialError(409, 'baja', 'Ese negocio ha solicitado la baja: no se le escribe.');
     if (o.presentada_at) throw new EnvioComercialError(409, 'ya_presentada', 'Ese negocio ya ha recibido su propuesta: un solo correo por negocio.');
     const dia = diaMadrid(now);
     const previo = negocioGet<{ servidor: Servidor; at: number }>('SELECT servidor, at FROM envio_comercial_permisos WHERE slug = ?', slug);

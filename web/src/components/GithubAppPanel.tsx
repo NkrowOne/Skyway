@@ -5,7 +5,7 @@ import { api } from '../api';
 import { GithubAppStatus, GithubInstallation } from '../types';
 import { timeAgo } from '../utils';
 import { ModuleLogo } from './ModuleIcon';
-import { Button, Chip, ConfirmModal, CopyButton, EmptyState, Field, Skeleton, useToast } from './ui';
+import { Button, Chip, ConfirmModal, CopyButton, EmptyState, Field, Skeleton, StatusBadge, useToast } from './ui';
 import { useCreateGithubApp } from './useGithubApp';
 
 /**
@@ -189,7 +189,7 @@ export default function GithubAppPanel() {
         </div>
         <p className="mt-3 flex items-start gap-1.5 text-xs text-subtle">
           <Zap size={12} className="mt-px shrink-0 text-acc-soft" />
-          Solo pide permiso de lectura de los repositorios y el aviso de cada push. Skyway nunca envía cambios a GitHub.
+          Solo requiere permiso de lectura de los repositorios y el aviso de cada push. Skyway nunca envía cambios a GitHub.
         </p>
       </div>
     );
@@ -205,9 +205,7 @@ export default function GithubAppPanel() {
           <div className="min-w-0">
             <p className="flex items-center gap-1.5 text-sm font-medium">
               <span className="min-w-0 truncate">{app.name}</span>
-              <Chip size="sm" tone="ok" icon={<CheckCircle2 size={9} aria-hidden />}>
-                activa
-              </Chip>
+              <StatusBadge size="sm" tone="ok" label="Activa" />
             </p>
             <a
               href={app.htmlUrl}
@@ -259,9 +257,7 @@ export default function GithubAppPanel() {
                       <Chip size="sm">del servidor</Chip>
                     )}
                     {inst.suspended && (
-                      <Chip size="sm" tone="err" icon={<ShieldAlert size={9} aria-hidden />}>
-                        suspendida
-                      </Chip>
+                      <StatusBadge size="sm" tone="err" label="Suspendida" />
                     )}
                   </p>
                   <p className="mt-px truncate text-xs text-subtle">

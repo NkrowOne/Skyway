@@ -1,0 +1,62 @@
+/*
+ * La ficha: los datos de un formulario juntos en una sola hoja, con el rótulo dentro de cada celda y rayas
+ * finas entre ellas. Es el dibujo que eligió Eduardo (26-12-2026) y el mismo de la web de Nubimio (su
+ * `src/styles/ficha.css`) y del panel de Mailway. La clase la pone `Field` (components/ui.tsx): un dato suelto es una hoja de una
+ * celda; una rejilla en la que todo son celdas se une en una sola hoja.
+ */
+.celda {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--color-ficha);
+  border-radius: var(--radio-ficha);
+  background: var(--color-bg);
+}
+.celda > .celda__rotulo {
+  min-height: 0;
+  margin: 0;
+  padding: 0.5rem var(--relleno-campo) 0;
+  line-height: 1.3;
+}
+.celda > .input,
+.celda > .relative > .input {
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  box-shadow: none;
+  background-color: transparent;
+  padding-block: 0.125rem 0.5rem;
+}
+.celda > .input:not(textarea),
+.celda > .relative > .input {
+  height: auto;
+  min-height: 0;
+}
+.celda > .celda__ayuda {
+  margin: 0;
+  padding: 0 var(--relleno-campo) 0.5rem;
+}
+.celda:hover:not(:focus-within) { border-color: var(--color-subtle); }
+.celda:focus-within { box-shadow: inset 0 0 0 1px var(--color-cursor); border-color: var(--color-cursor); }
+.celda:has([aria-invalid='true']) { box-shadow: inset 0 0 0 1px var(--color-err); border-color: var(--color-err); }
+
+/* Varios datos juntos: el hueco de 1 px es la raya, que dibuja cada celda por fuera. */
+:is(.grid, .flex-col):has(> .celda + .celda):not(:has(> :not(.celda))) {
+  gap: 1px;
+  align-items: stretch;
+  overflow: hidden;
+  border: 1px solid var(--color-ficha);
+  border-radius: var(--radio-ficha);
+  background: var(--color-bg);
+}
+:is(.grid, .flex-col):has(> .celda + .celda):not(:has(> :not(.celda))) > .celda {
+  border: 0;
+  border-radius: 0;
+  box-shadow: 0 0 0 1px var(--color-ficha);
+}
+:is(.grid, .flex-col):has(> .celda + .celda):not(:has(> :not(.celda))) > .celda:focus-within { box-shadow: 0 0 0 1px var(--color-ficha), inset 0 0 0 2px var(--color-cursor); }
+:is(.grid, .flex-col):has(> .celda + .celda):not(:has(> :not(.celda))) > .celda:has([aria-invalid='true']) { box-shadow: 0 0 0 1px var(--color-ficha), inset 0 0 0 2px var(--color-err); }
+@media (forced-colors: active) {
+  .celda, :is(.grid, .flex-col) > .celda { border: 1px solid CanvasText; }
+  .celda:focus-within { outline: 2px solid Highlight; outline-offset: -2px; }
+}

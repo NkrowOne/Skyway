@@ -38,6 +38,7 @@ const PresupuestoEditorPage = lazy(() => import('./pages/PresupuestoEditor'));
 const SolicitudesPage = lazy(() => import('./pages/Solicitudes'));
 const WhatsAppPage = lazy(() => import('./pages/WhatsApp'));
 const EncargosPage = lazy(() => import('./pages/Encargos'));
+const AprobacionesPage = lazy(() => import('./pages/Aprobaciones'));
 const AreaClientesPage = lazy(() => import('./pages/AreaClientes'));
 // Lanzar un cliente desde un solo sitio (alta o ampliación, con su presupuesto) y la red de servidores.
 const LanzarPage = lazy(() => import('./pages/Lanzar'));
@@ -87,6 +88,7 @@ const PRECARGAS: [RegExp, () => Promise<unknown>][] = [
   [/^\/quotes\/(?!new$)[^/]+$/, () => import('./pages/Presupuesto')],
   [/^\/requests$/, () => import('./pages/Solicitudes')],
   [/^\/whatsapp$/, () => import('./pages/WhatsApp')],
+  [/^\/approvals$/, () => import('./pages/Aprobaciones')],
   [/^\/custom-webs$/, () => import('./pages/Encargos')],
   [/^\/client-area$/, () => import('./pages/AreaClientes')],
   [/^\/launch$/, () => import('./pages/Lanzar')],
@@ -210,6 +212,7 @@ export default function App() {
               <Route path="/quotes/:id/edit" element={<PresupuestoEditorPage />} />
               <Route path="/requests" element={<SolicitudesPage />} />
               <Route path="/whatsapp" element={<WhatsAppPage />} />
+              <Route path="/approvals" element={<AprobacionesPage />} />
               <Route path="/custom-webs" element={<EncargosPage />} />
               <Route path="/client-area" element={<AreaClientesPage />} />
               <Route path="/launch" element={<LanzarPage />} />

@@ -18,6 +18,7 @@ import { getWorkspace } from '../src/db';
 import { QuoteActor, QuoteError, acceptQuote, commentQuote, createQuote, getQuote, getQuoteByPublicToken, registrarEnvio, quotesTick, updateQuote } from '../src/quotes';
 import { hashPassword, randomToken } from '../src/util';
 import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
+import { textoPdf } from './textopdf';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
 type Json = any;
@@ -322,6 +323,27 @@ describe('enlace público y correo', () => {
     expect(r.headers['content-disposition']).toContain(q.number);
   });
 
+  it('aceptado, el PDF dice quién aceptó, cuándo y dónde; lo que registra la administración no es del cliente', async () => {
+    const pdf = async (id: string) => textoPdf((await app.inject({ method: 'GET', url: `/api/quotes/${id}/pdf`, headers })).rawPayload);
+    const q = await crearYEnviar({ email: nuevoEmail(), lines: [{ label: 'Web', qty: 1, unitCents: 1000 }] });
+    expect(await pdf(q.id)).toContain('(Importante)');
+    acceptQuote(getQuote(q.id)!, datosAceptacion(1), cliente);
+    const hecho = (await pdf(q.id)).replace(/\) Tj[\s\S]*?Td \(/g, ' ');
+    expect(hecho).toContain('Presupuesto aceptado');
+    expect(hecho).toContain('Ana Garc');
+    expect(hecho).toContain('en nombre de Cliente SL');
+    expect(hecho).toContain('en el enlace del presupuesto');
+    expect(hecho).toContain('los datos indicados al aceptar');
+    expect(hecho).not.toContain(`NIF ${datosAceptacion(1).taxId}`);
+    expect(hecho).not.toContain('(Importante)');
+
+    const b = await crearYEnviar({ email: nuevoEmail(), lines: [{ label: 'Web', qty: 1, unitCents: 1000 }] });
+    acceptQuote(getQuote(b.id)!, datosAceptacion(1), { via: 'admin', userId: null } as QuoteActor);
+    const delAdmin = await pdf(b.id);
+    expect(delAdmin).toContain('Nubimio registr');
+    expect(delAdmin).not.toContain('en el enlace del presupuesto');
+  });
+
   it('numera PRE-<año>-<nnnn> y solo deja borrar borradores', async () => {
     const r = await call('POST', '/api/quotes', { customerName: 'X', title: 'Y' });
     expect(r.json.quote.number).toMatch(new RegExp(`^PRE-${new Date().getFullYear()}-\\d{4}$`));
@@ -396,5 +418,34 @@ describe('recordatorios de propuestas', () => {
       salida.mockRestore();
       disponible.mockRestore();
     }
+  });
+});
+
+describe('la web de una página y su renovación', () => {
+  const web = { label: 'Web de una página, con alojamiento y correo', qty: 1, unitCents: 19900, period: 'once' };
+  let renovacion: string;
+
+  beforeAll(async () => {
+    const p = await call('POST', '/api/products', { name: 'Renovación de la web de una página', billingModel: 'subscription', interval: 'yearly', priceCents: 9480, firstChargeMonths: 12 });
+    expect(p.status, JSON.stringify(p.json)).toBe(201);
+    renovacion = p.json.product.id;
+  });
+
+  it('no se envía sin su renovación desde el segundo año', async () => {
+    const r = await call('POST', '/api/quotes', { customerName: 'Cliente SL', title: 'Web', email: nuevoEmail(), lines: [web] });
+    expect(r.status, JSON.stringify(r.json)).toBe(201);
+    const enviado = await call('POST', `/api/quotes/${r.json.quote.id}/send`, { sendEmail: false });
+    expect(enviado.status).toBe(409);
+    expect(enviado.json.code).toBe('falta_renovacion');
+    expect(getQuote(r.json.quote.id)!.status).toBe('draft');
+    // Una línea anual con el mismo nombre que se paga ya no es la renovación.
+    const yaPagada = await call('PATCH', `/api/quotes/${r.json.quote.id}`, { lines: [web, { label: 'Renovación de la web de una página', qty: 1, unitCents: 9480, period: 'yearly' }] });
+    expect(yaPagada.status, JSON.stringify(yaPagada.json)).toBe(200);
+    expect((await call('POST', `/api/quotes/${r.json.quote.id}/send`, { sendEmail: false })).json.code).toBe('falta_renovacion');
+  });
+
+  it('con la renovación del catálogo, aplazada 12 meses, sí se envía', async () => {
+    const q = await crearYEnviar({ email: nuevoEmail(), lines: [web, { productId: renovacion, label: 'Renovación de la web de una página', qty: 1, unitCents: 9480, period: 'yearly' }] });
+    expect(q.status).toBe('sent');
   });
 });

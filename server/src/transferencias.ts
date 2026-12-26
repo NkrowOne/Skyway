@@ -369,7 +369,7 @@ function conciliar(m: QontoMovimiento): IngresoRow | null {
       'qonto_importe_distinto',
       'Transferencia con un importe distinto del pendiente',
       `${quien} ha transferido ${recibido} con el concepto «${m.referencia}»; ${nombres} ${objetivos.length > 1 ? 'suman' : 'es de'} ${fmt(esperado, moneda)}.${partes.length > 0 ? ` Antes ya habían llegado ${fmt(yaRecibido, moneda)}.` : ''}`,
-      'No se ha marcado nada como cobrado. Si el cliente ha pagado de menos, pídele la diferencia con el mismo concepto: al recibirla se marcará como cobrada. Si ha pagado de más, registra el cobro y decide la devolución. Si devuelves este ingreso completo, marca esta alerta como resuelta: dejará de contar para el pago.',
+      'No se ha marcado nada como cobrado. Si el cliente ha pagado de menos, solicítale la diferencia con el mismo concepto: al recibirla se marcará como cobrada. Si ha pagado de más, registra el cobro y decide la devolución. Si devuelves este ingreso completo, marca esta alerta como resuelta: dejará de contar para el pago.',
     );
     return guardar(m, 'importe_distinto', `recibido ${m.importeCents} · pendiente ${esperado}`, claves);
   }

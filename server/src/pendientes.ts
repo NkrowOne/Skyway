@@ -397,7 +397,7 @@ function recogerTraslados(ahora: number): { items: Borrador[]; lleno: boolean } 
         grupo: 'servicios',
         gravedad: 'atencion',
         titulo: `Traslado de dominio por hacer: ${f.number} · ${f.customer_name}`,
-        detalle: `${f.paid_at != null || f.inv_status === 'paid' ? 'Pagado' : 'Aceptado'} ${hace(desde, ahora)}. Pide al cliente el código de transferencia, traslada el dominio y añádelo a su cuenta: desde ese momento, Skyway cobra y renueva su cuota.`,
+        detalle: `${f.paid_at != null || f.inv_status === 'paid' ? 'Pagado' : 'Aceptado'} ${hace(desde, ahora)}. Solicita al cliente el código de transferencia, traslada el dominio y añádelo a su cuenta: desde ese momento, Skyway cobra y renueva su cuota.`,
         cuenta: cuentaDe(f.workspace_id, f.ws_name),
         enlace: `/quotes/${f.id}`,
         accion: 'Abrir el presupuesto',
@@ -647,6 +647,26 @@ function recogerRespuestas(ahora: number): Borrador[] {
   return items;
 }
 
+/** Lo que un agente ha preparado y solo se hace con el «sí» de una persona (`aprobaciones.ts`). */
+function recogerAprobaciones(ahora: number): Borrador[] {
+  return negocioAll<{ id: string; titulo: string; created_at: number }>(
+    "SELECT id, titulo, created_at FROM aprobaciones WHERE estado = 'pendiente' AND caduca_at > ? ORDER BY created_at LIMIT ?",
+    ahora,
+    LIMITE,
+  ).map((a) => ({
+    id: `aprobacion:${a.id}`,
+    tipo: 'por_aprobar',
+    grupo: 'plataforma',
+    gravedad: 'atencion',
+    titulo: `Por aprobar: ${recorta(a.titulo, 100)}`,
+    detalle: 'No se hace nada hasta que lo apruebes.',
+    cuenta: null,
+    enlace: `/approvals?id=${a.id}`,
+    accion: 'Revisar y decidir',
+    desde: a.created_at,
+  }));
+}
+
 /** Webs a medida con la conformidad del cliente, a la espera de que la administración apruebe publicarlas. */
 function recogerEncargos(): { items: Borrador[]; lleno: boolean } {
   const filas = encargosPorAprobar(LIMITE + 1);
@@ -739,7 +759,7 @@ function recogerFacturacion(ahora: number, facturasYaVistas: Set<string>): { ite
       grupo: 'cobros',
       gravedad: 'urgente',
       titulo: `Factura cobrada sin datos fiscales: ${i.number ?? 'sin número'} · ${i.ws_name}`,
-      detalle: 'Le falta el NIF o el domicilio del cliente, obligatorios en una factura completa. Pide los datos al cliente, complétalos en su ficha y emite una rectificativa.',
+      detalle: 'Le falta el NIF o el domicilio del cliente, obligatorios en una factura completa. Solicita los datos al cliente, complétalos en su ficha y emite una rectificativa.',
       cuenta: { id: i.workspace_id, nombre: i.ws_name },
       enlace: `/workspaces/${i.workspace_id}?tab=facturacion`,
       accion: 'Completar los datos',
@@ -955,7 +975,7 @@ function recogerDevueltos(ahora: number): Borrador[] {
   const filas = negocioAll<{ id: string; workspace_id: string | null; cuenta: string | null; subject: string; ts: number; devuelto_at: number; urgente: number; espera: number; etapa: number | null; n: number }>(
     `SELECT m.id, m.workspace_id, w.name AS cuenta, w.dunning_stage AS etapa, m.subject, m.ts, MAX(m.devuelto_at) AS devuelto_at, COUNT(*) AS n,
             SUM(a.correo_id IS NOT NULL) AS espera,
-            SUM(m.kind IN ('renewal_reminder', 'invoice_overdue', 'legal_fin_contrato', 'legal_fin_previsto', 'legal_supresion', 'alta_web')) AS urgente
+            SUM(m.kind IN ('renewal_reminder', 'renewal_notice', 'card_charge_failed', 'invoice_overdue', 'legal_fin_contrato', 'legal_fin_previsto', 'legal_supresion', 'alta_web')) AS urgente
        FROM mail_log m LEFT JOIN workspaces w ON w.id = m.workspace_id
        LEFT JOIN avisos_impago a ON a.correo_id = m.id AND a.workspace_id = m.workspace_id AND a.etapa = w.dunning_stage AND a.limite_en IS NOT NULL
       WHERE m.devuelto_at > ? AND m.to_addr <> ''
@@ -1716,6 +1736,7 @@ export async function listarPendientes(opts: { incluirOmitidos?: boolean; ahora?
   const activaciones = seguro('activaciones', vacio, () => recogerActivaciones(ahora));
   const ventas = seguro('ventas', vacio, () => recogerVentas(ahora));
   const respuestas = seguro('respuestas por correo', [] as Borrador[], () => recogerRespuestas(ahora));
+  const aprobaciones = seguro('acciones por aprobar', [] as Borrador[], () => recogerAprobaciones(ahora));
   const encargos = seguro('webs a medida', vacio, () => recogerEncargos());
   const facturacion = seguro('facturación', vacio, () => recogerFacturacion(ahora, aceptados.facturasYaVistas));
   const correo = seguro('correo', [] as Borrador[], () => recogerCorreo(ahora));
@@ -1735,7 +1756,7 @@ export async function listarPendientes(opts: { incluirOmitidos?: boolean; ahora?
   // La puesta en marcha conserva su orden (lo imprescindible primero); lo demás,
   // por gravedad, por área y por antigüedad.
   const ordenPuesta = new Map(puesta.map((p, i) => [p.id, i]));
-  const todos = [...aceptados.items, ...traslados.items, ...activaciones.items, ...ventas.items, ...respuestas, ...encargos.items, ...facturacion.items, ...correo, ...devueltos, ...certificados, ...buzones.items, ...contratos, ...ia.items, ...plataforma.items, ...dominios.items, ...puesta]
+  const todos = [...aceptados.items, ...traslados.items, ...activaciones.items, ...ventas.items, ...respuestas, ...aprobaciones, ...encargos.items, ...facturacion.items, ...correo, ...devueltos, ...certificados, ...buzones.items, ...contratos, ...ia.items, ...plataforma.items, ...dominios.items, ...puesta]
     .map((b): Pendiente => {
       const omitible = b.omitible === true;
       return { ...b, omitible, omitido: omitible && omitidos.has(b.id) };

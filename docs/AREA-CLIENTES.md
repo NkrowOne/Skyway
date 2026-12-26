@@ -97,12 +97,13 @@ mensaje>` en `400 validation`). Importes en céntimos; fechas en milisegundos.
 | `GET /api/portal/ping` | `{ ok, brand, features: { login, sso, mail, ai, selfService: { ai, mail, team } } }` |
 | `GET /api/portal/tarifa` | Precios del catálogo que enseña la web → `{ items: [{ slug, name, priceCents, currency, interval }] }`: productos activos a precio fijo, sin IVA. `slug` no cambia al renombrar el producto; `interval`, `one_off`, `monthly` o `yearly`. El catálogo es el único sitio donde se cambia un precio |
 | `GET /api/portal/emisor` | `{ titular, nif, domicilio }` del perfil de facturación, para el aviso legal, la privacidad y los contratos de la web. Lista cerrada; vacíos si faltan. Si cambian con los documentos legales ya configurados, aviso `legal_emisor` |
-| `POST /api/portal/requests` | Solicitud (idempotente por `externalId`) → `{ id, created }` |
+| `POST /api/portal/requests` | Solicitud (idempotente por `externalId`) → `{ id, created, numero, imagenes? }`. `numero` («SOL-7K4Q») es el que ve el cliente. `imagenes.permiso`, solo si la solicitud es de una web o es un cambio con cuenta. `meta.canal` solo se admite con el valor `Nubi` y una cuenta |
+| `POST /api/portal/requests/imagenes` | `{ permiso, datos }` → `201 { total }`: logotipo o fotografía de esa solicitud ([PRESUPUESTOS.md](PRESUPUESTOS.md), «Vista previa e imágenes») |
 | `POST /api/portal/access/request` | `{ email, next? }` → `202 { ok: true }`. `next`, el nombre de la sección a la que se quería entrar (`primeros-pasos`), viaja en el enlace como `&ir=`; si no es un nombre, se ignora |
 | `POST /api/portal/access/verify` | `{ token }` → `{ user: { id, email, role }, workspace: { id, name } }` o `401 invalid_token` |
 | `GET /api/portal/quotes/by-token/:token` | `{ quote }` (marca «visto») |
 | `GET /api/portal/quotes/by-token/:token/pdf` | PDF |
-| `POST /api/portal/quotes/by-token/:token/accept` | `QuoteAcceptInput` (con `acceptLegal: true` y `legalVersions: { encargo, dominios }`, las versiones de `quote.legalDocuments` que ha visto el cliente, y `legalHashes: { encargo: { texto, partes }, dominios }`, obligatorio si la web publica sus huellas; y `legalText`, opcional, el texto de la casilla tal como se enseña: sin él, el contrato no se genera al aceptar; opcional, `offersNotice`, la versión de la nota sobre recomendaciones que se ha mostrado, ver [PRESUPUESTOS.md](PRESUPUESTOS.md)) → `{ quote, account: { created, accessEmailSent } }`; `409 legal_not_configured` sin versiones en el panel, `409 legal_changed` si se publicó otra (ver «Contrato de encargo») |
+| `POST /api/portal/quotes/by-token/:token/accept` | `QuoteAcceptInput` (con `acceptLegal: true` y `legalVersions: { uso, encargo, dominios }`, las versiones de `quote.legalDocuments` que ha visto el cliente (`uso` solo si la web ya lo publica; sin `dominios` en un presupuesto solo de correo), y `legalHashes: { uso, encargo, dominios }`, cada uno con `{ texto, partes }`, obligatorio si la web publica sus huellas; y `legalText`, opcional, el texto de la casilla tal como se enseña: sin él, el contrato no se genera al aceptar; opcional, `offersNotice`, la versión de la nota sobre recomendaciones que se ha mostrado, ver [PRESUPUESTOS.md](PRESUPUESTOS.md)) → `{ quote, account: { created, accessEmailSent } }`; `409 legal_not_configured` sin versiones en el panel, `409 legal_changed` si se publicó otra (ver «Contrato de encargo») |
 | `POST /api/portal/quotes/by-token/:token/reject` | `{ reason?, version? }` → `{ quote }`. Con `version`, 409 `quote_changed` si ya no es la vigente |
 | `POST /api/portal/quotes/by-token/:token/comment` | `{ message }` (10-2000) → `{ quote }` |
 | `POST /api/portal/quotes/by-token/:token/transfer-notice` | `{ ok: true, transferNotifiedAt }` |
@@ -112,17 +113,20 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 
 | Método y ruta | Qué hace |
 |---|---|
-| `GET /api/portal/accounts/:ws/overview` | `PortalOverview`. `account.contractEnd` es `null` o `{ at, ended, downloadUntil, mailClosedAt? }`: fin del contrato, con fecha (`ended: false`) o ya cumplido (`null` si terminó antes de existir el corte y sus servicios siguen en marcha). Cumplido, la web y el correo están retirados y crear buzones, alias o claves de IA responde `409 contract_ended`; `mailClosedAt` dice desde cuándo sus buzones rechazan el correo (`null`, lo siguen recibiendo) |
+| `GET /api/portal/accounts/:ws/overview` | `PortalOverview`. `changes` es lo que cuesta un cambio, sin IVA: `{ blockMinutes, blockCents, currency, minutesLeft, included, billing, card }`, o `null` si el catálogo no tiene la hora de cambios o la cuenta no se factura. `included` dice por qué no se cobra: `minutes` (le quedan minutos este mes), `build` (su web a medida está en construcción y lleva una ronda de ajustes) o `null`. `billing`: `invoice` si recibe una factura cada mes (va en la siguiente) y `once` si es un pago único; `card`, si Stripe puede cobrarle. `offers.receive` dice si recibe recomendaciones de otros servicios por correo. `account.contractEnd` es `null` o `{ at, ended, downloadUntil, mailClosedAt? }`: fin del contrato, con fecha (`ended: false`) o ya cumplido (`null` si terminó antes de existir el corte y sus servicios siguen en marcha). Cumplido, la web y el correo están retirados y crear buzones, alias o claves de IA responde `409 contract_ended`; `mailClosedAt` dice desde cuándo sus buzones rechazan el correo (`null`, lo siguen recibiendo) |
 | `GET /api/portal/accounts/:ws/mail` | Correo de la cuenta (Mailway con plazo de 6 s y caché de 15 s; ver «Correo») |
 | `PATCH /api/portal/accounts/:ws/profile` | `{ billingEmail?, taxId?, address?, country?, contactName?, contactPhone? }` → `{ account }` |
 | `GET /api/portal/accounts/:ws/invoices/:id/pdf` | PDF (404 si es borrador o de otra cuenta) |
 | `POST /api/portal/accounts/:ws/invoices/:id/transfer-notice` | `{ ok: true, transferNotifiedAt }` (idempotente; avisa al administrador la primera vez). 409 `invoice_not_open` si no queda nada pendiente |
 | `POST /api/portal/accounts/:ws/invoices/:id/stripe-link` | `{ vuelta? }` → `{ url }`: enlace de pago con tarjeta de una factura emitida de la cuenta (404 si es borrador o de otra cuenta) |
+| `POST /api/portal/accounts/:ws/tarjeta/enlace` | `{ vuelta?, guardarTarjeta }` → `{ url }`: página de Stripe para guardar una tarjeta, o cambiarla, sin pagar nada (ver «Tarjeta guardada») |
+| `DELETE /api/portal/accounts/:ws/tarjeta` | Quita la tarjeta guardada → `{ ok: true }`. `404 card_not_found` si no hay |
+| `PUT /api/portal/accounts/:ws/offers` | `{ receive }` → `{ offers: { receive } }`: el cliente activa o desactiva las recomendaciones por correo (desactivadas de partida). Queda la fecha en la cuenta y, en la auditoría, quién y desde qué IP |
 | `GET /api/portal/accounts/:ws/quotes/:id` | `{ quote }` |
 | `GET /api/portal/accounts/:ws/quotes/:id/pdf` | PDF |
 | `POST /api/portal/accounts/:ws/quotes/:id/accept` · `reject` · `comment` · `transfer-notice` · `stripe-link` | Igual que por enlace |
 | `GET /api/portal/accounts/:ws/legal` | `{ documentos: [{ documento, titulo, version, url, aceptada: { version, at } \| null, pendiente, aplica }] }`; con el contrato terminado, `pendiente` es siempre falso; `aplica` es falso en las condiciones de dominios si Nubimio no registra ni renueva ninguno de la cuenta (también en `overview.legal`) |
-| `POST /api/portal/accounts/:ws/legal/accept` | `{ name, accept: true, versions, hashes }` (`versions`, solo de los documentos que acepta: `encargo`, `dominios` o los dos; `hashes`, como `legalHashes`). Con el contrato terminado, 409 `contract_ended`: un documento suelto no reanuda el contrato. Con el contrato enviado a firmar, `encargo` da 409 `contract_pending_signature` → `{ documentos }`; pone en marcha lo que esperaba al contrato |
+| `POST /api/portal/accounts/:ws/legal/accept` | `{ name, accept: true, versions, hashes }` (`versions`, solo de los documentos que acepta: `uso`, `encargo`, `dominios` o varios; `hashes`, como `legalHashes`). Con el contrato terminado, 409 `contract_ended`: un documento suelto no reanuda el contrato. Con el contrato enviado a firmar, `encargo` da 409 `contract_pending_signature` → `{ documentos }`; pone en marcha lo que esperaba al contrato |
 | `GET /api/portal/accounts/:ws/documentos` | `{ documentos: [{ id, referencia, tipo, tipoTitulo, titulo, version, estado, creado, enviado, firmado }] }`; nunca los borradores |
 | `GET /api/portal/accounts/:ws/documentos/:doc` | `{ documento: { …, aconsejaCertificado, declaracion, ficheros: [{ clase, sha256, bytes, creado }], firmas: [{ parte, metodo, nombre, calidad, at }] }, calidades, maxBytes }` |
 | `GET /api/portal/accounts/:ws/documentos/:doc/ficheros/:clase` | el PDF (`original`, `firmado` o `justificante`), como adjunto; cada descarga queda registrada |
@@ -130,6 +134,10 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 | `POST /api/portal/accounts/:ws/documentos/:doc/firmar` | `{ nombre, nif, calidad, codigo, sha256, acepto: true }` → `{ documento }` |
 | `POST /api/portal/accounts/:ws/documentos/:doc/rechazar` | `{ motivo? }` → `{ documento }` |
 | `POST /api/portal/accounts/:ws/documentos/:doc/firmado` | `{ nombre, nif, calidad, acepto: true, pdf }` (base64, 10 MB) → queda `por_revisar` |
+| `GET /api/portal/documentos/by-token/:token` | Sin `X-Portal-User`: el enlace del aviso de firma (ver [DOCUMENTOS.md](DOCUMENTOS.md)). `{ documento, calidades, correo }` (correo tapado); `404 link_invalid` si ha caducado, se ha anulado o no existe |
+| `GET /api/portal/documentos/by-token/:token/original` | el PDF por firmar, como adjunto |
+| `POST /api/portal/documentos/by-token/:token/codigo` | envía el código a la dirección del enlace → `{ correo, expiraEn }` |
+| `POST /api/portal/documentos/by-token/:token/firmar` | `{ nombre, nif, calidad, codigo, sha256, acepto: true }` → `{ documento }` |
 | `GET /api/portal/accounts/:ws/dominios` | Dominios registrados con Nubimio → `{ dominios: [{ id, dominio, externo?, dnssec: { activado, estado } }] }`. `externo: true`: el suyo, contratado en otra empresa y con el DNS aquí; sin código de traslado ni DNSSEC. `estado`: `activo`, `activando` (uno o dos días), `desactivando`, `desactivado` o `no_disponible` (su DNS no está en la zona de Nubimio) |
 | `PUT /api/portal/accounts/:ws/dominios/:id/dnssec` | `{ activado }` → `{ dominio }`: guarda la elección del cliente; el cambio empieza en el minuto siguiente. `404 domain_not_found` si no es de la cuenta |
 | `POST /api/portal/accounts/:ws/dominios/:id/codigo-traslado` | `{ confirmar }` (el nombre del dominio) → `{ estado: 'enviado', correo }` (tapado) o `{ estado: 'en_preparacion' }` si hay que obtenerlo a mano. Ver «El control del cliente» |
@@ -503,6 +511,42 @@ Códigos de error: `portal_key_invalid` (401), `forbidden` (403),
 `quote_changed`, `quote_expired`, `quote_not_open` (409), `internal` (500), `self_service_disabled` (403), `payload_too_large` (413), y los de cada área
 (arriba).
 
+### Tarjeta guardada para las renovaciones anuales
+
+Apagada de fábrica (Contabilidad → Ajustes → «Cobrar las
+renovaciones con la tarjeta guardada», `cardRenewal`). Cómo se avisa y se cobra,
+en [FUNCIONALIDAD.md](FUNCIONALIDAD.md) §6.11.2.
+
+- **La casilla.** `payment.autopay` del presupuesto, `autopay` de cada factura y
+  `autopay.consent` del resumen llevan `{ version, title, text, yearlyBaseCents }`,
+  o `null` si no procede: ajuste apagado, sin Stripe, nada que renovar cada año
+  o, al pagar, la cuenta ya tiene tarjeta. `yearlyBaseCents` es lo que se renueva
+  al año al precio de hoy, sin IVA. Los textos son de Legal: `title` es la
+  frase entera de la casilla y `text`, las palabras de esa frase que la web enlaza a
+  `/condiciones-cobro`, en otra pestaña. Sin marcar, y se puede pagar sin ella.
+- **Sin casilla** (`accepted: true`): el presupuesto aceptado ya lleva la cláusula del cobro
+  automático. La web no enseña nada y envía la `version` en un campo oculto. Una web anterior
+  no conoce el campo y enseña la casilla sin marcar.
+- **Al marcarla**, la web envía `guardarTarjeta: <version>` a `stripe-link` (o a
+  `tarjeta/enlace`). Si el texto o el importe han cambiado, `409
+  card_consent_changed`. Sin `guardarTarjeta`, nada se guarda.
+- **El resumen** lleva `autopay: { available, card, pending, consent, removeText, next }`.
+  `card` es `{ brand, last4, expMonth, expYear, since }` o `null`, y `next`, el
+  próximo cargo ya avisado (`{ at, amountCents }`, con IVA). `pending`: ha guardado
+  una y Stripe aún no ha dicho cuál es; ya se puede eliminar. `removeText` se
+  enseña antes de eliminarla.
+- **Una factura que se cobrará con la tarjeta** lleva `autoCharge: { at, brand,
+  last4 }`: no cuenta como vencida ni en `balance`. El cliente puede pagarla antes.
+- **Con cuota mensual** (`monthlyAutopay`; «Cobrar la cuota mensual automáticamente»),
+  `autopay.consents` trae una casilla por forma de pago, con `kind` (`card` o, con
+  `directDebit`, `sepa_debit`) y `monthlyBaseCents`, la cuota de hoy sin IVA. La persona
+  marca una y la web envía su `version` a `tarjeta/enlace`. `consent` es la primera, para
+  una web que aún no deje elegir. `card` lleva `kind` y `monthly` (autorizó también cada
+  factura); de una cuenta bancaria, `brand` va vacío y no caduca. `autoCharge` lleva
+  `kind` y `processing`: ya se ha pedido al banco y falta la confirmación, que en una
+  domiciliación tarda varios días. Al pagar una factura solo se ofrece la tarjeta.
+- El número completo nunca pasa por Skyway ni por la web.
+
 ### Pago con tarjeta
 
 El cliente paga con Stripe sin que la administración cree el enlace. La web
@@ -531,7 +575,7 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
   - `expired` (o Stripe ya no la conoce): se crea otra.
   - Si Stripe no responde, se devuelve el enlace guardado.
 - Las sesiones que crea el Área de clientes solo admiten tarjeta
-  (`payment_method_types[]=card`): el botón es «Pagar con tarjeta» y así no hay
+  (`allowed_payment_method_types`): el botón es «Pagar con tarjeta» y así no hay
   cobros que tarden días. Las de la administración admiten los métodos que
   tenga activos la cuenta de Stripe.
 - El cliente **nunca emite** una factura: solo se cobra con tarjeta una factura
@@ -625,6 +669,13 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
     `POST …/nuevo` (`{ extension? }`; pide «Dominio nuevo»), 10/min. Si cada
     terminación tiene su precio, la vista trae `preciosDominio` (`anual`: se paga cada año) y hay que elegirla
     (`400 falta_extension`); después solo valen nombres con ella (`otra_extension`).
+    Con `{ dominio }`, el presupuesto lleva ese nombre y se registra al cobrarlo, sin volver a
+    preguntar (`dominioPedido` en la vista). Si está ocupado, `409 dominio_ocupado`; si cuesta más
+    que el tope, `409 dominio_caro`. Si se ocupa antes del pago, el cliente elige otro.
+  - `GET …/propuestas` (20/min): mientras no ha dicho si tiene dominio, hasta seis nombres libres
+    con lo que pagaría (`{ dominio, extension, priceCents, anual }`). Salen del nombre de su ficha
+    de captación, si le escribimos nosotros, o del de su cuenta, y nunca llevan la marca de otro
+    (`MARCAS`). No reserva nada. Skyway los guarda diez minutos.
     Con un dominio nuevo, la vista trae en `direccionesAlElegir` los nombres
     propuestos para sus buzones (`['info']`), y `elegir` admite en `buzones` los que
     quiera, hasta `buzonesMax`: se comprueban antes de reservar el nombre
@@ -632,7 +683,8 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
     correo, WhatsApp o una web anterior) se crea `info@`.
   - **Dominio propio, dos vías** (desde #498). La vista trae `proveedor` (la empresa que
     lleva su DNS, por sus servidores: `ionos`, `arsys`…, o `null`), para enseñar sus pasos;
-    `maquetaUrl` (su web antes de publicarla) y `servidores`: `null` si no se ofrece, o
+    `maquetaUrl` (su web antes de publicarla), `enRevision` (cobrada, y en preparación hasta
+    que conste su revisión completa) y `servidores`: `null` si no se ofrece, o
     `{ nameServers, copiados: [{ tipo, nombre, valor, prioridad? }], activos, puedePasarCorreo }`.
     - `POST …/servidores` (`{}`) copia sus registros DNS en una zona de Cloudflare y
       devuelve los dos servidores que tiene que poner. No cambia nada en su dominio. La
@@ -693,13 +745,20 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
 
 ### Contrato de encargo
 
-El cliente acepta el contrato de encargo del tratamiento (RGPD art. 28.9) y las
-condiciones de dominios al aceptar un presupuesto, con una casilla y las
-versiones que ha visto (`legal.ts`). Se guarda en `aceptaciones_legales` la
+El cliente acepta las condiciones de uso, el contrato de encargo del tratamiento
+(RGPD art. 28.9) y las condiciones de dominios al aceptar un presupuesto, con una
+casilla y las versiones que ha visto (`legal.ts`). Se guarda en `aceptaciones_legales` la
 versión, la URL, la fecha, la IP y el navegador (`X-Portal-Client-Ip` y
 `X-Portal-Client-Ua`), por dónde llegó y el presupuesto. Falla cerrado: sin
-versión y URL configuradas en el panel (Área de clientes → «Contrato de encargo
-y condiciones de dominios») no se acepta ningún presupuesto.
+versión y URL configuradas en el panel (Área de clientes → «Documentos que acepta
+el cliente») no se acepta ningún presupuesto.
+
+Las condiciones de uso (`uso`) son opcionales hasta que la web las publica en
+`/publicado.json`: desde esa lectura, Skyway guarda la versión y la dirección y
+las pide en los presupuestos nuevos. Las cuentas anteriores no las deben y no
+forman parte del contrato que activa el correo, la web o el dominio. Las
+condiciones de dominios no se piden en un presupuesto solo de correo (sin web,
+dominio ni otros trabajos).
 
 La aceptación manual del administrador no los da por aceptados. Mientras la
 cuenta no haya aceptado alguna versión de cada documento, los trabajos que
@@ -707,7 +766,13 @@ tratan datos del cliente o registran a su nombre (`mail`, `web`, `domain` y `mai
 esperan sin gastar intentos, con el motivo en el presupuesto; el cliente los
 acepta en el Área de clientes. Una versión nueva no para lo que ya funciona:
 queda `pendiente` y el panel avisa por correo, una vez por versión y con 30 días
-de preaviso (cláusula 8 del contrato).
+de preaviso (cláusula 8 del contrato de encargo; cláusula 5 de las condiciones de
+uso, que no quedan `pendiente`: el correo dice cómo darse de baja).
+
+El correo de aceptación lleva un PDF con la copia del texto de cada documento
+aceptado (LSSI art. 27.4), con los títulos y párrafos de la página
+(`textos_legales.cuerpo`). Sin esa copia (web anterior o versión puesta a mano)
+lleva solo la versión y la dirección.
 
 La versión vigente se lee de la web (`legalweb.ts`, desde la 0.50): al arrancar,
 cada 15 minutos y antes de cada aceptación (como mucho una vez por minuto).

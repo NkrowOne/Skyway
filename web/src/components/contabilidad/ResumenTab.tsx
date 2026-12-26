@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertCircle, AlertTriangle, CheckCircle2, ChevronRight, Circle, FileText } from 'lucide-react';
+import { AlertCircle, AlertTriangle, CheckCircle2, ChevronRight, FileText } from 'lucide-react';
 import { cx, fmtMoney } from '../../utils';
 import { RevenueBars } from '../BillingCharts';
 import { ErrorState, Skeleton, StatusBadge } from '../ui';
@@ -30,7 +30,6 @@ function ParaHacer({ tareas, cargando, className }: { tareas: Tarea[]; cargando:
         <h2 className="text-base font-semibold text-txt">Para hacer</h2>
         {!cargando && (
           <StatusBadge
-            pill
             tone={tareas.length === 0 ? 'ok' : tareas.some((t) => t.tone === 'err') ? 'err' : 'warn'}
             label={tareas.length === 0 ? 'Sin pendientes' : tareas.length === 1 ? '1 pendiente' : `${tareas.length} pendientes`}
           />
@@ -59,7 +58,7 @@ function ParaHacer({ tareas, cargando, className }: { tareas: Tarea[]; cargando:
                   <span className="block text-xs leading-5 text-subtle">{t.detalle}</span>
                 </span>
               </div>
-              <Link to={t.to} className={cx(ENLACE_BOTON, 'ml-[26px] self-start sm:ml-0 sm:self-center')}>
+              <Link to={t.to} className={cx(ENLACE_BOTON, 'ml-[1.625rem] self-start sm:ml-0 sm:self-center')}>
                 {t.accion}
               </Link>
             </li>
@@ -143,9 +142,9 @@ function Extracto({ resumen, dinero, className }: { resumen?: ResumenContable; d
 
 function LineaAutomatica({ activa, children }: { activa: boolean; children: React.ReactNode }) {
   return (
-    <li className="flex items-start gap-2.5">
-      {activa ? <CheckCircle2 size={15} className="mt-0.5 shrink-0 text-ok" aria-label="Activado" /> : <Circle size={15} className="mt-0.5 shrink-0 text-subtle" aria-label="Desactivado" />}
+    <li className="flex items-start justify-between gap-3">
       <span className={cx('min-w-0 text-sm', activa ? 'text-txt' : 'text-subtle')}>{children}</span>
+      <StatusBadge tone={activa ? 'ok' : 'neutral'} label={activa ? 'Activado' : 'Desactivado'} size="sm" />
     </li>
   );
 }
@@ -177,6 +176,8 @@ function Automatico({ className }: { className?: string }) {
             <LineaAutomatica activa={a.emailOnPaid}>Confirma al cliente cada pago recibido</LineaAutomatica>
             <LineaAutomatica activa={a.emailOnOverdue}>Avisa al cliente por correo si no paga</LineaAutomatica>
             <LineaAutomatica activa={a.emailOnRenewal}>Recuerda al cliente cada renovación anual</LineaAutomatica>
+            <LineaAutomatica activa={a.cardRenewal}>Cobra las renovaciones con la tarjeta guardada</LineaAutomatica>
+            <LineaAutomatica activa={a.monthlyAutopay}>Cobra la cuota mensual con la tarjeta guardada{a.directDebit ? ' o por domiciliación' : ''}</LineaAutomatica>
             <LineaAutomatica activa={a.emailOnMailboxFull}>Avisa al cliente cuando un buzón está casi lleno</LineaAutomatica>
           </ul>
           <p className="mt-3 text-xs leading-5 text-subtle">
@@ -218,13 +219,13 @@ export function ResumenTab() {
   return (
     // En el móvil las dos columnas se deshacen y cada bloque toma su turno:
     // tareas, cifras, gráfica y automatización.
-    <div className="flex flex-col gap-5 lg:grid lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
+    <div className="flex flex-col gap-5 lg:grid lg:grid-cols-[minmax(0,1fr)_21.25rem] lg:items-start">
       <div className="contents lg:flex lg:min-w-0 lg:flex-col lg:gap-5">
         <ParaHacer tareas={tareas} cargando={resumen.isLoading || perfil.isLoading} className="order-1" />
 
         <div className="order-3 min-w-0">
           {!s ? (
-            <Skeleton className="h-[268px] w-full" />
+            <Skeleton className="h-[16.75rem] w-full" />
           ) : (
             <>
               <RevenueBars points={s.series} format={dinero} labelFor={etiquetaMes} />

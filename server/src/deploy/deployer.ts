@@ -654,7 +654,8 @@ async function runDeployment(deploymentId: string): Promise<void> {
       throw new Error(`La cuenta «${workspace.name}» está suspendida: los despliegues están detenidos hasta reactivarla.`);
     }
     if (!(await dockerAvailable(true))) {
-      throw new Error('Docker no está disponible. Comprueba que el daemon está en ejecución y que Skyway tiene acceso a /var/run/docker.sock');
+      // Sin rutas ni órdenes: el registro lo lee también el cliente. El diagnóstico dice a la administración qué comprobar.
+      throw new Error('Docker no está disponible en el servidor.');
     }
 
     log(`Despliegue de "${service.name}" en el proyecto "${project.name}" (${deployment.trigger})`);

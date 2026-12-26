@@ -33,6 +33,7 @@ import {
   insertApiToken,
   listAlerts,
   listAudit,
+  negocioRun,
   reservarNombresMailway,
   setSetting,
   updateDeployment,
@@ -251,6 +252,16 @@ beforeEach(() => {
   resetDocker();
 });
 
+/**
+ * Las parejas que dan el mismo nombre en Docker ya no se pueden crear (`nombres-docker.test.ts`),
+ * pero las anteriores siguen en marcha: se simulan renombrando el identificador.
+ */
+function servicioHeredado(...[projectId, name, slug, type, cfg]: Parameters<typeof createService>): ServiceRow {
+  const servicio = createService(projectId, name, `${slug}-heredado`, type, cfg);
+  negocioRun('UPDATE services SET slug = ? WHERE id = ?', slug, servicio.id);
+  return { ...servicio, slug };
+}
+
 // ======================= borrado de proyectos =======================
 
 describe('borrar un proyecto', () => {
@@ -467,7 +478,7 @@ describe('borrar un proyecto', () => {
     const acme = createProject('Acme', 'acme');
     createService(acme.id, 'prod-web', 'prod-web', 'database', dbCfg());
     const acmeProd = createProject('Acme Prod', 'acme-prod');
-    createService(acmeProd.id, 'web', 'web', 'database', dbCfg());
+    servicioHeredado(acmeProd.id, 'web', 'web', 'database', dbCfg());
     docker.volumes.push(vol('skyway-acme-prod-web-data'));
     const r = await call('DELETE', `/api/projects/${acme.id}?confirm=Acme`, admin());
     expect(r.status, r.raw).toBe(200);
@@ -537,7 +548,7 @@ describe('borrar un proyecto', () => {
     docker.volumes.push(vol('skyway-a-b-c-data2'));
     // «A» + «b-c» declara esos mismos nombres (los que genera añadir dos rutas).
     const a = createProject('A', 'a');
-    const atacante = createService(
+    const atacante = servicioHeredado(
       a.id,
       'b-c',
       'b-c',
@@ -553,7 +564,7 @@ describe('borrar un proyecto', () => {
     expect(docker.deletedVolumes).toEqual([]);
     expect(r.json.warnings.join('\n')).toMatch(/skyway-a-b-c-data2 puede pertenecer al servicio «A B \/ c», de otro proyecto: se conserva/);
     // …ni el proyecto entero.
-    const atacante2 = createService(a.id, 'b-c', 'b-c', 'git', gitCfg([{ name: 'skyway-a-b-c-data2', containerPath: '/y' }]));
+    const atacante2 = servicioHeredado(a.id, 'b-c', 'b-c', 'git', gitCfg([{ name: 'skyway-a-b-c-data2', containerPath: '/y' }]));
     r = await call('DELETE', `/api/projects/${a.id}?confirm=A`, admin());
     expect(r.status, r.raw).toBe(200);
     expect(getService(atacante2.id)).toBeUndefined();
@@ -663,10 +674,10 @@ describe('datos sin proyecto', () => {
     expect(r.json.backups[0]).toMatchObject({ files: 1, sizeBytes: 5, latestFile: 'mysql-x.sql.gz' });
   });
 
-  it('un token de API (aunque sea de administrador) no puede listarlos ni borrarlos', async () => {
+  it('un token de API (aunque sea de administrador) los lista, pero no puede borrarlos', async () => {
     escenario();
     const headers = { authorization: adminToken };
-    expect((await call('GET', '/api/system/orphans', headers)).status).toBe(403);
+    expect((await call('GET', '/api/system/orphans', headers)).status).toBe(200);
     const r = await call('POST', '/api/system/orphans/purge', headers, { confirm: 'eliminar', volumes: ['skyway-viejo-panel-data'] });
     expect(r.status).toBe(403);
     expect(docker.deletedVolumes).toEqual([]);

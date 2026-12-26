@@ -108,6 +108,7 @@ import { ID_CLIENTE_STRIPE, ResultadoFicha, eliminarFichaStripe } from './stripe
 import { DIAS_TITULAR, borrarDominiosDeSuprimidas, conservaTitular, dominiosDeCuenta, guardarTitular } from './titulardominio';
 import { WorkspaceRow } from './types';
 import { id as newId } from './util';
+import { suprimirImagenesDeSolicitudes } from './imagenessolicitud';
 
 const DAY_MS = 86_400_000;
 /** Plazo máximo de las copias externas (Legal y Copias, 21-12-2026; Skyway #192). */
@@ -298,7 +299,7 @@ export function pedirSupresion(workspaceId: string, p: PeticionSupresion, ahora 
     }
     if (enPlazo) {
       throw new ErrorSupresion(
-        `El cliente puede descargar sus datos hasta el ${fechaEs(finDescarga)}. Antes solo se pueden suprimir si lo pide por escrito.`,
+        `El cliente puede descargar sus datos hasta el ${fechaEs(finDescarga)}. Antes solo se pueden suprimir si lo solicita por escrito.`,
         409,
         'download_period',
       );
@@ -538,6 +539,7 @@ function vaciarDatosPersonales(s: SupresionRow, conservarCobro: boolean): void {
   quitarAvisosDeCuenta(ws);
   negocioRun("UPDATE provision_jobs SET payload = '{}', result = NULL, last_error = NULL WHERE workspace_id = ?", ws);
   negocioRun('DELETE FROM cambio_imagenes WHERE solicitud_id IN (SELECT id FROM requests WHERE workspace_id = ?)', ws);
+  suprimirImagenesDeSolicitudes(ws);
   negocioRun(
     "UPDATE requests SET name = 'Cliente suprimido', company = '', email = '', phone = '', subject = '', message = '', meta = '{}', notes = '', user_email = NULL WHERE workspace_id = ?",
     ws,
@@ -563,7 +565,7 @@ function vaciarDatosPersonales(s: SupresionRow, conservarCobro: boolean): void {
     ws,
   );
   negocioRun(`UPDATE captacion_respuestas SET resumen = NULL, borrador = NULL WHERE slug IN (${SLUGS_DE_LA_CUENTA})`, ws, ws);
-  negocioRun("UPDATE altas_web SET negocio = '', municipio = NULL, buzon = NULL, buzones = NULL, buzones_creados = '[]', opciones = '[]', ultimo_error = NULL, token_enc = NULL, aviso_legal = NULL, estado_dns = NULL, servidores = NULL WHERE workspace_id = ?", ws);
+  negocioRun("UPDATE altas_web SET negocio = '', municipio = NULL, buzon = NULL, buzones = NULL, buzones_creados = '[]', opciones = '[]', ultimo_error = NULL, token_enc = NULL, aviso_legal = NULL, dominio_pedido = NULL, estado_dns = NULL, servidores = NULL WHERE workspace_id = ?", ws);
   // Lo guardado para deshacer el fin lleva las direcciones de correo del cliente, y con la supresión pedida ya no se deshace.
   negocioRun('UPDATE contratos_fin SET antes = NULL WHERE workspace_id = ?', ws);
   // El dominio que registró Nubimio se borra más tarde, con su aviso (`titulardominio.ts`); el que trajo el cliente, ahora.
@@ -762,7 +764,7 @@ function avisarPlazos(ahora: number): void {
       soloSkyway: true,
       heading: 'Una supresión lleva 20 días sin certificado',
       paragraphs: [
-        `El cliente pidió la supresión el ${fechaEs(p.pedidaEn)} y su certificado no ha salido. Hay que contestarle antes de que se cumpla un mes: Legal prepara la respuesta y Atención la envía.`,
+        `El cliente solicitó la supresión el ${fechaEs(p.pedidaEn)} y su certificado no ha salido. Hay que contestarle antes de que se cumpla un mes: Legal prepara la respuesta y Atención la envía.`,
         'El correo del cliente está en Área de clientes → «Certificados de supresión». Solo se puede usar para esta respuesta.',
       ],
       details: [{ label: 'Cliente', value: p.codigo ?? p.id }],
@@ -833,7 +835,7 @@ async function enviarCertificado(s: SupresionRow): Promise<void> {
             ]
           : []),
       `Las copias de seguridad caducan automáticamente: como tarde el ${fechaEs(hecha + DIAS_COPIAS * DAY_MS)} no quedará en ellas ninguno de los datos suprimidos. Si antes se restaura una copia, la supresión se vuelve a aplicar.`,
-      'Los dominios registrados a tu nombre siguen siendo tuyos: si no los has trasladado, puedes pedirnos el código de traslado respondiendo a este correo.',
+      'Los dominios registrados a tu nombre siguen siendo tuyos: si no los has trasladado, puedes solicitarnos el código de traslado respondiendo a este correo.',
     ],
     details: [
       { label: 'Referencia', value: s.id },
@@ -915,7 +917,7 @@ function avisarDatosPosteriores(s: SupresionRow): void {
     heading: 'Una cuenta suprimida tiene datos nuevos',
     paragraphs: [
       `La cuenta ${s.codigo ?? s.workspace_id} se suprimió el ${fechaEs(s.hecha_at ?? s.created_at)} y tiene personas o proyectos creados después.`,
-      'No se ha borrado nada. Si el cliente ha vuelto, crea una cuenta nueva y pasa a ella sus datos.',
+      'No se ha borrado nada. Si el cliente ha vuelto, crea una cuenta nueva y traslada a ella sus datos.',
     ],
     type: 'sistema',
     dedupeKey: `supresion-datos-nuevos:${s.id}`,

@@ -225,7 +225,7 @@ function Asistente({ onClose, defaultPlanId }: { onClose: () => void; defaultPla
             <Field label="Domicilio fiscal">
               <textarea className="input min-h-14" value={d.address} onChange={(e) => set({ address: e.target.value })} />
             </Field>
-            <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_120px]">
+            <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_7.5rem]">
               <Field label="Plan" hint="Recursos incluidos y precio; se puede ajustar después.">
                 <select className="input" value={d.planId} onChange={(e) => set({ planId: e.target.value })}>
                   <option value="">Sin plan (cuota mínima)</option>

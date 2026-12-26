@@ -32,7 +32,7 @@ export const GRUPOS_CONEXION: { clave: GrupoConexion; nombre: string }[] = [
 export const ESTADO_CONEXION: Record<EstadoConexion, { tone: Tone; label: string }> = {
   error: { tone: 'err', label: 'Con error' },
   falta: { tone: 'warn', label: 'Falta' },
-  pruebas: { tone: 'info', label: 'Modo de pruebas' },
+  pruebas: { tone: 'warn', label: 'Modo de pruebas' },
   sin_comprobar: { tone: 'neutral', label: 'Sin comprobar' },
   conectada: { tone: 'ok', label: 'Conectada' },
   opcional: { tone: 'neutral', label: 'Sin configurar' },

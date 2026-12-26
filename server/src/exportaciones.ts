@@ -163,7 +163,7 @@ export async function pedirExportacion(
       workspaceId,
     );
     if (ultima && ahora - ultima.created_at < ESPERA_PORTAL_MS) {
-      throw new ErrorExportacion('Ya has pedido tus datos hoy. Puedes volver a pedirlos pasadas 24 horas.', 429, 'export_too_soon');
+      throw new ErrorExportacion('Ya has solicitado tus datos hoy. Puedes volver a solicitarlos pasadas 24 horas.', 429, 'export_too_soon');
     }
   }
   const estimado = await estimarBytes(ws);
@@ -307,7 +307,7 @@ async function copiaDeBase(proyecto: ProjectRow, s: ServiceRow, notas: string[])
     const copia = await createBackup(proyecto, s);
     try {
       if (copia.size > MAX_BYTES_COPIA_BASE) {
-        notas.push(`La base de datos «${s.name}» ocupa más de 500 MB: si la pides, se te entrega aparte.`);
+        notas.push(`La base de datos «${s.name}» ocupa más de 500 MB: puedes solicitarla por separado.`);
         return null;
       }
       const ruta = resolveBackupFile(s.id, copia.file);
@@ -317,7 +317,7 @@ async function copiaDeBase(proyecto: ProjectRow, s: ServiceRow, notas: string[])
       deleteBackup(s.id, copia.file);
     }
   } catch {
-    notas.push(`No se ha podido copiar la base de datos «${s.name}» (¿está parada?). Se entrega aparte.`);
+    notas.push(`No se ha podido copiar la base de datos «${s.name}» (¿está parada?). Se entrega por separado.`);
     return null;
   }
 }
@@ -382,7 +382,7 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
       yield { nombre: `contenidos/${c.id}-${c.nombre}`, contenido: await leerContenido(c) };
     } catch (err) {
       if (!(err instanceof ContenidoError)) throw err;
-      notas.push(`No se ha podido incluir «${c.nombre}», de los archivos de tu web. Se entrega aparte.`);
+      notas.push(`No se ha podido incluir «${c.nombre}», de los archivos de tu web. Se entrega por separado.`);
     }
   }
 
@@ -399,7 +399,7 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
       } catch (err) {
         // Un fichero ilegible no deja al cliente sin el resto de sus datos.
         if (!(err instanceof DocumentoError)) throw err;
-        notas.push(`No se ha podido incluir un fichero de «${d.titulo}» (${d.referencia}). Se entrega aparte.`);
+        notas.push(`No se ha podido incluir un fichero de «${d.titulo}» (${d.referencia}). Se entrega por separado.`);
       }
     }
   }
@@ -461,7 +461,7 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
       }
       const entregables = files.filter((f) => !esFicheroSensible(f.path));
       if (entregables.length < files.length) {
-        notas.push(`En la web «${s.name}» no van ${files.length - entregables.length} ficheros de claves o configuración privada (.env, claves o .git).`);
+        notas.push(`En la web «${s.name}» no se incluyen ${files.length - entregables.length} ficheros de claves o configuración privada (.env, claves o .git).`);
       }
       for (const f of entregables) {
         let contenido: Buffer;
@@ -494,10 +494,10 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
 
   // Correo: el contenido no pasa por Skyway (lo entrega Mailway en su panel).
   yield texto('correo/LEEME.txt', [
-    'El contenido de los buzones no va en este archivo.',
+    'Este archivo no incluye el contenido de los buzones.',
     '',
     'Por seguridad, el correo nunca sale del servidor de correo hacia el resto de la plataforma.',
-    'Si necesitas el contenido de tus buzones, pídelo y se te entrega aparte, en formato estándar.',
+    'Puedes solicitar el contenido de tus buzones por separado, en formato estándar.',
   ]);
 
   yield texto('LEEME.txt', leeme(ws, ex, notas));
@@ -546,7 +546,7 @@ function leeme(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): string[] 
     '- aceptaciones.json: el contrato de encargo y las condiciones de dominios aceptados (fecha, IP y navegador).',
     '- encargos.json: las webs y aplicaciones a medida, con su estado y la fecha de la conformidad.',
     '- altas.json: las altas de web y correo, con las direcciones y los datos del aviso legal que se indicaron.',
-    '- traslados.json: los traslados de dominios que se han pedido.',
+    '- traslados.json: los traslados de dominios que se han solicitado.',
     '- contenidos/: las fotografías y los textos subidos para la web que todavía se guardan.',
     '- documentos.json y documentos/: los contratos y documentos de la cuenta, con su PDF.',
     '- recomendaciones.json: el código para recomendar y los descuentos obtenidos.',
@@ -554,7 +554,7 @@ function leeme(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): string[] 
     '- actividad.json: la actividad de la cuenta, como en el Área de clientes.',
     '- whatsapp.json: los números vinculados y las conversaciones por WhatsApp.',
     '- servicios.json: proyectos, servicios y dominios.',
-    '- web/: los ficheros de cada web, o el repositorio del que sale.',
+    '- web/: los ficheros de cada web,o el repositorio de origen.',
     '- bases/: una copia de cada base de datos, hecha al preparar este archivo.',
     '- correo/LEEME.txt: cómo se entregan los buzones.',
     '',
@@ -567,7 +567,7 @@ function leeme(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): string[] 
       ? `Está explicado en la política de privacidad: ${privacidad}`
       : 'Está explicado en la política de privacidad de la web.',
     '',
-    `Pedido por: ${ex.via === 'portal' ? 'el titular de la cuenta, desde el Área de clientes' : 'la administración, a petición del titular'}.`,
+    `Solicitado por: ${ex.via === 'portal' ? 'el titular de la cuenta, desde el Área de clientes' : 'la administración, a petición del titular'}.`,
     ...(notas.length ? ['', 'Avisos', ...notas.map((n) => `- ${n}`)] : []),
   ];
 }
@@ -664,7 +664,7 @@ async function avisarLista(ws: WorkspaceRow, ex: ExportacionRow): Promise<void> 
         { label: 'Disponible hasta', value: fechaEs(ex.expires_at ?? Date.now()) },
       ],
       action: base ? { label: 'Descargar mis datos', url: `${base}/clientes/datos` } : undefined,
-      footnote: 'Después de esa fecha el archivo se borra. Puedes volver a pedirlo desde el Área de clientes.',
+      footnote: 'Después de esa fecha el archivo se borra. Puedes volver a solicitarlo desde el Área de clientes.',
       idempotencyKey: `exportacion:${ex.id}:${to}`,
     });
   }
@@ -696,7 +696,7 @@ export async function exportacionesTick(ahora = Date.now()): Promise<void> {
     const ruta = rutaExportacion(e.id);
     if (ruta) await fs.promises.rm(`${ruta}.parcial`, { force: true }).catch(() => undefined);
     negocioRun(
-      "UPDATE exportaciones SET estado = 'error', motivo = 'La preparación se interrumpió. Vuelve a pedirla.' WHERE id = ?",
+      "UPDATE exportaciones SET estado = 'error', motivo = 'La preparación se interrumpió. Vuelve a solicitarla.' WHERE id = ?",
       e.id,
     );
   }

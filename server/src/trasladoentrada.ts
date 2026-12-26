@@ -152,7 +152,7 @@ function apuntar(ws: WorkspaceRow, dominio: string, estado: 'presupuesto' | 'en_
   } catch (e) {
     if (/UNIQUE/.test((e as Error).message)) {
       const suyo = negocioGet("SELECT 1 FROM traslados_entrada WHERE workspace_id = ? AND dominio = ? AND estado IN ('presupuesto', 'en_curso')", ws.id, dominio);
-      throw suyo ? new TrasladoError(409, 'transfer_exists', 'El traslado de ese dominio ya está pedido.') : noAdmitido();
+      throw suyo ? new TrasladoError(409, 'transfer_exists', 'El traslado de ese dominio ya está solicitado.') : noAdmitido();
     }
     throw e;
   }
@@ -178,7 +178,7 @@ async function conPresupuesto(ws: WorkspaceRow, dominio: string, ext: Extension,
       return apuntar(ws, dominio, 'presupuesto', cuotaCents, q.id);
     });
   } catch (e) {
-    if (e instanceof QuoteError) throw new TrasladoError(409, 'transfer_not_available', 'En este momento no se puede pedir el traslado en línea.');
+    if (e instanceof QuoteError) throw new TrasladoError(409, 'transfer_not_available', 'En este momento no se puede solicitar el traslado en línea.');
     throw e;
   }
   await enviarPresupuestoPendiente(fila.quote_id!);
@@ -195,16 +195,16 @@ async function confirmarPeticion(f: Fila, ws: WorkspaceRow, caducaMs: number): P
   const web = getPortalSettings().publicUrl;
   const r = !correo ? null : await sendBrandMail({
     to: correo,
-    subject: `Has pedido el traslado de ${f.dominio}`,
+    subject: `Has solicitado el traslado de ${f.dominio}`,
     label: 'Dominio',
     preheader: 'Confírmalo en el correo de Dominios.es.',
-    heading: 'Has pedido el traslado de tu dominio',
+    heading: 'Has solicitado el traslado de tu dominio',
     paragraphs: [
       saludoCorreo(ws.contact_name?.trim() || ws.name),
       'Dominios.es enviará un correo al contacto administrativo del dominio. Acéptalo antes de 10 días: si no, el traslado se cancela.',
       'Por el traslado no se paga nada. La cuota anual empieza en la fecha de caducidad y su factura se emite 30 días antes. Si el traslado no se completa, no se cobra.',
       'El dominio se renueva cada año. Puedes darte de baja antes de cada renovación, sin coste, desde «Servicios → Gestionar contrato y servicios», en tu Área de clientes.',
-      `Al pedirlo has aceptado las condiciones de dominios, versión ${condiciones.version}: ${condiciones.url}`,
+      `Al solicitarlo has aceptado las condiciones de dominios, versión ${condiciones.version}: ${condiciones.url}`,
     ],
     details: [
       { label: 'Dominio', value: f.dominio },
@@ -253,8 +253,8 @@ async function automaticamente(ws: WorkspaceRow, dominio: string, codigo: string
       await notifyAdmin({
         subject: `Traslado sin confirmar: ${dominio}`,
         label: 'Dominio',
-        heading: 'No se sabe si un traslado se ha pedido',
-        paragraphs: ['Dondominio no ha contestado al pedir el traslado. Comprueba allí si está en curso y, cuando termine, añade el dominio a la cuenta.'],
+        heading: 'No se sabe si un traslado se ha solicitado',
+        paragraphs: ['Dondominio no ha contestado al solicitar el traslado. Comprueba allí si está en curso y, cuando termine, añade el dominio a la cuenta.'],
         details: [{ label: 'Cuenta', value: ws.name }, { label: 'Dominio', value: dominio }],
         workspaceId: ws.id,
         dedupeKey: `traslado-sin-confirmar:${fila.id}`,
@@ -275,12 +275,12 @@ async function automaticamente(ws: WorkspaceRow, dominio: string, codigo: string
 export async function pedirTraslado(ws: WorkspaceRow, p: PeticionTrasladoEntrada, quien: QuienPide): Promise<TrasladoDeCuenta> {
   const dominio = p.dominio.trim().toLowerCase().replace(/\.$/, '');
   const ext = DOMINIO_RE.test(dominio) ? extensionDe(dominio) : null;
-  if (!ext) throw new TrasladoError(400, 'transfer_domain', 'Solo se pueden traer dominios .es y .com, sin «www».');
+  if (!ext) throw new TrasladoError(400, 'transfer_domain', 'Solo se pueden trasladar dominios .es y .com, sin «www».');
   if (!isWorkspaceActive(ws)) throw new TrasladoError(409, 'account_suspended', 'La cuenta está suspendida.');
   if (finDeContrato(ws.id) !== null) throw new TrasladoError(409, 'contract_ended', 'El contrato de la cuenta ha terminado.');
-  if ((ws.dunning_stage ?? 0) > 0 || workspaceOverdueCents(ws.id) > 0) throw new TrasladoError(409, 'account_overdue', 'La cuenta tiene facturas vencidas. Cuando estén pagadas se podrá pedir el traslado.');
+  if ((ws.dunning_stage ?? 0) > 0 || workspaceOverdueCents(ws.id) > 0) throw new TrasladoError(409, 'account_overdue', 'La cuenta tiene facturas vencidas. Cuando estén pagadas se podrá solicitar el traslado.');
   const producto = cuotaAnual(ext, accountCurrency(ws).toUpperCase());
-  if (!producto || !registradorConfigurado(ext)) throw new TrasladoError(409, 'transfer_not_available', 'En este momento no se puede pedir el traslado en línea.');
+  if (!producto || !registradorConfigurado(ext)) throw new TrasladoError(409, 'transfer_not_available', 'En este momento no se puede solicitar el traslado en línea.');
   if (producto.price_cents !== p.cuotaCents) throw new TrasladoError(409, 'transfer_price', 'La cuota anual ha cambiado. Revísala y vuelve a confirmarlo.');
   const ahora = Date.now();
   if (p.caducaMs < ahora) throw new TrasladoError(409, 'transfer_expired', 'El dominio ha caducado. Renuévalo en tu proveedor antes de trasladarlo.');
@@ -300,7 +300,7 @@ export async function pedirTraslado(ws: WorkspaceRow, p: PeticionTrasladoEntrada
   const conMargen = p.caducaMs > ahora + MARGEN_TRASLADO_DIAS * DIA;
   if (ext === 'es' && conMargen && automatico(ws)) {
     const codigo = (p.codigo ?? '').trim();
-    if (!codigo) throw new TrasladoError(400, 'transfer_code', 'Introduce el código de traslado que te da tu proveedor.');
+    if (!codigo) throw new TrasladoError(400, 'transfer_code', 'Introduce el código de traslado que te facilite tu proveedor.');
     return automaticamente(ws, dominio, codigo, p.cuotaCents, quien, p.caducaMs);
   }
   return conPresupuesto(ws, dominio, ext, ext === 'com' || !conMargen, p.cuotaCents);
@@ -319,7 +319,7 @@ async function terminado(f: Fila, ws: WorkspaceRow, expiraMs: number, cuotaCents
     heading: 'El traslado de tu dominio ha terminado',
     paragraphs: [
       saludoCorreo(ws.contact_name?.trim() || ws.name),
-      `El dominio ya está en ${brandName()}, a tu nombre. Conserva los servidores DNS que tenía: tu web y tu correo siguen donde estaban.`,
+      `El dominio ya está en ${brandName()}, a tu nombre. Conserva los servidores DNS que tenía: tu web y tu correo no cambian.`,
       'La factura de cada año se emite 30 días antes de la caducidad. El dominio se renueva cuando está pagada.',
     ],
     details: [
@@ -344,7 +344,7 @@ async function noHaLlegado(f: Fila, ws: WorkspaceRow): Promise<void> {
     paragraphs: [
       saludoCorreo(ws.contact_name?.trim() || ws.name),
       'El dominio sigue en tu proveedor actual y no se ha cobrado nada.',
-      'Suele ocurrir cuando no se confirma el traslado en el correo que envía Dominios.es al contacto administrativo del dominio. Puedes volver a pedirlo desde «Dominios», en tu Área de clientes.',
+      'Suele ocurrir cuando no se confirma el traslado en el correo que envía Dominios.es al contacto administrativo del dominio. Puedes volver a solicitarlo desde «Dominios», en tu Área de clientes.',
     ],
     details: [{ label: 'Dominio', value: f.dominio }],
     kind: 'domain_transfer_failed',
@@ -376,7 +376,7 @@ async function revisar(f: Fila, ahora: number): Promise<void> {
       throw new DominioTrasladadoError(409, 'no_trasladado', '');
     }
     if (loPideOtraCuenta(f) && (await buscarEnRegistradores(f.dominio))) {
-      throw new DominioTrasladadoError(409, 'otra_peticion', 'Otra cuenta también ha pedido este dominio. Comprueba de quién es antes de añadirlo a una de las dos.');
+      throw new DominioTrasladadoError(409, 'otra_peticion', 'Otra cuenta también ha solicitado este dominio. Comprueba de quién es antes de añadirlo a una de las dos.');
     }
     // Sin la referencia que dio el registrador al pedirlo (`''`), no se sabe si es el suyo: lo añade una persona.
     // El precio que aceptó en el Área, aunque el catálogo haya cambiado mientras tanto.

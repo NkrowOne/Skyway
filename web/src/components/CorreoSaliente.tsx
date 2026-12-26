@@ -34,9 +34,12 @@ const TIPO_CORREO: Record<string, string> = {
   admin_notice: 'Aviso interno',
   request_reply: 'Respuesta a una solicitud',
   request_ack: 'Solicitud recibida',
+  request_done: 'Solicitud resuelta',
   test: 'Prueba',
   preparado: 'Correo preparado',
   renewal_reminder: 'Recordatorio de renovación',
+  renewal_notice: 'Aviso previo de renovación',
+  card_charge_failed: 'Renovación sin cobrar con la tarjeta',
   mailbox_full: 'Buzón próximo a su límite',
   assistant_usage: 'Uso del asistente',
   alta_web: 'Alta de servicios',
@@ -50,8 +53,8 @@ const TIPO_CORREO: Record<string, string> = {
   legal_supresion: 'Certificado de supresión',
   access_export: 'Descarga de datos',
   access_alojamiento: 'Clave de alojamiento',
-  domain_transfer_requested: 'Traslado de dominio pedido',
-  domain_transfer_code_notice: 'Aviso de código de traslado pedido',
+  domain_transfer_requested: 'Traslado de dominio solicitado',
+  domain_transfer_code_notice: 'Aviso de código de traslado solicitado',
   domain_transferred_in: 'Dominio trasladado a Nubimio',
   domain_verification: 'Confirmación del correo de un dominio',
   domain_transfer_failed: 'Traslado de dominio sin completar',
@@ -162,7 +165,6 @@ export default function CorreoSaliente() {
             />
             <span aria-live="polite">
               <StatusBadge
-                pill
                 tone={a.ready ? 'ok' : 'warn'}
                 label={a.ready ? 'Listo para enviar' : 'Falta configurar'}
               />
@@ -258,7 +260,7 @@ export default function CorreoSaliente() {
                 <input
                   type="email"
                   className="input min-w-0 flex-1 basis-56"
-                  placeholder="destino@ejemplo.com"
+                  placeholder="Ej.: destino@ejemplo.com"
                   value={para}
                   onChange={(e) => setPara(e.target.value)}
                 />

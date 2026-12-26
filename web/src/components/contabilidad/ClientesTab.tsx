@@ -5,7 +5,7 @@ import { coincide } from '../../busqueda';
 import { Columna, ordenarPor } from '../../orden';
 import { cx, fmtMoney } from '../../utils';
 import { BarraLista, Buscador, CabeceraLista, ColumnaOrden, SelectorOrden, useBusqueda, useOrden } from '../listas';
-import { Button, Chip, EmptyState, ErrorState, Skeleton } from '../ui';
+import { Button, Chip, EmptyState, ErrorState, Skeleton, StatusBadge } from '../ui';
 import { ClienteContable, rutaContabilidad } from './contabilidad';
 import { useResumen } from './datos';
 import { ENLACE_BOTON } from './Seccion';
@@ -19,7 +19,7 @@ const COLUMNAS: readonly Columna<ClienteContable>[] = [
   { clave: 'pendiente', texto: 'Pendiente', tipo: 'numero', valor: pendienteDe },
 ];
 
-const REJILLA = 'lg:grid-cols-[minmax(0,1fr)_132px_132px_148px] lg:gap-x-4';
+const REJILLA = 'lg:grid-cols-[minmax(0,1fr)_8.25rem_8.25rem_9.25rem] lg:gap-x-4';
 
 function FilaCliente({ c, principal }: { c: ClienteContable; principal: string }) {
   const dinero = (cents: number) => fmtMoney(cents, c.currency);
@@ -27,7 +27,7 @@ function FilaCliente({ c, principal }: { c: ClienteContable; principal: string }
   const vencido = c.overdue ?? 0;
   const cuantas = c.count === 1 ? '1 factura' : `${c.count ?? 0} facturas`;
   return (
-    <div className={cx('grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 px-4 py-3 lg:min-h-[60px] lg:items-center lg:py-2', REJILLA)}>
+    <div className={cx('grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 px-4 py-3 lg:min-h-[3.75rem] lg:items-center lg:py-2', REJILLA)}>
       <div className="min-w-0 max-lg:contents">
         <p className="flex min-w-0 items-center gap-2">
           <Link to={`/workspaces/${c.workspaceId}`} className="truncate text-base font-medium text-txt underline-offset-2 hover:underline">
@@ -54,8 +54,9 @@ function FilaCliente({ c, principal }: { c: ClienteContable; principal: string }
       </p>
 
       {/* En el móvil, una sola cosa: lo que falta por cobrar, sin repetir el importe si es el de arriba. */}
-      <p className={cx('text-right text-xs tnum max-lg:order-2 lg:hidden', vencido > 0 ? 'text-err' : 'text-subtle')}>
-        {pendiente === 0 ? 'Cobrado' : [pendiente !== c.invoiced && dinero(pendiente), vencido > 0 ? 'Vencido' : 'Pendiente'].filter(Boolean).join(' · ')}
+      <p className="flex items-center justify-end gap-1.5 text-right text-xs tnum text-subtle max-lg:order-2 lg:hidden">
+        {pendiente !== 0 && pendiente !== c.invoiced && dinero(pendiente)}
+        <StatusBadge size="sm" tone={pendiente === 0 ? 'ok' : vencido > 0 ? 'err' : 'info'} label={pendiente === 0 ? 'Cobrado' : vencido > 0 ? 'Vencido' : 'Pendiente'} />
       </p>
 
       <p className={cx('text-right text-sm tnum max-lg:hidden', c.paid > 0 ? 'text-sub' : 'text-subtle')}>
@@ -65,7 +66,7 @@ function FilaCliente({ c, principal }: { c: ClienteContable; principal: string }
 
       <div className="hidden text-right tnum lg:block">
         <p className={cx('text-sm', pendiente > 0 ? 'text-txt' : 'text-subtle')}>{dinero(pendiente)}</p>
-        {vencido > 0 && <p className="text-xs text-err">{vencido === pendiente ? 'Vencido' : `${dinero(vencido)} vencido`}</p>}
+        {vencido > 0 && <StatusBadge size="sm" tone="err" label={vencido === pendiente ? 'Vencido' : `${dinero(vencido)} vencido`} />}
       </div>
     </div>
   );

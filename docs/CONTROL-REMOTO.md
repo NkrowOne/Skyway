@@ -20,7 +20,8 @@ Se crean en **Mi perfil → Tokens de API**. El token completo (`sky_…`) solo 
 muestra una vez; guárdalo en un gestor de secretos. Cada token **hereda los
 permisos del usuario que lo crea**:
 
-- Token de un **admin** → control total (incluye gestión de usuarios y ajustes).
+- Token de un **admin** → control de todo, salvo lo que exige a una persona: usuarios, claves,
+  borrados, envíos y dinero. Eso se prepara en «Por aprobar» (docs/FUNCIONALIDAD.md §7.2.3).
 - Token de un **miembro** → solo sus workspaces asignados. Ideal para dar a un
   cliente acceso programático acotado, o para un agente con permisos limitados.
 
@@ -48,10 +49,16 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" "$BASE/api/services/SVC_ID/res
 curl -s -X PATCH -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"set":{"NODE_ENV":"production"},"unset":["DEBUG"]}' "$BASE/api/services/SVC_ID/env"
 # (PUT con {"vars":{…}} reemplaza la lista ENTERA: borra lo que no vaya en ella)
+# Al leer con un token, los secretos salen como «•••». Si se envían así, se conserva el guardado.
 
 # Reconstruir un commit concreto (p. ej. una versión cuya imagen ya se purgó)
 curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"commit":"<SHA de 40 caracteres>"}' "$BASE/api/services/SVC_ID/deploy"
+
+# Pedir a una persona algo que exige su sesión (docs/FUNCIONALIDAD.md §7.2.3, «Por aprobar»):
+# se lee y se aprueba en /approvals. GET /api/aprobaciones da la lista de acciones y su estado
+curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"accion":"enviar_correo","datos":{"id":"CP_ID"},"nota":"Por qué hace falta"}' "$BASE/api/aprobaciones"
 
 # Último despliegue con logs
 curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/deployments/DEP_ID"

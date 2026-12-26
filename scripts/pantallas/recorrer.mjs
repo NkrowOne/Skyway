@@ -1,8 +1,9 @@
 // Recorre un panel de React en Chromium siguiendo sus enlaces y sus pestañas, y mira cada pantalla en cada
-// ancho con defectos.mjs. No sabe nada del panel: las direcciones y los datos los pone index.mjs.
+// ancho con defectos.mjs y cajas.mjs. No sabe nada del panel: las direcciones y los datos los pone index.mjs.
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { MASIVAS, MASIVAS_ESPERADAS, cajasGrandes } from './cajas.mjs';
 import { ANCHOS, ESPERADOS, ROTA, comoIphone, defectos } from './defectos.mjs';
 
 const MAX_PANTALLAS = 150;
@@ -32,7 +33,9 @@ export async function recorrer(base, sesiones, { omitir = /$^/, capturas = proce
       await pagina.setContent(ROTA);
       await pagina.evaluate(comoIphone);
       const deLaRota = await pagina.evaluate(defectos);
-      const ciegos = ESPERADOS.filter((e) => !deLaRota.some((v) => e.test(v)));
+      await pagina.setContent(MASIVAS);
+      deLaRota.push(...(await pagina.evaluate(cajasGrandes)));
+      const ciegos = [...ESPERADOS, ...MASIVAS_ESPERADAS].filter((e) => !deLaRota.some((v) => e.test(v)));
       if (ciegos.length > 0) throw new Error(`La comprobación no ve un fallo puesto a propósito: ${ciegos.join(', ')}.`);
 
       // React vuelve a pintar al cambiar de ancho.
@@ -54,12 +57,13 @@ export async function recorrer(base, sesiones, { omitir = /$^/, capturas = proce
             await pagina.setViewportSize({ width: ancho, height: Math.min(900 + oculto, 12_000) });
             await pintada();
           }
-          let vistos = await pagina.evaluate(defectos);
+          const revisar = async () => [...(await pagina.evaluate(defectos)), ...(await pagina.evaluate(cajasGrandes))];
+          let vistos = await revisar();
           // Un fallo cuenta si sigue ahí: justo al cambiar de ancho, lo que React mide (qué pestañas caben) aún
           // está recolocándose, y en un equipo cargado ese instante se tomaba por una pantalla rota.
           if (vistos.length > 0) {
             await pagina.waitForTimeout(250);
-            vistos = await pagina.evaluate(defectos);
+            vistos = await revisar();
           }
           if (seVa) vistos.push('el documento es más alto que la pantalla: al llegar al final, el panel entero se desplaza');
           for (const d of vistos) {

@@ -96,7 +96,7 @@ function StatTile({
 function UsageBar({ pct, tone }: { pct: number; tone: 'ok' | 'warn' | 'err' }) {
   const color = tone === 'err' ? 'bg-err' : tone === 'warn' ? 'bg-warn' : 'bg-acc';
   return (
-    <div className="mt-1 h-1 w-full max-w-[90px] overflow-hidden rounded-full bg-surface2">
+    <div className="mt-1 h-1 w-full max-w-[5.625rem] overflow-hidden rounded-full bg-surface2">
       <div className={cx('h-full rounded-full', color)} style={{ width: `${Math.min(100, pct)}%` }} />
     </div>
   );
@@ -147,7 +147,7 @@ function LogSearchPanel({ projects }: { projects: { id: string; name: string }[]
           setSubmitted({ q: q.trim(), projectId });
         }}
       >
-        <div className="relative min-w-[200px] flex-1">
+        <div className="relative min-w-[12.5rem] flex-1">
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-subtle" />
           <input
             className="input pl-9 font-mono text-xs"
@@ -157,7 +157,7 @@ function LogSearchPanel({ projects }: { projects: { id: string; name: string }[]
           />
         </div>
         {projects.length > 1 && (
-          <select className="input w-auto max-w-[180px] text-xs" value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+          <select className="input w-auto max-w-[11.25rem]" value={projectId} onChange={(e) => setProjectId(e.target.value)}>
             <option value="">Todos los proyectos</option>
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
@@ -185,7 +185,7 @@ function LogSearchPanel({ projects }: { projects: { id: string; name: string }[]
               ? `No hay coincidencias de «${submitted.q}» en ${search.data.scanned} contenedor(es).`
               : `${search.data.results.length}${search.data.truncated ? '+' : ''} coincidencia(s) en ${search.data.scanned} contenedor(es).`}
           </p>
-          <div className="max-h-[380px] overflow-y-auto rounded-lg border border-line bg-bg">
+          <div className="max-h-[23.75rem] overflow-y-auto rounded-lg border border-line bg-bg">
             {search.data.results.map((r, i) => (
               <button
                 // Con solo el índice, una nueva búsqueda reciclaba los nodos de la anterior.
@@ -251,7 +251,12 @@ const ServiceRow = memo(function ServiceRow({
         <p className="flex items-center gap-1.5 text-sm font-medium">
           <span className="min-w-0 truncate" title={s.name}>{s.name}</span>
           {s.alerts > 0 && (
-            <Chip size="sm" tone="err" icon={<BellRing size={9} aria-hidden />}>{s.alerts}</Chip>
+            <StatusBadge
+              size="sm"
+              tone="err"
+              title={s.alerts === 1 ? '1 alerta abierta' : `${s.alerts} alertas abiertas`}
+              label={<><span className="tnum">{s.alerts}</span> {s.alerts === 1 ? 'alerta' : 'alertas'}</>}
+            />
           )}
         </p>
         <p className="truncate text-xs text-subtle">
@@ -370,7 +375,7 @@ const ServiceRow = memo(function ServiceRow({
         </div>
       ) : (
         /* Escritorio: la fila de la tabla, con sus columnas alineadas. */
-        <div className="grid grid-cols-[minmax(150px,2fr)_104px_minmax(80px,1fr)_minmax(90px,1fr)_minmax(80px,1fr)_84px] items-center gap-3 px-4 py-2.5">
+        <div className="grid grid-cols-[minmax(9.375rem,2fr)_6.5rem_minmax(5rem,1fr)_minmax(5.625rem,1fr)_minmax(5rem,1fr)_5.25rem] items-center gap-3 px-4 py-2.5">
           {identidad}
           {estado}
           {cpu}
@@ -484,7 +489,7 @@ function DiskPanel({ isAdmin }: { isAdmin: boolean }) {
           <p className="text-sm font-semibold">Espacio por servicio</p>
           <p className="text-xs text-subtle">
             medido: <span className="tnum text-sub">{fmtBytes(measured)}</span>
-            {data.host && (
+            {isAdmin && data.host && (
               <>
                 {' '}
                 · libre en disco: <span className="tnum text-sub">{fmtBytes(data.host.free)}</span>
@@ -498,7 +503,7 @@ function DiskPanel({ isAdmin }: { isAdmin: boolean }) {
         {/* En móvil la fila se parte en dos líneas (nombre + barra arriba, tamaño
             debajo) en vez de obligar a arrastrar de lado una tabla de 640px. */}
         <div className="sm:overflow-x-auto">
-          <div className="sm:min-w-[640px]">
+          <div className="sm:min-w-[40rem]">
             {data.services.map((s) => {
               const quotaBytes = s.quotaMb ? s.quotaMb * 1024 * 1024 : null;
               const pctOfQuota = quotaBytes ? (s.totalBytes / quotaBytes) * 100 : null;
@@ -510,7 +515,7 @@ function DiskPanel({ isAdmin }: { isAdmin: boolean }) {
                 <button
                   key={s.serviceId}
                   onClick={() => navigate(`/projects/${s.projectId}?s=${s.serviceId}`)}
-                  className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 border-b border-line/70 px-4 py-3 text-left transition-colors last:border-0 hover:bg-surface sm:grid-cols-[minmax(160px,1.4fr)_minmax(220px,2fr)_minmax(90px,auto)] sm:gap-3 sm:py-2.5"
+                  className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 border-b border-line/70 px-4 py-3 text-left transition-colors last:border-0 hover:bg-surface sm:grid-cols-[minmax(10rem,1.4fr)_minmax(13.75rem,2fr)_minmax(5.625rem,auto)] sm:gap-3 sm:py-2.5"
                   title={`${s.volumes.length} volumen(es): ${fmtBytes(volBytes)} · contenedor: ${fmtBytes(s.containerBytes)}${s.logBytes !== null ? ` · registros: ${fmtBytes(s.logBytes)}` : ''}`}
                 >
                   <span className="min-w-0">
@@ -600,7 +605,7 @@ function HostHistoryPanel({ cpus }: { cpus: number | undefined }) {
       {q.isLoading ? (
         <div aria-busy className="flex flex-col gap-3.5">
           {Array.from({ length: 3 }).map((_, i) => (
-            <Skeleton key={i} className="h-[208px] w-full rounded-xl" />
+            <Skeleton key={i} className="h-[13rem] w-full rounded-xl" />
           ))}
         </div>
       ) : q.isError ? (
@@ -618,7 +623,7 @@ function HostHistoryPanel({ cpus }: { cpus: number | undefined }) {
           fallback={
             <div aria-busy className="flex flex-col gap-3.5">
               {Array.from({ length: 3 }).map((_, i) => (
-                <Skeleton key={i} className="h-[208px] w-full rounded-xl" />
+                <Skeleton key={i} className="h-[13rem] w-full rounded-xl" />
               ))}
             </div>
           }
@@ -746,13 +751,13 @@ export default function MonitorPage() {
   );
 
   return (
-    <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-9">
+    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-6 sm:py-9">
       <PageHeader title="Monitor" className="mb-6" />
 
       {overview.isLoading && (
         <div aria-busy className="space-y-4">
-          <div className="grid grid-cols-3 gap-2 sm:gap-3 lg:grid-cols-6">
-            {Array.from({ length: 6 }).map((_, i) => (
+          <div className={cx('grid grid-cols-3 gap-2 sm:gap-3', isAdmin && 'lg:grid-cols-6')}>
+            {Array.from({ length: isAdmin ? 6 : 3 }).map((_, i) => (
               <Skeleton key={i} className="h-24 rounded-xl" />
             ))}
           </div>
@@ -775,7 +780,7 @@ export default function MonitorPage() {
       {overview.data && (
         <>
           {/* Sin aviso de Docker aquí: Layout ya pinta uno global para toda la app. */}
-          <div className="stagger mb-6 grid grid-cols-3 gap-2 sm:gap-3 lg:grid-cols-6">
+          <div className={cx('stagger mb-6 grid grid-cols-3 gap-2 sm:gap-3', isAdmin && 'lg:grid-cols-6')}>
             <StatTile
               icon={<Server size={12} />}
               label="Servicios"
@@ -805,30 +810,35 @@ export default function MonitorPage() {
               }
               tone={alerts > 0 ? 'warn' : 'ok'}
             />
-            <StatTile
-              icon={<Cpu size={12} />}
-              label="Carga CPU"
-              value={host ? fmtNum(host.load) : '—'}
-              detail={host ? `de ${host.cpus} núcleos` : undefined}
-              pct={cpuPct}
-              tone={cpuPct !== null && cpuPct > 90 ? 'err' : cpuPct !== null && cpuPct > 70 ? 'warn' : 'ok'}
-            />
-            <StatTile
-              icon={<MemoryStick size={12} />}
-              label="RAM host"
-              value={host ? fmtBytes(host.totalMem - host.freeMem) : '—'}
-              detail={host ? `de ${fmtBytes(host.totalMem)}` : undefined}
-              pct={memPct}
-              tone={memPct !== null && memPct > 90 ? 'err' : memPct !== null && memPct > 75 ? 'warn' : 'ok'}
-            />
-            <StatTile
-              icon={<HardDrive size={12} />}
-              label="Disco"
-              value={host?.disk ? fmtBytes(host.disk.total - host.disk.free) : '—'}
-              detail={host?.disk ? `de ${fmtBytes(host.disk.total)}` : undefined}
-              pct={diskPct}
-              tone={diskPct !== null && diskPct > 92 ? 'err' : diskPct !== null && diskPct > 80 ? 'warn' : 'ok'}
-            />
+            {/* Los datos del servidor, solo para quien lo administra. */}
+            {isAdmin && (
+              <>
+                <StatTile
+                  icon={<Cpu size={12} />}
+                  label="Carga CPU"
+                  value={host ? fmtNum(host.load) : '—'}
+                  detail={host ? `de ${host.cpus} núcleos` : undefined}
+                  pct={cpuPct}
+                  tone={cpuPct !== null && cpuPct > 90 ? 'err' : cpuPct !== null && cpuPct > 70 ? 'warn' : 'ok'}
+                />
+                <StatTile
+                  icon={<MemoryStick size={12} />}
+                  label="RAM host"
+                  value={host ? fmtBytes(host.totalMem - host.freeMem) : '—'}
+                  detail={host ? `de ${fmtBytes(host.totalMem)}` : undefined}
+                  pct={memPct}
+                  tone={memPct !== null && memPct > 90 ? 'err' : memPct !== null && memPct > 75 ? 'warn' : 'ok'}
+                />
+                <StatTile
+                  icon={<HardDrive size={12} />}
+                  label="Disco"
+                  value={host?.disk ? fmtBytes(host.disk.total - host.disk.free) : '—'}
+                  detail={host?.disk ? `de ${fmtBytes(host.disk.total)}` : undefined}
+                  pct={diskPct}
+                  tone={diskPct !== null && diskPct > 92 ? 'err' : diskPct !== null && diskPct > 80 ? 'warn' : 'ok'}
+                />
+              </>
+            )}
           </div>
 
           <Segmented
@@ -839,7 +849,7 @@ export default function MonitorPage() {
             onChange={(k) => setView(k as View)}
             options={[
               { key: 'services', label: 'Servicios', icon: <Server size={13} aria-hidden /> },
-              { key: 'host', label: 'Servidor', icon: <Cpu size={13} aria-hidden /> },
+              ...(isAdmin ? [{ key: 'host', label: 'Servidor', icon: <Cpu size={13} aria-hidden /> }] : []),
               { key: 'disk', label: 'Espacio', icon: <HardDrive size={13} aria-hidden /> },
             ]}
           />
@@ -869,11 +879,11 @@ export default function MonitorPage() {
                 </BarraLista>
 
                 <div className="sm:overflow-x-auto">
-                  <div className="sm:min-w-[680px]">
+                  <div className="sm:min-w-[42.5rem]">
                     {/* La cabecera de columnas solo existe donde hay columnas
                         —y donde hay filas debajo que encabezar. */}
                     <div className={cx(
-                      'hidden grid-cols-[minmax(150px,2fr)_104px_minmax(80px,1fr)_minmax(90px,1fr)_minmax(80px,1fr)_84px] gap-3 border-b border-line bg-bg px-4 py-2 eyebrow text-subtle',
+                      'hidden grid-cols-[minmax(9.375rem,2fr)_6.5rem_minmax(5rem,1fr)_minmax(5.625rem,1fr)_minmax(5rem,1fr)_5.25rem] gap-3 border-b border-line bg-bg px-4 py-2 eyebrow text-subtle',
                       filtered.length > 0 && 'sm:grid',
                     )}>
                       {COLUMNAS_SERVICIOS.map((c) => (

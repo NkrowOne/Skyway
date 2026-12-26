@@ -95,9 +95,9 @@ export function UsageBars({
       </div>
 
       {!hasData ? (
-        <div className="flex h-[140px] items-center justify-center text-xs text-subtle">Sin consumo en este periodo.</div>
+        <div className="flex h-[8.75rem] items-center justify-center text-xs text-subtle">Sin consumo en este periodo.</div>
       ) : table ? (
-        <div className="max-h-[176px] overflow-y-auto rounded-lg border border-line">
+        <div className="max-h-[11rem] overflow-y-auto rounded-lg border border-line">
           <table className="w-full text-left text-xs">
             <thead className="sticky top-0 bg-surface text-subtle">
               <tr>
@@ -220,9 +220,9 @@ export function RevenueBars({ points, format, labelFor }: { points: RevenuePoint
       </div>
 
       {!hasData ? (
-        <div className="flex h-[160px] items-center justify-center text-xs text-subtle">Sin facturación en este periodo.</div>
+        <div className="flex h-[10rem] items-center justify-center text-xs text-subtle">Sin facturación en este periodo.</div>
       ) : table ? (
-        <div className="max-h-[200px] overflow-y-auto rounded-lg border border-line">
+        <div className="max-h-[12.5rem] overflow-y-auto rounded-lg border border-line">
           <table className="w-full text-left text-xs">
             <thead className="sticky top-0 bg-surface text-subtle">
               <tr>

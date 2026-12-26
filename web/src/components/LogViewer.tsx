@@ -1021,7 +1021,7 @@ function LogViewerImpl({
           : 'text-subtle hover:bg-surface2 hover:text-txt',
       )}
     >
-      {tone && <span className={cx('h-[5px] w-[5px] rounded-full', tone === 'err' ? 'bg-err' : 'bg-warn')} />}
+      {tone && <span className={cx('h-[0.3125rem] w-[0.3125rem] rounded-full', tone === 'err' ? 'bg-err' : 'bg-warn')} />}
       {label}
       {n !== undefined && n > 0 && <span className="tnum font-mono opacity-85">{NF.format(n)}</span>}
     </button>
@@ -1162,7 +1162,7 @@ function LogViewerImpl({
                 >
                   <CircleHelp size={14} />
                 </button>
-                <Menu open={helpOpen} onClose={() => setHelpOpen(false)} align="right" className="w-[min(340px,100%)]">
+                <Menu open={helpOpen} onClose={() => setHelpOpen(false)} align="right" className="w-[min(21.25rem,100%)]">
                   <div className="overflow-y-auto overscroll-contain px-1.5 py-1 font-sans" style={{ maxHeight: menuMaxH }}>
                     <p className="px-1 pb-1 eyebrow text-subtle">Ayuda de búsqueda</p>
                     {SEARCH_EXAMPLES.map((ex) => (
@@ -1243,7 +1243,7 @@ function LogViewerImpl({
                   <SlidersHorizontal size={14} aria-hidden />
                   <span className="max-sm:hidden">Vista</span>
                 </button>
-                <Menu open={viewMenuOpen} onClose={() => setViewMenuOpen(false)} align="right" className="w-[264px]">
+                <Menu open={viewMenuOpen} onClose={() => setViewMenuOpen(false)} align="right" className="w-[16.5rem]">
                   <div className="overflow-y-auto overscroll-contain" style={{ maxHeight: menuMaxH }}>
                     {/* En el móvil la fila no da para todo: copiar y descargar viven aquí. */}
                     <div className="grid grid-cols-2 gap-1 p-1 sm:hidden">
@@ -1379,8 +1379,8 @@ function LogViewerImpl({
           className={cx(
             // Tamaño propio de terminal (fuera de la escala de la interfaz):
             // aquí manda la legibilidad de la monoespaciada, no la jerarquía.
-            'log-body h-full w-full font-mono text-[12.5px] leading-[1.65] text-txt/90',
-            maximized && 'text-[13.5px] leading-[1.7]',
+            'log-body h-full w-full font-mono text-[0.78125rem] leading-[1.65] text-txt/90',
+            maximized && 'text-[0.84375rem] leading-[1.7]',
             wrap ? 'overflow-y-auto overflow-x-hidden' : 'overflow-auto',
           )}
           role="log"
@@ -1398,7 +1398,7 @@ function LogViewerImpl({
                   type="button"
                   onClick={triggerLoadOlder}
                   disabled={loadingOlder}
-                  className="press inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-term2 px-3 text-xs text-sub hover:text-txt disabled:opacity-50"
+                  className="press inline-flex h-mini items-center gap-1.5 rounded-lg border border-line bg-term2 px-3 text-xs text-sub hover:text-txt disabled:opacity-50"
                 >
                   {loadingOlder ? 'Cargando líneas anteriores…' : 'Cargar líneas anteriores'}
                 </button>
@@ -1409,7 +1409,7 @@ function LogViewerImpl({
           )}
 
           {visible.length === 0 ? (
-            <div className="flex h-full min-h-[140px] items-center justify-center p-6 text-center font-sans">
+            <div className="flex h-full min-h-[8.75rem] items-center justify-center p-6 text-center font-sans">
               {state === 'loading' ? (
                 <Spinner label="Cargando el registro…" />
               ) : state === 'error' ? (
@@ -1501,7 +1501,7 @@ function LogViewerImpl({
         tabIndex={-1}
         // El relleno inferior respeta la barra de gestos del móvil: si no, el
         // botón «Ir al final» y la última línea quedaban debajo de ella.
-        className="console-in fixed inset-0 z-50 flex flex-col bg-bg p-3 pb-[max(12px,env(safe-area-inset-bottom))] outline-none sm:p-5"
+        className="console-in fixed inset-0 z-50 flex flex-col bg-bg p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] outline-none sm:p-5"
       >
         <div className="h-full w-full overflow-hidden rounded-xl border border-line shadow-modal">{shell}</div>
       </div>,

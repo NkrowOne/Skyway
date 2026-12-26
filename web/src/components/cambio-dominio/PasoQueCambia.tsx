@@ -125,7 +125,7 @@ export default function PasoQueCambia({
               list="cambio-dominio-actuales"
               value={from}
               onChange={(e) => setFrom(e.target.value)}
-              placeholder="dominio.es"
+              placeholder="Ej.: dominio.es"
               autoCapitalize="off"
               autoCorrect="off"
               spellCheck={false}
@@ -142,7 +142,7 @@ export default function PasoQueCambia({
               className="input font-mono"
               value={to}
               onChange={(e) => setTo(e.target.value)}
-              placeholder="dominio2.es"
+              placeholder="Ej.: dominio2.es"
               autoCapitalize="off"
               autoCorrect="off"
               spellCheck={false}
@@ -198,7 +198,7 @@ export default function PasoQueCambia({
                       <span className="text-xs text-subtle">· {h.serviceName}</span>
                     </div>
                     <select
-                      className="input text-sm"
+                      className="input"
                       value={h.modo}
                       onChange={(e) => cambiarModo(i, e.target.value as ModoHost)}
                       disabled={calcular.isPending}

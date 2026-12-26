@@ -65,7 +65,7 @@ function ScheduleSection({ service, onChanged }: { service: Service; onChanged: 
             onChange={(e) => setRetention(e.target.value)}
           />
         </Field>
-        <Button variant="secondary" size="sm" className="h-9 sm:mb-px" onClick={() => save.mutate()} loading={save.isPending}>
+        <Button variant="secondary" size="sm" className="h-campo sm:mb-px" onClick={() => save.mutate()} loading={save.isPending}>
           Guardar
         </Button>
       </div>

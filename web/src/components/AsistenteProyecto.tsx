@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { fmtMoney } from '../utils';
-import { Button, Chip, ErrorState, Field, Skeleton, useToast } from './ui';
+import { Button, ErrorState, Field, Skeleton, StatusBadge, useToast } from './ui';
 
 const NUM = new Intl.NumberFormat('es-ES');
 
@@ -66,8 +66,8 @@ export default function AsistenteProyecto({ projectId, isAdmin }: { projectId: s
     <section>
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="text-sm font-semibold">Asistente con IA</h3>
-        {a && <Chip size="sm" tone={a.activo ? 'ok' : undefined}>{a.activo ? 'Activo' : 'Inactivo'}</Chip>}
-        {a?.detenido && <Chip size="sm" tone="warn">Máximo alcanzado</Chip>}
+        {a && <StatusBadge size="sm" tone={a.activo ? 'ok' : 'neutral'} label={a.activo ? 'Activo' : 'Inactivo'} />}
+        {a?.detenido && <StatusBadge size="sm" tone="warn" label="Máximo alcanzado" />}
       </div>
       <p className="mt-0.5 text-xs text-subtle">
         {encendido
@@ -111,7 +111,7 @@ export default function AsistenteProyecto({ projectId, isAdmin }: { projectId: s
                   <span className="min-w-0 flex-1">{mesLegible(m.mes)}</span>
                   <span className="tnum text-subtle">{NUM.format(m.contadas)} conversaciones</span>
                   <span className="tnum">{fmtMoney(m.importeCents, 'EUR')}</span>
-                  {m.sinCobro && <Chip size="sm" tone="warn">{SIN_COBRO[m.sinCobro] ?? m.sinCobro}</Chip>}
+                  {m.sinCobro && <StatusBadge size="sm" tone="warn" label={SIN_COBRO[m.sinCobro] ?? m.sinCobro} />}
                 </li>
               ))}
             </ul>

@@ -23,16 +23,15 @@ import { triggerDeploy } from '../deploy/deployer';
 import { imageExists } from '../docker/containers';
 import { markManualAction } from '../monitor';
 import { aiAvailability, disableProjectAi, enableProjectAi, exigirTopeSinSesion, pendingServiceIds, ProjectAiError, projectAiView, rotateProjectAi, setProjectAiIncluded } from '../projectai';
+import { conToken } from '../sinsesion';
 import { ProjectRow, ServiceRow } from '../types';
-
-const conToken = (req: FastifyRequest): boolean => req.authMethod === 'token';
 
 /**
  * La sesión del navegador o, solo en un proyecto de la empresa, el token `sky_`
  * de un administrador (los agentes que operan la plataforma). La clave de gestión
  * no: `requireSession` la rechaza.
  */
-async function sesionOProyectoPropio(req: FastifyRequest, reply: FastifyReply): Promise<void> {
+export async function sesionOProyectoPropio(req: FastifyRequest, reply: FastifyReply): Promise<void> {
   const user = currentUser(req);
   const project = getProject((req.params as { id: string }).id);
   if (user?.role === 'admin' && conToken(req) && project && esProyectoPropio(project)) return;

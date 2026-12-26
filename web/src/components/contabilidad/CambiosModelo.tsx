@@ -22,11 +22,11 @@ interface Cambios {
 
 const CLAVE = ['ai-sustituciones'];
 
-function estadoDe(c: Cambio, activas: boolean): { tone: 'ok' | 'warn' | 'neutral'; label: string } {
-  if (c.estado === 'programada') return { tone: 'neutral', label: activas ? `El ${fmtDate(c.aplicarAt)}` : 'En pausa' };
+function estadoDe(c: Cambio, activas: boolean): { tone: 'ok' | 'warn' | 'info' | 'neutral'; label: string } {
+  if (c.estado === 'programada') return activas ? { tone: 'info', label: `El ${fmtDate(c.aplicarAt)}` } : { tone: 'neutral', label: 'En pausa' };
   if (c.estado === 'sin_sustituto') return { tone: 'warn', label: 'Sin sustituto' };
   if (c.estado === 'deshecha') return { tone: 'neutral', label: 'Deshecho' };
-  return { tone: 'neutral', label: c.sustituto ? 'Cambiado' : 'Retirado' };
+  return { tone: 'ok', label: c.sustituto ? 'Cambiado' : 'Retirado' };
 }
 
 /** Los modelos que retiran los proveedores y por cuál se cambian. */
@@ -120,7 +120,7 @@ export function CambiosModelo() {
         title={deshacer?.estado === 'programada' ? 'Cancelar el cambio de modelo' : 'Deshacer el cambio de modelo'}
         message={
           deshacer?.estado === 'aplicada'
-            ? `Se volverá a ofrecer ${deshacer.model}. Los servicios ya cambiados seguirán con el modelo nuevo. Si su proveedor ya lo ha retirado, las peticiones fallarán. Este cambio no se repetirá automáticamente.`
+            ? `Se volverá a ofrecer ${deshacer.model}.${deshacer.sustituto ? ' Los servicios ya cambiados seguirán con el modelo nuevo.' : ''} Si su proveedor ya lo ha retirado, las peticiones fallarán. Este cambio no se repetirá automáticamente.`
             : `${deshacer?.model ?? ''} dejará de funcionar cuando lo retire su proveedor. Este cambio no se repetirá automáticamente.`
         }
         confirmLabel={deshacer?.estado === 'programada' ? 'Cancelar el cambio' : 'Deshacer'}

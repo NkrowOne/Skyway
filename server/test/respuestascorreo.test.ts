@@ -13,9 +13,11 @@ import {
   quitarCita,
   respuestaDeJmap,
   respuestasConfiguradas,
+  sinPlantilla,
   vistaAjustesRespuestas,
 } from '../src/respuestascorreo';
 import { mensajeParaLeer, pideBaja } from '../src/captacionrespuestas';
+import { remitenteAutomatico } from '../src/correosmaquina';
 import { textoVisible } from '../src/textocorreo';
 
 const OPCIONES = ['panaderiaruiz.es', 'panaderiaruiz.com', 'panaderia-ruiz.es'];
@@ -54,6 +56,24 @@ describe('interpretarEleccion', () => {
 const escrito = (html: string) => textoVisible(html, true);
 const leer = (texto: string, html: string, cortado = false) => mensajeParaLeer({ texto, crudo: { asunto: '', texto, html, cortado, integro: true, aviso: '' } });
 
+describe('correos de un programa', () => {
+  it('reconoce los buzones de envío automático y no los de una persona', () => {
+    for (const d of ['noreply-accounts@avisos.example', 'no-reply@x.es', 'no_reply@x.es', 'notifications@x.es', 'notificaciones@x.es', 'mailer-daemon@x.es', 'postmaster@x.es', 'facturas.noreply@x.es', 'donotreply@x.es'])
+      expect(remitenteAutomatico(d), d).toBe(true);
+    for (const d of ['noelia@x.es', 'replica@x.es', 'ana.lopez@x.es', 'hola@noreply.es', 'nodoy@x.es']) expect(remitenteAutomatico(d), d).toBe(false);
+  });
+
+  it('la versión en texto de una plantilla se lee sin comentarios ni párrafos repetidos', () => {
+    const sucio = '<!--[if !mso]><!-->\nRevisa tu cuenta.\n<!--<![endif]-->\n\nTienes un aviso.\n\nTienes un aviso.';
+    const c = respuestaDeJmap(
+      { id: 'a', from: [{ email: 'no-reply@x.es' }], subject: 'Aviso', textBody: [{ partId: 't', type: 'text/plain' }], htmlBody: [{ partId: 'h', type: 'text/html' }], bodyValues: { t: { value: sucio }, h: { value: '<!--[if !mso]><!--><p>Revisa tu cuenta.</p><p>Tienes un aviso.</p>' } } },
+      'https://mail.example.com/.well-known/jmap',
+    );
+    expect(c.texto).not.toContain('<!--');
+    expect(c.texto.match(/Tienes un aviso/g)).toHaveLength(1);
+  });
+});
+
 describe('quitarCita y el texto de un HTML', () => {
   // Un correo lo escribe cualquiera: ninguno puede dejar Skyway parado mientras lo lee.
   it.each<[string, () => string]>([
@@ -67,6 +87,7 @@ describe('quitarCita y el texto de un HTML', () => {
     ['marcas de imagen que nadie cierra', () => leer('[cid:'.repeat(4_000), `<p>${'[cid:'.repeat(40_000)}</p>`).texto],
     ['espacios detrás de «escribió»', () => quitarCita(`El lunes escribió${' '.repeat(200_000)}x`)],
     ['letras con tilde', () => String(interpretarEleccion('á'.repeat(200_000), OPCIONES))],
+    ['comentarios de plantilla sin cerrar', () => sinPlantilla('<!--'.repeat(50_000))],
   ])('%s: menos de un segundo', (_n, f) => {
     const inicio = performance.now();
     f();
