@@ -689,13 +689,23 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
     lleva su DNS, por sus servidores: `ionos`, `arsys`…, o `null`), para enseñar sus pasos;
     `maquetaUrl` (su web antes de publicarla), `enRevision` (cobrada, y en preparación hasta
     que conste su revisión completa) y `servidores`: `null` si no se ofrece, o
-    `{ nameServers, copiados: [{ tipo, nombre, valor, prioridad? }], activos, puedePasarCorreo }`.
+    `{ nameServers, copiados: [{ tipo, nombre, valor, prioridad? }], activos, puedePasarCorreo, puedeDejarCorreo }`.
     - `POST …/servidores` (`{}`) copia sus registros DNS en una zona de Cloudflare y
       devuelve los dos servidores que tiene que poner. No cambia nada en su dominio. La
       copia se repasa cada día hasta que los cambia. Con sus servidores activos,
       `registros` llega vacío: los pone Skyway (`altaservidores.ts`).
+      Repetida con los servidores ya dados, comprueba el cambio en ese momento (el cliente dice que
+      los ha cambiado). Los servidores se leen del registro de la terminación, sin caché
+      (`dnsregistro.ts`): el resolutor puede guardar los anteriores hasta seis horas.
     - `POST …/correo` (`{}`), con `puedePasarCorreo`: recibir el correo en Nubimio. Quien
-      ya recibe correo en otro sitio lo pide siempre; el MX no se cambia sin ese paso.
+      ya recibe correo en otro sitio lo pide siempre; el MX no se cambia sin ese paso. Se
+      cambia sin preguntar solo si nadie lo recibe hoy: no hay MX, o ha dicho que no tiene
+      correo y el MX es el que su proveedor pone de serie (`cambiaElCorreo`).
+    - `POST …/correo-fuera` (`{}`), con `puedeDejarCorreo`: prefiere seguir en su proveedor.
+      La web se publica igual y la vista trae `correoFuera: true`; con `…/correo` lo cambia
+      después. En «Solo correo» no se ofrece.
+    - Una zona que nadie utiliza se retira a los 30 días (`retirarZonasSinUsar`): Cloudflare
+      no admite más si hay más pendientes que activas. Si la rechaza, avisa a la administración.
     - Errores: `servidores_no_disponibles`, `servidores_en_curso`, `dominio_con_dnssec`,
       `dns_sin_respuesta` (no se han podido leer todos sus registros: no se prepara una
       copia a medias), `servidores_sin_respuesta` y `correo_no_disponible`. No se ofrece con
@@ -706,7 +716,14 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
   - `POST …/buzones` (`{ buzones: ['info', 'ana@sunegocio.es'], faltan? }`,
     10/min, desde la 0.51): las direcciones que utiliza en su dominio, hasta
     `buzonesMax`. `faltan: true` si utiliza más de las contratadas: el alta se
-    para y avisa a la administración.
+    para y avisa a la administración. También `correo` (`si` o `no`: si ya tenía direcciones en
+    el dominio; vuelve en `correoPrevio`) y `anadir: true`: guarda la lista entera y responde
+    con `presupuestoUrl`, el presupuesto de los buzones que faltan con el precio del catálogo
+    (`altabuzones.ts`). La vista trae `buzonAdicional` mientras se puedan
+    añadir (`null` si no) y `buzonesEnEspera` hasta que se pagan: hasta entonces el MX no se cambia, para no
+    perder los mensajes de esas direcciones. Al cobrarse, el alta continúa automáticamente.
+    Se presupuesta con las condiciones de una ampliación (`autoQuoteUpgrades`, al corriente y tope al día):
+    si no se cumplen, `buzonAdicional` es `null` y lo lleva una persona. Uno aceptado sin pagar no se cambia por otro.
   - La vista lleva, desde la 0.51, `tipo` (`web` o `correo`), `fase` (`preparar`
     o `cambiar`), `puedeIndicarBuzones`, `puedePedirNuevo`,
     `puedeCorregirDominio` (escribió mal su dominio y puede repetir `…/propio`),

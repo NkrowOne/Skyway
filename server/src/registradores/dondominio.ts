@@ -301,6 +301,25 @@ export async function dominioEnCuentaDd(cred: DdCredenciales, dominio: string): 
   }
 }
 
+/**
+ * ¿Ha confirmado el titular su correo? (`domain/getinfo` con `infoType: contact`,
+ * tabla 5.27.5; consultado el 25-12-2026). Un estado que no está en esa tabla es
+ * `null`: no se le pide a nadie una confirmación que no consta.
+ */
+export type DdVerificacion = 'verified' | 'notapplicable' | 'inprocess' | 'failed';
+
+export async function verificacionTitularDd(cred: DdCredenciales, dominio: string): Promise<{ estado: DdVerificacion | null; correo: string | null }> {
+  const data = await llamar(cred, 'domain/getinfo', { domain: dominio, infoType: 'contact' });
+  const titular = (data.contactOwner ?? {}) as Record<string, unknown>;
+  const estado = (['verified', 'notapplicable', 'inprocess', 'failed'] as const).find((e) => e === titular.verificationstatus) ?? null;
+  return { estado, correo: typeof titular.email === 'string' && titular.email ? titular.email : null };
+}
+
+/** Dondominio vuelve a enviar al titular su mensaje de confirmación. */
+export async function reenviarVerificacionDd(cred: DdCredenciales, dominio: string): Promise<void> {
+  await llamar(cred, 'domain/resendverificationmail', { domain: dominio });
+}
+
 /** Los DS que Dondominio tiene publicados para el dominio (`domain/getdnssec`; consultado el 23-12-2026). */
 export async function dnssecDd(cred: DdCredenciales, dominio: string): Promise<RegistroDs[]> {
   const data = await llamar(cred, 'domain/getdnssec', { domain: dominio });
