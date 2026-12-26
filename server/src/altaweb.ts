@@ -1155,6 +1155,12 @@ function compraBloqueada(a: AltaRow): { motivo: string; reintentable: boolean } 
   if (factura && (factura.status === 'void' || factura.status === 'issued' || listRectificationsOf(factura.id).some((r) => r.total_cents < 0))) {
     return { motivo: 'La factura del coste adicional del dominio está anulada, devuelta o rectificada: revísala antes de comprar el dominio.', reintentable: false };
   }
+  // La venta principal, igual: con su factura anulada o devuelta no se gasta en un dominio.
+  const venta = a.quote_id ? getQuote(a.quote_id) : undefined;
+  const principal = venta?.deposit_invoice_id ? getInvoice(venta.deposit_invoice_id) : undefined;
+  if (principal && (principal.status === 'void' || listRectificationsOf(principal.id).some((r) => r.total_cents < 0))) {
+    return { motivo: 'La factura de la contratación está anulada, devuelta o rectificada: revísala antes de comprar el dominio.', reintentable: false };
+  }
   return null;
 }
 
@@ -3233,7 +3239,13 @@ async function reanudarPedidos(now: number): Promise<void> {
   for (const a of parados) if (faltaTitular(a).length === 0) actualizar(a.id, { siguiente_at: now });
   // Las detenidas al registrar por falta de teléfono o domicilio: el registro usa los mismos datos, así que
   // con ellos completos no vuelve a fallar por eso.
-  const sinDatos = negocioAll<AltaRow>("SELECT * FROM altas_web WHERE estado = 'atencion' AND modo = 'nuevo' AND registrador IS NULL AND ultimo_error IN (?, ?)", MOTIVO_SIN_TELEFONO, MOTIVO_SIN_DOMICILIO);
+  // Con el mismo plazo que el enlace del cliente: un alta muy antigua la decide una persona.
+  const sinDatos = negocioAll<AltaRow>(
+    "SELECT * FROM altas_web WHERE estado = 'atencion' AND modo = 'nuevo' AND registrador IS NULL AND ultimo_error IN (?, ?) AND created_at > ?",
+    MOTIVO_SIN_TELEFONO,
+    MOTIVO_SIN_DOMICILIO,
+    now - ENLACE_MAXIMO_MS,
+  );
   for (const a of sinDatos) {
     if (faltaTitular(a).length > 0 || detenidaPorFin(a)) continue;
     try {
