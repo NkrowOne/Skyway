@@ -1,5 +1,7 @@
+import { spawnSync } from 'child_process';
+import path from 'path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { closeDb, createProduct, createSubscription, createWorkspaceRow, getSubscription, getWorkspace, initDb, negocioRun, reviveDunningSubscriptions, setWorkspaceSubscriptionsStatus, updateSubscription, updateWorkspace } from '../src/db';
+import { closeDb, createProduct, createSubscription, createWorkspaceRow, getSubscription, getWorkspace, initDb, negocioAll, negocioRun, reviveDunningSubscriptions, setWorkspaceSubscriptionsStatus, updateSubscription, updateWorkspace } from '../src/db';
 import { generateCycleDraft } from '../src/routes/billing';
 
 beforeAll(() => initDb());
@@ -140,5 +142,35 @@ describe('los días suspendidos no se facturan al terminar', () => {
     reviveDunningSubscriptions(b.ws, 'paused');
     expect(subtotal(a.ws)).toBe(1400);
     expect(subtotal(b.ws)).toBe(1800);
+  });
+
+  // El arranque se hace en otro proceso y se le mata de verdad (SIGKILL): así se comprueba lo que queda en el disco.
+  it.each(['antes de rellenar', 'a mitad de rellenar', 'relleno y sin confirmar'])('si Skyway se apaga al crear el historial (%s), el siguiente arranque lo completa', (corte) => {
+    const [reanudada, pausada, baja] = [activa(), activa(), activa()];
+    negocioRun('UPDATE workspace_subscriptions SET status_changed_at = ? WHERE id = ?', new Date(2027, 1, 15).getTime(), reanudada.sub);
+    updateSubscription(pausada.sub, { status: 'paused', paused_by: 'dunning', status_changed_at: new Date(2027, 1, 10).getTime() });
+    updateSubscription(baja.sub, { status: 'cancelled', status_changed_at: new Date(2027, 1, 8).getTime() });
+    const historial = () => negocioAll('SELECT * FROM pausas_cuota ORDER BY subscription_id, desde');
+    // La base como la deja la versión anterior: sin la tabla ni sus disparadores.
+    const anterior = () => ['TRIGGER pausas_cuota_abre', 'TRIGGER pausas_cuota_cierra', 'TABLE pausas_cuota'].forEach((q) => negocioRun(`DROP ${q}`));
+    anterior();
+    closeDb();
+    initDb();
+    const sinCorte = historial();
+    expect(sinCorte.length).toBeGreaterThanOrEqual(3);
+    anterior();
+    closeDb();
+
+    const r = spawnSync(process.execPath, ['--import', 'tsx', path.join(__dirname, 'corte-migracion.ts'), corte], { cwd: path.join(__dirname, '..'), env: process.env, encoding: 'utf8' });
+    initDb();
+    expect(r.signal, r.stderr).toBe('SIGKILL');
+    expect(historial()).toEqual(sinCorte);
+    // Un arranque más no repite nada.
+    closeDb();
+    initDb();
+    expect(historial()).toEqual(sinCorte);
+    dia(20);
+    reviveDunningSubscriptions(pausada.ws, 'paused');
+    expect([reanudada, pausada, baja].map((c) => subtotal(c.ws))).toEqual([1400, 1800, 700]);
   });
 });
