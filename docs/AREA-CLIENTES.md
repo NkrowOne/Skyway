@@ -722,6 +722,8 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
     (`altabuzones.ts`). La vista trae `buzonAdicional` mientras se puedan
     añadir (`null` si no) y `buzonesEnEspera` hasta que se pagan: hasta entonces el MX no se cambia, para no
     perder los mensajes de esas direcciones. Al cobrarse, el alta continúa automáticamente.
+    Se presupuesta con las condiciones de una ampliación (`autoQuoteUpgrades`, al corriente y tope al día):
+    si no se cumplen, `buzonAdicional` es `null` y lo lleva una persona. Uno aceptado sin pagar no se cambia por otro.
   - La vista lleva, desde la 0.51, `tipo` (`web` o `correo`), `fase` (`preparar`
     o `cambiar`), `puedeIndicarBuzones`, `puedePedirNuevo`,
     `puedeCorregirDominio` (escribió mal su dominio y puede repetir `…/propio`),
