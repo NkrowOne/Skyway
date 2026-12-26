@@ -122,7 +122,7 @@ function FilaProducto({
           <div className="mt-3 flex flex-wrap items-end gap-x-3 gap-y-1 border-t border-line pt-3">
             <div className="w-36">
               <Field label="Precio unitario (€)" error={error}>
-                <input className="input h-8 tnum" inputMode="decimal" value={eleccion.precio} aria-invalid={!!error} onChange={(e) => onPrecio(e.target.value)} autoFocus />
+                <input className="input h-mini tnum" inputMode="decimal" value={eleccion.precio} aria-invalid={!!error} onChange={(e) => onPrecio(e.target.value)} autoFocus />
               </Field>
             </div>
             <button type="button" className="tap mb-2 text-xs font-medium text-acc-soft hover:underline" onClick={() => onPrecio(null)}>
@@ -231,7 +231,7 @@ export function QueNecesita({
           <label className="relative w-full sm:w-56">
             <span className="sr-only">Buscar en el catálogo</span>
             <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-subtle" aria-hidden />
-            <input className="input h-8 pl-8 text-xs" value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar en el catálogo" />
+            <input className="input h-mini pl-8" value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar en el catálogo" />
           </label>
         )}
       </div>

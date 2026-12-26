@@ -134,7 +134,6 @@ export function MailboxesTab({
               type="submit"
               loading={create.isPending}
               disabled={!localPart.trim() || blocked || !!selectedDomain?.ownershipPending}
-              className="max-sm:h-11"
             >
               <Inbox size={13} /> Crear buzón
             </Button>

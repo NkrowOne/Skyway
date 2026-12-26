@@ -327,7 +327,7 @@ export default function AislamientoRed() {
         {candidatos.length > 0 && (
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <select
-              className="input min-w-0 flex-1 text-xs max-sm:basis-full"
+              className="input min-w-0 flex-1 max-sm:basis-full"
               value={elegido}
               onChange={(e) => setElegido(e.target.value)}
               aria-label="Proyecto que se mantiene en la red de plataforma"

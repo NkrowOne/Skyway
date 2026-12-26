@@ -86,7 +86,6 @@ function BotonReintentar({ alert, onDeploy, onRollback, ocupada }: { alert: Aler
     <Button
       size="sm"
       variant="secondary"
-      className="h-[30px] max-sm:h-10"
       onClick={() => (vuelta ? onRollback(vuelta) : onDeploy(alert.service_id!))}
       loading={ocupada}
     >
@@ -147,7 +146,7 @@ const AlertCard = memo(function AlertCard({ alert, resolving, reintentando, ...a
         <Button
           size="sm"
           variant="ghost"
-          className="ml-auto h-[30px] max-sm:h-10"
+          className="ml-auto"
           onClick={() => acciones.onResolve(alert.id)}
           loading={resolving}
           title="Las alertas se resuelven automáticamente cuando desaparece la causa"
@@ -206,7 +205,7 @@ function GrupoDeAlertas({ grupo, resolviendo, reintentando, ...acciones }: { gru
               <Button
                 size="sm"
                 variant="ghost"
-                className="w-8 !px-0 max-sm:h-10 max-sm:w-10"
+                className="w-8 !px-0 max-sm:w-10"
                 onClick={() => acciones.onResolve(a.id)}
                 loading={resolviendo === a.id}
                 title="Marcar como resuelta"

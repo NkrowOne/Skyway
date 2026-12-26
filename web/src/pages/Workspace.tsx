@@ -242,7 +242,7 @@ function ResumenTab({ detail, isAdmin, plans, onSaved }: { detail: Detail; isAdm
           <h2 className="min-w-0 text-base font-semibold">Cuota de recursos</h2>
           {isAdmin && (
             <select
-              className="input h-8 w-auto py-0 text-sm"
+              className="input h-mini w-auto py-0"
               value={planId}
               onChange={(e) => setPlanId(e.target.value)}
               aria-label="Plan de la cuenta"
@@ -350,7 +350,7 @@ function ResumenTab({ detail, isAdmin, plans, onSaved }: { detail: Detail; isAdm
           <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
             <h3 className="text-sm font-semibold">Modo de consumo</h3>
             {isAdmin ? (
-              <select className="input h-8 w-auto py-0 text-sm" value={modo} onChange={(e) => setModo(e.target.value as ModoSel)} aria-label="Modo de consumo">
+              <select className="input h-mini w-auto py-0" value={modo} onChange={(e) => setModo(e.target.value as ModoSel)} aria-label="Modo de consumo">
                 <option value="heredar">Heredar del plan</option>
                 <option value="cerrado">Cerrado</option>
                 <option value="ampliable">Ampliable</option>
@@ -1401,10 +1401,10 @@ function RectifyModal({ invoice, onClose, onSaved }: { invoice: Invoice; onClose
             </div>
             {lines.map((l, i) => (
               <div key={l.uid} className="grid min-w-[420px] grid-cols-[1fr_64px_84px_64px_36px] items-center gap-2">
-                <input className="input h-9" value={l.label} onChange={(e) => setLine(i, { label: e.target.value })} placeholder="Concepto" />
-                <NumberInput className="input h-9 tnum text-right" inputMode="decimal" value={l.qty} min={0} onChange={(v) => setLine(i, { qty: v })} />
-                <NumberInput className="input h-9 tnum text-right" inputMode="decimal" value={l.unit} step="0.01" onChange={(v) => setLine(i, { unit: v })} />
-                <NumberInput className="input h-9 tnum text-right" inputMode="decimal" value={l.taxRate} min={0} max={100} onChange={(v) => setLine(i, { taxRate: v })} />
+                <input className="input" value={l.label} onChange={(e) => setLine(i, { label: e.target.value })} placeholder="Concepto" />
+                <NumberInput className="input tnum text-right" inputMode="decimal" value={l.qty} min={0} onChange={(v) => setLine(i, { qty: v })} />
+                <NumberInput className="input tnum text-right" inputMode="decimal" value={l.unit} step="0.01" onChange={(v) => setLine(i, { unit: v })} />
+                <NumberInput className="input tnum text-right" inputMode="decimal" value={l.taxRate} min={0} max={100} onChange={(v) => setLine(i, { taxRate: v })} />
                 <button onClick={() => setLines((ls) => ls.filter((_, idx) => idx !== i))} className="justify-self-center rounded-md p-1 text-subtle hover:text-err max-sm:p-2.5" title="Eliminar línea" aria-label="Eliminar línea">
                   <Trash2 size={13} />
                 </button>
@@ -1630,11 +1630,11 @@ function InvoiceEditor({ invoice, workspaceId, onClose, onSaved }: { invoice: In
         </div>
         {lines.map((l, i) => (
           <div key={l.uid} className="grid min-w-[520px] grid-cols-[1fr_64px_86px_62px_62px_88px_36px] items-center gap-2">
-            <input className="input h-9" value={l.label} onChange={(e) => setLine(i, { label: e.target.value })} placeholder="Por ejemplo: Plan Pro (mensual)" />
-            <NumberInput className="input h-9 tnum text-right" inputMode="decimal" value={l.qty} min={0} onChange={(v) => setLine(i, { qty: v })} />
-            <NumberInput className="input h-9 tnum text-right" inputMode="decimal" value={l.unit} step="0.01" onChange={(v) => setLine(i, { unit: v })} />
-            <NumberInput className="input h-9 tnum text-right" inputMode="decimal" value={l.taxRate} min={0} max={100} onChange={(v) => setLine(i, { taxRate: v })} />
-            <NumberInput className="input h-9 tnum text-right" inputMode="decimal" value={l.irpfRate} min={0} max={100} onChange={(v) => setLine(i, { irpfRate: v })} />
+            <input className="input" value={l.label} onChange={(e) => setLine(i, { label: e.target.value })} placeholder="Por ejemplo: Plan Pro (mensual)" />
+            <NumberInput className="input tnum text-right" inputMode="decimal" value={l.qty} min={0} onChange={(v) => setLine(i, { qty: v })} />
+            <NumberInput className="input tnum text-right" inputMode="decimal" value={l.unit} step="0.01" onChange={(v) => setLine(i, { unit: v })} />
+            <NumberInput className="input tnum text-right" inputMode="decimal" value={l.taxRate} min={0} max={100} onChange={(v) => setLine(i, { taxRate: v })} />
+            <NumberInput className="input tnum text-right" inputMode="decimal" value={l.irpfRate} min={0} max={100} onChange={(v) => setLine(i, { irpfRate: v })} />
             <span className="tnum text-right text-sm">{fmtMoney(Math.round(l.qty * l.unit * 100), invoice.currency)}</span>
             <button onClick={() => setLines((ls) => ls.filter((_, idx) => idx !== i))} className="justify-self-center rounded-md p-1 text-subtle hover:text-err max-sm:p-2.5" title="Eliminar línea" aria-label="Eliminar línea">
               <Trash2 size={13} />
@@ -2145,7 +2145,7 @@ function AiPricingSection({ workspaceId, currency }: { workspaceId: string; curr
               ) : (
                 <div className="flex shrink-0 items-center gap-1.5">
                   <div className="relative">
-                    <input className="input h-8 w-28 tnum pr-7" inputMode="decimal" value={val} placeholder={String(globalCents / 100)}
+                    <input className="input h-mini w-28 tnum pr-7" inputMode="decimal" value={val} placeholder={String(globalCents / 100)}
                       onChange={(e) => setDrafts((prev) => ({ ...prev, [s.id]: e.target.value }))} />
                     <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-xs text-subtle">{currency === 'EUR' ? '€' : currency}</span>
                   </div>

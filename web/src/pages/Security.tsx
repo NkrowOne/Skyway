@@ -354,7 +354,7 @@ export default function SecurityPage() {
             description="Últimos 100 eventos"
           />
           {/* En móvil el select va a 16px: por debajo iOS hace zoom al enfocarlo. */}
-          <select className="input w-auto sm:text-xs" value={auditFilter} onChange={(e) => setAuditFilter(e.target.value)}>
+          <select className="input w-auto" value={auditFilter} onChange={(e) => setAuditFilter(e.target.value)}>
             <option value="">Todo</option>
             <option value="login">Accesos</option>
             <option value="service">Servicios</option>

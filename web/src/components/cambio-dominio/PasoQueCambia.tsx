@@ -198,7 +198,7 @@ export default function PasoQueCambia({
                       <span className="text-xs text-subtle">· {h.serviceName}</span>
                     </div>
                     <select
-                      className="input text-sm"
+                      className="input"
                       value={h.modo}
                       onChange={(e) => cambiarModo(i, e.target.value as ModoHost)}
                       disabled={calcular.isPending}
