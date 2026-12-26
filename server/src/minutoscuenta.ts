@@ -17,6 +17,8 @@
  * para la próxima factura. Sin una hora de cambios en el catálogo se enseñan
  * los minutos, pero no hay importe ni cargo.
  */
+import { stripeDisponible } from './company';
+import { tieneCuotaMensual } from './cuotascobrables';
 import { createPendingCharge, getWorkspace, listProducts, negocioAll, negocioGet, negocioRun, transaction } from './db';
 import { diaMadrid, inicioDiaMadrid } from './fechamadrid';
 import type { ConceptoMinutos, MotivoSinCobro, QuienMinutos } from './minutostrabajo';
@@ -30,6 +32,47 @@ export const MESES_VISIBLES = 12;
 /** El producto de pago único que vale una hora de cambios. El catálogo solo admite uno a la venta. */
 export function tarifaHoraCambios(): ProductRow | null {
   return listProducts().find((p) => p.active && p.billing_model === 'flat_one_off' && p.change_minutes === MINUTOS_HORA) ?? null;
+}
+
+/** Lo que ve el cliente antes de solicitar un cambio. El precio va sin IVA. */
+export interface TarifaCambios {
+  blockMinutes: number;
+  blockCents: number;
+  currency: string;
+  /** Minutos incluidos que le quedan este mes. */
+  minutesLeft: number;
+  /** `minutes`: le quedan minutos. `build`: su web a medida está en construcción y lleva una ronda de ajustes. `null`: se cobra. */
+  included: 'minutes' | 'build' | null;
+  /** Cómo se paga: en su próxima factura, si la recibe cada mes, o con un pago único. */
+  billing: 'invoice' | 'once';
+  /** El pago único se puede hacer con tarjeta. */
+  card: boolean;
+}
+
+/** ¿Tiene una web a medida pagada y sin entregar? Su precio incluye una ronda de ajustes (Condiciones a medida, 5). */
+const enConstruccion = (workspaceId: string): boolean =>
+  !!negocioGet(
+    `SELECT 1 FROM encargos_web e JOIN quotes q ON q.id = e.quote_id
+      WHERE q.workspace_id = ? AND e.etapa NOT IN ('entregado', 'cancelado') LIMIT 1`,
+    workspaceId,
+  );
+
+/** `null`: sin la hora de cambios en el catálogo, o en una cuenta que no se factura, no hay precio que decir. */
+export function tarifaCambios(workspaceId: string, ahora = Date.now()): TarifaCambios | null {
+  const hora = tarifaHoraCambios();
+  const ws = getWorkspace(workspaceId);
+  if (!ws || ws.billing_exempt || !hora || hora.price_cents <= 0) return null;
+  const { incluidos, gastados } = resumenMinutos(workspaceId, [mesDe(ahora)])[0];
+  const minutesLeft = Math.max(0, incluidos - gastados);
+  return {
+    blockMinutes: TRAMO_MINUTOS,
+    blockCents: Math.round((hora.price_cents * TRAMO_MINUTOS) / MINUTOS_HORA),
+    currency: hora.currency.toUpperCase(),
+    minutesLeft,
+    included: minutesLeft > 0 ? 'minutes' : enConstruccion(workspaceId) ? 'build' : null,
+    billing: tieneCuotaMensual(ws) ? 'invoice' : 'once',
+    card: stripeDisponible(workspaceId),
+  };
 }
 
 /** El mes en Madrid, AAAA-MM. */
@@ -111,7 +154,7 @@ export interface MesDeMinutos {
   sinCobro: number;
   /** Minutos por encima de lo incluido. */
   deMas: number;
-  /** Tramos de 30 minutos ya pasados a un cargo que sigue en pie. */
+  /** Tramos de 30 minutos ya pasados a un cargo que sigue en pie o cobrados con el presupuesto de un cambio. */
   tramosCobrados: number;
   /** Tramos de 30 minutos que faltan por cobrar. */
   tramosPorCobrar: number;
@@ -131,6 +174,25 @@ function calcularMes(mes: string, incluidos: number, gasto: { cuentan: number; s
   };
 }
 
+/**
+ * Tramos del mes que el cliente ya ha aceptado con el presupuesto de una solicitud de
+ * cambio (`POST /api/requests/:id/quote`). Sin restarlos, se cobrarían otra vez en la
+ * factura. Los demás presupuestos con horas son trabajos a medida: no cuentan aquí.
+ */
+function tramosPresupuestados(workspaceId: string): Map<string, number> {
+  const horas = new Map<string, number>();
+  // El catálogo está en otra base: los productos que valen una hora, también los que ya no se venden.
+  const productos = new Set(listProducts(true).filter((p) => p.billing_model === 'flat_one_off' && p.change_minutes === MINUTOS_HORA).map((p) => p.id));
+  const filas = negocioAll<{ accepted_at: number; producto: string | null; qty: number }>(
+    `SELECT q.accepted_at, json_extract(l.value, '$.productId') AS producto, json_extract(l.value, '$.qty') AS qty
+       FROM quotes q JOIN requests r ON r.id = q.request_id JOIN json_each(q.lines) l
+      WHERE q.workspace_id = ? AND q.status = 'accepted' AND q.accepted_at IS NOT NULL AND r.kind = 'change'`,
+    workspaceId,
+  ).filter((f) => f.producto && productos.has(f.producto));
+  for (const f of filas) horas.set(mesDe(f.accepted_at), (horas.get(mesDe(f.accepted_at)) ?? 0) + f.qty);
+  return new Map([...horas].map(([mes, h]) => [mes, Math.floor((h * MINUTOS_HORA) / TRAMO_MINUTOS)]));
+}
+
 export function resumenMinutos(workspaceId: string, meses: string[]): MesDeMinutos[] {
   const cuotas = cuotasConMinutos(workspaceId);
   const guardados = new Map(
@@ -143,6 +205,7 @@ export function resumenMinutos(workspaceId: string, meses: string[]): MesDeMinut
       workspaceId,
     ).map((f) => [f.mes, f.n]),
   );
+  const presupuestados = tramosPresupuestados(workspaceId);
   return meses.map((mes) => {
     const { desde, hasta } = limitesDeMes(mes);
     const gasto = negocioGet<{ cuentan: number; sin_cobro: number }>(
@@ -154,7 +217,7 @@ export function resumenMinutos(workspaceId: string, meses: string[]): MesDeMinut
       desde,
       hasta,
     );
-    return calcularMes(mes, guardados.get(mes) ?? incluidosEn(mes, cuotas), gasto, cobrados.get(mes) ?? 0);
+    return calcularMes(mes, guardados.get(mes) ?? incluidosEn(mes, cuotas), gasto, (cobrados.get(mes) ?? 0) + (presupuestados.get(mes) ?? 0));
   });
 }
 
@@ -191,7 +254,12 @@ export function eliminarApunte(workspaceId: string, apunteId: string): 'eliminad
       workspaceId,
     );
     if (!a) return 'no_existe';
-    if (a.motivo === null && resumenMinutos(workspaceId, [mesDe(a.created_at)])[0].tramosCobrados > 0) return 'cobrado';
+    const conCargo = negocioGet(
+      "SELECT 1 FROM minutos_cargos m JOIN pending_charges c ON c.id = m.charge_id WHERE m.workspace_id = ? AND m.mes = ? AND c.status <> 'cancelled' LIMIT 1",
+      workspaceId,
+      mesDe(a.created_at),
+    );
+    if (a.motivo === null && conCargo) return 'cobrado';
     negocioRun('DELETE FROM minutos_trabajo WHERE id = ?', apunteId);
     return 'eliminado';
   });

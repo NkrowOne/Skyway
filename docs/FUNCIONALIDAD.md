@@ -257,7 +257,8 @@ server/src/
   quotes.ts             presupuestos: numeración, versiones, totales, enlace público, aceptación, facturas y PDF (§6.2)
   confirmaciones.ts     lo que falta tras aceptar un presupuesto (factura, confirmación y aviso): se repite hasta terminar (§6.2)
   correoaceptacion.ts   confirmación de un presupuesto aceptado en un solo correo: PDF, versiones legales, pago, factura y acceso (§6.2)
-  requests.ts           solicitudes de presupuesto que llegan de la web pública (§6.2)
+  requests.ts           solicitudes de todos los canales: web, Área, Nubi, WhatsApp y panel (§6.2)
+  cierresolicitud.ts    correo al cliente cuando su solicitud está hecha
   avisospropios.ts      reconoce los avisos internos de Skyway que llegan a un buzón que él mismo lee
   correoagentes.ts      lectura de los buzones propios por los agentes: avisos sin accesos y copias sin datos personales
   textocorreo.ts        texto visible de un correo, y lo que se tapa antes de entregarlo
@@ -3476,8 +3477,9 @@ Fases: **Qué cambia → Preparar → En transición → Terminado**
 
 Referencia completa en **[PRESUPUESTOS.md](PRESUPUESTOS.md)**. En resumen:
 
-- **Solicitudes** (`requests.ts`): lo que llega del formulario de la web pública.
-  Se convierten en presupuesto con un clic.
+- **Solicitudes** (`requests.ts`): una sola lista para la web, el Área de clientes, Nubi,
+  WhatsApp y el panel, con número y canal. Se convierten en presupuesto con un clic y, al
+  terminar una del Área, el cliente recibe un correo (`cierresolicitud.ts`).
 - **Presupuestos** (`quotes.ts`): `PRE-<año>-<nnnn>`, con versiones (el cliente
   ve la última enviada), líneas de pago único y de cuota (al mes o al año),
   descuento, IVA e IRPF, anticipo (`depositPct`) y caducidad. Estados: borrador,

@@ -34,6 +34,7 @@ const TIPO_CORREO: Record<string, string> = {
   admin_notice: 'Aviso interno',
   request_reply: 'Respuesta a una solicitud',
   request_ack: 'Solicitud recibida',
+  request_done: 'Solicitud resuelta',
   test: 'Prueba',
   preparado: 'Correo preparado',
   renewal_reminder: 'Recordatorio de renovación',

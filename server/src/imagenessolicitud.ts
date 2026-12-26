@@ -1,7 +1,7 @@
 /**
- * Logotipo y fotografías que añade quien solicita un presupuesto de web, después de
- * enviar el formulario, para preparar su vista previa (`docs/PRESUPUESTOS.md`,
- * «Vista previa e imágenes»). Quien las envía es anónimo y todavía no es cliente:
+ * Logotipo y fotografías de una solicitud (`docs/PRESUPUESTOS.md`, «Vista previa e
+ * imágenes»): las añade quien solicita un presupuesto de web, para su vista previa, y el
+ * cliente que solicita un cambio desde su Área. El primero es anónimo, así que:
  *
  * - Hace falta un permiso de una hora que firma Skyway al recibir la solicitud. La web
  *   solo lo transporta: con su clave se puede subir, nunca listar, leer ni borrar.
@@ -81,7 +81,7 @@ export function permisoImagenes(solicitudId: string, ahora = Date.now()): string
   return `${solicitudId}.${caduca}.${firmar(solicitudId, caduca)}`;
 }
 
-const permisoNoValido = () => new ImagenError(403, 'permiso_no_valido', 'El plazo para añadir imágenes ha terminado. Podrás enviarlas al recibir tu presupuesto.');
+const permisoNoValido = () => new ImagenError(403, 'permiso_no_valido', 'El plazo para añadir imágenes ha terminado. Puedes enviarlas en respuesta a nuestro correo.');
 
 function solicitudDelPermiso(permiso: string, ahora: number): string {
   const m = /^([A-Za-z0-9_-]{1,60})\.(\d{13})\.([A-Za-z0-9_-]{43})$/.exec(permiso);
@@ -89,10 +89,11 @@ function solicitudDelPermiso(permiso: string, ahora: number): string {
   return m[1];
 }
 
-/** Solo un presupuesto del formulario público que incluye una web y sigue sin cerrar. */
+/** Un presupuesto del formulario público o un cambio solicitado por un cliente, sin cerrar. */
 const admiteImagenes = (solicitudId: string): boolean =>
   !!negocioGet(
-    "SELECT 1 FROM requests WHERE id = ? AND kind = 'quote' AND source = 'web_form' AND workspace_id IS NULL AND status IN ('new', 'in_progress')",
+    `SELECT 1 FROM requests WHERE id = ? AND status IN ('new', 'in_progress')
+        AND ((kind = 'quote' AND source = 'web_form' AND workspace_id IS NULL) OR (kind = 'change' AND source = 'portal' AND workspace_id IS NOT NULL))`,
     solicitudId,
   );
 
@@ -162,7 +163,7 @@ export async function subirImagen(permiso: string, recibida: Buffer, ahora = Dat
       }
       if (ocupado(ahora - DIA_MS) + bytes > MAX_DIA_BYTES) lleno.push('dia');
       else if (ocupado() + bytes > MAX_TOTAL_BYTES) lleno.push('total');
-      if (lleno.length) throw new ImagenError(503, 'imagenes_cerrado', 'En este momento no se pueden recibir imágenes. Tu solicitud ya está enviada y podrás enviarlas al recibir tu presupuesto.');
+      if (lleno.length) throw new ImagenError(503, 'imagenes_cerrado', 'En este momento no se pueden recibir imágenes. Tu solicitud ya está enviada y puedes enviarlas en respuesta a nuestro correo.');
       negocioRun(
         'INSERT INTO solicitud_imagenes (id, solicitud_id, tipo, bytes, sha256, created_at) VALUES (?, ?, ?, ?, ?, ?)',
         fila.id, solicitudId, tipo, bytes, sha256, ahora,

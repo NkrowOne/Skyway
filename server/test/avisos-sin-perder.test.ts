@@ -118,7 +118,7 @@ describe('una petición nueva', () => {
   it('llega dos veces: una petición y un correo', async () => {
     const a = createRequest({ ...base, externalId: 'pet-doble-01' });
     const b = createRequest({ ...base, externalId: 'pet-doble-01' });
-    expect(b).toEqual({ id: a.id, created: false });
+    expect(b).toEqual({ id: a.id, created: false, numero: a.numero });
     await respira();
     expect(correo.enviados).toHaveLength(1);
   });

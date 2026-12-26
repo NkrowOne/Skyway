@@ -9,6 +9,7 @@
 import crypto from 'node:crypto';
 import { intencionCorreo } from './correopresupuestointencion';
 import { pedirAcuse } from './acusesolicitud';
+import { pedirCierre } from './cierresolicitud';
 import { avisarSeguro, avisoResuelto, tocaAvisar } from './avisoseguro';
 import { notifyAdmin, portalPublicUrl } from './brandmail';
 import { skywayPublicUrl } from './sso';
@@ -24,8 +25,14 @@ export type RequestKind = 'quote' | 'change' | 'support' | 'other';
 export type RequestStatus = 'new' | 'in_progress' | 'done' | 'archived';
 export type RequestSource = 'web_form' | 'portal' | 'admin';
 
+/** Por dónde ha llegado: la lista es una sola para todos los canales. */
+export type CanalSolicitud = 'web' | 'area' | 'nubi' | 'whatsapp' | 'panel';
+
 export interface RequestRow {
   id: string;
+  /** «SOL-7K4Q», o el código de sus fotografías si lo tiene: el cliente solo ve uno. Null en las antiguas. */
+  numero: string | null;
+  canal: CanalSolicitud;
   kind: RequestKind;
   status: RequestStatus;
   source: RequestSource;
@@ -52,6 +59,7 @@ export interface RequestRow {
 
 interface RequestDbRow {
   id: string;
+  numero: string | null;
   external_id: string | null;
   kind: RequestKind;
   status: RequestStatus;
@@ -150,9 +158,19 @@ export function sanitizeMeta(meta: unknown, errors: Record<string, string>): Rec
   return out;
 }
 
+/** El asistente del Área y WhatsApp se anotan en `meta.canal`; el portal solo admite el primero (`routes/portal.ts`). */
+function canalDe(source: RequestSource, meta: Record<string, string | string[]>): CanalSolicitud {
+  if (source !== 'portal') return source === 'admin' ? 'panel' : 'web';
+  return meta.canal === 'WhatsApp' ? 'whatsapp' : meta.canal === CANAL_NUBI ? 'nubi' : 'area';
+}
+export const CANAL_NUBI = 'Nubi';
+
 function view(r: RequestDbRow): RequestRow {
+  const meta = safeParse<Record<string, string | string[]>>(r.meta, {});
   return {
     id: r.id,
+    numero: r.numero,
+    canal: canalDe(r.source, meta),
     kind: r.kind,
     status: r.status,
     source: r.source,
@@ -165,7 +183,7 @@ function view(r: RequestDbRow): RequestRow {
     phone: r.phone,
     subject: r.subject,
     message: r.message,
-    meta: safeParse<Record<string, string | string[]>>(r.meta, {}),
+    meta,
     quoteId: r.quote_id,
     ...(r.auto_quote_estado ? { presupuestoCorreoAuto:{estado:r.auto_quote_estado,motivo:r.auto_quote_motivo} } : {}),
     referencia: r.referencia,
@@ -181,13 +199,16 @@ export function getRequest(requestId: string): RequestRow | null {
   return r ? view(r) : null;
 }
 
-/** Un código libre para una solicitud. No es un secreto: el correo que lo lleva solo cuenta si lo envía el cliente. */
-export function referenciaNueva(): string {
+/** Un código que no lleva ninguna otra. No es correlativo: diría cuántas solicitudes hay. */
+function codigoLibre(prefijo: 'CAMBIO' | 'SOL'): string {
   for (;;) {
-    const codigo = `CAMBIO-${Array.from({ length: 4 }, () => ALFABETO_CODIGO_CLIENTE[crypto.randomInt(ALFABETO_CODIGO_CLIENTE.length)]).join('')}`;
-    if (!negocioGet('SELECT 1 AS n FROM requests WHERE referencia = ?', codigo)) return codigo;
+    const codigo = `${prefijo}-${Array.from({ length: 4 }, () => ALFABETO_CODIGO_CLIENTE[crypto.randomInt(ALFABETO_CODIGO_CLIENTE.length)]).join('')}`;
+    if (!negocioGet('SELECT 1 AS n FROM requests WHERE referencia = ? OR numero = ?', codigo, codigo)) return codigo;
   }
 }
+
+/** El código de las fotografías de un cambio. No es un secreto: el correo que lo lleva solo cuenta si lo envía el cliente. */
+export const referenciaNueva = (): string => codigoLibre('CAMBIO');
 
 /** Solo un código nuestro, nunca otro texto: es lo que ven los agentes. */
 export const esReferencia = (t: string | null): t is string => /^CAMBIO-[A-Z\d]{4}$/.test(t ?? '');
@@ -286,7 +307,7 @@ export function createRequest(input: {
   gestionCorreoComprobado?: boolean;
   /** El código para el asunto del correo (`referenciaNueva`). Se añade al asunto de la solicitud. */
   referencia?: string;
-}): { id: string; created: boolean } {
+}): { id: string; created: boolean; numero: string | null } {
   const errors: Record<string, string> = {};
   const L = REQUEST_LIMITS;
   const externalId = input.externalId === undefined ? null : linea(input.externalId);
@@ -340,7 +361,7 @@ export function createRequest(input: {
   };
   if (externalId) {
     const previa = previaDe(externalId, workspaceId);
-    if (previa) return { id: comprobarPrevia(previa), created: false };
+    if (previa) return { id: comprobarPrevia(previa), created: false, numero: numeroDe(previa) };
   }
   if (gestion) {
     const preparada = prepararRegistroGestion(gestion, workspaceId!, input.gestionOwnerId!, message, input.gestionCorreoComprobado);
@@ -358,11 +379,12 @@ export function createRequest(input: {
   const id = newId('req');
   // Este circuito no genera una referencia consumible por el ejecutor del correo.
   const referencia = cambioWeb ? null : input.referencia ?? null;
+  const numero = referencia ?? codigoLibre('SOL');
   const t = Date.now();
   try {
     negocioRun(
-      `INSERT INTO requests (id, external_id, kind, status, source, workspace_id, user_email, name, company, email, phone, subject, message, meta, quote_id, notes, created_at, updated_at, referencia, auto_quote_estado, auto_quote_motivo)
-       VALUES (?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '', ?, ?, ?, ?, ?)`,
+      `INSERT INTO requests (id, external_id, kind, status, source, workspace_id, user_email, name, company, email, phone, subject, message, meta, quote_id, notes, created_at, updated_at, referencia, auto_quote_estado, auto_quote_motivo, numero)
+       VALUES (?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '', ?, ?, ?, ?, ?, ?)`,
       id,
       externalId,
       input.kind,
@@ -381,17 +403,20 @@ export function createRequest(input: {
       referencia,
       auto.estado==='no_aplica'?null:auto.estado,
       auto.estado==='revision'?auto.motivo:null,
+      numero,
     );
   } catch (err) {
     // Dos entregas simultáneas del mismo `externalId`: gana la primera.
     const previa = externalId ? previaDe(externalId, workspaceId) : null;
-    if (previa) return { id: comprobarPrevia(previa), created: false };
+    if (previa) return { id: comprobarPrevia(previa), created: false, numero: numeroDe(previa) };
     throw err;
   }
   avisarSolicitudNueva(id);
   if (input.source === 'web_form') pedirAcuse(id);
-  return { id, created: true };
+  return { id, created: true, numero };
 }
+
+const numeroDe = (requestId: string): string | null => negocioGet<{ numero: string | null }>('SELECT numero FROM requests WHERE id = ?', requestId)?.numero ?? null;
 
 export function updateRequest(requestId: string, patch: { status?: RequestStatus; notes?: string }): RequestRow | null {
   const actual = negocioGet<RequestDbRow>('SELECT * FROM requests WHERE id = ?', requestId);
@@ -409,6 +434,7 @@ export function updateRequest(requestId: string, patch: { status?: RequestStatus
     fields.updated_at = Date.now();
     const all = Object.keys(fields);
     negocioRun(`UPDATE requests SET ${all.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, ...all.map((k) => fields[k]), requestId);
+    if (patch.status !== undefined && patch.status !== actual.status) pedirCierre(requestId);
   }
   return getRequest(requestId);
 }
@@ -441,11 +467,11 @@ export function linkRequestQuote(requestId: string, quoteId: string): void {
   );
 }
 
-export function portalRequestSummaries(workspaceId: string): { id: string; kind: string; subject: string; status: string; createdAt: number }[] {
-  return negocioAll<{ id: string; kind: string; subject: string; status: string; created_at: number }>(
-    'SELECT id, kind, subject, status, created_at FROM requests WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 20',
+export function portalRequestSummaries(workspaceId: string): { id: string; numero: string | null; kind: string; subject: string; status: string; createdAt: number }[] {
+  return negocioAll<{ id: string; numero: string | null; kind: string; subject: string; status: string; created_at: number }>(
+    'SELECT id, numero, kind, subject, status, created_at FROM requests WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 20',
     workspaceId,
-  ).map((r) => ({ id: r.id, kind: r.kind, subject: r.subject, status: r.status, createdAt: r.created_at }));
+  ).map((r) => ({ id: r.id, numero: r.numero, kind: r.kind, subject: r.subject, status: r.status, createdAt: r.created_at }));
 }
 
 // ---------------------------------------------------------------------------

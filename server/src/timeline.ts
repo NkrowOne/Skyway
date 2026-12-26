@@ -1254,6 +1254,7 @@ export const TIPO_CORREO: Record<string, string> = {
   portal_access: 'acceso al Área de clientes',
   admin_notice: 'aviso a la administración',
   request_ack: 'solicitud recibida',
+  request_done: 'solicitud resuelta',
   test: 'correo de prueba',
   alta_web: 'alta de la web',
   whatsapp_codigo: 'código de verificación de WhatsApp',

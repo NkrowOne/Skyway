@@ -333,6 +333,21 @@ clientes (`portal`).
 
 ## Solicitudes
 
+**Una sola lista para todos los canales**: la web, el Área de clientes, Nubi (el asistente
+del Área), WhatsApp y el panel crean la misma fila de `requests`. Cada una tiene:
+
+- `numero`: «SOL-7K4Q», o el código «CAMBIO-…» de sus fotografías si lo lleva. El cliente
+  lo ve en su Área y sirve para buscarla. No es correlativo. Las anteriores no tienen.
+- `canal`: `web`, `area`, `nubi`, `whatsapp` o `panel`. Sale de `source` y de `meta.canal`;
+  la web solo puede indicar `Nubi`. En WhatsApp crean solicitud los cambios de la web y las
+  contrataciones; una conversación derivada a una persona sigue en su propia lista.
+
+**Correo al terminar** (`cierresolicitud.ts`): al marcar «Hecha» una solicitud del Área, de
+Nubi o de WhatsApp, el cliente recibe un correo con el número y el enlace a su Área. Sale
+a los 10 minutos, por si se marcó por error, una sola vez por solicitud. No se envía en
+las de presupuesto, en las gestiones del contrato ni si ya se contestó por correo en las
+últimas 24 horas. Si falla, se repite; pasadas 48 horas, no se envía.
+
 **Soporte prioritario** (`soporteprioritario.ts`): si la cuenta tiene al corriente la
 cuota «Soporte prioritario, cuota», el asunto de sus solicitudes (salvo las de
 presupuesto) empieza por «Prioritario · », igual que el aviso y el correo de aviso.
@@ -347,7 +362,10 @@ listas de 20; lo que no cabe se rechaza con `validation`.
 Una solicitud de ampliación del Área de clientes lleva en `meta.items` una lista de
 JSON, uno por producto (`{"productId","name","qty"}`); al convertirla en
 presupuesto (`POST /api/requests/:id/quote`) esas líneas ya vienen rellenas con
-el precio del catálogo. Lo que ya no se puede presupuestar (archivado, sin precio
+el precio del catálogo. Un cambio (`kind: change`) de una cuenta lleva su primer tramo
+de 30 minutos de la hora de cambios, y al aceptarlo el cliente lo paga con tarjeta o por
+transferencia; si está incluido en su contrato no lleva línea y las notas internas dicen
+por qué. Sus tramos aceptados se descuentan de los que faltan por cobrar en la ficha. Lo que ya no se puede presupuestar (archivado, sin precio
 fijo o en otra moneda) se omite y queda anotado en las notas internas. Cada solicitud nueva
 crea una alerta en el panel; el correo a la administración sale como mucho uno
 cada 2 minutos y agrupa las que lleguen mientras tanto. `requests.aviso_at` dice
@@ -387,6 +405,9 @@ con `meta.vistaPrevia` y de ahí salen dos cosas:
   `201 { total }`. Errores: `403 permiso_no_valido`, `413 imagen_grande`,
   `415 imagen_no_valida`, `409 imagenes_tope`, `503 imagenes_cerrado` (tope del día
   o del total) y `503 imagenes_ocupado` (`Retry-After`).
+
+El cambio que solicita un cliente desde su Área (`kind: change`, con cuenta) recibe el
+mismo permiso, con los mismos topes y plazos.
 
 Cada solicitud admite 5 imágenes JPG, PNG o WebP fijas, de 5 MB cada una y 10 MB en
 total; entre todas, 200 MB en 24 horas y 2 GB guardados. Se comprueban por su

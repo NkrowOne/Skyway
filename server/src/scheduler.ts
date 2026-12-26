@@ -1,6 +1,7 @@
 import { avisosBuzonTick } from './avisosbuzon';
 import { buzonesContratadosTick } from './buzonescontratados';
 import { acusesTick } from './acusesolicitud';
+import { cierresTick } from './cierresolicitud';
 import { aiPricesTick } from './aiprices';
 import { cicloIaTick } from './aiciclo';
 import { serviciosSustitutosTick } from './aisustitutos';
@@ -218,6 +219,8 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   // Los demás avisos a la administración que no salieron. Sin esperarla y nunca lanza.
   void avisosTick(nowDate.getTime());
   void acusesTick(nowDate.getTime());
+  // «Tu solicitud está resuelta», al cliente. Sin esperarla y nunca lanza.
+  void cierresTick(nowDate.getTime());
   // Paquete anual de facturas (una comprobación al día): el del año anterior,
   // para que el host lo suba a las copias externas con bloqueo de 6 años. Sin
   // esperarlo (pinta un PDF por factura) y nunca lanza ni se solapa.
