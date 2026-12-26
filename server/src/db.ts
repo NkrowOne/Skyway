@@ -1286,6 +1286,7 @@ export function initDb(): void {
   // Los que ya estaban en curso recibieron al solicitarlo el correo para aceptar el traslado.
   if (ensureColumn('traslados_entrada', 'avisado', 'TEXT')) db.exec("UPDATE traslados_entrada SET avisado = 'aceptar' WHERE estado = 'en_curso' AND quote_id IS NULL");
   ensureColumn('traslados_entrada', 'caduca_ms', 'INTEGER');
+  ensureColumn('traslados_entrada', 'historial_hasta', 'TEXT');
   // Formularios del panel de Nubimio ya enviados (`enviosgestion.ts`).
   crearEsquemaEnviosGestion(db);
   // Avisos a la administración cuyo correo aún no ha salido (`avisosporenviar.ts`).

@@ -58,6 +58,7 @@ import {
   registrarDd,
   trasladableDd,
   trasladarDd,
+  historialDd,
   reiniciarTrasladoDd,
   renovacionManualDd,
   nameserversDd,
@@ -877,7 +878,7 @@ export async function trasladarADondominio(i: { dominio: string; codigo: string;
 }
 
 /** Otro código para un traslado que Dondominio ya tiene. Sin respuesta, `en_curso`: puede haberle llegado. */
-export async function cambiarCodigoEnDondominio(dominio: string, codigo: string): Promise<{ costeCents: number | null }> {
+export async function cambiarCodigoEnDondominio(dominio: string, codigo: string): Promise<{ costeCents: number | null; estado: string }> {
   try {
     return await reiniciarTrasladoDd(ddConfigurado(), limpiar(dominio), codigo);
   } catch (e) {
@@ -890,6 +891,26 @@ export async function cambiarCodigoEnDondominio(dominio: string, codigo: string)
     const texto = `Dondominio no ha recogido el código (error ${e.errorCode ?? 'sin número'}).`;
     throw new RegistradorError(texto, ajeno ? 'red' : 'proveedor', ajeno);
   }
+}
+
+/**
+ * El texto de Dondominio puede repetir el código o una dirección de correo: solo pasan palabras corrientes,
+ * fechas, horas, números cortos y el propio dominio.
+ */
+const PALABRA = /^(?:\p{L}?\p{Ll}+(?:[-/]\p{Ll}+)*|.{1,3}|\d{1,4}|\d{4}-\d{2}-\d{2}|\d{2}:\d{2}(?::\d{2})?|[Aa]uth[Cc]ode|[Dd]on[Dd]ominio|MrDomain|[Dd]ominios\.es|[Rr]ed\.es)$/u;
+export const sinDatosReservados = (texto: string, dominio: string): string =>
+  texto.replace(/<[^>]*>/g, ' ').split(/\s+/).filter(Boolean)
+    .map((t) => {
+      const [, antes, dentro, despues] = /^([("'«¿¡[]*)(.*?)([)"'».,:;?!\]]*)$/u.exec(t)!;
+      return dentro === '' || dentro.toLowerCase() === dominio || PALABRA.test(dentro) ? t : `${antes}···${despues}`;
+    })
+    .join(' ');
+
+/** Lo que Dondominio ha anotado de un dominio después de `desde` (AAAA-MM-DD hh:mm:ss, su hora), sin datos reservados. */
+export async function historialEnDondominio(dominio: string, desde: string | null, tope: number): Promise<{ cuando: string; texto: string }[]> {
+  const d = limpiar(dominio);
+  const lineas = await historialDd(ddConfigurado(), d).catch((e) => Promise.reject(errorDeProveedor(e)));
+  return lineas.filter((l) => desde === null || l.cuando > desde).slice(-tope).map((l) => ({ cuando: l.cuando, texto: sinDatosReservados(l.texto, d).slice(0, 300) }));
 }
 
 /** Dónde se gestiona el dominio en el panel del registrador (para la administración). */

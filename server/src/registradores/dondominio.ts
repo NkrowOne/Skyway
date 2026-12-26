@@ -198,9 +198,19 @@ export async function trasladarDd(cred: DdCredenciales, i: { dominio: string; co
  * Envía otro código para un traslado ya pedido (`domain/transferrestart`; consultado el 26-12-2026). No pide otro
  * traslado, y su respuesta no trae cobro (`billing`). Si algún día lo trajera, se dice.
  */
-export async function reiniciarTrasladoDd(cred: DdCredenciales, dominio: string, codigo: string): Promise<{ costeCents: number | null }> {
+export async function reiniciarTrasladoDd(cred: DdCredenciales, dominio: string, codigo: string): Promise<{ costeCents: number | null; estado: string }> {
   const data = await llamar(cred, 'domain/transferrestart', { domain: dominio, authcode: codigo });
-  return { costeCents: data.billing?.total == null ? 0 : centimosEur(data.billing.total, data.billing.currency) };
+  return { costeCents: data.billing?.total == null ? 0 : centimosEur(data.billing.total, data.billing.currency), estado: String(data.status ?? '').slice(0, 40) };
+}
+
+/** Lo que Dondominio ha anotado del dominio (`domain/gethistory`, consultado el 26-12-2026), del más antiguo al más reciente. */
+export async function historialDd(cred: DdCredenciales, dominio: string): Promise<{ cuando: string; texto: string }[]> {
+  const data = await llamar(cred, 'domain/gethistory', { domain: dominio });
+  const lineas = Array.isArray(data.history) ? (data.history as Record<string, unknown>[]) : [];
+  return lineas
+    .map((l) => ({ cuando: String(l?.ts ?? ''), texto: [l?.title, l?.message].filter(Boolean).join(': ') }))
+    .filter((l) => /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(l.cuando) && l.texto)
+    .sort((a, b) => a.cuando.localeCompare(b.cuando));
 }
 
 /** Caducidad `tsExpir` de Dondominio («AAAA-MM-DD», con o sin hora) en milisegundos UTC, o null. */
