@@ -102,6 +102,7 @@ import { effectiveDbVersion, getTemplate, volumePathFor } from '../templates';
 import { reconcileOnDeploy } from '../integrations';
 import { adviseEnv, detectNeeds } from '../needs';
 import { availableReferences, resolveServiceEnv, systemVars } from '../variables';
+import { aplicarAccesoTienda } from '../accesotienda';
 import { applyProjectAiEnv } from '../projectai';
 import { DatabaseConfig, DeploymentRow, GitConfig, ImageConfig, ProjectRow, ServiceRow } from '../types';
 import { now } from '../util';
@@ -1725,6 +1726,7 @@ async function deployContainer(
   if (service.type !== 'database') {
     const iaVars = applyProjectAiEnv(env, project.id);
     if (iaVars.length) log(`IA del proyecto: variables entregadas al servicio (${iaVars.join(', ')}).`);
+    if (aplicarAccesoTienda(env, service.id, project.workspace_id)) log('Tienda: variables para solicitar el código de seguridad entregadas.');
   }
   applyRailwayCompatEnv(env, project, service, deploymentId, domains, internalPort, volumes);
 

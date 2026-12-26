@@ -104,7 +104,7 @@ mensaje>` en `400 validation`). Importes en céntimos; fechas en milisegundos.
 | `POST /api/portal/requests` | Solicitud (idempotente por `externalId`) → `{ id, created, numero, imagenes? }`. `numero` («SOL-7K4Q») es el que ve el cliente. `imagenes.permiso`, solo si la solicitud es de una web o es un cambio con cuenta. `meta.canal` solo se admite con el valor `Nubi` y una cuenta |
 | `POST /api/portal/requests/imagenes` | `{ permiso, datos }` → `201 { total }`: logotipo o fotografía de esa solicitud ([PRESUPUESTOS.md](PRESUPUESTOS.md), «Vista previa e imágenes») |
 | `POST /api/portal/access/request` | `{ email, next? }` → `202 { ok: true }`. `next`, el nombre de la sección a la que se quería entrar (`primeros-pasos`), viaja en el enlace como `&ir=`; si no es un nombre, se ignora |
-| `POST /api/portal/access/verify` | `{ token }` → `{ user: { id, email, role }, workspace: { id, name }, epoch }` o `401 invalid_token`. `epoch` se devuelve después en `X-Portal-Epoch` |
+| `POST /api/portal/access/verify` | `{ token }` → `{ user: { id, email, role }, workspace: { id, name }, epoch, seguridad? }` o `401 invalid_token`. `epoch` se devuelve después en `X-Portal-Epoch` y `seguridad.pase`, en `X-Portal-Seguridad` (ver «Código de seguridad»). `seguridad.pedirMovil`: la cuenta aún no tiene un móvil verificado y conviene pedírselo |
 | `GET /api/portal/quotes/by-token/:token` | `{ quote }` (marca «visto») |
 | `GET /api/portal/quotes/by-token/:token/pdf` | PDF |
 | `POST /api/portal/quotes/by-token/:token/accept` | `QuoteAcceptInput` (con `acceptLegal: true` y `legalVersions: { uso, encargo, dominios }`, las versiones de `quote.legalDocuments` que ha visto el cliente (`uso` solo si la web ya lo publica; sin `dominios` en un presupuesto solo de correo), y `legalHashes: { uso, encargo, dominios }`, cada uno con `{ texto, partes }`, obligatorio si la web publica sus huellas; y `legalText`, opcional, el texto de la casilla tal como se enseña: sin él, el contrato no se genera al aceptar; opcional, `offersNotice`, la versión de la nota sobre recomendaciones que se ha mostrado, ver [PRESUPUESTOS.md](PRESUPUESTOS.md)) → `{ quote, account: { created, accessEmailSent } }`; `409 legal_not_configured` sin versiones en el panel, `409 legal_changed` si se publicó otra (ver «Contrato de encargo») |
@@ -122,7 +122,10 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 | `PATCH /api/portal/accounts/:ws/profile` | `{ billingEmail?, taxId?, address?, country?, contactName?, contactPhone? }` → `{ account }` |
 | `GET /api/portal/accounts/:ws/movil` | → `{ movil: { disponible, valido, verificado, pendiente } }` del móvil de contacto |
 | `POST /api/portal/accounts/:ws/movil/codigo` | Envía un código por SMS al móvil de contacto → `{ movil }` |
-| `POST /api/portal/accounts/:ws/movil/comprobar` | `{ codigo }` → `{ movil }` |
+| `POST /api/portal/accounts/:ws/movil/comprobar` | `{ codigo }` → `{ movil, seguridad? }`. `409 movil_de_otra_persona` al pedir el código si el verificado es de otro propietario de la cuenta |
+| `GET /api/portal/accounts/:ws/seguridad` | → `{ exige, canal, destino }`: si se piden códigos, por dónde llegan (`sms` o `correo`) y a dónde, a medias |
+| `POST /api/portal/accounts/:ws/seguridad/codigo` | Envía un código de seguridad → `{ canal, destino, caduca }` (`canal: reserva` si ha fallado el SMS y va al correo) |
+| `POST /api/portal/accounts/:ws/seguridad/comprobar` | `{ codigo }` → `{ seguridad: { pase, caduca } }` |
 | `GET /api/portal/accounts/:ws/invoices/:id/pdf` | PDF (404 si es borrador o de otra cuenta) |
 | `POST /api/portal/accounts/:ws/invoices/:id/transfer-notice` | `{ ok: true, transferNotifiedAt }` (idempotente; avisa al administrador la primera vez). 409 `invoice_not_open` si no queda nada pendiente |
 | `POST /api/portal/accounts/:ws/invoices/:id/stripe-link` | `{ vuelta? }` → `{ url }`: enlace de pago con tarjeta de una factura emitida de la cuenta (404 si es borrador o de otra cuenta) |
@@ -1093,6 +1096,96 @@ minuto, 3 por hora y 6 al día por cuenta, 50 al día en toda la plataforma y 5 
 código, que vale 10 minutos. La prueba de Ajustes usa `test=1`: no envía ni cobra.
 El remitente es un número, obligatorio para activarla; los envíos se borran a los 30 días.
 
-Verificar el móvil no abre ni recupera nada (un SMS se puede desviar duplicando la SIM) y
+El móvil es de la persona que lo verifica: si la cuenta tiene otro propietario, a él le siguen
+llegando los códigos por correo y no puede cambiarlo.
+
+Verificar el móvil no abre ni recupera nada por sí solo (un SMS se puede desviar duplicando la SIM) y
 no retiene el código de traslado de un dominio. Antes de activarla tiene que estar publicada la
 privacidad que nombra a LabsMobile como encargado (Nubimio #531).
+
+## Código de seguridad (`codigoseguridad.ts`)
+
+Al Área se entra con un enlace de correo, así que quien tenga el buzón de un cliente tiene su
+cuenta. Con «Solicitar un código en las acciones delicadas» (Área de clientes → General →
+Verificación del móvil; apagado de fábrica), lo delicado pide además un código de 6 cifras:
+
+- **Por dónde llega.** Por SMS a quien tenga el móvil verificado; por correo a los demás. Con el
+  móvil verificado no se ofrece el correo, tampoco al llegar a un tope: solo si el SMS está
+  apagado o LabsMobile falla (y se avisa a la administración, una vez al día).
+- **Qué abre.** Un pase de 30 minutos que la web guarda en la sesión y envía en
+  `X-Portal-Seguridad`. Es de esa persona, esa cuenta y esa sesión. Entrar con el enlace da uno
+  del correo, que no sirve a quien tiene el móvil verificado.
+- **Qué lo pide.** Toda escritura de `/api/portal/accounts/:ws/*` salvo `SIN_CODIGO`, y descargar
+  la copia de los datos. **Una ruta nueva nace protegida**: añadirla a la lista pasa por
+  Ciberseguridad. Sin pase, `403 codigo_necesario`. Pagar y quitar un acceso nunca lo piden.
+- **Cada vez.** Sustituir el correo de facturación o el móvil, y poner o quitar la tarjeta, gastan
+  un pase de menos de 10 minutos. Si la petición falla, se devuelve.
+- **Topes.** Un código por minuto y 6 por hora por persona; 5 intentos por código y 15 fallos al
+  día por destino. Los SMS llevan cupo propio: 5 por hora y 12 al día por cuenta y por número,
+  200 al día en total, con aviso desde el 80 %.
+- **El código lo crea y lo comprueba Skyway** (solo se guarda su huella): LabsMobile solo lo envía.
+- **La firma de documentos** usa el mismo canal, con su propio código ligado al documento
+  ([DOCUMENTOS.md](DOCUMENTOS.md)). Un móvil verificado hace menos de 48 horas no firma: va por correo.
+- **Móvil perdido.** Lo quita una persona con su sesión en la ficha del cliente, «Móvil verificado»
+  (`DELETE /api/workspaces/:id/movil-verificado`), y se avisa al cliente por correo.
+
+**En el panel de Skyway** (`accesopanel.ts`), a quien no es administrador se le pide también al entrar
+con contraseña: si no, «Restablecer la contraseña» abriría con el buzón lo mismo que el Área protege.
+`POST /api/auth/login` devuelve entonces `{ codigo: { solicitud, canal, destino, caduca } }` y ninguna
+sesión; se entra con `POST /api/auth/login/codigo` (`{ solicitud, codigo, recordar? }`) y se reenvía con
+`/reenviar`. No se pide con una llave de acceso ni con un código de recuperación. Un equipo recordado
+no lo pide en 30 días; se olvida al cambiar la contraseña, con «Olvidar todos» en Mi perfil, o si se
+recordó con un código del correo y después se verifica el móvil.
+
+**Al restablecer una contraseña** (Eduardo, 26-12-2026), el enlace del correo basta salvo que la persona
+tenga el móvil verificado y los SMS activados: entonces hace falta además un código por SMS
+(`codigoParaContrasena`). Se envía al guardar la contraseña nueva, con el enlace ya abierto: nadie de
+fuera gasta un SMS ni sabe si una cuenta existe. Si falla LabsMobile, va al correo (`reserva`); un tope
+no lo salta. Los topes son los de arriba.
+
+- **Panel de Skyway.** `POST /api/auth/password-link/:token` con `{ password }` devuelve
+  `{ codigo: { canal, destino, caduca } }` y no cambia nada; con `{ password, codigo }`, la cambia e
+  inicia sesión (ya ha demostrado lo mismo que pide el acceso). Repetirlo sin código, pasado un
+  minuto, envía otro.
+- **Tienda** (`accesotienda.ts`). Es un WordPress aparte (`tienda/`, en skyway-tools), que envía su
+  propio enlace. Cada tienda con `OWNER_EMAIL` recibe al desplegar `SKYWAY_CODIGO_URL` y
+  `SKYWAY_CODIGO_KEY` (`skt_…`): una clave que se calcula, no se guarda, y solo abre estas dos rutas
+  para su dueño. La persona sale de `OWNER_EMAIL`; si ese correo no es de nadie de la cuenta, de quien
+  verificó el móvil. La tienda no recibe el teléfono ni la clave de LabsMobile.
+
+  | Ruta (`Authorization: Bearer skt_…`) | Respuesta |
+  | --- | --- |
+  | `POST {URL}/enviar`, sin cuerpo | `{ necesario: false }`, o `{ necesario: true, canal: 'sms' \| 'reserva', destino, caduca }`. Antes de un minuto no envía otro |
+  | `POST {URL}/comprobar`, `{ codigo }` | `{ ok: true }`, una vez; `400 codigo_incorrecto`, `409 codigo_caducado`, `429 codigo_bloqueado` |
+
+  Con las variables puestas, cualquier otra respuesta o un fallo de red no cambia la contraseña; sin
+  ellas, basta el correo. Si cambia el secreto de las sesiones o el proyecto pasa a otra cuenta, `401 clave_no_valida`
+  hasta volver a desplegar la tienda.
+
+Motivos: NIST SP 800-63B-4 admite el SMS como segundo factor «restringido» y descarta el correo
+como tal; OWASP pide el factor en vigor para cambiarlo por otro y avisar de cada cambio.
+
+## «No puedo entrar en mi correo» (`recuperacionacceso.ts`)
+
+Cambia el correo con el que un propietario entra en el Área cuando ha perdido el buzón. Solo existe con
+los códigos de seguridad activados (`features.recuperarSinCorreo` en `ping`). Un SMS nunca basta:
+
+| Paso | Ruta (sin `X-Portal-User`) | Qué comprueba |
+|---|---|---|
+| 1 | `POST /api/portal/access/recuperar` `{ email, cifras }` → `{ solicitud }` | Las 4 últimas cifras del móvil que esa persona verificó hace 48 horas o más. La respuesta es la misma en todos los casos; solo si coinciden sale el SMS |
+| 2 | `…/confirmar` `{ solicitud, codigo, nif }` → `{ ok }` | El código y el NIF/CIF de la ficha. Un solo error para los dos, `400 datos_incorrectos` |
+| 3 | `…/correo` `{ solicitud, email }` → `{ destino }` | Envía un código al correo nuevo. Se repite para corregirlo (4 veces). `409 correo_en_uso`, `400 mismo_correo` |
+| 4 | `…/terminar` `{ solicitud, codigo }` → `{ correo, horas }` | El código del correo nuevo. Queda pendiente y se avisa al correo anterior, al nuevo, al móvil y a la administración |
+
+- **Decide una persona** con su sesión, en la ficha del cliente
+  (`POST /api/workspaces/:id/recuperacion-acceso/:solicitud/aprobar` o `/rechazar`), y el cambio se hace
+  cuando han pasado **48 horas** desde la solicitud, nunca antes.
+- **El dueño lo para** desde el aviso a su correo (`…/cancelar` `{ token }` → `{ cancelada }`), también
+  después de aprobado.
+- **Al cambiar**: se cierran las sesiones, se anulan la contraseña, los enlaces de acceso y de firma, las
+  llaves, los tokens y los códigos de recuperación, y se avisa a los dos correos. El correo de
+  facturación cambia solo si era el mismo.
+- Si durante la espera cambian el móvil, el acceso o el correo nuevo ya está en uso, no se hace.
+- **Topes**: 5 solicitudes al día por persona, 5 intentos por código. El tope por IP lo pone la web.
+- La constancia (qué se comprobó, quién lo aprobó y cuándo) se conserva 12 meses; lo que no llegó a
+  nada, 2 días. Sin móvil verificado o sin NIF/CIF en la ficha, el cliente escribe a Nubimio.

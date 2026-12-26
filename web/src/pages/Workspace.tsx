@@ -39,6 +39,7 @@ import { WorkspaceAiSection } from '../components/ai/WorkspaceAiSection';
 import { AvisoDevuelto } from '../components/cuenta/AvisoDevuelto';
 import { useEnlaceContrasena } from '../components/cuenta/EnlaceContrasena';
 import { ServiciosCuenta } from '../components/cuenta/ServiciosCuenta';
+import { RecuperacionAcceso } from '../components/cuenta/RecuperacionAcceso';
 import { ServidorCuenta } from '../components/cuenta/ServidorCuenta';
 import { estadoDeCuenta } from '../cuentas';
 import { ImporteCobrado } from '../components/contabilidad/ImporteCobrado';
@@ -2250,6 +2251,49 @@ function BillingSettings({ detail, onSaved }: { detail: Detail; onSaved: () => v
 
 // ---------------- Página ----------------
 
+/** El móvil que recibe los códigos de seguridad. Se quita cuando el cliente lo ha perdido; sin móvil verificado no hay nada que enseñar. */
+function MovilVerificadoCuenta({ workspaceId }: { workspaceId: string }) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const [quitar, setQuitar] = useState(false);
+  const clave = ['workspace-movil', workspaceId];
+  const ruta = `/workspaces/${encodeURIComponent(workspaceId)}/movil-verificado`;
+  const { data } = useQuery({ queryKey: clave, queryFn: () => api.get<{ movil: { numero: string; verificado: number } | null }>(ruta) });
+  const borrar = useMutation({
+    mutationFn: () => api.del(ruta),
+    onSuccess: () => {
+      setQuitar(false);
+      toast('Móvil quitado. Se ha avisado al cliente.', 'ok');
+      void qc.invalidateQueries({ queryKey: clave });
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+  if (!data?.movil) return null;
+  return (
+    <section className="card p-5">
+      <h2 className="mb-1 text-base font-semibold">Móvil verificado</h2>
+      <div className="flex min-w-0 items-center justify-between gap-3">
+        <span className="min-w-0 text-sm">
+          <span className="tnum">{data.movil.numero}</span>
+          <span className="text-sub"> · verificado el {new Date(data.movil.verificado).toLocaleDateString('es-ES')}</span>
+        </span>
+        <Button size="sm" variant="secondary" onClick={() => setQuitar(true)}>
+          Quitar
+        </Button>
+      </div>
+      <ConfirmModal
+        open={quitar}
+        title="Quitar el móvil verificado"
+        message="Hazlo solo si el cliente ha perdido el móvil y has comprobado que es él. Sus códigos llegarán al correo hasta que verifique otro."
+        confirmLabel="Quitar"
+        onConfirm={() => borrar.mutate()}
+        onClose={() => setQuitar(false)}
+        loading={borrar.isPending}
+      />
+    </section>
+  );
+}
+
 /** Código de cliente y números de WhatsApp vinculados a la cuenta. */
 function WhatsappCuenta({ workspaceId }: { workspaceId: string }) {
   const toast = useToast();
@@ -2458,6 +2502,8 @@ export default function WorkspacePage() {
               <ResumenTab detail={d} isAdmin={!!isAdmin} plans={plans.data?.plans ?? []} onSaved={refresh} />
               {isAdmin && <MinutosCuenta workspaceId={ws.id} />}
               {isAdmin && <WhatsappCuenta workspaceId={ws.id} />}
+              {isAdmin && <RecuperacionAcceso workspaceId={ws.id} />}
+              {isAdmin && <MovilVerificadoCuenta workspaceId={ws.id} />}
               {isAdmin && <ServidorCuenta workspaceId={ws.id} serverId={ws.server_id} />}
             </div>
           )}

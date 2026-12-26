@@ -21,7 +21,7 @@ Corregir un documento es anularlo y crear otro. Uno firmado no se anula: se firm
 
 ## Formas de firmar
 
-- **En línea.** Sesión del Área de clientes, código de 6 cifras a su correo y casilla en la que declara
+- **En línea.** Sesión del Área de clientes, código de 6 cifras a su correo, o por SMS a su móvil verificado ([AREA-CLIENTES.md](AREA-CLIENTES.md), «Código de seguridad»), y casilla en la que declara
   que puede firmar. Es una **firma electrónica simple** (Reglamento eIDAS, art. 25.1), suficiente para el
   contrato del art. 28.9 del RGPD. El código vale 10 minutos y 5 intentos, para ese documento, esa huella
   y esa persona. Se guarda su HMAC, nunca el código.

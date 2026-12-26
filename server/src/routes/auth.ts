@@ -1,4 +1,4 @@
-import { FastifyInstance, FastifyRequest } from 'fastify';
+import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
   clearAuthCookie,
@@ -11,9 +11,11 @@ import {
   setAuthCookie,
   signToken,
 } from '../auth';
+import { codigoAlEntrar, entrarConCodigo, equiposRecordados, olvidarEquipos, reenviarCodigoAlEntrar } from '../accesopanel';
 import { audit } from '../audit';
 import { brandName, canSendMail, saludoCorreo, sendBrandMail } from '../brandmail';
 import { claveIp } from '../claveip';
+import { codigoParaContrasena, comprobarCodigoSeguridad, movilParaCodigos } from '../codigoseguridad';
 import { cerrarSesionesDeCorreo } from '../cuentanubimio';
 import { countUsers, createUser, getUser, getUserByEmail, getWorkspace, revocarCredencialesDeUsuario, updateUserPassword } from '../db';
 import {
@@ -36,6 +38,7 @@ import {
 } from '../recoverycodes';
 import { skywayPublicUrl } from '../sso';
 import { UserRow } from '../types';
+import { SmsError } from '../verificacionmovil';
 import { decoyPasswordHash, hashPasswordAsync, verifyPasswordAsync } from '../util';
 
 const credentialsSchema = z.object({
@@ -97,6 +100,13 @@ const limiteGenerarCodigos = rateLimit({ max: 10, windowMs: 15 * 60_000, code: '
  */
 const limiteEnlacePropio = rateLimit({ max: 5, windowMs: 15 * 60_000, key: (req) => `rcl:${claveIp(req.ip)}`, code: 'rate_limited' });
 
+const limiteReenvio = rateLimit({ max: 10, windowMs: 15 * 60_000, key: (req) => `lcr:${claveIp(req.ip)}`, code: 'rate_limited' });
+
+function falloDeCodigo(reply: FastifyReply, err: unknown) {
+  if (err instanceof SmsError) return reply.code(err.status).send({ error: err.message, code: err.code });
+  throw err;
+}
+
 /**
  * Aviso a la persona de que se ha usado un código: si no ha sido ella, es lo
  * único que le dice que alguien tiene sus códigos. Nunca lanza ni retrasa la
@@ -135,26 +145,39 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/auth/password-link/:token', { preHandler: limiteEnlaces }, async (req, reply) => {
     const { token } = req.params as { token: string };
     const parsed = z
-      .object({
-        password: z
-          .string()
-          .min(PASSWORD_MIN, `La contraseña debe tener al menos ${PASSWORD_MIN} caracteres.`)
-          .max(PASSWORD_MAX, `La contraseña no puede superar los ${PASSWORD_MAX} caracteres.`),
-      })
+      .object({ password: passwordSchema, codigo: z.string().trim().regex(/^\d{6}$/, 'Escribe las 6 cifras del código.').optional() })
       .safeParse(req.body ?? {});
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0].message, code: 'validation' });
     // Antes del hash (caro) se descarta lo que no puede ser un enlace vigente.
-    if (!lookupPasswordLink(token)) return reply.code(404).send(ENLACE_NO_VALIDO);
+    const enlace = lookupPasswordLink(token);
+    if (!enlace) return reply.code(404).send(ENLACE_NO_VALIDO);
+    // Con el móvil verificado, el enlace del correo no basta: quien tuviera el buzón se quedaría con la cuenta.
+    const ws = enlace.user.workspace_id ? getWorkspace(enlace.user.workspace_id) : undefined;
+    const conCodigo = !!ws && !!movilParaCodigos(ws.id, enlace.user.id);
+    try {
+      if (conCodigo && !parsed.data.codigo) {
+        const codigo = await codigoParaContrasena(enlace.user, ws, 'contrasena');
+        if (codigo) {
+          audit(req, 'password_link_codigo', { type: 'user', id: enlace.user.id, detail: codigo.canal }, enlace.user.email);
+          return { codigo };
+        }
+      }
+      if (conCodigo && parsed.data.codigo) comprobarCodigoSeguridad(enlace.user, 'contrasena', parsed.data.codigo);
+    } catch (err) {
+      return falloDeCodigo(reply, err);
+    }
     const passwordHash = await hashPasswordAsync(parsed.data.password);
     const r = redeemPasswordLink(token, passwordHash);
     if (!r) return reply.code(404).send(ENLACE_NO_VALIDO);
     audit(
       req,
       'password_link_redeemed',
-      { type: 'user', id: r.user.id, detail: `${r.purpose === 'invite' ? 'invitación' : 'restablecimiento'}: ${r.revocadas.tokens} tokens, ${r.revocadas.llaves} llaves de acceso y ${r.revocadas.codigos} códigos de recuperación revocados` },
+      { type: 'user', id: r.user.id, detail: `${r.purpose === 'invite' ? 'invitación' : 'restablecimiento'}${conCodigo ? ' con código' : ''}: ${r.revocadas.tokens} tokens, ${r.revocadas.llaves} llaves de acceso y ${r.revocadas.codigos} códigos de recuperación revocados` },
       r.user.email,
     );
     await cerrarSesionesDeCorreo(r.user.email);
+    // Ha demostrado las dos cosas que pide el acceso: sin esto, recibiría otro SMS un momento después.
+    if (conCodigo) setAuthCookie(reply, signToken(r.user.id), req.protocol === 'https');
     return { ok: true };
   });
 
@@ -264,9 +287,49 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(401).send({ error: 'Credenciales incorrectas' });
     }
     clearLoginFailures(req.ip);
+    try {
+      const codigo = await codigoAlEntrar(req, user);
+      if (codigo) {
+        audit(req, 'login_codigo', { type: 'user', id: user.id, detail: codigo.canal }, user.email);
+        return { codigo };
+      }
+    } catch (err) {
+      return falloDeCodigo(reply, err);
+    }
     setAuthCookie(reply, signToken(user.id), req.protocol === 'https');
     audit(req, 'login', { type: 'user', id: user.id, detail: user.email }, user.email);
     return { user: publicUser(user) };
+  });
+
+  // Segundo paso, solo si el primero ha devuelto `codigo` (ver `accesopanel.ts`).
+  app.post('/api/auth/login/codigo', async (req, reply) => {
+    if (loginBlocked(req.ip)) {
+      audit(req, 'login_blocked', { type: 'ip', id: req.ip });
+      return reply.code(429).send({ error: 'Demasiados intentos fallidos. Espera 15 minutos.' });
+    }
+    const parsed = z
+      .object({ solicitud: z.string().max(300), codigo: z.string().trim().regex(/^\d{6}$/, 'Escribe las 6 cifras del código.'), recordar: z.boolean().default(false) })
+      .safeParse(req.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0].message, code: 'validation' });
+    try {
+      const user = entrarConCodigo(req, reply, parsed.data.solicitud, parsed.data.codigo, parsed.data.recordar);
+      setAuthCookie(reply, signToken(user.id), req.protocol === 'https');
+      audit(req, 'login', { type: 'user', id: user.id, detail: `${user.email}, con código${parsed.data.recordar ? ' y equipo recordado' : ''}` }, user.email);
+      return { user: publicUser(user) };
+    } catch (err) {
+      if (err instanceof SmsError && err.code === 'codigo_incorrecto') recordLoginFailure(req.ip);
+      return falloDeCodigo(reply, err);
+    }
+  });
+
+  app.post('/api/auth/login/reenviar', { preHandler: limiteReenvio }, async (req, reply) => {
+    const parsed = z.object({ solicitud: z.string().max(300) }).safeParse(req.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0].message, code: 'validation' });
+    try {
+      return { codigo: await reenviarCodigoAlEntrar(parsed.data.solicitud) };
+    } catch (err) {
+      return falloDeCodigo(reply, err);
+    }
   });
 
   app.post('/api/auth/logout', async (req, reply) => {
@@ -283,6 +346,14 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   app.register(async (secured) => {
     // Cambiar contraseña exige sesión de navegador, no un token de API.
     secured.addHook('preHandler', requireSession);
+
+    secured.get('/api/auth/equipos', async (req) => ({ total: equiposRecordados(currentUser(req)!) }));
+    secured.delete('/api/auth/equipos', async (req) => {
+      const user = currentUser(req)!;
+      const total = olvidarEquipos(user.id);
+      audit(req, 'equipos_olvidados', { type: 'user', id: user.id, detail: `${total}` });
+      return { ok: true };
+    });
 
     secured.post('/api/auth/password', async (req, reply) => {
       const body = z

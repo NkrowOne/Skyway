@@ -30,6 +30,7 @@ import { productRoutes } from './routes/products';
 import { subscriptionRoutes } from './routes/subscriptions';
 import { usageRoutes } from './routes/usage';
 import { aiGatewayRoutes } from './routes/aigateway';
+import { accesoTiendaRoutes } from './routes/accesotienda';
 import { asistenteRoutes } from './routes/asistente';
 import { projectRoutes } from './routes/projects';
 import { projectAiRoutes } from './routes/projectai';
@@ -453,6 +454,7 @@ export function buildApp(): FastifyInstance {
   app.register(projectAiRoutes);
   // Conversaciones del asistente con IA de las webs de los clientes.
   app.register(asistenteRoutes);
+  app.register(accesoTiendaRoutes);
   app.register(serviceRoutes);
   app.register(stackRoutes);
   app.register(deploymentRoutes);

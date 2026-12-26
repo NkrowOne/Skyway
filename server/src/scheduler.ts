@@ -1,6 +1,9 @@
 import { avisosBuzonTick } from './avisosbuzon';
 import { buzonesContratadosTick } from './buzonescontratados';
 import { acusesTick } from './acusesolicitud';
+import { borrarEquiposViejos } from './accesopanel';
+import { aplicarRecuperaciones, borrarRecuperacionesViejas } from './recuperacionacceso';
+import { borrarCodigosViejos } from './codigoseguridad';
 import { borrarEnviosViejos } from './verificacionmovil';
 import { cierresTick } from './cierresolicitud';
 import { aiPricesTick } from './aiprices';
@@ -152,6 +155,14 @@ export async function leerCobros(observar = false): Promise<void> {
 async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   const nowDate = new Date();
   borrarEnviosViejos(nowDate.getTime());
+  borrarCodigosViejos(nowDate.getTime());
+  borrarEquiposViejos(nowDate.getTime());
+  borrarRecuperacionesViejas(nowDate.getTime());
+  try {
+    await aplicarRecuperaciones(nowDate.getTime());
+  } catch (err: any) {
+    log.warn(`Cambio de correo de acceso: ${err?.message || err}`);
+  }
   await registroScheduler.ejecutar('copia_panel', () => systemBackupTick(nowDate));
   try {
     // Antes de facturar: las conversaciones adicionales del mes acabado entran en esa factura.

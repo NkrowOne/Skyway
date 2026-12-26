@@ -22,7 +22,7 @@ function simularLabsMobile(): void {
 }
 const activar = (): void => {
   guardarSecreto('sms.labsmobileToken', 'token-de-prueba');
-  guardarAjustesSms({ activo: true, usuario: 'prueba@ejemplo.com', remitente: '' });
+  guardarAjustesSms({ activo: true, usuario: 'prueba@ejemplo.com', remitente: '', exigirCodigo: false });
 };
 
 let n = 0;

@@ -9,8 +9,8 @@
  * - Firman las dos partes. Nubimio, una persona administradora con su sesión al
  *   enviarlo, o el sistema con la autorización del titular (`firmaautomatica.ts`),
  *   solo en el contrato que el cliente ya ha aceptado en línea. El cliente, de una de estas formas:
- *   · en línea: sesión del Área de clientes, código de un solo uso a su correo
- *     y declaración expresa. Es una firma electrónica simple (eIDAS art. 25.1).
+ *   · en línea: sesión del Área de clientes, código de un solo uso a su correo o por SMS
+ *     a su móvil verificado (`codigoseguridad.ts`) y declaración expresa. Es una firma electrónica simple (eIDAS art. 25.1).
  *   · con certificado o en papel: sube el PDF firmado y una persona lo revisa
  *     antes de darlo por bueno. Skyway no valida certificados: se comprueba en
  *     VALIDe (valide.redsara.es).
@@ -28,6 +28,7 @@ import crypto from 'crypto';
 import { MAX_PDF_BYTES, archivoCifrado, errorPdf, sha256 } from './archivocifrado';
 import { brandName, canSendMail, contextoMarca, fechaCorreo, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { darAcceso, destinatarioDe } from './clientaccounts';
+import { codigoNuevo, correoTapado, entregarCodigo, movilParaCodigos, movilTapado } from './codigoseguridad';
 import { getBillingProfile } from './company';
 import { ParteDocumento, renderDocumentoPdf } from './contratopdf';
 import { finPrevisto } from './fincontrato';
@@ -38,6 +39,7 @@ import { AceptacionLegalRow, DOCUMENTO_CONFORMIDAD, DOCUMENTOS_LEGALES, document
 import { estadoLegalWeb, sincronizarLegalWeb, subencargadosPublicados, textoVigente } from './legalweb';
 import { CASOS, CasoId, Plantilla, TipoDocumento, coincideConPublicado, mismosSubencargados, plantillaDe, rellenar, TIPOS_DOCUMENTO, tipoDocumento, tiposDePrueba } from './plantillasdocumentos';
 import { normalizarNif } from './nif';
+import { MovilVerificado, SmsError } from './verificacionmovil';
 import { Sentido, ordenSql } from './ordenlista';
 import { UserRow, WorkspaceRow } from './types';
 import { fechaPrueba } from './util';
@@ -109,6 +111,9 @@ export interface FirmaRow {
   prueba_id: string | null;
   /** Se firmó por el enlace del aviso: cuándo se envió. Con la sesión iniciada, null. */
   enlace_at: number | null;
+  /** El móvil al que llegó el código; vacío, llegó al correo. */
+  movil: string;
+  movil_verificado_at: number | null;
 }
 export interface EventoRow {
   id: number;
@@ -310,12 +315,14 @@ export function registroIntegro(docId: string): boolean {
 
 export const firmasDe = (docId: string): FirmaRow[] => negocioAll<FirmaRow>('SELECT * FROM documento_firmas WHERE documento_id = ? ORDER BY at', docId);
 
-function insertarFirma(f: Omit<FirmaRow, 'id' | 'prueba_id' | 'enlace_at'> & { prueba_id?: string; enlace_at?: number }): void {
+type FirmaNueva = Omit<FirmaRow, 'id' | 'prueba_id' | 'enlace_at' | 'movil' | 'movil_verificado_at'> & Partial<Pick<FirmaRow, 'movil' | 'movil_verificado_at'>> & { prueba_id?: string; enlace_at?: number };
+
+function insertarFirma(f: FirmaNueva): void {
   negocioRun(
-    `INSERT INTO documento_firmas (id, documento_id, parte, metodo, nombre, nif, cargo, correo, ip, ua, declaracion, sha256, codigo_enviado_at, codigo_validado_at, user_id, at, prueba_id, enlace_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO documento_firmas (id, documento_id, parte, metodo, nombre, nif, cargo, correo, ip, ua, declaracion, sha256, codigo_enviado_at, codigo_validado_at, user_id, at, prueba_id, enlace_at, movil, movil_verificado_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     nuevoId('dfr'), f.documento_id, f.parte, f.metodo, limpio(f.nombre, 120), limpio(f.nif, 40), limpio(f.cargo, 60), f.correo, limpio(f.ip, 64), limpio(f.ua, 300),
-    f.declaracion, f.sha256, f.codigo_enviado_at, f.codigo_validado_at, f.user_id, f.at, f.prueba_id ?? null, f.enlace_at ?? null,
+    f.declaracion, f.sha256, f.codigo_enviado_at, f.codigo_validado_at, f.user_id, f.at, f.prueba_id ?? null, f.enlace_at ?? null, f.movil ?? '', f.movil_verificado_at ?? null,
   );
 }
 
@@ -1126,20 +1133,26 @@ export const declaracionSubida = (cliente: string, metodo: 'certificado' | 'pape
 const hashCodigo = (docId: string, huella: string, userId: string, codigo: string): string =>
   crypto.createHmac('sha256', archivo.clave()).update([docId, huella, userId, codigo].join(':')).digest('hex');
 
-/** Correo con el código a medias: en el Área de clientes basta reconocerlo. */
-export function correoTapado(correo: string): string {
-  const [usuario, dominio] = correo.split('@');
-  return `${usuario.slice(0, 2)}${'•'.repeat(Math.max(2, Math.min(6, usuario.length - 2)))}@${dominio ?? ''}`;
+/** Un móvil verificado hace poco pudo ponerlo quien haya entrado en la cuenta: se firma por correo (Legal). */
+const MOVIL_FIRME_MS = 48 * 3_600_000;
+const movilDeFirma = (d: DocumentoRow, user: UserRow): MovilVerificado | null =>
+  d.workspace_id ? movilParaCodigos(d.workspace_id, user.id, Date.now() - MOVIL_FIRME_MS) : null;
+
+/** Dónde le va a llegar el código a quien firma, a medias: la pantalla lo dice antes de enviarlo. */
+export function destinoCodigo(d: DocumentoRow, user: UserRow): { correo: string; movil: string | null } {
+  const movil = movilDeFirma(d, user);
+  return { correo: correoTapado(user.email), movil: movil ? movilTapado(movil.numero) : null };
 }
 
 /**
- * Envía el código al correo de la persona con la sesión iniciada. Vale para este
- * documento, esta huella y esta persona; uno nuevo deja sin valor el anterior.
+ * Envía el código a la persona que firma: por SMS si tiene el móvil verificado y, si no, a su correo.
+ * Vale para este documento, esta huella y esta persona; uno nuevo deja sin valor el anterior.
  */
-export async function pedirCodigo(docId: string, user: UserRow, actor: Actor, porEnlace = false): Promise<{ correo: string; expiraEn: number }> {
+export async function pedirCodigo(docId: string, user: UserRow, actor: Actor, porEnlace = false): Promise<{ correo: string; movil: string | null; expiraEn: number }> {
   const d = getDocumento(docId);
   if (d.estado !== 'pendiente') throw new DocumentoError(409, 'document_state', 'Este documento ya no está pendiente de firma.');
-  if (!canSendMail()) throw new DocumentoError(503, 'mail_not_configured', 'No se puede enviar el código en este momento. Inténtalo más tarde.');
+  const movil = movilDeFirma(d, user);
+  if (!movil && !canSendMail()) throw new DocumentoError(503, 'mail_not_configured', 'No se puede enviar el código en este momento. Inténtalo más tarde.');
   const at = Date.now();
   const anterior = negocioGet<{ enviado_at: number }>('SELECT enviado_at FROM documento_codigos WHERE documento_id = ?', docId);
   if (anterior && at - anterior.enviado_at < CODIGO_ESPERA_MS) throw new DocumentoError(429, 'rate_limited', 'Acabamos de enviarte un código. Espera un minuto antes de solicitar otro.');
@@ -1148,13 +1161,36 @@ export async function pedirCodigo(docId: string, user: UserRow, actor: Actor, po
     anularEnlace(d, actor);
     throw enlaceNoValido();
   }
-  const codigo = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+  const codigo = codigoNuevo();
   negocioRun(
-    `INSERT INTO documento_codigos (documento_id, user_id, correo, hash, sha256, intentos, enviado_at, expira_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?)
+    `INSERT INTO documento_codigos (documento_id, user_id, correo, hash, sha256, intentos, enviado_at, expira_at, movil, movil_verificado_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
      ON CONFLICT (documento_id) DO UPDATE SET user_id = excluded.user_id, correo = excluded.correo, hash = excluded.hash, sha256 = excluded.sha256,
-       intentos = 0, enviado_at = excluded.enviado_at, expira_at = excluded.expira_at`,
-    docId, user.id, user.email, hashCodigo(docId, f.sha256, user.id, codigo), f.sha256, at, at + CODIGO_TTL_MS,
+       intentos = 0, enviado_at = excluded.enviado_at, expira_at = excluded.expira_at, movil = excluded.movil, movil_verificado_at = excluded.movil_verificado_at`,
+    docId, user.id, user.email, hashCodigo(docId, f.sha256, user.id, codigo), f.sha256, at, at + CODIGO_TTL_MS, movil?.numero ?? '', movil?.verificado_at ?? null,
   );
+  // Un código que no ha salido no cuenta para el tope del enlace.
+  const sinEnviar = (): void => {
+    negocioRun('DELETE FROM documento_codigos WHERE documento_id = ?', docId);
+    if (porEnlace) negocioRun('UPDATE documento_enlaces SET codigos = codigos - 1 WHERE documento_id = ? AND codigos > 0', docId);
+  };
+  let canal: Awaited<ReturnType<typeof entregarCodigo>>;
+  try {
+    // El SMS dice qué se firma (Legal). Sin tildes: lo parten en dos mensajes.
+    canal = await entregarCodigo(d.workspace_id ?? '', movil, `Nubimio: codigo ${codigo} para firmar el documento ${d.referencia}. Vale 10 minutos. No lo compartas.`, () => correoCodigo(d, user, codigo));
+  } catch (err) {
+    sinEnviar();
+    if (!(err instanceof SmsError)) throw err;
+    if (err.status === 429) throw new DocumentoError(429, 'rate_limited', err.message);
+    throw new DocumentoError(err.status, err.status === 503 ? 'mail_not_configured' : 'mail_failed', 'No se ha podido enviar el código. Inténtalo de nuevo en unos minutos.');
+  }
+  const porSms = canal === 'sms';
+  // La prueba dice por dónde llegó de verdad.
+  if (canal === 'reserva') negocioRun("UPDATE documento_codigos SET movil = '', movil_verificado_at = NULL WHERE documento_id = ?", docId);
+  evento(docId, 'codigo_enviado', actor, `${porSms ? `Al móvil terminado en ${movil!.numero.slice(-3)}` : `Al correo ${user.email}`}${porEnlace ? ', con entrada por el enlace del aviso' : ''}`, at);
+  return { correo: correoTapado(user.email), movil: porSms ? movilTapado(movil!.numero) : null, expiraEn: at + CODIGO_TTL_MS };
+}
+
+async function correoCodigo(d: DocumentoRow, user: UserRow, codigo: string): Promise<boolean> {
   const r = await sendBrandMail({
     to: user.email,
     kind: 'legal_code',
@@ -1169,14 +1205,7 @@ export async function pedirCodigo(docId: string, user: UserRow, actor: Actor, po
     details: [{ label: 'Código', value: codigo }],
     footnote: 'Es válido durante 10 minutos y solo se puede utilizar una vez. Si no lo has solicitado tú, no lo compartas y avísanos respondiendo a este correo.',
   });
-  if (!r.ok) {
-    negocioRun('DELETE FROM documento_codigos WHERE documento_id = ?', docId);
-    // Un código que no ha salido no cuenta para el tope del enlace.
-    if (porEnlace) negocioRun('UPDATE documento_enlaces SET codigos = codigos - 1 WHERE documento_id = ? AND codigos > 0', docId);
-    throw new DocumentoError(502, 'mail_failed', 'No se ha podido enviar el código. Inténtalo de nuevo en unos minutos.');
-  }
-  evento(docId, 'codigo_enviado', actor, `Al correo ${user.email}${porEnlace ? ', con entrada por el enlace del aviso' : ''}`, at);
-  return { correo: correoTapado(user.email), expiraEn: at + CODIGO_TTL_MS };
+  return r.ok;
 }
 
 export async function firmarEnLinea(
@@ -1200,7 +1229,7 @@ export async function firmarEnLinea(
     'UPDATE documento_codigos SET intentos = intentos + 1 WHERE documento_id = ? AND user_id = ? AND sha256 = ? AND expira_at > ? AND intentos < ?',
     docId, user.id, f.sha256, Date.now(), CODIGO_INTENTOS,
   );
-  const fila = negocioGet<{ hash: string; enviado_at: number; correo: string }>('SELECT hash, enviado_at, correo FROM documento_codigos WHERE documento_id = ?', docId);
+  const fila = negocioGet<{ hash: string; enviado_at: number; correo: string; movil: string; movil_verificado_at: number | null }>('SELECT hash, enviado_at, correo, movil, movil_verificado_at FROM documento_codigos WHERE documento_id = ?', docId);
   if (gastado !== 1 || !fila) throw new DocumentoError(400, 'code_expired', 'El código ha caducado o se han agotado los intentos. Solicita otro.');
   const dado = Buffer.from(hashCodigo(docId, f.sha256, user.id, datos.codigo));
   if (!crypto.timingSafeEqual(dado, Buffer.from(fila.hash))) {
@@ -1238,6 +1267,8 @@ export async function firmarEnLinea(
       user_id: user.id,
       at,
       enlace_at: enlaceAt,
+      movil: fila.movil,
+      movil_verificado_at: fila.movil_verificado_at,
     });
     evento(docId, 'firmado_cliente', actor, `Firma electrónica simple con código${enlaceAt ? ' y entrada por el enlace del aviso' : ''}. Huella ${f.sha256}`, at);
   });
@@ -1501,6 +1532,13 @@ const NOMBRE_METODO: Record<FirmaRow['metodo'], string> = {
 
 const FORMA_POR_ENLACE = 'Firma electrónica simple: enlace personal del aviso enviado a su correo y código de un solo uso enviado a ese mismo correo';
 
+const FORMA_POR_SMS = 'Firma electrónica simple: sesión iniciada en el Área de clientes y código de un solo uso enviado por SMS a su móvil verificado';
+const FORMA_POR_ENLACE_Y_SMS = 'Firma electrónica simple: enlace personal del aviso enviado a su correo y código de un solo uso enviado por SMS a su móvil verificado';
+
+/** Cómo se firmó, con el texto de Legal para cada caso. */
+const formaDe = (f: Pick<FirmaRow, 'metodo' | 'enlace_at' | 'movil'>): string =>
+  f.enlace_at ? (f.movil ? FORMA_POR_ENLACE_Y_SMS : FORMA_POR_ENLACE) : f.metodo === 'codigo' && f.movil ? FORMA_POR_SMS : NOMBRE_METODO[f.metodo];
+
 const HECHOS: Record<string, string> = {
   creado: 'Documento creado',
   subencargados_distintos: 'Subencargados distintos de los publicados',
@@ -1554,10 +1592,11 @@ async function crearJustificante(d: DocumentoRow): Promise<void> {
       [
         `- **${f.metodo === 'aceptacion' ? 'Aceptado por' : 'Firma'}:** ${f.nombre}, NIF ${f.nif}`,
         `- **En calidad de:** ${f.cargo}`,
-        `- **Forma:** ${f.enlace_at ? FORMA_POR_ENLACE : NOMBRE_METODO[f.metodo]}`,
+        `- **Forma:** ${formaDe(f)}`,
         // De lo firmado fuera sabemos cuándo llegó; la fecha de la firma la lleva el documento.
         `- **${f.metodo === 'papel' || f.metodo === 'certificado' ? 'Recibida el' : 'Fecha'}:** ${fechaPrueba(f.at)}`,
         f.correo && f.parte === 'cliente' && `- **Correo:** ${f.correo}`,
+        f.movil && f.movil_verificado_at && `- **Móvil:** +${f.movil} (verificado el ${fechaPrueba(f.movil_verificado_at)})`,
         f.enlace_at && `- **Enlace del aviso:** enviado a ${f.correo} el ${fechaPrueba(f.enlace_at)}`,
         f.codigo_enviado_at && f.codigo_validado_at && `- **Código:** enviado el ${fechaPrueba(f.codigo_enviado_at)} y validado el ${fechaPrueba(f.codigo_validado_at)}`,
         ...conexionDe(f),

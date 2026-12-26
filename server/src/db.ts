@@ -1919,6 +1919,7 @@ export function revocarCredencialesDeUsuario(userId: string): { tokens: number; 
     stmt('UPDATE alojamiento_keys SET revoked_at = ? WHERE created_by = ? AND revoked_at IS NULL').run(now(), userId);
     // Las sesiones del panel de Nubimio ya caen con el epoch; se borran para no dejar rastro.
     stmt('DELETE FROM gestion_sessions WHERE user_id = ?').run(userId);
+    stmt('DELETE FROM equipos_recordados WHERE user_id = ?').run(userId);
     return {
       tokens: stmt('DELETE FROM api_tokens WHERE user_id = ?').run(userId).changes,
       llaves: stmt('DELETE FROM passkeys WHERE user_id = ?').run(userId).changes,
@@ -7654,6 +7655,73 @@ function ensureSmsSchema(): void {
       numero TEXT NOT NULL,
       verificado_at INTEGER NOT NULL
     );
+    -- Códigos de seguridad (codigoseguridad.ts): se envían, se escriben y caducan. Solo su huella.
+    CREATE TABLE IF NOT EXISTS codigos_seguridad (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      ambito TEXT NOT NULL,
+      -- sms, correo o reserva (al correo porque ha fallado el SMS).
+      canal TEXT NOT NULL,
+      destino TEXT NOT NULL,
+      hash TEXT NOT NULL,
+      intentos INTEGER NOT NULL DEFAULT 0,
+      acertado INTEGER NOT NULL DEFAULT 0,
+      enviado_at INTEGER NOT NULL,
+      cerrado INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_codigos_seguridad_user ON codigos_seguridad(user_id, ambito, enviado_at);
+    CREATE INDEX IF NOT EXISTS idx_codigos_seguridad_destino ON codigos_seguridad(destino, enviado_at);
+    CREATE INDEX IF NOT EXISTS idx_codigos_seguridad_ws ON codigos_seguridad(workspace_id);
+    -- Lo que abre un código acertado: vale un rato y solo con la sesión de esa persona.
+    CREATE TABLE IF NOT EXISTS pases_seguridad (
+      hash TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      epoch INTEGER NOT NULL,
+      canal TEXT NOT NULL,
+      creado_at INTEGER NOT NULL,
+      -- Ya ha autorizado un cambio de los que piden un código cada vez.
+      usado INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_pases_seguridad_user ON pases_seguridad(user_id);
+    CREATE INDEX IF NOT EXISTS idx_pases_seguridad_ws ON pases_seguridad(workspace_id);
+    -- Equipos en los que el panel no vuelve a pedir el código en 30 días.
+    CREATE TABLE IF NOT EXISTS equipos_recordados (
+      hash TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      epoch INTEGER NOT NULL,
+      canal TEXT NOT NULL,
+      creado_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_equipos_recordados_user ON equipos_recordados(user_id, creado_at);
+    -- Cambios del correo de acceso de quien ha perdido su buzón: qué se comprobó y quién lo aprobó.
+    CREATE TABLE IF NOT EXISTS recuperaciones_acceso (
+      id TEXT PRIMARY KEY,
+      secreto_hash TEXT NOT NULL UNIQUE,
+      cancelar_hash TEXT,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      estado TEXT NOT NULL,
+      numero TEXT NOT NULL,
+      correo_anterior TEXT NOT NULL,
+      correo_nuevo TEXT,
+      codigo_hash TEXT,
+      codigo_at INTEGER NOT NULL DEFAULT 0,
+      intentos INTEGER NOT NULL DEFAULT 0,
+      correos INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      pendiente_at INTEGER,
+      decidida_por TEXT,
+      aprobada_at INTEGER,
+      cerrada_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_recuperaciones_acceso_user ON recuperaciones_acceso(user_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_recuperaciones_acceso_ws ON recuperaciones_acceso(workspace_id, estado);
+    CREATE INDEX IF NOT EXISTS idx_recuperaciones_acceso_estado ON recuperaciones_acceso(estado, pendiente_at);
   `);
+  ensureColumn('sms_envios', 'uso', "TEXT NOT NULL DEFAULT 'movil'");
+  // Quién lo verificó: los códigos de otra persona de la cuenta no van a su móvil (Legal, 26-12-2026).
+  ensureColumn('sms_moviles', 'user_id', 'TEXT');
 }
 // ---------- fin de Verificación del móvil por SMS ----------

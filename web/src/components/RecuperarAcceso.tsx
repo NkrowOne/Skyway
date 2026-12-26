@@ -215,14 +215,12 @@ export function RecuperarAcceso({
 }) {
   const cmd = 'docker exec -it skyway node server/dist/tools/reset-password.js usuario@dominio.com';
   return (
-    <Modal open={open} onClose={onClose} title="Recuperar el acceso">
+    <Modal open={open} onClose={onClose} title="Restablecer la contraseña">
       <div className="flex min-w-0 flex-col gap-5 text-sm leading-relaxed text-sub">
-        <ConCodigo />
-        {enlacePorCorreo && (
-          <div className="border-t border-line pt-5">
-            <ConEnlace />
-          </div>
-        )}
+        {enlacePorCorreo && <ConEnlace />}
+        <div className={enlacePorCorreo ? 'border-t border-line pt-5' : undefined}>
+          <ConCodigo />
+        </div>
         {onPasskey && (
           <div className="border-t border-line pt-5">
             <Titulo icon={<Fingerprint size={14} className="text-acc-soft" />}>Acceso con llave de acceso</Titulo>

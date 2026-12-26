@@ -39,7 +39,7 @@ import {
   documentosDeCliente,
   documentosNecesarios,
   EnlaceFirma,
-  correoTapado,
+  destinoCodigo,
   enlaceDeFirma,
   enviarAFirmar,
   MAX_DETALLE,
@@ -199,6 +199,7 @@ const fichaAdmin = (d: DocumentoRow) => ({
     nif: f.nif,
     calidad: f.cargo,
     correo: f.correo,
+    movil: f.movil ? `+${f.movil}` : '',
     ip: f.ip,
     ua: f.ua,
     declaracion: f.declaracion,
@@ -513,7 +514,7 @@ export async function portalEnlaceFirmaRoutes(portal: FastifyInstance): Promise<
     app.get(BASE, { preHandler: porIp(120) }, async (req) => {
       const e = enlaceDeFirma(token(req));
       apunta(req, 'portal_document_link', e);
-      return { documento: fichaCliente(e.documento), calidades: CALIDADES, correo: correoTapado(e.firmante.email) };
+      return { documento: fichaCliente(e.documento), calidades: CALIDADES, ...destinoCodigo(e.documento, e.firmante) };
     });
 
     app.get(`${BASE}/original`, { preHandler: porIp(60) }, async (req, reply) => {
@@ -554,7 +555,10 @@ export async function portalDocumentosRoutes(cuenta: FastifyInstance): Promise<v
 
     app.get(BASE, async (req) => ({ documentos: documentosDeCliente(req.portalWorkspace!.id).map(vistaDocumento) }));
 
-    app.get(`${BASE}/:doc`, async (req) => ({ documento: fichaCliente(suyo(req)), calidades: CALIDADES, maxBytes: MAX_PDF_BYTES }));
+    app.get(`${BASE}/:doc`, async (req) => {
+      const d = suyo(req);
+      return { documento: fichaCliente(d), calidades: CALIDADES, maxBytes: MAX_PDF_BYTES, movil: destinoCodigo(d, req.portalUser!).movil };
+    });
 
     app.get(`${BASE}/:doc/ficheros/:clase`, async (req, reply) => {
       const clase = valida(z.enum(CLASES_FICHERO), (req.params as { clase: string }).clase);

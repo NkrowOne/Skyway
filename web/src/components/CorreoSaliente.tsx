@@ -45,6 +45,8 @@ const TIPO_CORREO: Record<string, string> = {
   alta_web: 'Alta de servicios',
   legal_sign: 'Documento para firmar',
   legal_code: 'Código para firmar',
+  access_codigo: 'Código de seguridad',
+  access_seguridad: 'Aviso de seguridad',
   legal_copy: 'Copia de un documento firmado',
   legal_change: 'Cambio en un texto legal',
   legal_fin_contrato: 'Fin de los servicios',

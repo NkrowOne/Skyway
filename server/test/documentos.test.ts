@@ -25,6 +25,7 @@ vi.mock('../src/brandmail', async (importOriginal) => ({
   },
 }));
 
+import { guardarSecreto } from '../src/ajustessecretos';
 import { buildApp, ocultarTokensDeRuta } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
@@ -40,6 +41,7 @@ import { purgarPlazos } from '../src/plazos';
 import { generatePortalKey } from '../src/portalauth';
 import type { UserRow, WorkspaceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
+import { guardarAjustesSms } from '../src/verificacionmovil';
 import { configurarLegal, cuentaAceptaLegal } from './legal-helper';
 import { textoPdf } from './textopdf';
 
@@ -470,6 +472,63 @@ describe('el enlace del aviso de firma', () => {
     expect(correo.enviados).toHaveLength(antes);
     expect(correo.avisos.map((a) => a.subject)).toEqual([`Enlace de firma anulado: ${doc.titulo}`]);
     expect((await abre(token)).status).toBe(404);
+  });
+});
+
+describe('firma con el código por SMS', () => {
+  const sms: { message: string; recipient: { msisdn: string }[] }[] = [];
+  let falla = false;
+  const verificadoHace = (ms: number) => negocioRun('INSERT OR REPLACE INTO sms_moviles (workspace_id, numero, verificado_at, user_id) VALUES (?, ?, ?, ?)', ws.id, '34612345678', Date.now() - ms, ana.id);
+  beforeAll(() => {
+    guardarSecreto('sms.labsmobileToken', 'token-de-prueba');
+    guardarAjustesSms({ activo: true, usuario: 'prueba@ejemplo.com', remitente: '34600000000', exigirCodigo: true });
+  });
+  beforeEach(() => {
+    sms.length = 0;
+    falla = false;
+    negocioRun('DELETE FROM sms_envios');
+    vi.stubGlobal('fetch', async (_url: string, o: { body: string }) => {
+      sms.push(JSON.parse(o.body));
+      return new Response(JSON.stringify({ code: falla ? '30' : '0' }), { status: 200 });
+    });
+  });
+  afterAll(() => {
+    vi.unstubAllGlobals();
+    guardarAjustesSms({ activo: false, usuario: '', remitente: '', exigirCodigo: false });
+    negocioRun('DELETE FROM sms_moviles');
+  });
+
+  it('llega al móvil verificado, dice qué se firma y la prueba lo recoge', async () => {
+    verificadoHace(3 * DIA);
+    const d = await pendiente();
+    expect((await call('GET', `${base()}/${d.id}`, portal())).json.movil).toBe('612 ••• •••');
+    const enviados = correo.enviados.length;
+    const r = await call('POST', `${base()}/${d.id}/codigo`, portal(), {});
+    expect(r.json.movil).toBe('612 ••• •••');
+    expect(correo.enviados).toHaveLength(enviados);
+    expect(sms[0].recipient[0].msisdn).toBe('34612345678');
+    expect(sms[0].message).toContain(d.referencia);
+    expect(sms[0].message.length).toBeLessThanOrEqual(160);
+    expect((await firmar(d, /codigo (\d{6})/.exec(sms[0].message)![1])).status).toBe(200);
+    expect(firmasDe(d.id).find((f) => f.parte === 'cliente')).toMatchObject({ metodo: 'codigo', movil: '34612345678' });
+    const justificante = textoPdf(await leerFichero(d.id, 'justificante'));
+    expect(justificante).toContain('SMS');
+    expect(justificante).toContain('+34612345678');
+  });
+
+  it('va por correo si el móvil se verificó hace menos de 48 horas o si el SMS falla, y la prueba dice por dónde fue', async () => {
+    verificadoHace(3_600_000);
+    const d = await pendiente();
+    expect((await call('POST', `${base()}/${d.id}/codigo`, portal(), {})).json.movil).toBeNull();
+    expect(sms).toHaveLength(0);
+
+    verificadoHace(3 * DIA);
+    falla = true;
+    const otro = await pendiente();
+    expect((await call('POST', `${base()}/${otro.id}/codigo`, portal(), {})).json.movil).toBeNull();
+    expect(sms).toHaveLength(1);
+    expect((await firmar(otro, codigoRecibido())).status).toBe(200);
+    expect(firmasDe(otro.id).find((f) => f.parte === 'cliente')).toMatchObject({ movil: '', correo: ana.email });
   });
 });
 

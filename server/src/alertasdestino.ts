@@ -73,6 +73,8 @@ const POR_TIPO: Record<string, string> = {
   sistema: '/client-area#certificados',
   solicitud_imagenes: '/requests',
   scheduler_task: '/monitor',
+  sms_no_sale: '/client-area#verificacion-movil',
+  sms_tope_global: '/client-area#verificacion-movil',
   system_backup_failed: '/settings#copias-panel',
   traefik_parado: '/monitor',
   tras_reinicio: '/monitor',

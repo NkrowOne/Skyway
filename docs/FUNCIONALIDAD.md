@@ -1870,7 +1870,7 @@ administrador, sin su contenido, de que hay que generarlo de nuevo.
   configurado no se crea el enlace (`sent: false`); sin dirección pública del
   panel, `409 panel_url_missing`.
 - **Recuperación de la cuenta** (`recoverycodes.ts`, `routes/auth.ts`): dos vías
-  que la persona usa sola desde «Recuperar el acceso», en la pantalla de acceso.
+  que la persona usa sola desde «Restablecer la contraseña», en la pantalla de acceso.
   - **Códigos de recuperación**, para cualquier cuenta, también de
     administración. Los genera la propia persona en «Mi perfil» con la sesión del
     navegador y su contraseña actual (un token `sky_` o una cookie sin la
@@ -1896,7 +1896,9 @@ administrador, sin su contenido, de que hay que generarlo de nuevo.
     cuenta existe o es de administración. Es el mismo enlace de restablecimiento
     de arriba (2 h, un uso, revoca tokens, llaves y códigos al canjearse). Límites:
     5 peticiones por IP y 15 minutos, y por cuenta un enlace cada 10 minutos y 3
-    al día, comprobados antes de crear nada (crear uno anula el vigente).
+    al día, comprobados antes de crear nada (crear uno anula el vigente). Con el
+    móvil verificado, canjearlo pide además un código por SMS
+    ([AREA-CLIENTES.md](AREA-CLIENTES.md), «Al restablecer una contraseña»).
   - Echar a alguien de una cuenta borra también sus códigos: cuando otra persona
     le restablece la contraseña, al canjear un enlace o cuando la titular marca
     «revocar accesos» (`revocarCredencialesDeUsuario`). Si no, quien robó la
@@ -5471,7 +5473,7 @@ Los cuerpos son JSON salvo indicación; la subida de archivos es binaria.
 | POST | `/auth/passkey-login/options` | público (rate-limit) | opciones de login con passkey |
 | POST | `/auth/passkey-login` | público (rate-limit) | login con passkey (sin email) |
 | GET | `/auth/password-link/:token` | público (rate-limit) | comprueba un enlace de contraseña (§4): `{ valid: true, email, purpose }` (`invite` o `reset`); `404 invalid_link` si no existe, se usó, caducó o es de un administrador |
-| POST | `/auth/password-link/:token` | público (rate-limit) | `{password}` (8 a 200 caracteres): canjea el enlace, fija la contraseña y revoca sesiones, tokens, llaves de acceso y códigos de recuperación → `{ok}`; `400 validation`, `404 invalid_link`, `429 rate_limited` (20 por IP y 15 min) |
+| POST | `/auth/password-link/:token` | público (rate-limit) | `{password}` (8 a 200 caracteres): canjea el enlace, fija la contraseña y revoca sesiones, tokens, llaves de acceso y códigos de recuperación → `{ok}`. Con el móvil verificado devuelve antes `{codigo}` y se repite con `{password, codigo}`, que además inicia sesión; `400 validation`, `404 invalid_link`, `429 rate_limited` (20 por IP y 15 min) |
 
 ### 7.2 Tokens de API y usuarios
 | Método | Ruta | Nivel | Descripción |

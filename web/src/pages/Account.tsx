@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bot, Fingerprint, KeyRound, Plus, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { CodigosRecuperacion } from '../components/CodigosRecuperacion';
+import { EquiposRecordados } from '../components/EquiposRecordados';
 import { SeccionPerfil as Section } from '../components/SeccionPerfil';
 import { Button, ConfirmModal, CopyButton, ErrorState, Field, Modal, useToast } from '../components/ui';
 import { ApiToken, Me, Passkey } from '../types';
@@ -175,6 +176,7 @@ export default function AccountPage() {
       </Section>
 
       <CodigosRecuperacion />
+      <EquiposRecordados />
 
       <Section
         icon={<Bot size={15} />}
