@@ -152,7 +152,7 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 | `POST /api/portal/accounts/:ws/dominios/:id/dns` · `DELETE …/dns/:registro` | `{ tipo, nombre, valor, prioridad? }` → `{ registro }`; se elimina solo lo que añadió el cliente (`propio`) |
 | `GET /api/portal/accounts/:ws/traslados` | `{ gestion, automatico, moneda, margenDias, extensiones: [{ extension, cuotaCents }], traslados: [{ id, dominio, estado, presupuesto, desde, empresa, codigo, lento, hasta }], preparados }`. `estado`: `por_aceptar`, `por_pagar`, `en_curso`, `hecho`, `fallido` o `cancelado`. `preparados`: los que ha empezado y no ha solicitado |
 | `POST /api/portal/accounts/:ws/traslados/preparar` · `DELETE …` | `{ dominio, empresa? }` → `{ preparado: { dominio, empresa, opciones, segura, caduca, bloqueado, dnsAparte, modo, faltan, desde } }` · `{ dominio }` → `{ ok }`. Ver «Traer un dominio» |
-| `POST /api/portal/accounts/:ws/traslados/codigo` | `{ dominio, codigo }` → `{ traslado }`. Otro código para un traslado con `codigo: 'no_valido'`. Diez al día por cuenta. Exige lo mismo que solicitarlo: cuenta activa, sin deuda y lejos de la caducidad. Errores: `404 transfer_not_found`, `409 transfer_code_sent`, `transfer_rejected`, `transfer_not_available`, `transfer_expired`, `502 transfer_unavailable` |
+| `POST /api/portal/accounts/:ws/traslados/codigo` | `{ dominio, codigo }` → `{ traslado }`. Otro código para un traslado con `codigo: 'no_valido'`. Diez al día por cuenta. Exige lo mismo que solicitarlo: cuenta activa, sin deuda y lejos de la caducidad. Errores: `404 transfer_not_found`, `409 transfer_code_sent`, `transfer_code_same` (es el mismo que no se ha aceptado; si se repite, se envía), `transfer_rejected`, `transfer_not_available`, `transfer_expired`, `502 transfer_unavailable` |
 | `POST /api/portal/accounts/:ws/traslados` | `{ dominio, caducaPronto?, codigo?, cuotaCents, titular: true }` → `201 { traslado }`. `caducaPronto`, obligatoria en un .es: si caduca en `margenDias` días (`400 transfer_expiry` sin ella). Se admite aún `caduca` (AAAA-MM-DD), de una web anterior. Cinco al día por cuenta. Ver «Traer un dominio» |
 | `GET /api/portal/accounts/:ws/servicios` | `{ gestion, servicios: [{ id, nombre, proyecto, clase, estado, desde, dominios, ultimaPublicacion, gestionable }] }`, con el estado real del momento |
 | `POST /api/portal/accounts/:ws/servicios/:id/reiniciar` · `GET …/registro` | `{ ok }` · `{ lineas: [{ at, texto }], hayMas }` |
@@ -320,7 +320,7 @@ Su alojamiento, sus dominios y sus claves de alojamiento (`routes/portalcontrol.
     pregunta al momento, cada dos minutos mientras no contesta (dos horas y media) y después cada media
     hora. En el `GET`, `codigo` es `comprobando`; `comunicado` (`set-auth`: el registro lo tiene);
     `aceptado` (`queued`: el registro ya tramita el traslado) o `no_valido` (`pending-auth` diez minutos
-    después de enviarlo). `lento`: más de dos horas sin saberse. `hasta`: el último día para aceptar el
+    después de enviarlo, o antes si su historial ya anota «AuthCode is invalid»). `lento`: más de dos horas sin saberse. `hasta`: el último día para aceptar el
     correo de Dominios.es, diez días después de enviar el código. Cada estado de Dondominio queda en la
     actividad con su palabra (`domain_transfer_status`), igual que lo que contesta al entregarle un código
     (`domain_transfer_code_sent`) y las líneas nuevas de su historial (`domain/gethistory`), sin el código, correos
@@ -330,7 +330,10 @@ Su alojamiento, sus dominios y sus claves de alojamiento (`routes/portalcontrol.
     cuándo se cobra, cómo darse de baja y las condiciones aceptadas (Legal). A las dos horas sin
     respuesta sale igualmente, sin decir que el código vale, y se avisa a la administración. Con
     `no_valido`, otro correo le lleva a escribir uno nuevo (`POST …/traslados/codigo`), que va al mismo
-    traslado: ni otra solicitud, ni otro presupuesto, ni otro cobro. Si Dondominio lo da por cancelado,
+    traslado: ni otra solicitud, ni otro presupuesto, ni otro cobro. Ese correo explica que Dominios.es
+    envía el código de un .es a la dirección de contacto del dominio (guía de traslados de Red.es, 2024). El último
+    código enviado se compara con una huella que solo está en memoria. Con ella se anota también, una
+    vez por código, si Dondominio lo tiene guardado (`domain/getauthcode`): coincide, es otro o no hay ninguno, nunca cuál. Si Dondominio lo da por cancelado,
     se le dice ese día y puede volver a solicitarlo.
 - **Llevarse el dominio** (`codigotraslado.ts`). El código se envía por correo a su
   titular y nunca va en la respuesta. No lo retienen una deuda, el fin del contrato ni el

@@ -897,7 +897,7 @@ export async function cambiarCodigoEnDondominio(dominio: string, codigo: string)
  * El texto de Dondominio puede repetir el código o una dirección de correo: solo pasan palabras corrientes,
  * fechas, horas, números cortos y el propio dominio.
  */
-const PALABRA = /^(?:\p{L}?\p{Ll}+(?:[-/]\p{Ll}+)*|.{1,3}|\d{1,4}|\d{4}-\d{2}-\d{2}|\d{2}:\d{2}(?::\d{2})?|[Aa]uth[Cc]ode|[Dd]on[Dd]ominio|MrDomain|[Dd]ominios\.es|[Rr]ed\.es)$/u;
+const PALABRA = /^(?:\p{L}?\p{Ll}+(?:[-/]\p{Ll}+)*|\p{Ll}+n't|.{1,3}|\d{1,4}|\d{4}-\d{2}-\d{2}|\d{2}:\d{2}(?::\d{2})?|[Aa]uth[Cc]ode|[Dd]on[Dd]ominio|MrDomain|[Dd]ominios\.es|[Rr]ed\.es)$/u;
 /** Lo que puede ir detrás de «código» sin serlo: con cualquier otra palabra larga se tapa, por si es uno de solo letras. */
 const TRAS_CODIGO = /^(?:.{1,4}|(?:in)?correcto|(?:in)?válido|aceptado|caducado|comunicado|enviado|erróneo|expirado|introducido|pendiente|recibido|rechazado|solicitado|traslado|transferencia|invalid|expired|rejected|accepted|pending)$/iu;
 export function sinDatosReservados(texto: string, dominio: string): string {
@@ -913,11 +913,35 @@ export function sinDatosReservados(texto: string, dominio: string): string {
     .join(' ');
 }
 
-/** Lo que Dondominio ha anotado de un dominio después de `desde` (AAAA-MM-DD hh:mm:ss, su hora), sin datos reservados. */
-export async function historialEnDondominio(dominio: string, desde: string | null, tope: number): Promise<{ cuando: string; texto: string }[]> {
+/** «AuthCode is invalid or hasn't been specified», lo que anotó de nbmio.es el 26-12-2026 al rechazar su código. */
+const CODIGO_RECHAZADO = /\bauth[- ]?code (?:is |was )?(?:invalid|incorrect|not valid)\b|\binvalid auth[- ]?code\b/i;
+
+/**
+ * Lo que Dondominio ha anotado de un dominio después de `desde` (AAAA-MM-DD hh:mm:ss, hora de Madrid), sin datos
+ * reservados. `rechazaCodigo`: esa línea dice que el código no vale; su API solo da «pendiente de authcode».
+ */
+export async function historialEnDondominio(dominio: string, desde: string | null, tope: number): Promise<{ cuando: string; texto: string; rechazaCodigo: boolean }[]> {
   const d = limpiar(dominio);
   const lineas = await historialDd(ddConfigurado(), d).catch((e) => Promise.reject(errorDeProveedor(e)));
-  return lineas.filter((l) => desde === null || l.cuando > desde).slice(-tope).map((l) => ({ cuando: l.cuando, texto: sinDatosReservados(l.texto, d).slice(0, 300) }));
+  return lineas.filter((l) => desde === null || l.cuando > desde).slice(-tope).map((l) => ({ cuando: l.cuando, texto: sinDatosReservados(l.texto, d).slice(0, 300), rechazaCodigo: CODIGO_RECHAZADO.test(l.texto) }));
+}
+
+/**
+ * ¿Guarda Dondominio el código que se le envió para un traslado pendiente? Distingue si no le llegó de si el registro
+ * no lo admite. El código no sale de aquí: solo se dice si coincide. `esElEnviado` es null si ya no hay con qué compararlo.
+ */
+export async function codigoGuardadoEnDondominio(dominio: string, esElEnviado: ((codigo: string) => boolean) | null): Promise<string | null> {
+  try {
+    const codigo = await codigoTrasladoDd(ddConfigurado(), limpiar(dominio));
+    if (!codigo) return 'no guarda ningún código';
+    if (!esElEnviado) return 'guarda un código';
+    return esElEnviado(codigo) ? 'guarda el código enviado' : 'guarda un código distinto del enviado';
+  } catch (e) {
+    // Solo el número: su mensaje puede repetir el código. Sin respuesta, no se sabe nada.
+    if (e instanceof DdError) return e.tipo === 'proveedor' ? `no dice qué código guarda (error ${e.errorCode ?? 'sin número'})` : null;
+    if (e instanceof RegistradorError) return null;
+    throw e;
+  }
 }
 
 /** Dónde se gestiona el dominio en el panel del registrador (para la administración). */

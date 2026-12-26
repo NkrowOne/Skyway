@@ -49,6 +49,8 @@ const dd = {
   /** El estado que da al recibir el código aparte ('': no cambia). */
   trasEntrega: '',
   historial: [] as { ts: string; title: string; message: string }[],
+  /** El código que Dondominio dice tener guardado; 'red' o 'no', si no lo da. */
+  guardado: '',
   /** Lo que ocurre, una vez, mientras contesta por un dominio: su respuesta es la de antes. */
   alMirar: null as (() => Promise<unknown>) | null,
   rdap: null as object | null,
@@ -88,6 +90,10 @@ async function fetchDoble(entrada: any, init: RequestInit = {}): Promise<Respons
     return dd.otroCodigo === 'no' ? responder({ success: false, errorCode: 2012, errorCodeMsg: `Invalid authcode ${params.authcode}` }) : responder({ success: true, errorCode: 0, responseData: { name: params.domain, status: 'transfer-init', ...(dd.coste === '0.00' ? {} : { billing: { total: dd.coste, currency: 'EUR' } }) } });
   }
   if (orden === 'domain/gethistory') return responder({ success: true, errorCode: 0, responseData: { name: params.domain, history: dd.historial } });
+  if (orden === 'domain/getauthcode' && dd.enCamino.has(params.domain)) {
+    if (dd.guardado === 'red') throw new TypeError('fetch failed');
+    return dd.guardado === 'no' ? responder({ success: false, errorCode: 2010, errorCodeMsg: `No ${CODIGO}` }) : responder({ success: true, errorCode: 0, responseData: { name: params.domain, authcode: dd.guardado } });
+  }
   const d = dd.enCuenta.get(params.domain) ?? (dd.enCamino.has(params.domain) && dd.estado ? { status: 'transfer-init', transferStatus: dd.estado } : undefined);
   const entretanto = dd.alMirar;
   dd.alMirar = null;
@@ -146,7 +152,7 @@ afterAll(async () => {
   closeDb();
 });
 beforeEach(() => {
-  Object.assign(dd, { ordenes: [], trasladable: true, coste: '0.00', fallo: '', rdap: rdap(), antes: () => undefined, enCamino: new Set(), estado: '', otroCodigo: '', trasEntrega: '', historial: [], alMirar: null });
+  Object.assign(dd, { ordenes: [], trasladable: true, coste: '0.00', fallo: '', rdap: rdap(), antes: () => undefined, enCamino: new Set(), estado: '', otroCodigo: '', trasEntrega: '', historial: [], guardado: '', alMirar: null });
   falso.ns = CF;
   negocioRun('DELETE FROM traslados_preparados');
   dd.enCuenta.clear();
@@ -406,6 +412,58 @@ describe('qué ha sido del código', () => {
     expect(JSON.stringify(listAudit({ limit: 100 }))).not.toContain(CODIGO);
   });
 
+  it('si Dondominio anota que el código no vale, el cliente lo sabe en ese momento y no lo envía otra vez sin saberlo', async () => {
+    const c = cuenta();
+    dd.estado = 'pending-auth';
+    const madrid = (ms: number) => new Date(ms).toLocaleString('sv-SE', { timeZone: 'Europe/Madrid' });
+    const rechazo = (ms: number) => ({ ts: madrid(ms), title: 'Transfer process', message: "Transfer not initiated. AuthCode is invalid or hasn't been specified." });
+    // El de un intento anterior no cuenta para este código.
+    dd.historial = [rechazo(Date.now() - 60 * MIN)];
+    expect((await pedir(c, 'rechazado.es')).json.traslado.codigo).toBe('comprobando');
+    dd.historial = [rechazo(Date.now() + 2 * MIN), ...dd.historial];
+    await trasladosEntradaTick(Date.now() + 3 * MIN, true);
+    expect((await suyo(c)).codigo).toBe('no_valido');
+    expect(tipos()).toEqual(['domain_transfer_code_rejected']);
+    expect(JSON.stringify(falso.correos.at(-1))).toContain('Busca «AuthCode»');
+    expect(listAudit({ limit: 100 }).some((a) => a.detail?.endsWith("AuthCode is invalid or hasn't been specified."))).toBe(true);
+
+    const antes = entregas('rechazado.es').length;
+    const mismo = await otroCodigo(c, 'rechazado.es', ` ${CODIGO} `);
+    expect([mismo.status, mismo.json.code]).toEqual([409, 'transfer_code_same']);
+    expect(entregas('rechazado.es')).toHaveLength(antes);
+    expect((await suyo(c)).codigo).toBe('no_valido');
+    // Avisado, si insiste se envía: el fallo podía no ser del código.
+    expect((await otroCodigo(c, 'rechazado.es', CODIGO)).json.traslado.codigo).toBe('comprobando');
+    expect(entregas('rechazado.es')).toHaveLength(antes + 1);
+    expect(JSON.stringify([filas('rechazado.es'), falso.correos, listAudit({ limit: 100 })])).not.toContain(CODIGO);
+  });
+
+  it('de un código pendiente se anota si Dondominio lo guarda, una vez y sin decir cuál es', async () => {
+    const c = cuenta();
+    dd.estado = 'pending-auth';
+    const dichos = (d: string) => listAudit({ limit: 100 }).filter((a) => a.detail?.startsWith(`${d}: Dondominio `) && a.action === 'domain_transfer_status').map((a) => a.detail);
+    const mirar = async (d: string, guardado: string, min = 12) => {
+      dd.guardado = guardado;
+      await trasladosEntradaTick(Date.now() + min * MIN, true);
+      return dichos(d);
+    };
+    await pedir(c, 'guardado.es');
+    // Recién enviado no se mira: puede contestar con lo de antes.
+    expect(await mirar('guardado.es', CODIGO, 3)).toEqual([]);
+    expect(await mirar('guardado.es', 'red')).toEqual([]);
+    expect(await mirar('guardado.es', CODIGO)).toEqual(['guardado.es: Dondominio guarda el código enviado']);
+    expect(await mirar('guardado.es', '')).toHaveLength(1);
+    for (const [d, guardado, dice] of [
+      ['distinto.es', 'OTRO-CODIGO-9', 'guarda un código distinto del enviado'],
+      ['vacio.es', '', 'no guarda ningún código'],
+      ['reservado.es', 'no', 'no dice qué código guarda (error 2010)'],
+    ] as const) {
+      await pedir(cuenta(), d);
+      expect(await mirar(d, guardado)).toEqual([`${d}: Dondominio ${dice}`]);
+    }
+    for (const x of [CODIGO, 'OTRO-CODIGO-9']) expect(JSON.stringify([listAudit({ limit: 200 }), falso.correos, falso.avisos])).not.toContain(x);
+  });
+
   it('del historial se tapa lo que puede ser un código, una dirección o un teléfono', () => {
     const casos: [string, string][] = [
       ['AuthCode incorrecto. Código: abcdefgh', 'AuthCode incorrecto. Código: ···'],
@@ -508,7 +566,7 @@ describe('qué ha sido del código', () => {
     const no = await otroCodigo(c, 'malo.es');
     expect([no.status, no.json.code]).toEqual([409, 'transfer_rejected']);
     dd.otroCodigo = 'cuenta';
-    expect((await otroCodigo(c, 'malo.es')).status).toBe(502);
+    expect((await otroCodigo(c, 'malo.es', 'OTRO-CODIGO-3')).status).toBe(502);
     expect(falso.avisos.map((x) => x.paragraphs[0])).toEqual([expect.stringContaining('No se vuelve a intentar automáticamente')]);
     expect((await suyo(c)).codigo).toBe('no_valido');
     dd.otroCodigo = '';

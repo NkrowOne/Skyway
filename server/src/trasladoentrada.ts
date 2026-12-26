@@ -22,6 +22,7 @@
  * aceptó con el código de ese cliente: haber pagado un presupuesto no demuestra que
  * el dominio sea suyo, y ahí lo añade quien ha hecho el traslado.
  */
+import { createHmac, randomBytes } from 'node:crypto';
 import { saludoCorreo, brandName, getPortalSettings, notifyAdmin, savePortalSettings, sendBrandMail } from './brandmail';
 import { lineaTraslado } from './captacioncircuito';
 import { auditSystem } from './audit';
@@ -32,12 +33,12 @@ import { MARGEN_TRASLADO_DIAS } from './condicionescorreo';
 import { DnsPropioError } from './dnspropio';
 import { DominioIncorporado, DominioTrasladadoError, incorporarDominio } from './dominiotrasladado';
 import { DatosDominio, EMPRESAS_DOMINIO, EmpresaDominio, NOMBRE_EMPRESA, SinRegistrarError, datosDelDominio } from './empresadominio';
-import { diaMadrid, fechaLargaMadrid, inicioDiaMadrid } from './fechamadrid';
+import { diaMadrid, diaYHoraMadrid, fechaLargaMadrid, inicioDiaMadrid } from './fechamadrid';
 import { cuentaConContrato, documentoLegal, finDeContrato, registrarAceptacionesLegales } from './legal';
 import { productoDominio } from './provision';
 import { isWorkspaceActive } from './quota';
 import { QuoteError, createQuote, enviarPresupuestoPendiente, getQuote, getQuoteSettings, registrarEnvio } from './quotes';
-import { NombreRegistrador, RegistradorError, Titular, buscarEnRegistradores, cambiarCodigoEnDondominio, datosQueFaltan, desactivarRenovacionAutomatica, extensionDe, historialEnDondominio, registradorConfigurado, renovacionManualDondominio, titularDeCuenta, trasladarADondominio } from './registrador';
+import { NombreRegistrador, RegistradorError, Titular, buscarEnRegistradores, cambiarCodigoEnDondominio, codigoGuardadoEnDondominio, datosQueFaltan, desactivarRenovacionAutomatica, extensionDe, historialEnDondominio, registradorConfigurado, renovacionManualDondominio, titularDeCuenta, trasladarADondominio } from './registrador';
 import { cuandoActivo, siActivo } from './esperavigia';
 import { accountCurrency, customerFromWorkspace } from './routes/launch';
 import type { ProductRow, WorkspaceRow } from './types';
@@ -527,7 +528,11 @@ async function avisarCodigoNoValido(f: Fila, ws: WorkspaceRow): Promise<void> {
       `El código de traslado de ${f.dominio} no se ha aceptado. Puede estar mal escrito o haber caducado: es válido durante 10 días.`,
       `Tu web y tu correo siguen funcionando igual, y el dominio permanece en ${enEmpresa(f)}. Escribir otro código no tiene coste ni inicia otro traslado.`,
     ],
-    pasos: [`Solicita un código nuevo en ${enEmpresa(f)}.`, 'Escríbelo en tu Área de clientes.'],
+    pasos: [
+      `Busca «AuthCode» en la dirección de contacto que tienes en ${enEmpresa(f)}. Si Dominios.es te lo ha enviado, utiliza ese.`,
+      `Si no lo encuentras, solicita uno nuevo en ${enEmpresa(f)}.`,
+      'Escríbelo en tu Área de clientes.',
+    ],
     details: [],
     action: url ? { label: 'Escribir otro código', url } : undefined,
     kind: 'domain_transfer_code_rejected',
@@ -554,8 +559,21 @@ const esperarEntrega = (id: string, codigo: string): void => {
   porEntregar.set(id, { codigo, hasta: Date.now() + ENTREGA_MS, rechazos: 0, enviando: false });
 };
 
+/**
+ * El último código enviado de cada traslado, para no enviar otra vez el que no se ha aceptado sin que el
+ * cliente lo sepa (nbmio.es, 26-12-2026). Es una huella con una clave que solo existe en este proceso: ni ella ni el código se guardan,
+ * y tras un reinicio no se compara.
+ */
+const enviados = new Map<string, string>();
+const CLAVE_HUELLA = randomBytes(32);
+const huellaDe = (id: string, codigo: string): string => createHmac('sha256', CLAVE_HUELLA).update(`${id}\n${codigo}`).digest('hex');
+
+/** El envío de cada traslado del que ya se ha mirado qué guarda Dondominio: una vez por código. */
+const mirados = new Map<string, number>();
+
 function olvidarCodigos(ahora: number): void {
   for (const [id, e] of porEntregar) if (e.hasta < ahora || !enCursoTodavia(id)) porEntregar.delete(id);
+  for (const m of [enviados, mirados]) for (const id of m.keys()) if (!enCursoTodavia(id)) m.delete(id);
 }
 
 const enCursoTodavia = (id: string): boolean => !!negocioGet("SELECT 1 FROM traslados_entrada WHERE id = ? AND estado = 'en_curso'", id);
@@ -565,17 +583,32 @@ const entregado = (dominio: string, estado: string): string => `${dominio}${esta
 /**
  * Copia a la actividad lo que Dondominio ha anotado desde la última vez: es lo único que explica por qué un
  * código entregado sigue pendiente (nbmio.es, 26-12-2026). El cliente no lo ve, y si falla no impide seguir.
+ * Devuelve si alguna de esas líneas, posterior al código enviado, dice que no vale.
  */
-async function copiarHistorial(f: Fila, ws: WorkspaceRow): Promise<void> {
+async function copiarHistorial(f: Fila, ws: WorkspaceRow): Promise<boolean> {
   try {
     const lineas = await historialEnDondominio(f.dominio, f.historial_hasta, HISTORIAL_LINEAS);
     const ultima = lineas.at(-1);
-    if (!ultima || negocioRun('UPDATE traslados_entrada SET historial_hasta = ? WHERE id = ? AND historial_hasta IS ?', ultima.cuando, f.id, f.historial_hasta) === 0) return;
+    if (!ultima || negocioRun('UPDATE traslados_entrada SET historial_hasta = ? WHERE id = ? AND historial_hasta IS ?', ultima.cuando, f.id, f.historial_hasta) === 0) return false;
     for (const l of lineas) auditSystem('domain_transfer_status', `${f.dominio} (historial, ${l.cuando}): ${l.texto}`, { type: 'workspace', id: ws.id });
+    const enviado = diaYHoraMadrid(codigoEnviado(f));
+    return lineas.some((l) => l.rechazaCodigo && l.cuando >= enviado);
   } catch (e) {
     if (!(e instanceof RegistradorError)) throw e;
     console.error('[traslados] No se ha podido leer el historial de un dominio:', e.message);
+    return false;
   }
+}
+
+/** Sigue pendiente del código que se le envió: anota si lo tiene guardado, nunca cuál es. Si no contesta, se mira otra vez. */
+async function mirarGuardado(f: Fila, ws: WorkspaceRow): Promise<void> {
+  const envio = codigoEnviado(f);
+  if (mirados.get(f.id) === envio) return;
+  const huella = enviados.get(f.id);
+  const guardado = await codigoGuardadoEnDondominio(f.dominio, huella ? (codigo) => huellaDe(f.id, codigo) === huella : null);
+  if (!guardado || mirados.get(f.id) === envio) return;
+  mirados.set(f.id, envio);
+  auditSystem('domain_transfer_status', `${f.dominio}: Dondominio ${guardado}`, { type: 'workspace', id: ws.id });
 }
 
 /** Dondominio no recoge el código por algo de nuestra cuenta (acceso, saldo, mantenimiento): el cliente no puede arreglarlo. */
@@ -639,13 +672,15 @@ async function seguirCodigo(f: Fila, ws: WorkspaceRow, ahora: number): Promise<v
     auditSystem('domain_transfer_status', `${f.dominio}: ${dice}`, { type: 'workspace', id: ws.id });
   }
   if (dice === 'pending-auth' && r?.estado !== CANCELADO && porEntregar.has(f.id)) return entregarCodigo(f, ws, ahora);
-  if (dice) await copiarHistorial(f, ws);
+  const rechazado = dice ? await copiarHistorial(f, ws) : false;
   const esperando = ahora - codigoEnviado(f);
   // Recién enviado, el registrador puede contestar todavía con lo de antes: un código sin tramitar o un intento anterior cancelado.
   const reciente = esperando < CODIGO_DE_CAMINO_MS;
   if (!reciente && (r?.estado === CANCELADO || dice === 'cancelled')) return cancelado(f, ws);
+  if (dice === 'pending-auth' && (!reciente || rechazado)) await mirarGuardado(f, ws);
   let estado = ESTADO_CODIGO[dice] ?? f.codigo_estado;
-  if (estado === 'no_valido' && reciente) estado = f.codigo_estado;
+  // Salvo que ya haya anotado que no vale: el cliente lo sabe en ese momento.
+  if (estado === 'no_valido' && reciente && !rechazado) estado = f.codigo_estado;
   if (estado === 'comunicado' && f.codigo_estado === 'aceptado') estado = 'aceptado';
   // Con otro código enviado mientras contestaba, la respuesta es del anterior.
   if (estado !== f.codigo_estado && negocioRun('UPDATE traslados_entrada SET codigo_estado = ? WHERE id = ? AND codigo_at IS ?', estado, f.id, f.codigo_at) === 0) return;
@@ -718,11 +753,18 @@ export async function cambiarCodigo(ws: WorkspaceRow, escrito: string, codigoEsc
   // Lo mismo que al solicitarlo: cerca de la caducidad, su cuota se paga antes, y eso va con presupuesto.
   if (f.caduca_ms !== null && f.caduca_ms < ahora) throw caducado();
   if (f.caduca_ms !== null && f.caduca_ms <= ahora + MARGEN_TRASLADO_DIAS * DIA) throw new TrasladoError(409, 'transfer_not_available', 'El dominio caduca pronto y su traslado no se puede continuar en línea.');
+  // Se avisa una vez: si insiste, se envía, por si el fallo no era del código.
+  const huella = huellaDe(f.id, codigo);
+  if (f.codigo_estado === 'no_valido' && enviados.get(f.id) === huella) {
+    enviados.delete(f.id);
+    throw new TrasladoError(409, 'transfer_code_same', 'Es el mismo código que no se ha aceptado. Solicita uno nuevo.');
+  }
   // Antes de enviarlo: dos pulsaciones no envían dos códigos.
   if (negocioRun("UPDATE traslados_entrada SET codigo_estado = 'comprobando', codigo_at = ?, avisado = NULL WHERE id = ? AND estado = 'en_curso' AND codigo_estado = 'no_valido'", ahora, f.id) === 0) {
     throw new TrasladoError(409, 'transfer_code_sent', 'El código ya se ha enviado.');
   }
   let sinRespuesta = false;
+  enviados.set(f.id, huella);
   try {
     const { costeCents, estado } = await cambiarCodigoEnDondominio(dominio, codigo);
     auditSystem('domain_transfer_code_sent', entregado(dominio, estado), { type: 'workspace', id: ws.id });
@@ -733,6 +775,8 @@ export async function cambiarCodigo(ws: WorkspaceRow, escrito: string, codigoEsc
     if (sinRespuesta) auditSystem('domain_transfer_status', `${dominio}: Dondominio no ha contestado al enviarle el código`, { type: 'workspace', id: ws.id });
     else {
       negocioRun("UPDATE traslados_entrada SET codigo_estado = 'no_valido', codigo_at = ?, avisado = ? WHERE id = ?", f.codigo_at, f.avisado, f.id);
+      // Si no le ha llegado, el mismo código se puede volver a enviar.
+      if (!(e instanceof RegistradorError) || e.code !== 'proveedor') enviados.delete(f.id);
       if (!(e instanceof RegistradorError)) throw e;
       if (e.code === 'red') {
         await avisarFalloNuestro(ws, { ...f, codigo_at: ahora }, e, false);
@@ -763,6 +807,7 @@ async function automaticamente(ws: WorkspaceRow, dominio: string, codigo: string
   // Sin presupuesto que lo pruebe: la versión de las condiciones que ha aceptado al pedirlo.
   registrarAceptacionesLegales(ws.id, { dominios: documentoLegal('dominios') }, { via: 'client_portal', ip: quien.ip, ua: quien.ua, nombre: quien.nombre, userId: quien.id, quoteId: null });
   esperarEntrega(fila.id, codigo);
+  enviados.set(fila.id, huellaDe(fila.id, codigo));
   try {
     const { costeCents, referencia } = await trasladarADondominio({ dominio, codigo, titular });
     negocioRun('UPDATE traslados_entrada SET confirmado = 1, referencia = ? WHERE id = ?', referencia, fila.id);
