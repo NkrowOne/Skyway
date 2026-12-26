@@ -1262,6 +1262,7 @@ export const TIPO_CORREO: Record<string, string> = {
   ai_key: 'clave de IA',
   ai_model_change: 'cambio del modelo de IA',
   access_alojamiento: 'clave de alojamiento',
+  domain_transfer_waiting: 'comprobación del código de traslado',
   domain_transfer_requested: 'traslado de dominio pedido',
   domain_transfer_code_rejected: 'código de traslado no válido',
   domain_transfer_code_notice: 'aviso de código de traslado solicitado',

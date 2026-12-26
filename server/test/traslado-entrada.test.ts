@@ -208,6 +208,9 @@ describe('.es automático', () => {
     expect(m.details[0]).toEqual({ label: 'Fecha límite', value: hasta });
     expect(m.subject).toBe('Falta un paso: acepta el traslado de aceptar.es');
     expect(m.pasos[0]).toMatch(/plandedominios@red\.es.*contacto que tienes en IONOS/);
+    // Red.es exige iniciar sesión y volver después al correo (26-12-2026): sin el segundo «Acepte» no se acepta.
+    expect(m.pasos.at(-1)).toMatch(/Vuelve al correo y pulsa «Acepte» otra vez/);
+    expect(m.enlace.url).toMatch(/^https:\/\/www\.nic\.es\//);
     falso.correos.length = 0;
     await pedir(c, 'sin-empresa.es');
     expect(falso.correos[0].pasos[0]).toContain('contacto que tienes en tu proveedor actual');
@@ -330,7 +333,10 @@ describe('qué ha sido del código', () => {
     const c = cuenta();
     dd.estado = 'init';
     expect((await pedir(c, 'espera.es')).json.traslado.codigo).toBe('comprobando');
-    expect(tipos()).toEqual([]);
+    // Al momento: que tarde es normal, y lo que ha aceptado. El de los pasos no lo repite.
+    expect(tipos()).toEqual(['domain_transfer_waiting']);
+    const [espera] = falso.correos;
+    for (const dato of ['Puede tardar varias horas', 'espera.es', '12,00', 'darte de baja', 'https://nubimio.test/dominios', 'no se cobra']) expect(JSON.stringify(espera)).toContain(dato);
     // Muy por delante de las pasadas que fuerzan otras pruebas.
     const ahora = Date.now() + 60 * DAY;
     negocioRun("UPDATE traslados_entrada SET codigo_at = ? WHERE dominio = 'espera.es'", ahora);
@@ -342,7 +348,8 @@ describe('qué ha sido del código', () => {
     dd.estado = 'set-auth';
     await trasladosEntradaTick(ahora + 34 * MIN);
     expect((await suyo(c)).codigo).toBe('comunicado');
-    expect(tipos()).toEqual(['domain_transfer_requested']);
+    expect(tipos()).toEqual(['domain_transfer_waiting', 'domain_transfer_requested']);
+    expect(JSON.stringify(falso.correos[1])).not.toMatch(/12,00|darte de baja/);
     const estados = listAudit({ limit: 100 }).filter((a) => a.action === 'domain_transfer_status' && a.detail?.startsWith('espera.es')).map((a) => a.detail);
     expect(estados.sort()).toEqual(['espera.es: init', 'espera.es: set-auth']);
     // Ya se sabe: hasta la siguiente pasada completa no se pregunta más.
@@ -351,22 +358,41 @@ describe('qué ha sido del código', () => {
     expect(dd.ordenes).toHaveLength(antes);
   });
 
-  it('sin respuesta en dos horas: lo ve el cliente, se avisa una vez y recibe sus condiciones', async () => {
+  it('sin respuesta en seis horas: lo ve el cliente y se avisa una vez; al saberse, recibe los pasos', async () => {
     const c = cuenta();
     dd.estado = '';
     await pedir(c, 'lento.es');
-    await trasladosEntradaTick(Date.now() + 100 * MIN, true);
-    expect([tipos(), falso.avisos]).toEqual([[], []]);
-    await trasladosEntradaTick(Date.now() + 130 * MIN, true);
+    await trasladosEntradaTick(Date.now() + 5 * 60 * MIN, true);
+    expect([tipos(), falso.avisos]).toEqual([['domain_transfer_waiting'], []]);
+    await trasladosEntradaTick(Date.now() + 6.1 * 60 * MIN, true);
     expect(falso.avisos).toMatchObject([{ subject: 'Código de traslado sin respuesta: lento.es', workspaceId: c.ws.id }]);
-    expect(tipos()).toEqual(['domain_transfer_requested']);
-    expect(falso.correos[0].paragraphs[1]).toMatch(/Cuando recibas el correo de Dominios\.es/);
-    negocioRun("UPDATE traslados_entrada SET codigo_at = codigo_at - ? WHERE dominio = 'lento.es'", 130 * MIN);
+    negocioRun("UPDATE traslados_entrada SET codigo_at = codigo_at - ? WHERE dominio = 'lento.es'", 6.1 * 60 * MIN);
     expect(await suyo(c)).toMatchObject({ codigo: 'comprobando', lento: true });
-    // Al saberse después, no se repite.
     dd.estado = 'queued';
-    await trasladosEntradaTick(Date.now() + 170 * MIN, true);
-    expect(tipos()).toHaveLength(1);
+    await trasladosEntradaTick(Date.now() + 7 * 60 * MIN, true);
+    await trasladosEntradaTick(Date.now() + 8 * 60 * MIN, true);
+    expect(tipos()).toEqual(['domain_transfer_waiting', 'domain_transfer_requested']);
+  });
+
+  it('el caso de nbmio.es: rechazado con la solicitud, entregado otra vez y horas pendiente; el código valía', async () => {
+    const c = cuenta();
+    dd.estado = 'init';
+    await pedir(c, 'nbmio.es');
+    const nota = (ms: number, message: string) => ({ ts: new Date(ms).toLocaleString('sv-SE', { timeZone: 'Europe/Madrid' }), title: 'Transfer process', message });
+    // A los siete minutos lo rechaza: se entrega aparte y no se le dice al cliente.
+    dd.estado = 'pending-auth';
+    dd.historial = [nota(Date.now() + 7 * MIN, "Transfer not initiated. AuthCode is invalid or hasn't been specified.")];
+    for (const min of [8, 20, 60, 130, 23 * 60]) {
+      await trasladosEntradaTick(Date.now() + min * MIN, true);
+      expect((await suyo(c)).codigo).toBe('comprobando');
+    }
+    expect(entregas('nbmio.es')).toHaveLength(1);
+    expect(tipos()).toEqual(['domain_transfer_waiting']);
+    dd.historial.unshift(nota(Date.now() + 23.2 * 60 * MIN, 'Transfer approved. Pending Registrar'));
+    dd.estado = 'queued';
+    await trasladosEntradaTick(Date.now() + 23.5 * 60 * MIN, true);
+    expect(await suyo(c)).toMatchObject({ codigo: 'aceptado' });
+    expect(tipos()).toEqual(['domain_transfer_waiting', 'domain_transfer_requested']);
   });
 
   const entregas = (dominio: string) => dd.ordenes.filter((o) => o.orden === 'domain/transferrestart' && o.params.domain === dominio);
@@ -417,7 +443,7 @@ describe('qué ha sido del código', () => {
     dd.historial = [rechazo(Date.now() + 2 * MIN), ...dd.historial];
     await trasladosEntradaTick(Date.now() + 3 * MIN, true);
     expect((await suyo(c)).codigo).toBe('no_valido');
-    expect(tipos()).toEqual(['domain_transfer_code_rejected']);
+    expect(tipos()).toEqual(['domain_transfer_waiting', 'domain_transfer_code_rejected']);
     expect(JSON.stringify(falso.correos.at(-1))).toContain('Busca «AuthCode»');
     expect(listAudit({ limit: 100 }).some((a) => a.detail?.endsWith("AuthCode is invalid or hasn't been specified."))).toBe(true);
 
@@ -465,7 +491,7 @@ describe('qué ha sido del código', () => {
     expect(new Set(falso.avisos.map((a) => a.dedupeKey)).size).toBe(1);
     expect(falso.avisos[0].subject).toBe('Código de traslado sin entregar: tarde.es');
     expect(falso.avisos[0].paragraphs[0]).toContain('error 1100');
-    expect(tipos()).toEqual(['domain_transfer_requested']);
+    expect(tipos()).toEqual(['domain_transfer_waiting', 'domain_transfer_requested']);
 
     const d = cuenta();
     Object.assign(dd, { estado: 'init', trasEntrega: '' });
@@ -473,6 +499,10 @@ describe('qué ha sido del código', () => {
     dd.estado = 'pending-auth';
     await trasladosEntradaTick(Date.now() + 31 * MIN, true);
     expect(entregas('olvidado.es')).toHaveLength(0);
+    // Sin nada anotado, un día entero de margen antes de solicitarle otro.
+    await trasladosEntradaTick(Date.now() + 23 * 60 * MIN, true);
+    expect((await suyo(d)).codigo).toBe('comprobando');
+    await trasladosEntradaTick(Date.now() + 25 * 60 * MIN, true);
     expect((await suyo(d)).codigo).toBe('no_valido');
   });
 
@@ -505,7 +535,7 @@ describe('qué ha sido del código', () => {
     const c = cuenta();
     dd.estado = 'pending-auth';
     await pedir(c, 'dudoso.es');
-    await trasladosEntradaTick(Date.now() + 11 * MIN, true);
+    await trasladosEntradaTick(Date.now() + 25 * 60 * MIN, true);
     dd.otroCodigo = 'red';
     expect((await otroCodigo(c, 'dudoso.es')).json.traslado.codigo).toBe('comprobando');
     Object.assign(dd, { otroCodigo: '', trasEntrega: 'set-auth' });
@@ -526,10 +556,10 @@ describe('qué ha sido del código', () => {
     expect(entregas('malo.es')).toHaveLength(3);
     expect(JSON.stringify(listAudit({ limit: 100 }))).toContain('error 2012');
     expect((await suyo(c)).codigo).toBe('no_valido');
-    expect(tipos()).toEqual(['domain_transfer_code_rejected']);
-    expect(falso.correos[0].action.url).toContain('dominio=malo.es');
+    expect(tipos()).toEqual(['domain_transfer_waiting', 'domain_transfer_code_rejected']);
+    expect(falso.correos[1].action.url).toContain('dominio=malo.es');
     await trasladosEntradaTick(Date.now() + 45 * MIN, true);
-    expect(falso.correos).toHaveLength(1);
+    expect(falso.correos).toHaveLength(2);
 
     const no = await otroCodigo(c, 'malo.es');
     expect([no.status, no.json.code]).toEqual([409, 'transfer_rejected']);
@@ -541,7 +571,7 @@ describe('qué ha sido del código', () => {
     dd.estado = 'set-auth';
     const si = await otroCodigo(c, 'malo.es');
     expect(si.json.traslado).toMatchObject({ codigo: 'comunicado', presupuesto: null });
-    expect(tipos()).toEqual(['domain_transfer_code_rejected', 'domain_transfer_requested']);
+    expect(tipos()).toEqual(['domain_transfer_waiting', 'domain_transfer_code_rejected', 'domain_transfer_requested']);
     expect(pedidos()).toHaveLength(1);
     expect(filas('malo.es')).toHaveLength(1);
     expect(dd.ordenes.filter((o) => o.orden === 'domain/transferrestart').at(-1)!.params).toMatchObject({ domain: 'malo.es', authcode: 'OTRO-CODIGO-2' });
@@ -552,7 +582,7 @@ describe('qué ha sido del código', () => {
     const c = cuenta();
     dd.estado = 'pending-auth';
     await pedir(c, 'ajeno.es');
-    await trasladosEntradaTick(Date.now() + 11 * MIN, true);
+    await trasladosEntradaTick(Date.now() + 25 * 60 * MIN, true);
     const otra = cuenta();
     expect((await otroCodigo(otra, 'ajeno.es')).status).toBe(404);
     expect((await otroCodigo(c, 'ajeno.es', ' ')).json.code).toBe('transfer_code');
@@ -576,11 +606,11 @@ describe('qué ha sido del código', () => {
   });
 
   it('un «cancelado» o un plazo del intento anterior no cierran el traslado que se acaba de reenviar', async () => {
-    for (const [dominio, espera] of [['reenviado.es', 40 * MIN], ['vencido.es', 16 * DAY]] as const) {
+    for (const [dominio, espera] of [['reenviado.es', 26 * 60 * MIN], ['vencido.es', 16 * DAY]] as const) {
       const c = cuenta();
       dd.estado = 'pending-auth';
       await pedir(c, dominio);
-      await trasladosEntradaTick(Date.now() + 11 * MIN, true);
+      await trasladosEntradaTick(Date.now() + 25 * 60 * MIN, true);
       falso.correos.length = 0;
       if (dominio === 'reenviado.es') dd.enCuenta.set(dominio, { status: 'transfer-cancel', transferStatus: 'cancelled' });
       else dd.enCamino.delete(dominio);
@@ -602,7 +632,7 @@ describe('qué ha sido del código', () => {
     const c = cuenta();
     dd.estado = 'pending-auth';
     await pedir(c, 'limites.es');
-    await trasladosEntradaTick(Date.now() + 11 * MIN, true);
+    await trasladosEntradaTick(Date.now() + 25 * 60 * MIN, true);
     const antes = entregas('limites.es').length;
     updateWorkspace(c.ws.id, { status: 'suspended' });
     expect((await otroCodigo(c, 'limites.es')).json.code).toBe('account_suspended');
@@ -915,9 +945,9 @@ describe('aislado', () => {
     dd.enCuenta.set('vuelve.es', { status: 'active', tsExpir: fecha(200) });
     await trasladosEntradaTick(Date.now(), true);
     expect(listSubscriptions(a.ws.id).filter((s) => s.status === 'active')).toHaveLength(1);
-    // Ha llegado antes de saberse nada del código: las condiciones van en este correo.
-    expect(falso.correos.map((m) => m.kind)).toEqual(['domain_transferred_in']);
-    expect(JSON.stringify(falso.correos[0])).toMatch(/darte de baja.*versión 1\.0/);
+    // Ha llegado antes de saberse nada del código: las condiciones van en el primero y no se repiten.
+    expect(falso.correos.map((m) => m.kind)).toEqual(['domain_transfer_waiting', 'domain_transferred_in']);
+    expect(falso.correos.map((m) => /darte de baja.*versión 1\.0/.test(JSON.stringify(m)))).toEqual([true, false]);
   });
 
   it('si reaparece con otra referencia o con otra caducidad, lo decide una persona', async () => {

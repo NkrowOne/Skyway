@@ -52,15 +52,25 @@ const PLAZO_DIAS = 15;
 const CADA_MS = 30 * 60_000;
 /** Mientras se comprueba un código, el cliente está esperando: se pregunta más a menudo. */
 const CADA_CODIGO_MS = 2 * 60_000;
-/** Lo que se le da al registrador para tramitar un código antes de decir que no vale. */
+/** Recién enviado, el registrador puede contestar todavía con el intento anterior. */
 const CODIGO_DE_CAMINO_MS = 10 * 60_000;
+/**
+ * Lo que puede estar «pendiente de authcode» sin que el código sea malo. El de nbmio.es (26-12-2026) valía y
+ * estuvo así cuatro horas: Dondominio lo rechazó con la solicitud y lo aprobó más de hora y media después de
+ * entregárselo otra vez. Pedir otro antes de tiempo solo confunde al cliente.
+ */
+const CODIGO_PENDIENTE_MS = DIA;
 /** Cuánto se recuerda un código que Dondominio todavía no ha recogido, y cuántas veces puede rechazarlo. */
 const ENTREGA_MS = 30 * 60_000;
 const ENTREGA_INTENTOS = 3;
 /** Cuántas líneas nuevas del historial del registrador se copian de una vez. */
 const HISTORIAL_LINEAS = 6;
-/** Sin respuesta en este tiempo, el cliente ve que está tardando y se avisa a la administración. */
-const CODIGO_LENTO_MS = 2 * 3_600_000;
+/** Sin respuesta en este tiempo, el cliente ve que está tardando y se avisa a la administración. Tardar horas es lo normal. */
+const CODIGO_LENTO_MS = 6 * 3_600_000;
+/** Si no salió al solicitarlo, cuándo se le confirma por escrito lo que ha aceptado, aunque no se sepa del código. */
+const CONFIRMAR_MS = 2 * 3_600_000;
+/** Donde se crea la contraseña de Dominios.es: sin iniciar sesión allí no se puede aceptar un traslado (correo de Red.es, 26-12-2026). */
+const CONTRASENA_DOMINIOS_ES = 'https://www.nic.es/sgnd/contacto/passRecoverInicializar.action';
 /** Lo que se guarda un traslado a medio preparar, y cuántos por cuenta. */
 const PREPARADO_DIAS = 60;
 const MAX_PREPARADOS = 20;
@@ -74,6 +84,7 @@ type Extension = 'es' | 'com';
  * traslado. No es lo mismo, y nunca se le dice al cliente que vale un código que solo se ha enviado.
  */
 export type EstadoCodigo = 'comprobando' | 'comunicado' | 'aceptado' | 'no_valido';
+type Aviso = 'espera' | 'aceptar' | 'codigo';
 interface Fila {
   id: string;
   workspace_id: string;
@@ -91,7 +102,7 @@ interface Fila {
   /** Lo último que dijo el registrador, con sus palabras. */
   registrador_estado: string | null;
   /** Lo que se le ha escrito al cliente sobre el código que hay ahora. */
-  avisado: 'aceptar' | 'codigo' | null;
+  avisado: Aviso | null;
   caduca_ms: number | null;
   /** La hora, según el registrador, de lo último que se ha copiado de su historial a la actividad. */
   historial_hasta: string | null;
@@ -450,9 +461,9 @@ const enlaceGuia = (dominio: string): string | null => {
   return web ? `${web}/clientes/dominios/traer?dominio=${encodeURIComponent(dominio)}&paso=aceptar` : null;
 };
 
-/** Una sola vez por código, aunque coincidan la solicitud y la pasada periódica. */
-const apuntarAviso = (f: Fila, aviso: 'aceptar' | 'codigo'): boolean =>
-  negocioRun('UPDATE traslados_entrada SET avisado = ? WHERE id = ? AND codigo_at IS ? AND avisado IS NOT ?', aviso, f.id, f.codigo_at, aviso) > 0;
+/** Una sola vez por código, aunque coincidan la solicitud y la pasada periódica. El de espera, solo si no ha salido ningún otro. */
+const apuntarAviso = (f: Fila, aviso: Aviso): boolean =>
+  negocioRun(`UPDATE traslados_entrada SET avisado = ? WHERE id = ? AND codigo_at IS ? AND avisado IS ${aviso === 'espera' ? 'NULL' : 'NOT ?'}`, aviso, f.id, f.codigo_at, ...(aviso === 'espera' ? [] : [aviso])) > 0;
 
 /** Lo que Legal pide confirmar por escrito, además de la cuota y su fecha. */
 function renovacionYCondiciones(): string[] {
@@ -464,22 +475,56 @@ function renovacionYCondiciones(): string[] {
 }
 
 /**
- * Lo primero, lo que le queda por hacer: sin aceptar el correo de Dominios.es no hay traslado (Eduardo,
- * 26-12-2026). Su remitente y sus botones, de dondominio.com/es/help/158, consultado ese día.
- * Debajo, la confirmación en soporte duradero que pide Legal (25-12-2026) cuando no hay presupuesto: qué se ha
- * aceptado, desde cuándo se cobra y cómo dejarlo. Por eso sale aunque no se sepa todavía del código.
+ * La confirmación en soporte duradero que pide Legal (25-12-2026) cuando no hay presupuesto: qué se ha aceptado,
+ * desde cuándo se cobra y cómo dejarlo. Va una vez, en el primer correo que sale.
+ */
+function loAceptado(f: Fila, ws: WorkspaceRow): { paragraphs: string[]; details: { label: string; value: string }[] } {
+  return {
+    paragraphs: ['Por el traslado no se paga nada. La cuota anual empieza en la fecha de caducidad y su factura se emite 30 días antes. Si el traslado no se completa, no se cobra.', ...renovacionYCondiciones()],
+    details: [
+      { label: 'Cuota anual', value: `${importe(f.cuota_cents, accountCurrency(ws).toUpperCase())} + IVA` },
+      { label: 'Desde', value: f.caduca_ms === null ? 'La fecha de caducidad que ya tiene' : new Date(f.caduca_ms).toLocaleDateString('es-ES', { timeZone: 'UTC', dateStyle: 'long' }) },
+    ],
+  };
+}
+
+/** Al solicitarlo, si todavía no se sabe del código: que tarde horas es normal y no hay nada que hacer. */
+async function avisarEspera(f: Fila, ws: WorkspaceRow): Promise<void> {
+  if (!apuntarAviso(f, 'espera')) return;
+  const { correo } = await direccionDeAviso(ws);
+  const url = enlaceGuia(f.dominio);
+  const aceptado = loAceptado(f, ws);
+  const r = !correo ? null : await sendBrandMail({
+    to: correo,
+    subject: `Estamos comprobando el código de ${f.dominio}`,
+    label: 'Dominio',
+    preheader: 'Puede tardar varias horas. No tienes que hacer nada.',
+    heading: 'Hemos solicitado el traslado',
+    paragraphs: [
+      saludoCorreo(ws.contact_name?.trim() || ws.name),
+      `Estamos comprobando el código de ${f.dominio}. **Puede tardar varias horas y no tienes que hacer nada.** Tu web y tu correo siguen funcionando igual.`,
+      'Cuando se acepte, Dominios.es te enviará un correo para que confirmes el traslado. Te escribiremos también, con los pasos.',
+      ...aceptado.paragraphs,
+    ],
+    details: [{ label: 'Dominio', value: f.dominio }, ...aceptado.details],
+    action: url ? { label: 'Ver el estado del traslado', url } : undefined,
+    kind: 'domain_transfer_waiting',
+    workspaceId: ws.id,
+  });
+  if (!r?.ok) auditSystem('domain_transfer_unconfirmed_mail', f.dominio, { type: 'workspace', id: ws.id });
+}
+
+/**
+ * Lo que le queda por hacer: sin aceptar el correo de Dominios.es no hay traslado (Eduardo, 26-12-2026). Los pasos,
+ * los del correo que envía Red.es (nbmio.es, 26-12-2026): se inicia sesión en su panel y después hay que volver al
+ * correo a confirmarlo. Los mismos que en la pantalla de la web (`TT.aceptar`): se cambian a la vez.
  */
 async function avisarAceptar(f: Fila, ws: WorkspaceRow): Promise<void> {
   if (!apuntarAviso(f, 'aceptar')) return;
   const { correo } = await direccionDeAviso(ws);
   const url = enlaceGuia(f.dominio);
   const hasta = fechaLargaMadrid(aceptarHasta(codigoEnviado(f)));
-  const situacion = {
-    aceptado: `Dominios.es ha aceptado el código de ${f.dominio}. **Solo falta que aceptes el traslado.**`,
-    comunicado: `Dominios.es ya tiene el código de ${f.dominio}. **Solo falta que aceptes el traslado.**`,
-    comprobando: `Hemos solicitado el traslado de ${f.dominio}. **Cuando recibas el correo de Dominios.es, acéptalo.**`,
-    no_valido: '',
-  }[f.codigo_estado];
+  const aceptado = f.avisado === 'espera' ? null : loAceptado(f, ws);
   const r = !correo ? null : await sendBrandMail({
     to: correo,
     subject: `Falta un paso: acepta el traslado de ${f.dominio}`,
@@ -488,24 +533,20 @@ async function avisarAceptar(f: Fila, ws: WorkspaceRow): Promise<void> {
     heading: 'Acepta el correo de Dominios.es',
     paragraphs: [
       saludoCorreo(ws.contact_name?.trim() || ws.name),
-      situacion,
+      `Dominios.es ${f.codigo_estado === 'aceptado' ? 'ha aceptado' : 'ya tiene'} el código de ${f.dominio}. **Solo falta que aceptes el traslado.**`,
       `Si no lo aceptas en plazo, el traslado se cancela y el dominio permanece en ${enEmpresa(f)}.`,
       `En el correo de Dominios.es aparece «SCIP»: es el registrador con el que ${brandName()} gestiona los dominios .es.`,
-      'Por el traslado no se paga nada. La cuota anual empieza en la fecha de caducidad y su factura se emite 30 días antes. Si el traslado no se completa, no se cobra.',
-      ...renovacionYCondiciones(),
+      ...(aceptado?.paragraphs ?? []),
     ],
     pasos: [
       `Abre el correo de **plandedominios@red.es**. Llega a la dirección de contacto que tienes en ${enEmpresa(f)}.`,
-      'Pulsa «Acepte».',
-      'En la página que se abre, deja marcado «Sí» y pulsa «Acepto».',
+      'Crea tu contraseña de Dominios.es con el identificador que aparece en ese correo. Si ya la tienes, continúa.',
+      'Pulsa «Acepte» en el correo e inicia sesión con ese identificador y tu contraseña.',
+      '**Vuelve al correo y pulsa «Acepte» otra vez** para confirmarlo.',
     ],
-    details: [
-      { label: 'Fecha límite', value: hasta },
-      { label: 'Dominio', value: f.dominio },
-      { label: 'Cuota anual', value: `${importe(f.cuota_cents, accountCurrency(ws).toUpperCase())} + IVA` },
-      { label: 'Desde', value: f.caduca_ms === null ? 'La fecha de caducidad que ya tiene' : new Date(f.caduca_ms).toLocaleDateString('es-ES', { timeZone: 'UTC', dateStyle: 'long' }) },
-    ],
-    action: url ? { label: 'Ver el estado del traslado', url } : undefined,
+    details: [{ label: 'Fecha límite', value: hasta }, { label: 'Dominio', value: f.dominio }, ...(aceptado?.details ?? [])],
+    action: url ? { label: 'Ver los pasos', url } : undefined,
+    enlace: { label: 'Crear la contraseña de Dominios.es', url: CONTRASENA_DOMINIOS_ES },
     kind: 'domain_transfer_requested',
     workspaceId: ws.id,
   });
@@ -542,8 +583,9 @@ async function avisarCodigoNoValido(f: Fila, ws: WorkspaceRow): Promise<void> {
 }
 
 /**
- * Los estados de un traslado en Dondominio (su API, tabla 5.27.2, consultada el 26-12-2026). Los demás
- * (`init`, `pending-registry` o uno nuevo) no dicen nada del código, y se sigue preguntando.
+ * Los estados de un traslado en Dondominio (su API, tabla 5.27.2, consultada el 26-12-2026). `queued` es el que dio
+ * nbmio.es al aprobarse, a la vez que salía el correo de Dominios.es. Los demás (`init`, `pending-registry` o uno
+ * nuevo) no dicen nada del código, y se sigue preguntando.
  */
 const ESTADO_CODIGO: Record<string, EstadoCodigo> = { 'set-auth': 'comunicado', queued: 'aceptado', completed: 'aceptado', 'pending-auth': 'no_valido' };
 
@@ -627,7 +669,8 @@ async function entregarCodigo(f: Fila, ws: WorkspaceRow, ahora: number): Promise
     const { costeCents, estado } = await cambiarCodigoEnDondominio(f.dominio, e.codigo);
     porEntregar.delete(f.id);
     auditSystem('domain_transfer_code_sent', entregado(f.dominio, estado), { type: 'workspace', id: ws.id });
-    negocioRun("UPDATE traslados_entrada SET codigo_at = ? WHERE id = ? AND estado = 'en_curso' AND codigo_at IS ?", ahora, f.id, f.codigo_at);
+    // La hora de ahora, no la del principio de la pasada: el rechazo de la solicitud puede estar anotado entre las dos.
+    negocioRun("UPDATE traslados_entrada SET codigo_at = ? WHERE id = ? AND estado = 'en_curso' AND codigo_at IS ?", Math.max(ahora, Date.now()), f.id, f.codigo_at);
     if (costeCents !== 0) await anotarCoste(ws, f, costeCents, `traslado-coste:${f.id}:${ahora}`);
   } catch (err) {
     e.enviando = false;
@@ -664,8 +707,8 @@ async function seguirCodigo(f: Fila, ws: WorkspaceRow, ahora: number): Promise<v
   const reciente = esperando < CODIGO_DE_CAMINO_MS;
   if (!reciente && (r?.estado === CANCELADO || dice === 'cancelled')) return cancelado(f, ws);
   let estado = ESTADO_CODIGO[dice] ?? f.codigo_estado;
-  // Salvo que ya haya anotado que no vale: el cliente lo sabe en ese momento.
-  if (estado === 'no_valido' && reciente && !rechazado) estado = f.codigo_estado;
+  // Puede estar horas pendiente con un código bueno. Si ha anotado que el entregado no vale, el cliente lo sabe en ese momento.
+  if (estado === 'no_valido' && esperando < CODIGO_PENDIENTE_MS && !rechazado) estado = f.codigo_estado;
   if (estado === 'comunicado' && f.codigo_estado === 'aceptado') estado = 'aceptado';
   // Con otro código enviado mientras contestaba, la respuesta es del anterior.
   if (estado !== f.codigo_estado && negocioRun('UPDATE traslados_entrada SET codigo_estado = ? WHERE id = ? AND codigo_at IS ?', estado, f.id, f.codigo_at) === 0) return;
@@ -673,14 +716,15 @@ async function seguirCodigo(f: Fila, ws: WorkspaceRow, ahora: number): Promise<v
   const actual = { ...f, codigo_estado: estado };
   if (estado === 'no_valido') return avisarCodigoNoValido(actual, ws);
   const lento = estado === 'comprobando' && esperando > CODIGO_LENTO_MS;
-  if (estado !== 'comprobando' || lento) await avisarAceptar(actual, ws);
+  if (estado !== 'comprobando') await avisarAceptar(actual, ws);
+  else if (esperando > CONFIRMAR_MS) await avisarEspera(actual, ws);
   const clave = `traslado-codigo:${f.id}:${codigoEnviado(f)}`;
   if (!lento || yaAvisado(clave)) return;
   await notifyAdmin({
     subject: `Código de traslado sin respuesta: ${f.dominio}`,
     label: 'Dominio',
     heading: 'No se sabe si un código de traslado es válido',
-    paragraphs: ['Han pasado dos horas y Dondominio no dice si Dominios.es lo ha aceptado. Revisa el dominio en su panel: si no tiene el código, el cliente no recibirá el correo para aceptar el traslado.'],
+    paragraphs: ['Han pasado seis horas y Dondominio no dice si Dominios.es lo ha aceptado. Lo habitual son varias horas. Se sigue preguntando y, si a las 24 horas sigue esperando el código, se le solicita otro al cliente automáticamente. Si el historial del dominio en Dondominio no lo explica, consulta a su soporte.'],
     details: [{ label: 'Cuenta', value: ws.name }, { label: 'Dominio', value: f.dominio }, { label: 'Estado en Dondominio', value: dice || 'No consta' }],
     workspaceId: ws.id,
     dedupeKey: clave,
@@ -820,7 +864,9 @@ async function automaticamente(ws: WorkspaceRow, dominio: string, codigo: string
     if (e.code === 'no_disponible') throw noAdmitido();
     throw new TrasladoError(409, 'transfer_rejected', 'El registrador no ha aceptado el traslado. Comprueba el código y que el dominio esté desbloqueado.');
   }
-  return conRespuesta(fila.id, ws);
+  const t = await conRespuesta(fila.id, ws);
+  if (t.codigo === 'comprobando') await avisarEspera(negocioGet<Fila>('SELECT * FROM traslados_entrada WHERE id = ?', fila.id)!, ws);
+  return t;
 }
 
 export async function pedirTraslado(ws: WorkspaceRow, p: PeticionTrasladoEntrada, quien: QuienPide): Promise<TrasladoDeCuenta> {
@@ -880,7 +926,7 @@ async function terminado(f: Fila, ws: WorkspaceRow, { expiraMs, anioCargado }: D
         ? `Al trasladarlo le quedaban 30 días o menos, por lo que el traslado ha incluido su renovación hasta el ${caduca}. Ese año cuesta ${cuota} y su factura se emite ahora. La factura del año siguiente se emite 30 días antes de esa fecha.`
         : `La factura de cada año se emite 30 días antes de la caducidad${expiraMs < Date.now() + 30 * DIA ? ': la de este año se emite ahora' : ''}. El dominio se renueva cuando está pagada.`,
       // Ha llegado antes de que saliera el correo que lo dice.
-      ...(f.quote_id === null && f.avisado !== 'aceptar' ? renovacionYCondiciones() : []),
+      ...(f.quote_id === null && f.avisado !== 'aceptar' && f.avisado !== 'espera' ? renovacionYCondiciones() : []),
     ],
     details: [
       { label: 'Dominio', value: f.dominio },
