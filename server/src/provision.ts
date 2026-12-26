@@ -718,7 +718,7 @@ function avisarEsperaContrato(job: ProvisionJobRow, now: number): void {
     label: 'Activación',
     preheader: 'El cliente no ha aceptado el contrato: sus servicios siguen sin activar.',
     heading: 'Activación en espera del contrato',
-    paragraphs: ['Lleva más de un día esperando: el cliente todavía no ha aceptado el contrato de encargo y las condiciones de dominios en el Área de clientes. Hasta entonces no se activa. Conviene recordárselo.'],
+    paragraphs: ['La activación lleva más de un día en espera: el cliente todavía no ha aceptado el contrato de encargo y las condiciones de dominios en el Área de clientes. Hasta entonces, los servicios no se activan. Conviene enviarle un recordatorio.'],
     details: [
       { label: 'Servicio', value: payloadOf(job).label },
       { label: 'Cuenta', value: ws?.name ?? job.workspace_id },
