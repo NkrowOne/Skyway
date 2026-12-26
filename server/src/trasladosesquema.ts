@@ -22,7 +22,7 @@ export function crearEsquemaTraslados(db: Database.Database): void {
       cuota_cents INTEGER NOT NULL,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
-      -- Y las del código de traslado, que pone db.ts: codigo_estado, codigo_at, registrador_estado, avisado y caduca_ms.
+      -- Y las del código de traslado, que pone db.ts: codigo_estado, codigo_at, registrador_estado, avisado, aviso_intento_at, aceptado_at y caduca_ms.
     );
     CREATE INDEX IF NOT EXISTS idx_traslados_entrada_ws ON traslados_entrada(workspace_id);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_traslados_en_curso ON traslados_entrada(dominio) WHERE estado = 'en_curso';
