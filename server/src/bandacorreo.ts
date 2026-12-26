@@ -13,6 +13,9 @@
  *   toda imagen. Por eso el relleno es muy ancho (un cuadrado estirado al 100 %
  *   daba un bloque en tinta de 600 px de alto) y las demás piezas fijan su
  *   `max-width` en px (sin él, su celda se encogía a cero y no se veían);
+ *   El modo oscuro de Bulwark además aclara el color de la celda, que asomaba a
+ *   franjas alrededor del relleno: la tinta va también como degradado liso, que
+ *   no toca;
  * - el logotipo del pie es transparente, en un tono medio que se lee sobre
  *   blanco y sobre el fondo oscuro que ponga cada programa.
  *
@@ -371,7 +374,7 @@ export function piezasCorreo(logo: Buffer, anchoLogo: number, nombre: string, ti
   // Mismo margen que el texto del correo: 36 px, y 22 en el móvil (`.mar`).
   const margen = `<td style="padding:0;">${relleno('36', ' class="mar"')}</td>`;
   const cabecera =
-    `<tr><td bgcolor="#131928" style="background:#131928;padding:0;"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;"><tr>${margen}` +
+    `<tr><td bgcolor="#131928" style="background:#131928;background-image:linear-gradient(#131928,#131928);padding:0;"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;"><tr>${margen}` +
     `<td style="padding:0;"><img src="cid:${CID_LOGO}" width="${anchoLogo}" height="${ALTO_CABECERA}" alt="${escapar(nombre)}" style="${base}width:${anchoLogo}px;max-width:${anchoLogo}px;font-size:20px;font-weight:700;color:#ffffff;"></td>` +
     `<td width="100%" style="padding:0;width:100%;">${relleno('100%')}</td>` +
     (tipoPintado

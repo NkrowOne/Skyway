@@ -72,6 +72,7 @@ describe('piezasCorreo', () => {
     expect([f.ancho, f.alto]).toEqual([1200, ALTO_CABECERA]);
     // Y `max-width:100%`: sin un máximo en px, la celda del logotipo se encogía a cero.
     expect(piezas(LOGO_POR_DEFECTO_PNG)!.cabecera).toContain('width:132px;max-width:132px;');
+    expect(piezas(LOGO_POR_DEFECTO_PNG)!.cabecera).toContain('background-image:linear-gradient(#131928,#131928);');
   });
 
   it('el tipo de comunicación va pintado y como texto alternativo; si no cabe o no hay letra, fuera de la imagen', () => {
