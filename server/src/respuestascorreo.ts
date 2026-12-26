@@ -298,13 +298,25 @@ export function respuestaDeJmap(e: any, sessionUrl: string): Respuesta {
  * lo escribe quien envía y podría decir «dmarc=pass».
  */
 export function dmarcCorrecto(cabeceras: unknown, sessionUrl: string, dominio: string): boolean {
+  const dmarc = dmarcNuestro(cabeceras, sessionUrl);
+  if (!dominio || !dmarc || !/^dmarc\s*=\s*pass\b/i.test(dmarc)) return false;
+  const de = /\bheader\.from\s*=\s*([^\s;]+)/i.exec(dmarc)?.[1].toLowerCase().split('@').pop();
+  return de === undefined || de === dominio || dominio.endsWith(`.${de}`) || de.endsWith(`.${dominio}`);
+}
+
+/**
+ * ¿Dice nuestro servidor que el remitente es falso? Solo `dmarc=fail`: quien no tiene DMARC o DKIM no se puede
+ * comprobar, pero eso no lo hace falso, y muchos negocios pequeños no los tienen.
+ */
+export const dmarcFalso = (cabeceras: unknown, sessionUrl: string): boolean => /^dmarc\s*=\s*fail\b/i.test(dmarcNuestro(cabeceras, sessionUrl) ?? '');
+
+/** El resultado de DMARC que puso nuestro servidor; null si no hay, o si hay más de uno. */
+function dmarcNuestro(cabeceras: unknown, sessionUrl: string): string | null {
   const primera = Array.isArray(cabeceras) && typeof cabeceras[0] === 'string' ? cabeceras[0] : '';
   const [quien, ...partes] = primera.replace(/"(?:[^"\\]|\\.)*"/g, '').replace(/\([^()]*\)/g, '').split(';');
-  if (!dominio || quien.trim().split(/\s+/, 1)[0].toLowerCase().replace(/\.$/, '') !== new URL(sessionUrl).hostname) return false;
+  if (quien.trim().split(/\s+/, 1)[0].toLowerCase().replace(/\.$/, '') !== new URL(sessionUrl).hostname) return null;
   const dmarc = partes.map((p) => p.trim()).filter((p) => /^dmarc\s*=/i.test(p));
-  if (dmarc.length !== 1 || !/^dmarc\s*=\s*pass\b/i.test(dmarc[0])) return false;
-  const de = /\bheader\.from\s*=\s*([^\s;]+)/i.exec(dmarc[0])?.[1].toLowerCase().split('@').pop();
-  return de === undefined || de === dominio || dominio.endsWith(`.${de}`) || de.endsWith(`.${dominio}`);
+  return dmarc.length === 1 ? dmarc[0] : null;
 }
 
 /** Correos sin leer del buzón de entrada, del más antiguo al más reciente. */

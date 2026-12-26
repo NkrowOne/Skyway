@@ -14,6 +14,7 @@ import { buzonDeClientes } from './captacionrespuestas';
 import { fechaCorreo, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { getBillingProfile, stripeDisponible } from './company';
 import { confirmacionEnvioAutomatico, envioAutomatico, mailReady } from './correo';
+import { suspendidaPorImpago } from './cargocuota';
 import { CuotaPorRenovar, cuotasPorRenovar } from './cuotascobrables';
 import { DIAS_AVISO, LineaAvisada, apuntarCuotasNuevas, dadaDeBaja, precioConocido, precioDeRenovacion } from './cuotavigente';
 import { diaDeCobro } from './diacobro';
@@ -235,7 +236,8 @@ export async function avisosRenovacionTick(ahora = Date.now()): Promise<void> {
     for (const ws of listWorkspaces()) {
       try {
         if (ws.status !== 'active' || (ws.dunning_stage ?? 0) >= 3 || finDeContrato(ws.id) !== null) continue;
-        const tarjeta = conCobro && stripeDisponible(ws.id) ? tarjetaActiva(ws.id) : null;
+        // Suspendida por impago no se carga nada: tampoco se anuncia. Si paga a tiempo, sale su aviso con la tarjeta.
+        const tarjeta = conCobro && stripeDisponible(ws.id) && !suspendidaPorImpago(ws.id) ? tarjetaActiva(ws.id) : null;
         // Un correo por fecha y clase de factura: la del dominio va aparte.
         const grupos = new Map<string, CuotaPorRenovar[]>();
         for (const c of cuotasPorRenovar(ws, ahora)) {

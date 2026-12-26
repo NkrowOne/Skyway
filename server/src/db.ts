@@ -875,6 +875,7 @@ export function initDb(): void {
   // el pago no debe revivir lo que se cortó a mano.
   ensureColumn('workspace_api_keys', 'suspended_by', 'TEXT');
   ensureColumn('workspace_subscriptions', 'paused_by', 'TEXT');
+  ensurePausasCuotaSchema();
   // 1 = las credenciales de envío con el nombre de antes (solo el slug del
   // servicio) que haya en el cliente de correo son de este proyecto: las creó
   // cuando el cliente era solo suyo. Ver `credentialNames` en mailconnect.ts.
@@ -1206,6 +1207,14 @@ export function initDb(): void {
   ensureColumn('requests', 'respondida_at', 'INTEGER');
   ensureColumn('requests', 'auto_quote_estado', 'TEXT');
   ensureColumn('requests', 'auto_quote_motivo', 'TEXT');
+  // «Gestión de tienda» (`gestiontienda.ts`): cuántos cambios lleva, los incluidos ese mes, los de más que
+  // aceptó pagar y a qué precio, el cargo que los cobra y cuándo se resolvió.
+  ensureColumn('requests', 'tienda_cambios', 'INTEGER');
+  ensureColumn('requests', 'tienda_incluidos', 'INTEGER');
+  ensureColumn('requests', 'tienda_extra', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('requests', 'tienda_extra_cents', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('requests', 'tienda_cargo', 'TEXT');
+  ensureColumn('requests', 'tienda_hecha_at', 'INTEGER');
   db.exec("CREATE INDEX IF NOT EXISTS idx_requests_auto_quote ON requests(created_at) WHERE auto_quote_estado='pendiente'");
   db.exec("CREATE INDEX IF NOT EXISTS idx_requests_acuse ON requests(acuse, acuse_at) WHERE acuse IS NOT NULL");
   db.exec('CREATE INDEX IF NOT EXISTS idx_requests_aviso ON requests(created_at) WHERE aviso_at IS NULL');
@@ -1547,6 +1556,44 @@ function migrateClientsToWorkspaces(): void {
 }
 
 /** Añade la columna si falta. Devuelve true solo la vez que la crea. */
+/**
+ * Tiempo que cada cuota ha pasado sin prestarse (en pausa o cancelada) antes de volver:
+ * el ciclo lo resta de lo que factura. `status_changed_at` solo guarda el último cambio,
+ * y con él se cobraban días en pausa o se perdían días servidos.
+ *
+ * Lo anotan disparadores porque el estado se cambia desde varios sitios (impago,
+ * panel, fin de contrato) y una vía sin anotar facturaría mal sin que nadie lo viera.
+ */
+function ensurePausasCuotaSchema(): void {
+  const existe = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pausas_cuota'").get();
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS pausas_cuota (
+      subscription_id TEXT NOT NULL REFERENCES workspace_subscriptions(id) ON DELETE CASCADE,
+      desde INTEGER NOT NULL,
+      hasta INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_pausas_cuota ON pausas_cuota(subscription_id);
+    CREATE TRIGGER IF NOT EXISTS pausas_cuota_abre AFTER UPDATE OF status ON workspace_subscriptions
+    WHEN OLD.status = 'active' AND NEW.status <> 'active' BEGIN
+      INSERT INTO pausas_cuota (subscription_id, desde) VALUES (NEW.id, COALESCE(NEW.status_changed_at, NEW.cancelled_at, NEW.started_at));
+    END;
+    CREATE TRIGGER IF NOT EXISTS pausas_cuota_cierra AFTER UPDATE OF status ON workspace_subscriptions
+    WHEN OLD.status <> 'active' AND NEW.status = 'active' BEGIN
+      UPDATE pausas_cuota SET hasta = COALESCE(NEW.status_changed_at, desde) WHERE subscription_id = NEW.id AND hasta IS NULL;
+      -- Un fin de contrato corregido en el momento conserva la fecha de antes: no ha habido pausa.
+      DELETE FROM pausas_cuota WHERE subscription_id = NEW.id AND hasta <= desde;
+    END;
+  `);
+  if (existe) return;
+  // Lo anterior a esta tabla. De una cuota reanudada solo se sabe cuándo volvió: se factura desde entonces, como hasta ahora.
+  db.exec(`
+    INSERT INTO pausas_cuota (subscription_id, desde, hasta)
+      SELECT id, started_at, status_changed_at FROM workspace_subscriptions WHERE status = 'active' AND status_changed_at > started_at;
+    INSERT INTO pausas_cuota (subscription_id, desde)
+      SELECT id, COALESCE(status_changed_at, cancelled_at, started_at) FROM workspace_subscriptions WHERE status <> 'active';
+  `);
+}
+
 function ensureColumn(table: string, column: string, ddl: string): boolean {
   const cols = db.pragma(`table_info(${table})`) as { name: string }[];
   if (cols.some((c) => c.name === column)) return false;
@@ -4739,11 +4786,18 @@ export function updateInvoice(invoiceId: string, fields: Record<string, unknown>
 }
 
 /**
+ * Un cargo de los cambios de una tienda cuya solicitud se reabrió después de facturarla
+ * no vuelve a la próxima factura: ese cambio no está hecho. Si se resuelve, se cobra entonces.
+ */
+const VUELVE_A = `status = CASE WHEN id IN (SELECT tienda_cargo FROM requests WHERE tienda_cargo IS NOT NULL AND tienda_hecha_at IS NULL)
+  THEN 'cancelled' ELSE 'pending' END, invoice_id = NULL`;
+
+/**
  * Devuelve a «pendiente» los cargos puntuales que estaban enlazados a una factura
  * (al borrarla o anularla), para que no se pierdan y vuelvan a la próxima factura.
  */
 export function reopenChargesForInvoice(invoiceId: string): void {
-  stmt("UPDATE pending_charges SET status = 'pending', invoice_id = NULL WHERE invoice_id = ? AND status = 'invoiced'").run(invoiceId);
+  stmt(`UPDATE pending_charges SET ${VUELVE_A} WHERE invoice_id = ? AND status = 'invoiced'`).run(invoiceId);
 }
 
 /**
@@ -4754,8 +4808,8 @@ export function reopenChargesForInvoice(invoiceId: string): void {
 export function reopenChargesNotIn(invoiceId: string, keepIds: string[]): void {
   const marcadores = keepIds.map(() => '?').join(',');
   const sql = keepIds.length
-    ? `UPDATE pending_charges SET status = 'pending', invoice_id = NULL WHERE invoice_id = ? AND status = 'invoiced' AND id NOT IN (${marcadores})`
-    : "UPDATE pending_charges SET status = 'pending', invoice_id = NULL WHERE invoice_id = ? AND status = 'invoiced'";
+    ? `UPDATE pending_charges SET ${VUELVE_A} WHERE invoice_id = ? AND status = 'invoiced' AND id NOT IN (${marcadores})`
+    : `UPDATE pending_charges SET ${VUELVE_A} WHERE invoice_id = ? AND status = 'invoiced'`;
   stmt(sql).run(invoiceId, ...keepIds);
 }
 
@@ -5115,7 +5169,10 @@ const SUBSCRIPTION_COLUMNS = new Set(['service_id', 'qty', 'unit_cents', 'curren
 
 export function updateSubscription(subId: string, fields: Record<string, unknown>): void {
   // Todo cambio de estado deja fecha: el prorrateo de la baja depende de saberla.
-  if (fields.status !== undefined && fields.status_changed_at === undefined) fields = { ...fields, status_changed_at: now() };
+  if (fields.status !== undefined && fields.status_changed_at === undefined) {
+    const s = fields.status === 'cancelled' ? getSubscription(subId) : undefined;
+    fields = { ...fields, status_changed_at: (s?.status === 'paused' && s.status_changed_at) || now() };
+  }
   const keys = Object.keys(fields).filter((k) => SUBSCRIPTION_COLUMNS.has(k));
   if (keys.length === 0) return;
   const sets = keys.map((k) => `${k} = ?`).join(', ');
@@ -5133,7 +5190,10 @@ export function deleteSubscription(subId: string): void {
  * regularizar el pago solo revive lo que cortó la morosidad.
  */
 export function setWorkspaceSubscriptionsStatus(workspaceId: string, from: string, to: string, actor: 'dunning' | 'manual' = 'dunning'): number {
-  return stmt('UPDATE workspace_subscriptions SET status = ?, status_changed_at = ?, paused_by = ? WHERE workspace_id = ? AND status = ?')
+  // Cancelar lo que estaba en pausa no cambia su fecha: dejó de prestarse al pausarla, y los
+  // días desde entonces no se facturan.
+  const fecha = from === 'paused' && to === 'cancelled' ? 'COALESCE(status_changed_at, ?)' : '?';
+  return stmt(`UPDATE workspace_subscriptions SET status = ?, status_changed_at = ${fecha}, paused_by = ? WHERE workspace_id = ? AND status = ?`)
     .run(to, now(), to === 'active' ? null : actor, workspaceId, from).changes;
 }
 
@@ -5141,6 +5201,11 @@ export function setWorkspaceSubscriptionsStatus(workspaceId: string, from: strin
 export function reviveDunningSubscriptions(workspaceId: string, from: string): number {
   return stmt("UPDATE workspace_subscriptions SET status = 'active', status_changed_at = ?, paused_by = NULL WHERE workspace_id = ? AND status = ? AND paused_by = 'dunning'")
     .run(now(), workspaceId, from).changes;
+}
+
+/** Tramos ya terminados en los que la cuota no se prestó. El que sigue abierto lo da su estado. */
+export function pausasDeCuota(subId: string): { desde: number; hasta: number }[] {
+  return stmt('SELECT desde, hasta FROM pausas_cuota WHERE subscription_id = ? AND hasta IS NOT NULL').all(subId) as { desde: number; hasta: number }[];
 }
 
 /** Facturas emitidas y aún no cobradas (candidatas a morosidad). */
@@ -6721,6 +6786,8 @@ function ensureCaptacionSchema(): void {
   // La solicitud a la que responde, por el código del asunto (`solicitudDelCorreo`).
   ensureColumn('captacion_respuestas', 'solicitud_id', 'TEXT');
   ensureColumn('captacion_respuestas', 'cuentas', 'TEXT');
+  // La huella de quien escribe cuando una persona la saca de «Spam»: lo siguiente que envíe no se aparta.
+  ensureColumn('captacion_respuestas', 'no_spam', 'TEXT');
   db.exec('CREATE INDEX IF NOT EXISTS idx_captacion_resp_solicitud ON captacion_respuestas(solicitud_id) WHERE solicitud_id IS NOT NULL');
   // Cuándo salió el correo que avisa a la administración; vacío, falta por avisar.
   if (ensureColumn('captacion_respuestas', 'aviso_at', 'INTEGER')) db.exec('UPDATE captacion_respuestas SET aviso_at = created_at');

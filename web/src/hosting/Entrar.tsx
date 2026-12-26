@@ -42,7 +42,7 @@ export default function Entrar() {
     } catch (err) {
       // Cerrar el diálogo del navegador no es un error que mostrar.
       if ((err as DOMException)?.name !== 'NotAllowedError') {
-        setError(err instanceof ApiError ? err.message : 'No se ha podido utilizar la passkey.');
+        setError(err instanceof ApiError ? err.message : 'No se ha podido utilizar la llave de acceso.');
       }
     } finally {
       setEntrando(null);
@@ -91,7 +91,7 @@ export default function Entrar() {
           </Boton>
           {passkeysSupported() && (
             <button type="button" className="mw-enlace mx-auto" onClick={conPasskey} disabled={entrando !== null}>
-              Iniciar sesión con passkey
+              Usar llave de acceso
             </button>
           )}
         </form>

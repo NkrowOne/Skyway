@@ -52,7 +52,7 @@ function accesoDe(u: UserSummary, nombreDe: (id: string) => string): string {
 /** Con qué entra además de la contraseña; vacío, solo con ella. */
 function llavesDe(u: UserSummary): string {
   return [
-    u.passkeys > 0 && (u.passkeys === 1 ? '1 passkey' : `${u.passkeys} passkeys`),
+    u.passkeys > 0 && (u.passkeys === 1 ? '1 llave de acceso' : `${u.passkeys} llaves de acceso`),
     u.tokens > 0 && (u.tokens === 1 ? '1 token' : `${u.tokens} tokens`),
   ]
     .filter(Boolean)
@@ -409,7 +409,7 @@ export default function UsersPage() {
         onClose={() => setToDelete(null)}
         onConfirm={() => toDelete && remove.mutate(toDelete.id)}
         title="Eliminar usuario"
-        message={`«${toDeleteShown?.email ?? ''}» perderá el acceso de inmediato y sus passkeys y tokens se revocarán. Sus proyectos y servicios no se modifican.`}
+        message={`«${toDeleteShown?.email ?? ''}» perderá el acceso de inmediato y sus llaves de acceso y tokens se revocarán. Sus proyectos y servicios no se modifican.`}
         loading={remove.isPending}
       />
     </div>

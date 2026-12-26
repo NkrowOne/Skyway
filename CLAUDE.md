@@ -31,6 +31,10 @@ límites, el exceso facturable y la medida «núcleo·h»), con su contrato de A
 para el panel de Nubimio, está en
 **[docs/CONSUMO-CUENTAS.md](docs/CONSUMO-CUENTAS.md)**.
 
+El diseño común a todos los productos de Nubimio (web, Área de clientes, paneles, correos y PDF)
+está en `docs/DISENO.md` del repositorio `NkrowOne/Nubimio`; lo propio de Skyway, en
+**[docs/DISENO.md](docs/DISENO.md)**.
+
 Skyway es el registro único del negocio de Nubimio. Qué pieza es dueña de cada
 dato, las uniones con la web de Nubimio y con Mailway y las reglas para
 cambiarlas (compatibles hacia atrás, lista cerrada, los dos lados en el mismo

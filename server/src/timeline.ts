@@ -716,6 +716,7 @@ export const TITULOS_ADMIN: Record<string, string> = {
   captacion_automaticos_apartados: 'Correos automáticos apartados de Respuestas',
   captacion_aviso_propio: 'Aviso interno retirado de las respuestas pendientes',
   captacion_aviso_fallido: 'Aviso de una respuesta por correo fallido',
+  captacion_respuesta_no_spam: 'Mensaje recuperado de «Spam»',
   captacion_respuesta_atendida: 'Respuesta de captación o soporte atendida',
   correo_agentes_abierto: 'Mensaje de un buzón de Nubimio abierto por un agente',
   correo_agentes_rechazado: 'Lectura o cambio de un mensaje rechazado a un agente',

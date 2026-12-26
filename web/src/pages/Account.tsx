@@ -44,10 +44,10 @@ export default function AccountPage() {
   const addPasskey = async () => {
     setPkBusy(true);
     try {
-      await registerPasskey(pkName.trim() || 'Mi passkey');
+      await registerPasskey(pkName.trim() || 'Mi llave de acceso');
       setPkModal(false);
       setPkName('');
-      toast('Passkey registrada', 'ok');
+      toast('Llave de acceso registrada', 'ok');
       queryClient.invalidateQueries({ queryKey: ['passkeys'] });
     } catch (err) {
       if ((err as DOMException)?.name !== 'NotAllowedError') toast((err as Error).message, 'err');
@@ -60,7 +60,7 @@ export default function AccountPage() {
     mutationFn: (id: string) => api.del(`/auth/passkeys/${id}`),
     onSuccess: () => {
       setPkDelete(null);
-      toast('Passkey eliminada', 'ok');
+      toast('Llave de acceso eliminada', 'ok');
       queryClient.invalidateQueries({ queryKey: ['passkeys'] });
     },
     onError: (err: Error) => toast(err.message, 'err'),
@@ -112,15 +112,15 @@ export default function AccountPage() {
       <Section
         icon={<Fingerprint size={15} />}
         iconClass="text-acc-soft"
-        title="Passkeys"
+        title="Llaves de acceso"
         description="Inicia sesión con la huella, el rostro o el PIN del dispositivo."
         aside={
           passkeysSupported() ? (
             <Button size="sm" onClick={() => setPkModal(true)}>
-              <Plus size={13} /> Añadir passkey
+              <Plus size={13} /> Añadir llave de acceso
             </Button>
           ) : (
-            <span className="text-xs text-subtle">El navegador no admite passkeys</span>
+            <span className="text-xs text-subtle">El navegador no admite llaves de acceso</span>
           )
         }
       >
@@ -130,14 +130,14 @@ export default function AccountPage() {
           <ErrorState
             compact
             className="rounded-lg border border-dashed border-line"
-            title="No se han podido cargar las passkeys"
+            title="No se han podido cargar las llaves de acceso"
             error={passkeys.error}
             onRetry={() => passkeys.refetch()}
             retrying={passkeys.isFetching}
           />
         ) : (passkeys.data?.passkeys ?? []).length === 0 ? (
           <p className="rounded-lg border border-dashed border-line bg-bg px-4 py-5 text-center text-xs text-subtle">
-            {passkeys.isLoading ? 'Cargando…' : 'Todavía no hay passkeys. Añade una para iniciar sesión sin contraseña.'}
+            {passkeys.isLoading ? 'Cargando…' : 'Todavía no hay llaves de acceso. Añade una para acceder sin contraseña.'}
           </p>
         ) : (
           <div className="flex flex-col gap-2">
@@ -160,8 +160,8 @@ export default function AccountPage() {
                 <button
                   onClick={() => setPkDelete(p)}
                   className="rounded-md p-1.5 text-subtle transition-colors hover:bg-err/[.12] hover:text-err max-sm:p-2.5"
-                  title="Eliminar passkey"
-                  aria-label={`Eliminar la passkey ${p.name}`}
+                  title="Eliminar llave de acceso"
+                  aria-label={`Eliminar la llave de acceso ${p.name}`}
                 >
                   <Trash2 size={14} />
                 </button>
@@ -170,7 +170,7 @@ export default function AccountPage() {
           </div>
         )}
         <p className="mt-3 text-xs text-subtle">
-          Cada passkey solo sirve en el dominio donde se creó. Si cambias de dominio, registra una nueva desde él.
+          Cada llave de acceso solo sirve en el dominio donde se creó. Si cambias de dominio, registra una nueva desde él.
         </p>
       </Section>
 
@@ -266,7 +266,7 @@ export default function AccountPage() {
           if (pkBusy) return; // el navegador está pidiendo la huella/PIN: cerrar ahora solo confunde
           setPkModal(false);
         }}
-        title="Añadir passkey"
+        title="Añadir llave de acceso"
       >
         <form
           onSubmit={(e) => {
@@ -279,7 +279,7 @@ export default function AccountPage() {
               className="input"
               value={pkName}
               onChange={(e) => setPkName(e.target.value)}
-              placeholder="Ej.: Mi passkey"
+              placeholder="Ej.: Mi llave de acceso"
               maxLength={60}
               autoFocus
             />
@@ -356,7 +356,7 @@ export default function AccountPage() {
         open={!!pkDelete}
         onClose={() => setPkDelete(null)}
         onConfirm={() => pkDelete && removePasskey.mutate(pkDelete.id)}
-        title="Eliminar passkey"
+        title="Eliminar llave de acceso"
         message={`«${pkDelete?.name}» dejará de ser válida para iniciar sesión. Asegúrate de conservar otra forma de acceso.`}
         loading={removePasskey.isPending}
       />

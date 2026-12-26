@@ -9,11 +9,12 @@
 import crypto from 'node:crypto';
 import { intencionCorreo } from './correopresupuestointencion';
 import { pedirAcuse } from './acusesolicitud';
+import { alCambiarEstado, alEliminar, type CambiosSolicitud } from './gestiontienda';
 import { pedirCierre } from './cierresolicitud';
 import { avisarSeguro, avisoResuelto, tocaAvisar } from './avisoseguro';
 import { notifyAdmin, portalPublicUrl } from './brandmail';
 import { skywayPublicUrl } from './sso';
-import { ALFABETO_CODIGO_CLIENTE, getWorkspace, negocioAll, negocioGet, negocioRun } from './db';
+import { ALFABETO_CODIGO_CLIENTE, getWorkspace, negocioAll, negocioGet, negocioRun, transaction } from './db';
 import { QuoteError } from './quotes';
 import { asuntoConPrioridad, MARCA_PRIORITARIO, tieneSoportePrioritario } from './soporteprioritario';
 import { huellaGestion, identidadGestion, leerGestion, prepararRegistroGestion } from './gestioncontrato';
@@ -307,6 +308,8 @@ export function createRequest(input: {
   gestionCorreoComprobado?: boolean;
   /** El código para el asunto del correo (`referenciaNueva`). Se añade al asunto de la solicitud. */
   referencia?: string;
+  /** Los cambios de su tienda, ya comprobados con su cuota (`gestiontienda.ts`). */
+  tienda?: CambiosSolicitud | null;
 }): { id: string; created: boolean; numero: string | null } {
   const errors: Record<string, string> = {};
   const L = REQUEST_LIMITS;
@@ -383,8 +386,8 @@ export function createRequest(input: {
   const t = Date.now();
   try {
     negocioRun(
-      `INSERT INTO requests (id, external_id, kind, status, source, workspace_id, user_email, name, company, email, phone, subject, message, meta, quote_id, notes, created_at, updated_at, referencia, auto_quote_estado, auto_quote_motivo, numero)
-       VALUES (?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '', ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO requests (id, external_id, kind, status, source, workspace_id, user_email, name, company, email, phone, subject, message, meta, quote_id, notes, created_at, updated_at, referencia, auto_quote_estado, auto_quote_motivo, numero, tienda_cambios, tienda_incluidos, tienda_extra, tienda_extra_cents)
+       VALUES (?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       id,
       externalId,
       input.kind,
@@ -404,6 +407,10 @@ export function createRequest(input: {
       auto.estado==='no_aplica'?null:auto.estado,
       auto.estado==='revision'?auto.motivo:null,
       numero,
+      input.tienda?.cambios ?? null,
+      input.tienda?.incluidosMes ?? null,
+      input.tienda?.extra ?? 0,
+      input.tienda?.extraCents ?? 0,
     );
   } catch (err) {
     // Dos entregas simultáneas del mismo `externalId`: gana la primera.
@@ -434,7 +441,10 @@ export function updateRequest(requestId: string, patch: { status?: RequestStatus
     fields.updated_at = Date.now();
     const all = Object.keys(fields);
     negocioRun(`UPDATE requests SET ${all.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, ...all.map((k) => fields[k]), requestId);
-    if (patch.status !== undefined && patch.status !== actual.status) pedirCierre(requestId);
+    if (patch.status !== undefined && patch.status !== actual.status) {
+      pedirCierre(requestId);
+      alCambiarEstado(requestId);
+    }
   }
   return getRequest(requestId);
 }
@@ -448,7 +458,10 @@ export function marcarRespondida(requestId: string, ahora = Date.now()): void {
 }
 
 export function deleteRequest(requestId: string): boolean {
-  const borradas = negocioRun('DELETE FROM requests WHERE id = ?', requestId);
+  const borradas = transaction(() => {
+    alEliminar(requestId);
+    return negocioRun('DELETE FROM requests WHERE id = ?', requestId);
+  });
   if (borradas > 0) {
     negocioRun('UPDATE quotes SET request_id = NULL WHERE request_id = ?', requestId);
     negocioRun('UPDATE captacion_respuestas SET solicitud_id = NULL WHERE solicitud_id = ?', requestId);
@@ -579,7 +592,8 @@ function enviarCorreo(filas: RequestRow[], ahora: number): Promise<boolean> {
           ...(una.phone ? [{ label: 'Teléfono', value: una.phone }] : []),
           ...(una.subject ? [{ label: 'Asunto', value: una.subject }] : []),
           ...Object.entries(una.meta)
-            .filter(([k]) => !k.startsWith('gestionInterna') && !k.startsWith('cambioWebInterna'))
+            // Los servicios de una ampliación ya van en el texto, con su nombre y su cantidad.
+            .filter(([k]) => k !== 'items' && !k.startsWith('gestionInterna') && !k.startsWith('cambioWebInterna'))
             .slice(0, 15)
             .map(([k, v]) => ({ label: k, value: Array.isArray(v) ? v.join(', ') : v })),
         ]

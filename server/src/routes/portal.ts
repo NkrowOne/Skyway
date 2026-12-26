@@ -32,6 +32,7 @@ import {
   listWorkspaceProjects,
   updateWorkspace,
   getWorkspace,
+  negocioGet,
   transaction,
 } from '../db';
 import { brandName, esAvisoParaCliente, getPortalSettings, notifyAdmin, supportEmail } from '../brandmail';
@@ -43,7 +44,7 @@ import {
   mailwayConfigured,
   workspaceExternalRef,
 } from '../mailway';
-import { productInterval, quotableProduct } from './launch';
+import { accountCurrency, productInterval, quotableProduct } from './launch';
 import { avisarTransferencia } from '../avisotransferencia';
 import { PORTAL_NEXT, portalLoginAvailable, requestPortalAccess, verifyPortalAccess } from '../portalaccess';
 import { anyProviderConfigured } from '../aigateway';
@@ -60,9 +61,10 @@ import { contratosAutomaticosTick } from '../firmaautomatica';
 import { dominiosConDns } from '../altaservidores';
 import { elegirDnssec } from '../dnssec';
 import { anotarSinOfertas, estadoOfertas, retirarSinOfertas } from '../ofertas';
-import { portalAudit, portalAuth, portalClient, portalError, portalOwner, requirePortalOwner } from '../portalauth';
-import { ImagenError, MAX_PETICION_IMAGEN, pedirTurno, permisoImagenes, subirImagen } from '../imagenessolicitud';
+import { portalAudit, portalAuth, portalClient, portalEpochVigente, portalError, portalOwner, requirePortalOwner } from '../portalauth';
+import { ImagenError, MAX_PETICION_IMAGEN, pedirTurno, permisoImagenes, subirImagen, topesDe } from '../imagenessolicitud';
 import { CANAL_NUBI, portalRequestSummaries, createRequest } from '../requests';
+import { META_TIENDA, cambiosDeMensaje, tiendaDeCuenta } from '../gestiontienda';
 import { tarifaCambios } from '../minutoscuenta';
 import { leerGestion } from '../gestioncontrato';
 import { leerCambioWeb } from '../cambiowebportal';
@@ -99,6 +101,7 @@ import {
   vueltaFacturasAreaClientes,
 } from './billing';
 import { rateLimit } from '../ratelimit';
+import { suspendidaPorImpago } from '../cargocuota';
 import { cobroDeFactura, cobroPrevisto } from '../cobroprevisto';
 import { quitarTarjetaDelCliente } from '../cobrotarjeta';
 import { baseAnualCobrable, cuotaMensual, tieneCuotaMensual } from '../cuotascobrables';
@@ -272,7 +275,8 @@ function permisosDeCuenta(ws: WorkspaceRow, ahora = Date.now()): Permiso[] {
 /** La tarjeta o la cuenta bancaria guardada, para el Área de clientes. */
 function portalAutopay(ws: WorkspaceRow, ahora: number) {
   const t = tarjetaActiva(ws.id);
-  const avisos = t ? avisosEnviados(ws.id).filter((a) => a.tarjeta_id === t.id && (a.cobrar_at ?? 0) > ahora && !a.lineas.some((l) => dadaDeBaja(l.subId, l.venceMs))) : [];
+  // Con la cuenta suspendida no se carga nada: no se enseña un próximo cobro.
+  const avisos = t && ws.status === 'active' && !suspendidaPorImpago(ws.id) ? avisosEnviados(ws.id).filter((a) => a.tarjeta_id === t.id && (a.cobrar_at ?? 0) > ahora && !a.lineas.some((l) => dadaDeBaja(l.subId, l.venceMs))) : [];
   const permisos = permisosDeCuenta(ws, ahora);
   const proximo = avisos.sort((a, b) => a.cobrar_at! - b.cobrar_at!)[0];
   return {
@@ -388,6 +392,8 @@ const requestSchema = z.object({
   subject: z.string().trim().max(200).optional(),
   message: z.string().trim().min(1, 'Escribe el mensaje.').max(5000),
   meta: metaSchema.optional(),
+  /** «Gestión de tienda»: los cambios de más y su precio, tal como los ha aceptado. */
+  store: z.object({ extra: z.number().int().min(0).max(5000), extraCents: z.number().int().min(0) }).strict().optional(),
   workspaceId: z.string().max(80).optional(),
   userId: z.string().max(80).optional(),
 });
@@ -780,7 +786,7 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
     if (body.workspaceId || body.userId) {
       // Desde el Área de clientes: la pertenencia se comprueba igual que en /accounts/:ws.
       const owner = portalOwner(body.userId ?? '', body.workspaceId ?? '');
-      if (!owner) return portalError(reply, 403, 'forbidden', 'No tienes acceso a esta cuenta.');
+      if (!owner || !portalEpochVigente(req, owner.user)) return portalError(reply, 403, 'forbidden', 'No tienes acceso a esta cuenta.');
       userEmail = owner.user.email;
       workspaceId = owner.workspace.id;
     }
@@ -789,7 +795,24 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
     if ((gestion || cambioWeb) && !workspaceId) return portalError(reply, 403, 'forbidden', 'No tienes acceso a esta cuenta.');
     // El canal solo lo dice el asistente del Área, con su cuenta. Cualquier otro valor no viene de la web.
     if (body.meta && 'canal' in body.meta && !(workspaceId && body.meta.canal === CANAL_NUBI)) delete body.meta.canal;
+    // Productos, precios u ofertas de su tienda: incluidos solo con la cuota en vigor. La web lo solicita y se comprueba aquí.
+    const deTienda = !!body.meta && 'tienda' in body.meta && !!workspaceId && body.kind === 'change';
+    if (body.meta) delete body.meta.tienda;
     const correoComprobado = gestion?.tipo === 'correo' && workspaceId ? !!(await mailClientFor(workspaceId)) : undefined;
+    // Desde aquí hasta crearla no se espera a nada: dos envíos a la vez no se reparten los mismos cambios incluidos.
+    const tienda = deTienda ? tiendaDeCuenta(workspaceId!, accountCurrency(getWorkspace(workspaceId!)!)) : null;
+    const repetida = !!tienda && !!negocioGet('SELECT 1 FROM requests WHERE external_id = ?', body.externalId);
+    const cambios = tienda?.managed && !repetida ? cambiosDeMensaje(tienda.changes, body.message, body.store) : null;
+    if (cambios && 'error' in cambios) {
+      return portalError(
+        reply,
+        409,
+        cambios.error === 'sin_precio' ? 'store_no_price' : 'store_extra',
+        cambios.error === 'sin_precio' ? 'Esta solicitud supera los cambios incluidos este mes.' : 'Los cambios que superan los incluidos no coinciden con los aceptados.',
+        { extra: cambios.extra, changes: tienda!.changes },
+      );
+    }
+    if (tienda?.managed) body.meta!.tienda = META_TIENDA;
     const r = createRequest({
       externalId: body.externalId,
       kind: body.kind,
@@ -803,6 +826,7 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
       meta: body.meta as Record<string, string | string[]> | undefined,
       workspaceId,
       userEmail,
+      tienda: cambios,
       ...(gestion || cambioWeb ? { gestionOwnerId: body.userId, gestionCorreoComprobado: correoComprobado } : {}),
     });
     if (r.created) {
@@ -811,7 +835,7 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
     }
     // Una solicitud de web y el cambio de un cliente admiten imágenes durante una hora: la web las reenvía con este permiso.
     const conImagenes = workspaceId ? body.kind === 'change' : body.kind === 'quote' && !!body.meta?.vistaPrevia;
-    return { id: r.id, created: r.created, numero: r.numero, ...(conImagenes ? { imagenes: { permiso: permisoImagenes(r.id) } } : {}) };
+    return { id: r.id, created: r.created, numero: r.numero, ...(conImagenes ? { imagenes: { permiso: permisoImagenes(r.id), maximo: topesDe(r.id).imagenes } } : {}) };
   });
 
   // Logotipo y fotografías de esa solicitud, una por petición. El sitio se reserva antes de leer el cuerpo.
@@ -849,6 +873,8 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
     return {
       user: { id: found.user.id, email: found.user.email, role: found.user.role },
       workspace: { id: found.workspace.id, name: found.workspace.name },
+      // La web lo guarda en su sesión y lo devuelve en `X-Portal-Epoch`.
+      epoch: found.user.session_epoch,
     };
   });
 
@@ -953,6 +979,8 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
         requests: portalRequestSummaries(ws.id).slice(0, 20),
         // Lo que cuesta un cambio, para decirlo antes de que lo solicite. Null: no hay precio en el catálogo.
         changes: tarifaCambios(ws.id, ahora),
+        // Su tienda y si gestionamos nosotros sus productos. Null: no tiene tienda.
+        store: tiendaDeCuenta(ws.id, accountCurrency(ws), ahora),
         alerts,
         links: {
           skyway: settings.ssoEnabled && !!skywayPublicUrl(),

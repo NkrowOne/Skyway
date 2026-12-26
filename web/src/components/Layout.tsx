@@ -181,8 +181,8 @@ function CommandPalette({ open, onClose, unread, isAdmin, isManager }: { open: b
         key: 'a-account',
         group: 'Acciones rápidas',
         icon: <UserRound size={15} className="text-subtle" />,
-        label: 'Mi perfil (passkeys y tokens)',
-        keywords: 'cuenta passkey token contraseña api',
+        label: 'Mi perfil (llaves de acceso y tokens)',
+        keywords: 'cuenta llave de acceso passkey token contraseña api',
         to: '/account',
       },
       ...(isManager

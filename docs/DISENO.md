@@ -7,7 +7,9 @@ software de su web); el panel sencillo «Skyway Web» (`/web`), que usan los
 clientes, es claro (el papel de Nubimio).
 
 Fuente de verdad de la marca: el repositorio de Nubimio (`Marca.astro`,
-`global.css`, `DESIGN.md`, dirección v14 «Papel y cursor»).
+`global.css`, `DESIGN.md`, dirección v14 «Papel y cursor»). Lo que comparten todos los productos
+(color, formas, estados, correos y PDF) está en `docs/DISENO.md` de ese repositorio y manda sobre
+este documento.
 
 ## Dónde vive cada cosa
 

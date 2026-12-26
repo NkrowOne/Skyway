@@ -46,8 +46,11 @@ import {
   workspaceMeterUsage,
   workspaceOverageRange,
   workspaceUsageRange,
+  pausasDeCuota,
 } from '../db';
+import { repasarCobros } from '../gestiontienda';
 import { getBillingProfile, getStripeSecretKey, stripeAdmiteCuenta, stripeDisponible } from '../company';
+import { ALTA_TIENDA, WEBS_CON_DATOS } from '../nombrescatalogo';
 import { brandName, fechaCorreo, portalPublicUrl, saludoCorreo, sendBrandMail } from '../brandmail';
 import { mailReady } from '../correo';
 import { aiCostPlusLines } from '../aiusage';
@@ -71,7 +74,8 @@ import { facturaCobrada, facturaEmitida } from '../pagos';
 import { pendienteDeFactura, saldosDeFacturas } from '../saldofacturas';
 import { anotarConsulta, anotarRepasoStripe, sesionCerrada, ultimaConsulta } from '../sesionesstripe';
 import { importe as importeStripe } from '../stripeavisos';
-import { anotarAnuncio, cargoDeCuota, esFacturaDelMes, prepararCargo } from '../cargocuota';
+import { anotarAnuncio, cargoDeCuota, esFacturaDelMes, prepararCargo, suspendidaPorImpago } from '../cargocuota';
+import { direccionDeAviso } from '../direccionaviso';
 import { cobroDeFactura, cobroPrevisto } from '../cobroprevisto';
 import { cycleAnchor, lastCutoff } from '../ciclo';
 import { conservarMarcas } from '../lineaseditadas';
@@ -695,7 +699,8 @@ export async function sendInvoiceEmail(factura: InvoiceRow, opts: EnvioFactura =
   if (!opts.pago) prepararCargo(factura.id, Date.now(), true);
   const inv = getInvoice(factura.id) ?? factura;
   const ws = getWorkspace(inv.workspace_id);
-  const destino = ws?.billing_email?.trim();
+  // Suspendida por impago, sus buzones están cerrados: se escribe a la dirección que pueda leer.
+  const destino = ((!opts.pago && ws && suspendidaPorImpago(ws.id) && (await direccionDeAviso(ws)).correo) || ws?.billing_email)?.trim();
   const numero = inv.number ?? inv.id;
   /**
    * Único camino de fallo. Antes los dos cortes de configuración salían ANTES del
@@ -740,11 +745,15 @@ export async function sendInvoiceEmail(factura: InvoiceRow, opts: EnvioFactura =
   // Un pago que el banco devolvió se pide por transferencia: con tarjeta podría reclamarse otra vez.
   const enlace = enlaceSinGuardar(inv);
   const tarjeta = aPagar && !cargo && !!enlace && stripeAdmiteCuenta(inv.workspace_id) && !(retirado && transferencia);
+  // Sin un enlace abierto, la tarjeta se ofrece donde se crea: en su Área de clientes.
+  const enArea = aPagar && !cargo && !tarjeta && !retirado && !!portalPublicUrl() && stripeDisponible(inv.workspace_id) ? `${portalPublicUrl()}/clientes/facturas` : '';
   const rectificativa = inv.invoice_type === 'rectificativa';
   const titulo = `${rectificativa ? 'Factura rectificativa' : 'Factura'} ${numero}`;
   // De una factura corregida se ha pagado otro importe: lo dice el PDF de cada una, no este resumen.
   const corregida = !!opts.pago && !!negocioGet("SELECT 1 FROM workspace_invoices WHERE rectifies_invoice_id = ? AND status IN ('issued', 'paid') LIMIT 1", inv.id);
   const forma = !opts.pago ? undefined : pagadaPorDomiciliacion(inv.id) ? DOMICILIACION : inv.payment_method ? FORMA_DE_PAGO[inv.payment_method] : undefined;
+  // Paga una web que prepara el equipo: el correo le dice qué falta por su parte, como su Área de clientes.
+  const pideDatos = opts.pago && portalPublicUrl() ? altaConDatos(inv) : null;
   const facturas = opts.pago && portalPublicUrl() ? `${portalPublicUrl()}/clientes/facturas` : '';
   const asunto = opts.pago ? `Pago recibido: factura ${numero}` : retirado ? `Pago devuelto de tu factura ${numero}` : titulo;
   try {
@@ -765,9 +774,12 @@ export async function sendInvoiceEmail(factura: InvoiceRow, opts: EnvioFactura =
           : [
               opts.pago ? `El pago de la factura ${numero} ya está registrado. Te la adjuntamos en PDF. Gracias por tu confianza.` : 'Te adjuntamos la factura en PDF.',
               opts.pago && guardadaAlPagar(inv.id) ? 'La tarjeta se ha guardado para los próximos cobros. Puedes eliminarla desde el Área de clientes.' : '',
+              pideDatos ? SIGUIENTE_PASO[pideDatos] : '',
               sinCargo ? 'Esta factura no se cobrará automáticamente.' : '',
               cargo
                 ? `El ${fechaCorreo(Math.max(cargo.at, Date.now()))} cargaremos ${dinero(pendiente)} en ${nombreTarjeta(cargo.tarjeta)}. No es necesaria ninguna gestión.`
+                : enArea
+                ? `Puedes pagarla con tarjeta desde tu Área de clientes${transferencia ? ' o por transferencia bancaria con los datos del resumen' : ''}.`
                 : tarjeta && transferencia
                 ? 'Puedes pagarla con tarjeta desde el enlace de pago o por transferencia bancaria con los datos del resumen.'
                 : tarjeta
@@ -790,7 +802,7 @@ export async function sendInvoiceEmail(factura: InvoiceRow, opts: EnvioFactura =
         ...(transferencia && profile.bankName ? [{ label: 'Banco', value: profile.bankName }] : []),
         ...(transferencia ? [{ label: 'Concepto', value: conceptoTransferencia(numero) }] : []),
       ],
-      action: tarjeta ? { label: 'Pagar con tarjeta', url: enlace! } : facturas ? { label: 'Ver mis facturas', url: facturas } : undefined,
+      action: tarjeta ? { label: 'Pagar con tarjeta', url: enlace! } : enArea ? { label: 'Pagar la factura', url: enArea } : pideDatos ? { label: 'Enviar los datos', url: `${portalPublicUrl()}/clientes` } : facturas ? { label: 'Ver mis facturas', url: facturas } : undefined,
       attachments: [{ filename: invoiceFilename(inv), contentType: 'application/pdf', content: await invoicePdf(inv) }],
       // Determinista: reenviar la misma factura no la duplica en Mailway durante 24 h.
       // Un reenvío manual necesita otra clave, o Mailway devolvería el envío anterior.
@@ -808,6 +820,24 @@ export async function sendInvoiceEmail(factura: InvoiceRow, opts: EnvioFactura =
     return fallo(err instanceof MailError ? err.message : err?.message || 'error desconocido');
   }
 }
+
+/**
+ * El alta que el equipo no puede empezar sin los datos del cliente, si la factura es su
+ * pago al aceptar. Se lee del presupuesto: la factura de un anticipo no nombra los servicios.
+ */
+function altaConDatos(inv: InvoiceRow): 'web' | 'tienda' | null {
+  const q = negocioGet<{ content: string }>("SELECT v.content FROM quotes q JOIN quote_versions v ON v.quote_id = q.id AND v.version = q.version WHERE q.status = 'accepted' AND q.deposit_invoice_id = ? LIMIT 1", inv.id);
+  const lineas = safeParse<{ lines?: { label: string; period: string; unitCents: number }[] }>(q?.content, {}).lines ?? [];
+  const altas = lineas.filter((l) => l.period === 'once' && l.unitCents > 0).map((l) => l.label);
+  const hay = (nombres: readonly string[]) => altas.some((l) => nombres.some((n) => l.startsWith(n)));
+  return hay(WEBS_CON_DATOS) ? 'web' : hay([ALTA_TIENDA]) ? 'tienda' : null;
+}
+
+/** Lo que falta por su parte, igual que en el resumen de su Área de clientes (Nubimio, `textos.ts`). */
+const SIGUIENTE_PASO = {
+  web: '**Siguiente paso:** envíanos el dominio, los textos, el logotipo y las fotografías de tu web. Si todavía falta algún elemento, envía el resto.',
+  tienda: '**Siguiente paso:** envíanos el dominio, el nombre de la tienda, qué vendes y el correo de la persona que la va a gestionar.',
+};
 
 /**
  * Por qué se vuelve a pedir una factura que el cliente ya había pagado. El texto es
@@ -1113,11 +1143,12 @@ function nominalPeriodMs(end: number, billingDay: number): number {
  * Fracción de MES realmente servida dentro del ciclo, para prorratear por días.
  * Devuelve 1 (sin prorrateo) cuando se cubre el mes entero, y 0 si no se sirvió nada.
  */
-function prorationFactor(from: number, to: number, cycle: { start: number; end: number }, nominalMs: number): number {
+function prorationFactor(from: number, to: number, cycle: { start: number; end: number }, nominalMs: number, pausas: { desde: number; hasta: number }[] = []): number {
   const desde = Math.max(from, cycle.start);
   const hasta = Math.min(to, cycle.end);
-  if (hasta <= desde) return 0;
-  const f = (hasta - desde) / nominalMs;
+  const enPausa = pausas.reduce((ms, p) => ms + Math.max(0, Math.min(p.hasta, hasta) - Math.max(p.desde, desde)), 0);
+  if (hasta - desde <= enPausa) return 0;
+  const f = (hasta - desde - enPausa) / nominalMs;
   // Tolerancia SOLO hacia arriba y solo cerca de 1: un mes completo no debe
   // marcarse como «prorrateado» por unos milisegundos. Ojo con capar a 1 sin más:
   // un periodo que abarca varios meses (ancla atrasada) daría factor 2,9 y se
@@ -1679,12 +1710,9 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
     // del ciclo. `status_changed_at` cae de nuevo en `cancelled_at` para las
     // suscripciones anteriores a esa columna.
     const hasta = sub.status === 'active' ? cycle.end : sub.status_changed_at ?? sub.cancelled_at ?? cycle.end;
-    // Una suscripción reactivada dentro del ciclo (p. ej. al pagar tras un corte
-    // por impago) se cobra desde la reanudación, no desde el alta original: si no,
-    // se facturaba el mes entero por unos días de servicio. Limitación conocida: si
-    // la pausa y la reanudación caen en el MISMO ciclo, solo se cobra el tramo
-    // posterior a la reanudación (haría falta un historial de estados completo).
-    const desde = sub.status === 'active' ? Math.max(sub.started_at, sub.status_changed_at ?? 0) : sub.started_at;
+    // Las pausas ya terminadas (p. ej. un corte por impago hasta el pago) se restan: se
+    // cobran los días servidos antes y después, y ninguno de los que estuvo en pausa.
+    const pausas = pausasDeCuota(sub.id);
     const negotiated = sub.unit_cents != null; // precio pactado por cliente: no se le suma el descuento
     const unitPrice = sub.unit_cents ?? product.price_cents;
     const rate = product.tax_exempt ? 0 : product.tax_rate;
@@ -1711,7 +1739,7 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
       // servidos entre el alta (o el inicio del ciclo) y la baja (o su cierre).
       const anual = sub.interval === 'yearly';
       const vence = anual ? anualidadDelCiclo(sub, product.name, cycle) : null;
-      const factor = anual ? (vence !== null ? 1 : 0) : prorationFactor(desde, hasta, cycle, nominalMs);
+      const factor = anual ? (vence !== null ? 1 : 0) : prorationFactor(sub.started_at, hasta, cycle, nominalMs, pausas);
       if (factor <= 0) continue;
       // Una subida que no se avisó a tiempo no se cobra este año (`cuotavigente.ts`).
       const mes = roundCents(sub.qty * unitPrice);
@@ -2514,6 +2542,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
           // facturado en una factura que ya no lo contenía: se perdía sin traza.
           if (body.lines !== undefined) {
             reopenChargesNotIn(id, totals.lines.map((l) => l.chargeId).filter((c): c is string => !!c));
+            repasarCobros(inv.workspace_id);
           }
         }
         if (body.notes !== undefined) fields.notes = body.notes;
@@ -2531,6 +2560,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
           // pierden) y el periodo vuelve a estar sin facturar.
           if (target === 'void' && inv.status !== 'void') {
             reopenChargesForInvoice(id);
+            repasarCobros(inv.workspace_id);
             rewindAnchorIfLast(inv);
             cerrarSesionStripe(inv);
             // Sin su rectificativa, la original vuelve a deber su total: el enlace con el importe rebajado ya no vale.
@@ -2594,6 +2624,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
     // De una vez: un borrado sin su marca volvería a calcular el periodo.
     transaction(() => {
       deleteInvoice(id); // devuelve además sus cargos puntuales a 'pending'
+      repasarCobros(inv.workspace_id);
       if (!noFacturar) return rewindAnchorIfLast(inv);
       skipBillingPeriod({
         workspace_id: inv.workspace_id,

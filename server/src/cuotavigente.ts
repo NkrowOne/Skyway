@@ -62,7 +62,7 @@ export function dadaDeBaja(subId: string, venceMs: number): boolean {
   const sub = negocioGet<{ workspace_id: string; es_dominio: number }>(
     `SELECT s.workspace_id, COALESCE(json_extract(p.provision, '$.kind'), '') = 'domain' AS es_dominio
        FROM workspace_subscriptions s LEFT JOIN catalog_products p ON p.id = s.product_id
-      WHERE s.id = ? AND s.status = 'active' AND s.cancelled_at IS NULL
+      WHERE s.id = ? AND (s.status = 'active' OR (s.status = 'paused' AND s.paused_by = 'dunning')) AND s.cancelled_at IS NULL
         AND NOT EXISTS (SELECT 1 FROM contratos_fin_previsto f WHERE f.workspace_id = s.workspace_id)`,
     subId,
   );
