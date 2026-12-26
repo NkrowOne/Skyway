@@ -1,0 +1,273 @@
+/**
+ * WhatsApp en Meta: comprobar la conexión y dejarla preparada desde Skyway.
+ *
+ * Meta reparte esto por varias pantallas y una parte solo existe en su API. Aquí
+ * se comprueba cada pieza (token, secreto, número, avisos y plantilla) y se
+ * configuran las que se pueden repetir sin consecuencias: la dirección que recibe
+ * los avisos, la suscripción de la cuenta y la plantilla.
+ *
+ * Registrar el número va aparte (`registrarNumero`) y nunca sin fijar antes el
+ * almacenamiento en Alemania: Meta solo deja elegirlo con el número sin registrar.
+ * Es la condición de Legal; si Meta no lo confirma, no se registra.
+ *
+ * El token y el secreto van en la cabecera (Meta solo admite en la dirección el
+ * token que se comprueba) y nunca salen en una respuesta ni en un error: de Meta
+ * se repite el código, no su mensaje, que puede llevar parte de la petición.
+ */
+import { asegurarVerifyToken, leerAjustesWhatsapp, secretosWhatsapp } from './whatsappavisos';
+
+const GRAPH = 'https://graph.facebook.com';
+const PLAZO_MS = 15_000;
+export const PLANTILLA_AVISO = 'aviso_nubimio';
+/** Lo que el bot necesita del token. */
+const PERMISOS = ['whatsapp_business_messaging', 'whatsapp_business_management'];
+const DIA_MS = 86_400_000;
+/** Alemania: donde Meta guarda los mensajes en la Unión Europea. */
+const REGION = 'DE';
+
+export type EstadoPunto = 'bien' | 'falta' | 'aviso';
+export interface Punto {
+  id: 'datos' | 'token' | 'secreto' | 'numero' | 'almacenamiento' | 'webhook' | 'suscripcion' | 'plantilla';
+  titulo: string;
+  estado: EstadoPunto;
+  detalle: string;
+}
+
+type Json = Record<string, unknown>;
+type Respuesta = { ok: true; datos: Json } | { ok: false; codigo: number | null };
+
+const objeto = (v: unknown): Json => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : {});
+const lista = (v: unknown): Json[] => (Array.isArray(v) ? v.map(objeto) : []);
+const cadena = (v: unknown): string => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '');
+
+async function graph(version: string, camino: string, token: string, cuerpo?: Json): Promise<Respuesta> {
+  try {
+    const r = await fetch(`${GRAPH}/${version}/${camino}`, {
+      method: cuerpo ? 'POST' : 'GET',
+      headers: { Authorization: `Bearer ${token}`, ...(cuerpo ? { 'Content-Type': 'application/json' } : {}) },
+      ...(cuerpo ? { body: JSON.stringify(cuerpo) } : {}),
+      redirect: 'error',
+      signal: AbortSignal.timeout(PLAZO_MS),
+    });
+    const datos = objeto(await r.json().catch(() => null));
+    if (r.ok && !datos.error) return { ok: true, datos };
+    const codigo = objeto(datos.error).code;
+    return { ok: false, codigo: typeof codigo === 'number' ? codigo : r.status };
+  } catch {
+    return { ok: false, codigo: null };
+  }
+}
+
+const fallo = (r: { codigo: number | null }): string => (r.codigo === null ? 'Meta no responde. Inténtalo de nuevo más tarde.' : `Meta ha respondido con el error ${r.codigo}.`);
+
+interface Contexto {
+  version: string;
+  token: string;
+  /** Token de la aplicación (identificador y secreto), o null si el secreto no vale. */
+  tokenApp: string | null;
+  appId: string;
+  phoneNumberId: string;
+  wabaId: string;
+  webhookUrl: string | null;
+}
+
+/** Comprueba los datos, el token y el secreto; sin ellos no se puede mirar nada más. */
+async function abrir(webhookUrl: string | null): Promise<{ puntos: Punto[]; ctx: Contexto | null }> {
+  const a = leerAjustesWhatsapp();
+  const { token, appSecret } = secretosWhatsapp();
+  const faltan = [
+    !token && 'el token de acceso',
+    !appSecret && 'el secreto de la aplicación',
+    !a.phoneNumberId && 'el identificador del número',
+    !a.wabaId && 'el identificador de la cuenta',
+  ].filter((x): x is string => typeof x === 'string');
+  if (faltan.length || !token || !appSecret) {
+    return { puntos: [{ id: 'datos', titulo: 'Datos de Meta', estado: 'falta', detalle: `Falta ${faltan.join(', ')}. Complétalo y guarda los ajustes.` }], ctx: null };
+  }
+  const puntos: Punto[] = [{ id: 'datos', titulo: 'Datos de Meta', estado: 'bien', detalle: 'Completos.' }];
+  const app = await graph(a.graphVersion, 'app?fields=id', token);
+  const appId = app.ok ? cadena(app.datos.id) : '';
+  if (!app.ok || !/^\d+$/.test(appId)) {
+    const detalle = app.ok || app.codigo === null ? fallo({ codigo: null }) : `El token no es válido o ha caducado (error ${app.codigo}).`;
+    return { puntos: [...puntos, { id: 'token', titulo: 'Token de acceso', estado: 'falta', detalle }], ctx: null };
+  }
+  const candidato = `${appId}|${appSecret}`;
+  const info = await graph(a.graphVersion, `debug_token?input_token=${encodeURIComponent(token)}`, candidato);
+  if (info.ok) {
+    const d = objeto(info.datos.data);
+    const scopes = Array.isArray(d.scopes) ? d.scopes : [];
+    const sin = PERMISOS.filter((p) => !scopes.includes(p));
+    const caduca = typeof d.expires_at === 'number' ? d.expires_at * 1000 : 0;
+    const dias = Math.floor((caduca - Date.now()) / DIA_MS);
+    puntos.push(
+      sin.length
+        ? { id: 'token', titulo: 'Token de acceso', estado: 'falta', detalle: `Le falta el permiso ${sin.join(' y ')}.` }
+        : caduca && dias < 30
+          ? { id: 'token', titulo: 'Token de acceso', estado: 'aviso', detalle: dias < 1 ? 'Caduca en menos de un día. Sirve para probar; después, cámbialo por el de un usuario del sistema.' : `Caduca dentro de ${dias} ${dias === 1 ? 'día' : 'días'}.` }
+          : { id: 'token', titulo: 'Token de acceso', estado: 'bien', detalle: 'Válido y con los permisos necesarios.' },
+      { id: 'secreto', titulo: 'Secreto de la aplicación', estado: 'bien', detalle: 'Corresponde a la aplicación del token.' },
+    );
+  } else {
+    puntos.push({
+      id: 'secreto',
+      titulo: 'Secreto de la aplicación',
+      estado: 'falta',
+      detalle: info.codigo === null ? fallo(info) : `No corresponde a la aplicación del token (error ${info.codigo}).`,
+    });
+  }
+  return { puntos, ctx: { version: a.graphVersion, token, tokenApp: info.ok ? candidato : null, appId, phoneNumberId: a.phoneNumberId, wabaId: a.wabaId, webhookUrl } };
+}
+
+/** ¿Guarda Meta los mensajes de este número en Alemania? `null`: no se ha podido leer. */
+async function enAlemania(c: Contexto): Promise<{ si: boolean } | { si: null; codigo: number | null }> {
+  const r = await graph(c.version, `${c.phoneNumberId}/settings`, c.token);
+  if (!r.ok) return { si: null, codigo: r.codigo };
+  const s = objeto(r.datos.storage_configuration);
+  // La guía de Meta escribe el estado en mayúsculas y su referencia, en minúsculas.
+  return { si: cadena(s.status).toUpperCase() === 'IN_COUNTRY_STORAGE_ENABLED' && cadena(s.data_localization_region) === REGION };
+}
+
+async function mirarNumero(c: Contexto): Promise<Punto[]> {
+  const titulo = 'Número';
+  const [n, enCuenta, guardado] = await Promise.all([
+    graph(c.version, `${c.phoneNumberId}?fields=status,platform_type`, c.token),
+    graph(c.version, `${c.wabaId}/phone_numbers?fields=id&limit=100`, c.token),
+    enAlemania(c),
+  ]);
+  if (!n.ok) return [{ id: 'numero', titulo, estado: 'falta', detalle: `No se puede leer el número. ${fallo(n)}` }];
+  const puntos: Punto[] = [];
+  const estado = cadena(n.datos.status);
+  if (enCuenta.ok && !lista(enCuenta.datos.data).some((x) => cadena(x.id) === c.phoneNumberId)) {
+    puntos.push({ id: 'numero', titulo, estado: 'falta', detalle: 'El número no pertenece a la cuenta indicada. Revisa los dos identificadores.' });
+  } else if (estado === 'CONNECTED') {
+    puntos.push({ id: 'numero', titulo, estado: 'bien', detalle: 'Registrado y listo para enviar y recibir.' });
+  } else {
+    puntos.push({ id: 'numero', titulo, estado: 'aviso', detalle: `Todavía no está listo para usarse (estado de Meta: ${/^[A-Z_]{1,40}$/.test(estado) ? estado : 'desconocido'}).` });
+  }
+  const base = { id: 'almacenamiento', titulo: 'Almacenamiento' } as const;
+  if (guardado.si === null) puntos.push({ ...base, estado: 'aviso', detalle: `No se ha podido leer. ${fallo(guardado)}` });
+  else if (guardado.si) puntos.push({ ...base, estado: 'bien', detalle: 'Los mensajes se guardan en Alemania.' });
+  else puntos.push({ ...base, estado: 'aviso', detalle: 'No está fijado en Alemania. En un número de prueba es normal; en el definitivo, se fija al registrarlo.' });
+  return puntos;
+}
+
+async function mirarWebhook(c: Contexto): Promise<Punto> {
+  const base = { id: 'webhook', titulo: 'Dirección de los avisos' } as const;
+  if (!c.webhookUrl) return { ...base, estado: 'falta', detalle: 'El servicio del bot no tiene dominio.' };
+  if (!c.tokenApp) return { ...base, estado: 'falta', detalle: 'Es necesario el secreto correcto de la aplicación para comprobarla.' };
+  const r = await graph(c.version, `${c.appId}/subscriptions`, c.tokenApp);
+  if (!r.ok) return { ...base, estado: 'falta', detalle: fallo(r) };
+  const s = lista(r.datos.data).find((x) => x.object === 'whatsapp_business_account');
+  const campos = lista(s?.fields).map((f) => cadena(f.name));
+  if (!s || s.active === false || s.callback_url !== c.webhookUrl) return { ...base, estado: 'falta', detalle: 'Meta no envía los mensajes al bot.' };
+  if (!campos.includes('messages')) return { ...base, estado: 'falta', detalle: 'Falta activar el aviso de mensajes («messages»).' };
+  return { ...base, estado: 'bien', detalle: 'Meta envía los mensajes al bot.' };
+}
+
+async function mirarSuscripcion(c: Contexto): Promise<Punto> {
+  const base = { id: 'suscripcion', titulo: 'Cuenta unida a la aplicación' } as const;
+  const r = await graph(c.version, `${c.wabaId}/subscribed_apps`, c.token);
+  if (!r.ok) return { ...base, estado: 'falta', detalle: fallo(r) };
+  const unida = lista(r.datos.data).some((x) => cadena(objeto(x.whatsapp_business_api_data).id) === c.appId);
+  return unida ? { ...base, estado: 'bien', detalle: 'La aplicación recibe los avisos de esta cuenta.' } : { ...base, estado: 'falta', detalle: 'La aplicación no recibe los avisos de esta cuenta.' };
+}
+
+async function mirarPlantilla(c: Contexto): Promise<Punto> {
+  const base = { id: 'plantilla', titulo: 'Plantilla de los avisos' } as const;
+  const r = await graph(c.version, `${c.wabaId}/message_templates?name=${PLANTILLA_AVISO}&fields=name,status,language,category&limit=50`, c.token);
+  if (!r.ok) return { ...base, estado: 'falta', detalle: fallo(r) };
+  // El filtro de Meta busca por parte del nombre: se compara entero.
+  const p = lista(r.datos.data).find((x) => x.name === PLANTILLA_AVISO && x.language === 'es');
+  if (!p) return { ...base, estado: 'falta', detalle: 'No está creada.' };
+  if (p.status === 'APPROVED') {
+    return p.category === 'UTILITY'
+      ? { ...base, estado: 'bien', detalle: 'Aprobada por Meta.' }
+      : { ...base, estado: 'aviso', detalle: 'Aprobada, pero Meta no la considera de servicio: puede tener otro precio.' };
+  }
+  if (p.status === 'PENDING') return { ...base, estado: 'aviso', detalle: 'En revisión por Meta.' };
+  return { ...base, estado: 'falta', detalle: 'Meta no la ha aprobado. Revísala en el administrador de WhatsApp.' };
+}
+
+async function mirarTodo(puntos: Punto[], ctx: Contexto): Promise<Punto[]> {
+  const [numero, webhook, suscripcion, plantilla] = await Promise.all([mirarNumero(ctx), mirarWebhook(ctx), mirarSuscripcion(ctx), mirarPlantilla(ctx)]);
+  return [...puntos, ...numero, webhook, suscripcion, plantilla];
+}
+
+/** Solo lee: qué está bien y qué falta en Meta. */
+export async function comprobarMeta(webhookUrl: string | null): Promise<Punto[]> {
+  const { puntos, ctx } = await abrir(webhookUrl);
+  return ctx ? mirarTodo(puntos, ctx) : puntos;
+}
+
+/**
+ * Configura en Meta lo que falta de la dirección de los avisos, la suscripción
+ * de la cuenta y la plantilla, y devuelve el estado final. Se puede repetir.
+ */
+export async function prepararMeta(webhookUrl: string | null): Promise<{ puntos: Punto[]; hechos: Punto['id'][]; errores: string[] }> {
+  const { puntos, ctx } = await abrir(webhookUrl);
+  const hechos: Punto['id'][] = [];
+  const errores: string[] = [];
+  if (!ctx || !ctx.tokenApp || !ctx.webhookUrl) return { puntos: ctx ? await mirarTodo(puntos, ctx) : puntos, hechos, errores };
+  const [webhook, suscripcion, plantilla] = await Promise.all([mirarWebhook(ctx), mirarSuscripcion(ctx), mirarPlantilla(ctx)]);
+  const hacer = async (id: Punto['id'], que: string, r: Promise<Respuesta>) => {
+    const x = await r;
+    if (x.ok) hechos.push(id);
+    else errores.push(`${que} ${fallo(x)}`);
+  };
+  if (webhook.estado !== 'bien') {
+    // Meta llama en ese momento al bot para comprobar el token de verificación.
+    await hacer(
+      'webhook',
+      'No se ha podido configurar la dirección de los avisos: comprueba que el servicio del bot está en marcha.',
+      graph(ctx.version, `${ctx.appId}/subscriptions`, ctx.tokenApp, { object: 'whatsapp_business_account', callback_url: ctx.webhookUrl, verify_token: asegurarVerifyToken(), fields: 'messages' }),
+    );
+  }
+  if (suscripcion.estado !== 'bien') await hacer('suscripcion', 'No se ha podido unir la cuenta a la aplicación.', graph(ctx.version, `${ctx.wabaId}/subscribed_apps`, ctx.token, {}));
+  // Una plantilla rechazada no se envía otra vez sin que una persona la revise.
+  if (plantilla.detalle === 'No está creada.') {
+    await hacer(
+      'plantilla',
+      'No se ha podido crear la plantilla.',
+      graph(ctx.version, `${ctx.wabaId}/message_templates`, ctx.token, {
+        name: PLANTILLA_AVISO,
+        language: 'es',
+        category: 'UTILITY',
+        components: [
+          {
+            type: 'BODY',
+            text: 'Tienes un aviso de Nubimio sobre tu servicio:\n\n{{1}}\n\nSi necesitas algo, responde a este mensaje.',
+            example: { body_text: [['La factura F-2027-0012 vence el 15 de enero.']] },
+          },
+        ],
+      }),
+    );
+  }
+  return { puntos: await mirarTodo(puntos, ctx), hechos, errores };
+}
+
+/**
+ * Registra el número en la API, con el almacenamiento ya fijado en Alemania.
+ * El PIN es la verificación en dos pasos del número: se envía a Meta y no se
+ * guarda ni se registra. Un número que ya funciona no se toca.
+ */
+export async function registrarNumero(pin: string, webhookUrl: string | null): Promise<{ puntos: Punto[]; registrado: boolean; error: string | null }> {
+  const { puntos, ctx } = await abrir(webhookUrl);
+  const fin = async (registrado: boolean, error: string | null) => ({ puntos: ctx ? await mirarTodo(puntos, ctx) : puntos, registrado, error });
+  if (!ctx) return fin(false, 'Completa antes los datos de Meta.');
+  const n = await graph(ctx.version, `${ctx.phoneNumberId}?fields=status,code_verification_status,platform_type`, ctx.token);
+  if (!n.ok) return fin(false, `No se puede leer el número. ${fallo(n)}`);
+  // Solo un número que todavía no está en ninguna API: registrar otra vez uno en marcha lo interrumpe.
+  if (n.datos.platform_type !== 'NOT_APPLICABLE' || n.datos.status === 'CONNECTED') return fin(false, 'El número ya está registrado. No se ha cambiado nada.');
+  if (n.datos.code_verification_status !== 'VERIFIED') return fin(false, 'Verifica antes el número en Meta con el código que recibe por SMS o por llamada.');
+  let alemania = await enAlemania(ctx);
+  if (alemania.si === false) {
+    const r = await graph(ctx.version, `${ctx.phoneNumberId}/settings`, ctx.token, {
+      storage_configuration: { status: 'IN_COUNTRY_STORAGE_ENABLED', data_localization_region: REGION },
+    });
+    if (!r.ok) return fin(false, `No se ha podido fijar el almacenamiento en Alemania y el número no se ha registrado. ${fallo(r)}`);
+    alemania = await enAlemania(ctx);
+  }
+  if (alemania.si !== true) return fin(false, 'Meta no confirma el almacenamiento en Alemania y el número no se ha registrado.');
+  const r = await graph(ctx.version, `${ctx.phoneNumberId}/register`, ctx.token, { messaging_product: 'whatsapp', pin });
+  return r.ok ? fin(true, null) : fin(false, `El almacenamiento está en Alemania, pero no se ha podido registrar el número. ${fallo(r)}`);
+}

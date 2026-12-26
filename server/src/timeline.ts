@@ -590,6 +590,8 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
  */
 export const TITULOS_ADMIN: Record<string, string> = {
   whatsapp_ajustes: 'Ajustes de WhatsApp modificados',
+  whatsapp_meta_registro: 'Registro del número de WhatsApp en Meta',
+  whatsapp_meta_preparado: 'Conexión de WhatsApp preparada en Meta',
   whatsapp_pin: 'PIN de WhatsApp de la administración cambiado',
   whatsapp_key_created: 'Clave del bot de WhatsApp emitida',
   whatsapp_key_revoked: 'Clave del bot de WhatsApp revocada',
