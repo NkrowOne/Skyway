@@ -59,7 +59,7 @@ export default function LanzarPage() {
 
   if (opciones.isError) {
     return (
-      <div className="mx-auto max-w-[1200px] px-4 py-7 sm:px-6 sm:py-10">
+      <div className="mx-auto max-w-[75rem] px-4 py-7 sm:px-6 sm:py-10">
         <PageHeader eyebrow="Cuentas y clientes" title="Lanzar cliente" className="mb-6" />
         <div className="card">
           <ErrorState title="No se han podido cargar el catálogo y las opciones" error={opciones.error} onRetry={() => opciones.refetch()} retrying={opciones.isFetching} />
@@ -69,9 +69,9 @@ export default function LanzarPage() {
   }
   if (!opciones.data || perfil.isLoading) {
     return (
-      <div className="mx-auto max-w-[1200px] px-4 py-7 sm:px-6 sm:py-10" aria-busy>
+      <div className="mx-auto max-w-[75rem] px-4 py-7 sm:px-6 sm:py-10" aria-busy>
         <Skeleton className="h-8 w-56" />
-        <div className="mt-6 grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="mt-6 grid gap-5 lg:grid-cols-[minmax(0,1fr)_22.5rem]">
           <div className="flex flex-col gap-5">
             <Skeleton className="h-40 w-full" />
             <Skeleton className="h-96 w-full" />
@@ -247,7 +247,7 @@ function Lanzador({ opciones, currencyPerfil, iva, workspaceParam }: { opciones:
   const nombreCliente = e.modo === 'existente' ? cuenta?.name : e.cliente.name.trim();
 
   return (
-    <div className="mx-auto max-w-[1200px] px-4 pb-28 pt-7 sm:px-6 sm:pt-10 lg:pb-10">
+    <div className="mx-auto max-w-[75rem] px-4 pb-28 pt-7 sm:px-6 sm:pt-10 lg:pb-10">
       <Link to="/workspaces" className="mb-4 inline-flex items-center gap-1.5 text-xs text-subtle hover:text-txt max-sm:py-2">
         <ArrowLeft size={13} /> Cuentas y clientes
       </Link>
@@ -258,7 +258,7 @@ function Lanzador({ opciones, currencyPerfil, iva, workspaceParam }: { opciones:
         className="mb-6"
       />
 
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_22.5rem] lg:items-start">
         <div className="flex min-w-0 flex-col gap-5">
           <ParaQuien
             estado={e}
@@ -389,7 +389,7 @@ function Lanzador({ opciones, currencyPerfil, iva, workspaceParam }: { opciones:
 
       {/* Móvil: barra inferior con el total que abre el resumen completo. */}
       <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface/95 px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3 backdrop-blur-xl lg:hidden">
-        <div className="mx-auto flex max-w-[1200px] items-center justify-between gap-3">
+        <div className="mx-auto flex max-w-[75rem] items-center justify-between gap-3">
           <button type="button" className="min-w-0 text-left" onClick={() => setHoja(true)} aria-label="Ver el resumen">
             <span className="flex items-center gap-1 text-xs text-subtle">
               {resumenLineas.length === 0 ? 'Sin selección' : `${resumenLineas.length} ${resumenLineas.length === 1 ? 'línea' : 'líneas'}`}

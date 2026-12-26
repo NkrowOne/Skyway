@@ -456,7 +456,7 @@ export function ComprobarDominio() {
               className="input font-mono text-xs"
               autoComplete="off"
               spellCheck={false}
-              placeholder="negocio.es"
+              placeholder="Ej.: negocio.es"
               value={dominio}
               onChange={(e) => setDominio(e.target.value)}
             />

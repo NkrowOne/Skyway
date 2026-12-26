@@ -211,7 +211,7 @@ export function DomainsTab({
       >
         <input
           className="input min-w-0 font-mono text-xs sm:flex-1"
-          placeholder="tuempresa.com"
+          placeholder="Ej.: tuempresa.com"
           value={domain}
           onChange={(e) => setDomain(e.target.value)}
           aria-label="Dominio de correo"

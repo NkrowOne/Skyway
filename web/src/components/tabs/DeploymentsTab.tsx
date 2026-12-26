@@ -210,7 +210,7 @@ function DiagnosisCard({ deployment, serviceId }: { deployment: Deployment; serv
       {diagnosis.evidence && (
         <div className="mt-2">
           <p className="font-semibold text-txt">Línea del error en el registro:</p>
-          <pre className="mt-1 whitespace-pre-wrap break-words rounded-md border border-line bg-bg/60 px-2 py-1.5 font-mono text-[11px] leading-relaxed text-err">
+          <pre className="mt-1 whitespace-pre-wrap break-words rounded-md border border-line bg-bg/60 px-2 py-1.5 font-mono text-[0.6875rem] leading-relaxed text-err">
             {diagnosis.evidence}
           </pre>
         </div>
@@ -270,7 +270,7 @@ function DiagnosisCard({ deployment, serviceId }: { deployment: Deployment; serv
               ))}
             </ol>
           )}
-          <p className="mt-2 text-[11px] text-subtle">
+          <p className="mt-2 text-[0.6875rem] text-subtle">
             Generada con {explicacion.modelo}. Puede contener errores: compruébala antes de realizar cambios.
           </p>
         </div>
@@ -385,7 +385,7 @@ function DeploymentLogs({
         emptyMessage={isLive ? 'Esperando la primera línea de la compilación…' : 'Este despliegue no ha generado ningún registro.'}
         downloadName={`deploy-${deployment.id}.txt`}
         // En el móvil algo más alta: la barra de la consola ocupa dos filas.
-        className="h-[min(60dvh,440px)] overflow-hidden rounded-lg border border-line sm:h-[min(52dvh,420px)]"
+        className="h-[min(60dvh,27.5rem)] overflow-hidden rounded-lg border border-line sm:h-[min(52dvh,26.25rem)]"
       />
       {onOpenAppLogs && deployment.status === 'success' && (
         <button

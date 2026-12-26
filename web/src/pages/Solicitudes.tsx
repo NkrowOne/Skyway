@@ -38,7 +38,7 @@ const COLUMNAS: readonly Columna<RequestRow>[] = [
   { clave: 'negocio', texto: 'Negocio', tipo: 'texto', valor: quien },
   { clave: 'tipo', texto: 'Tipo', tipo: 'texto', valor: (r) => REQUEST_KIND_LABEL[r.kind] },
 ];
-const REJILLA = 'lg:grid-cols-[minmax(0,1fr)_150px_170px_104px] lg:gap-x-4';
+const REJILLA = 'lg:grid-cols-[minmax(0,1fr)_9.375rem_10.625rem_6.5rem] lg:gap-x-4';
 
 /**
  * Una solicitud: columnas en el ordenador y tres datos en el móvil. Con una
@@ -54,7 +54,7 @@ function FilaSolicitud({ r, estrecha, elegida, onAbrir }: { r: RequestRow; estre
       aria-current={elegida}
       className={cx(
         'grid w-full grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 px-4 py-3 text-left text-sm transition-colors duration-[--dur-1] hover:bg-surface2/60 focus-visible:outline-offset-[-2px]',
-        ancha(`lg:min-h-[60px] lg:items-center lg:py-2 ${REJILLA}`),
+        ancha(`lg:min-h-[3.75rem] lg:items-center lg:py-2 ${REJILLA}`),
         elegida && 'bg-acc/[.10] shadow-[inset_2px_0_0_var(--color-cursor)]',
       )}
     >
@@ -126,10 +126,10 @@ export default function SolicitudesPage() {
   const detalleVisible = !!seleccion;
 
   return (
-    <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-6 sm:py-10">
       <PageHeader title="Solicitudes" className="mb-6" />
 
-      <div className={cx('grid grid-cols-[minmax(0,1fr)] gap-5', seleccion && ancho && 'lg:grid-cols-[minmax(0,400px)_minmax(0,1fr)]')}>
+      <div className={cx('grid grid-cols-[minmax(0,1fr)] gap-5', seleccion && ancho && 'lg:grid-cols-[minmax(0,25rem)_minmax(0,1fr)]')}>
         {listaVisible && (
           <section className="card min-w-0 self-start overflow-hidden">
             <BarraLista

@@ -364,7 +364,7 @@ export default function AlertsPage() {
     a.rollback_to ? rollback.isPending && rollback.variables === a.rollback_to : deploy.isPending && deploy.variables === a.service_id;
 
   return (
-    <div className="mx-auto flex max-w-[1120px] flex-col gap-4 px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto flex max-w-[70rem] flex-col gap-4 px-4 py-7 sm:px-6 sm:py-10">
       <PageHeader
         title="Alertas"
         actions={

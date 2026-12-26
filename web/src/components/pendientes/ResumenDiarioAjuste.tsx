@@ -37,7 +37,7 @@ export function ResumenDiarioAjuste() {
   });
 
   if (q.isError) return null; // sin el ajuste, la página de alertas sigue sirviendo
-  if (!r) return <Skeleton className="h-[76px] w-full rounded-xl" />;
+  if (!r) return <Skeleton className="h-[4.75rem] w-full rounded-xl" />;
 
   const puede = r.correoListo && !!r.destino;
   return (
@@ -67,7 +67,7 @@ export function ResumenDiarioAjuste() {
           <label className="flex items-center gap-2 text-xs text-sub">
             Hora
             <select
-              className="input h-mini w-[92px] py-0"
+              className="input h-mini w-[5.75rem] py-0"
               value={r.hora}
               disabled={!r.activado || guardar.isPending}
               onChange={(e) => guardar.mutate({ hora: Number(e.target.value) })}

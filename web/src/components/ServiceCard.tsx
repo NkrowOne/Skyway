@@ -80,7 +80,7 @@ const ServiceCard = memo(function ServiceCard({
       onClick={() => onSelect(service.id)}
       aria-pressed={selected}
       className={cx(
-        'group relative rounded-xl border p-4 text-left',
+        'group relative rounded-xl border p-3 text-left',
         selected
           ? 'lit lit-bajo border-acc bg-surface2'
           : cx(

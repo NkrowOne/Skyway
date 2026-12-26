@@ -167,7 +167,7 @@ export function MinutosCuenta({ workspaceId }: { workspaceId: string }) {
                     </span>
                   </span>
                   <span className="tnum shrink-0 font-medium text-txt">{a.minutos} min</span>
-                  <button onClick={() => setEliminar(a)} className="shrink-0 rounded-md p-1.5 text-subtle hover:bg-err/[.12] hover:text-err max-sm:-mr-2 max-sm:p-[15px]" title="Eliminar anotación" aria-label="Eliminar anotación">
+                  <button onClick={() => setEliminar(a)} className="shrink-0 rounded-md p-1.5 text-subtle hover:bg-err/[.12] hover:text-err max-sm:-mr-2 max-sm:p-[0.9375rem]" title="Eliminar anotación" aria-label="Eliminar anotación">
                     <Trash2 size={14} />
                   </button>
                 </li>
@@ -275,7 +275,7 @@ function AnotarMinutos({ workspaceId, onClose, onSaved }: { workspaceId: string;
           </Field>
         </div>
         <Field label="Trabajo realizado" hint="Opcional. Sin nombres ni datos personales">
-          <input className="input" maxLength={120} value={detalle} onChange={(e) => setDetalle(e.target.value)} placeholder="Cambio de horario en la portada" />
+          <input className="input" maxLength={120} value={detalle} onChange={(e) => setDetalle(e.target.value)} placeholder="Ej.: Cambio de horario en la portada" />
         </Field>
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>

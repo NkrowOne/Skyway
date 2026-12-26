@@ -46,9 +46,9 @@ export default function AprobacionesPage() {
   const abrir = (id: string) => setParams({ id });
 
   return (
-    <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-6 sm:py-10">
       <PageHeader title="Por aprobar" className="mb-6" />
-      <div className={cx('grid grid-cols-[minmax(0,1fr)] gap-5', elegida && ancho && 'lg:grid-cols-[minmax(0,360px)_minmax(0,1fr)]')}>
+      <div className={cx('grid grid-cols-[minmax(0,1fr)] gap-5', elegida && ancho && 'lg:grid-cols-[minmax(0,22.5rem)_minmax(0,1fr)]')}>
         {(ancho || !elegida) && (
           <div className="min-w-0 space-y-5 self-start">
             <section className="card overflow-hidden">
@@ -226,7 +226,7 @@ function Ficha({ f }: { f: FichaAprobacion }) {
         </dl>
       )}
       {/* Aislado: sin programas, sin formularios y sin acceso al panel. */}
-      {f.previa && <iframe title="Vista previa del correo" sandbox="" srcDoc={f.previa} className="h-[min(36vh,420px)] w-full rounded-lg border border-line bg-white" />}
+      {f.previa && <iframe title="Vista previa del correo" sandbox="" srcDoc={f.previa} className="h-[min(36vh,26.25rem)] w-full rounded-lg border border-line bg-white" />}
     </>
   );
 }

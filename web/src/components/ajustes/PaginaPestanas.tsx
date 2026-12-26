@@ -41,7 +41,7 @@ export function PaginaPestanas({
   const conAlgo = new Set(sinGuardar.values());
   return (
     <PaginaContexto.Provider value={pagina}>
-      <div className="mx-auto flex max-w-[880px] flex-col px-4 py-7 sm:px-6 sm:py-10">
+      <div className="mx-auto flex max-w-[55rem] flex-col px-4 py-7 sm:px-6 sm:py-10">
         <PageHeader title={titulo} actions={acciones} className="mb-5" />
         <Tabs
           enPagina

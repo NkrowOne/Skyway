@@ -274,7 +274,7 @@ export function BeneficioModelos({ allowedModels }: { allowedModels: string[] })
               </div>
 
               {/* Coste → precio de venta, por tipo de token. */}
-              <div className="mt-3 grid grid-cols-[64px_minmax(0,1fr)_minmax(0,1fr)] items-center gap-x-2 gap-y-1.5">
+              <div className="mt-3 grid grid-cols-[4rem_minmax(0,1fr)_minmax(0,1fr)] items-center gap-x-2 gap-y-1.5">
                 <span />
                 <span className="eyebrow text-subtle">Coste {cur(currency)}/M</span>
                 <span className="text-right eyebrow text-subtle">Precio de venta</span>
