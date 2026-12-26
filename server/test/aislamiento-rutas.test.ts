@@ -162,6 +162,8 @@ const SIN_DUENO = new Set([
   'dns', 'password-link', 'status', 'altas', 'by-token', 'passkeys', 'backups', 'ficheros', 'aprobaciones', 'visitors', 'redes', ':lote', 'imagenes',
   // La fecha de un periodo sin facturar: se busca siempre dentro de la cuenta de la ruta.
   'skipped-periods',
+  // Un nombre de dominio de la lista de traslados autorizados: solo la administración.
+  'transfer-domains',
 ]);
 
 function identificador(p: string, antes: string, nombre: string): string {

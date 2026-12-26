@@ -138,10 +138,30 @@ const cuotaAnual = (ext: Extension, moneda: string): ProductRow | undefined => {
 };
 
 /** ¿Se puede pedir al registrador sin presupuesto? Nunca sin las condiciones de dominios aceptadas (Legal). */
-const automatico = (ws: WorkspaceRow, dominio?: string): boolean => {
-  const { selfService, transferDomains } = getPortalSettings();
-  return (selfService.transfers || (dominio !== undefined && transferDomains.includes(dominio))) && registradorConfigurado('es') && cuentaConContrato(ws.id);
-};
+const automatico = (ws: WorkspaceRow, dominio?: string): boolean =>
+  (getPortalSettings().selfService.transfers || (dominio !== undefined && autorizado(ws, dominio))) && registradorConfigurado('es') && cuentaConContrato(ws.id);
+
+const autorizado = (ws: WorkspaceRow, dominio: string): boolean => getPortalSettings().transferDomains.some((t) => t.dominio === dominio && t.cuenta === ws.id);
+
+const MAX_AUTORIZADOS = 10;
+
+/** Autoriza el traslado automático de un .es a una sola cuenta y una sola vez, con el general desactivado. */
+export function autorizarTraslado(ws: WorkspaceRow, dominio: string): void {
+  if (!cuentaConContrato(ws.id)) throw new TrasladoError(409, 'transfer_contract', 'Esta cuenta aún no ha aceptado el contrato y las condiciones de dominios.');
+  if (negocioGet("SELECT 1 FROM traslados_entrada WHERE dominio = ? AND estado = 'en_curso'", dominio)) throw new TrasladoError(409, 'transfer_exists', 'El traslado de ese dominio ya está solicitado.');
+  const otros = getPortalSettings().transferDomains.filter((t) => t.dominio !== dominio);
+  if (otros.length >= MAX_AUTORIZADOS) throw new TrasladoError(409, 'transfer_limit', `Hay ${MAX_AUTORIZADOS} dominios autorizados. Quita uno antes de añadir otro.`);
+  savePortalSettings({ transferDomains: [...otros, { dominio, cuenta: ws.id }] });
+}
+
+/** Devuelve si estaba autorizado. */
+export function desautorizarTraslado(dominio: string): boolean {
+  const { transferDomains } = getPortalSettings();
+  const quedan = transferDomains.filter((t) => t.dominio !== dominio);
+  if (quedan.length === transferDomains.length) return false;
+  savePortalSettings({ transferDomains: quedan });
+  return true;
+}
 
 /**
  * Si el registrador suspende el dominio, el titular tiene que poder leer su mensaje: nunca una dirección de ese
@@ -330,7 +350,7 @@ async function conPresupuesto(ws: WorkspaceRow, dominio: string, ext: Extension,
           title: `Traslado del dominio ${dominio}`,
           terms: getQuoteSettings().transferTerms,
           notesInternal: 'Creado automáticamente desde el Área de clientes. Comprueba en el registro la caducidad y el titular antes de trasladar. Un .com no se puede trasladar en los 60 días siguientes a su registro o a su último traslado.'
-            + (dnsAparte ? '' : ' Su DNS puede estar en la empresa del dominio: copia antes sus registros a Cloudflare y cambia los servidores DNS, o la web y el correo pueden dejar de funcionar al trasladarlo.'),
+            + (dnsAparte ? '' : ' Su DNS puede estar en la empresa del dominio: copia antes sus registros a Cloudflare, desactiva DNSSEC allí y cambia los servidores DNS, o la web y el correo pueden dejar de funcionar al trasladarlo.'),
           lines: [lineaTraslado(listProducts(false).filter((p) => p.active), ext, conRenovacion)],
           currency: accountCurrency(ws),
         },
@@ -391,7 +411,8 @@ async function automaticamente(ws: WorkspaceRow, dominio: string, codigo: string
     throw e;
   }
   // La fila antes de pedir nada: dos pulsaciones no piden dos traslados.
-  const fila = apuntar(ws, dominio, 'en_curso', cuotaCents, null);
+  // La autorización se gasta en el mismo paso: si Skyway se detiene después, no queda una con el traslado ya pedido.
+  const { fila, conAutorizacion } = transaction(() => ({ fila: apuntar(ws, dominio, 'en_curso', cuotaCents, null), conAutorizacion: autorizado(ws, dominio) && desautorizarTraslado(dominio) }));
   // Sin presupuesto que lo pruebe: la versión de las condiciones que ha aceptado al pedirlo.
   registrarAceptacionesLegales(ws.id, { dominios: documentoLegal('dominios') }, { via: 'client_portal', ip: quien.ip, ua: quien.ua, nombre: quien.nombre, userId: quien.id, quoteId: null });
   try {
@@ -425,6 +446,8 @@ async function automaticamente(ws: WorkspaceRow, dominio: string, codigo: string
     }
     negocioRun('DELETE FROM traslados_entrada WHERE id = ?', fila.id);
     if (!(e instanceof RegistradorError)) throw e;
+    // Ha contestado que no, o no se le ha llegado a pedir: el cliente puede corregir el código.
+    if (conAutorizacion) savePortalSettings({ transferDomains: [...getPortalSettings().transferDomains, { dominio, cuenta: ws.id }] });
     if (e.code === 'red') throw new TrasladoError(502, 'transfer_unavailable', 'El registrador no responde. Vuelve a intentarlo en unos minutos.');
     if (e.code === 'no_disponible') throw noAdmitido();
     throw new TrasladoError(409, 'transfer_rejected', 'El registrador no ha aceptado el traslado. Comprueba el código y que el dominio esté desbloqueado.');
@@ -462,17 +485,9 @@ export async function pedirTraslado(ws: WorkspaceRow, p: PeticionTrasladoEntrada
   if (ext === 'es' && conMargen && datos.dnsAparte && automatico(ws, dominio)) {
     const codigo = (p.codigo ?? '').trim();
     if (!codigo) throw new TrasladoError(400, 'transfer_code', 'Introduce el código de traslado que te facilite tu proveedor.');
-    const t = await automaticamente(ws, dominio, codigo, p.cuotaCents, quien, caducaMs);
-    retirarDeLaPrueba(dominio);
-    return t;
+    return automaticamente(ws, dominio, codigo, p.cuotaCents, quien, caducaMs);
   }
   return conPresupuesto(ws, dominio, ext, ext === 'com' || !conMargen, p.cuotaCents, datos.dnsAparte);
-}
-
-/** Solicitado, haya contestado o no el registrador: ese dominio ya no se pide otra vez sin que lo decida una persona. */
-function retirarDeLaPrueba(dominio: string): void {
-  const { transferDomains } = getPortalSettings();
-  if (transferDomains.includes(dominio)) savePortalSettings({ transferDomains: transferDomains.filter((d) => d !== dominio) });
 }
 
 // ---------- la pasada periódica ----------

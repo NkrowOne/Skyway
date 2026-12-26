@@ -444,6 +444,8 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   domain_autorenew_on: { cat: 'billing', admin: 'Renovación automática del dominio activada en Cloudflare tras el cobro' },
   domain_transferred_out: { cat: 'billing', admin: 'Dominio trasladado a otro proveedor' },
   domain_transfer_unconfirmed_mail: { cat: 'billing', admin: 'El correo de confirmación de un traslado de dominio no se ha enviado' },
+  transfer_domain_allowed: { cat: 'billing', admin: 'Traslado automático de un dominio autorizado' },
+  transfer_domain_revoked: { cat: 'billing', admin: 'Autorización de traslado automático retirada' },
   domain_dns_disconnected: { cat: 'billing', admin: 'El dominio ha pasado a otra cuenta: esta deja de administrar su DNS' },
   domain_transfer_undone: { cat: 'billing', admin: 'El dominio sigue en el registrador: continúan los avisos' },
   domain_nameservers_fixed: { cat: 'billing', admin: 'Servidores de nombres del dominio corregidos en el registrador' },
