@@ -831,7 +831,7 @@ function altaConDatos(inv: InvoiceRow): 'web' | 'tienda' | null {
 
 /** Lo que falta por su parte, igual que en el resumen de su Área de clientes (Nubimio, `textos.ts`). */
 const SIGUIENTE_PASO = {
-  web: '**Siguiente paso:** envíanos el dominio, los textos, el logotipo y las fotografías de tu web. Si todavía te falta algo, envía lo demás.',
+  web: '**Siguiente paso:** envíanos el dominio, los textos, el logotipo y las fotografías de tu web. Si todavía falta algún elemento, envía el resto.',
   tienda: '**Siguiente paso:** envíanos el dominio, el nombre de la tienda, qué vendes y el correo de la persona que la va a gestionar.',
 };
 
