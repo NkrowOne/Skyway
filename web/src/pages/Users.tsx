@@ -166,7 +166,7 @@ export default function UsersPage() {
   );
 
   return (
-    <div className="mx-auto flex max-w-[70rem] flex-col gap-6 px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto flex max-w-[70rem] flex-col gap-6 px-4 py-7 sm:px-8 sm:py-8">
       <PageHeader
         title="Usuarios"
         actions={

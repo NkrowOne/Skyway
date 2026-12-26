@@ -90,7 +90,7 @@ export function FilaFactura({ inv, acciones, conTarjeta, conBoton }: { inv: Fact
 
       <div className="min-w-0 max-lg:order-4">
         <p className="truncate text-xs text-sub">
-          <span className={cx('font-mono', !inv.number && 'lg:hidden')}>{inv.number ?? ''}</span>
+          <span className={cx('tnum', !inv.number && 'lg:hidden')}>{inv.number ?? ''}</span>
           <span className="text-subtle lg:hidden">
             {inv.number && ' · '}
             {inv.status === 'issued' ? detalleEstado(inv) : fmtDate(inv.paid_at ?? fecha)}

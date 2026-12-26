@@ -302,7 +302,7 @@ export default function PresupuestoEditorPage() {
 
   if (error) {
     return (
-      <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-6 sm:py-10">
+      <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-8 sm:py-8">
         <Link to="/quotes" className="mb-4 inline-flex items-center gap-1.5 text-xs text-subtle hover:text-txt">
           <ArrowLeft size={13} /> Presupuestos
         </Link>
@@ -314,7 +314,7 @@ export default function PresupuestoEditorPage() {
   }
   if (!listo) {
     return (
-      <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-6 sm:py-10" aria-busy>
+      <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-8 sm:py-8" aria-busy>
         <Skeleton className="h-8 w-64" />
         <div className="mt-6 grid gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
           <Skeleton className="h-96 w-full" />
@@ -535,7 +535,7 @@ function Editor({
   const volver = quote ? `/quotes/${quote.id}` : '/quotes';
 
   return (
-    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-8 sm:py-8">
       <Link to={volver} className="mb-4 inline-flex items-center gap-1.5 text-xs text-subtle hover:text-txt max-sm:py-2">
         <ArrowLeft size={13} /> {quote ? quote.number : 'Presupuestos'}
       </Link>

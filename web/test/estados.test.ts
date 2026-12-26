@@ -50,23 +50,27 @@ describe('escala única de estados', () => {
     const ui = readFileSync(join(RAIZ, 'src/components/ui.tsx'), 'utf8');
     const trazos = ui.slice(ui.indexOf('const ESTADO_TRAZO'), ui.indexOf('export function IconoEstado'));
     const clases = ui.slice(ui.indexOf('const ESTADO_TINTE'), ui.indexOf('const ESTADO_TRAZO'));
-    const tailwind = readFileSync(join(RAIZ, 'tailwind.config.js'), 'utf8');
-    const color = (nombre: string) => {
-      const clave = nombre.includes('-') ? `'${nombre}'` : nombre;
-      const v = tailwind.match(new RegExp(`(?:^|[\\s{,])${clave}: '(#[0-9a-fA-F]{6})'`, 'm'))?.[1];
-      expect(v, `falta el color «${nombre}» en tailwind.config.js`).toBeDefined();
-      return v as string;
+    const css = readFileSync(join(RAIZ, 'src/index.css'), 'utf8');
+    // Un bloque por aspecto: el primero es el claro y el segundo, el oscuro.
+    const aspectos = { claro: css.indexOf("[data-tema='claro'] {"), oscuro: css.indexOf('.bg-term {') };
+    const color = (aspecto: keyof typeof aspectos, nombre: string) => {
+      const bloque = css.slice(aspectos[aspecto], css.indexOf('\n}', aspectos[aspecto]));
+      const v = bloque.match(new RegExp(`--c-${nombre}: (\\d+) (\\d+) (\\d+);`));
+      expect(v, `falta el color «${nombre}» en el aspecto ${aspecto} de index.css`).not.toBeNull();
+      return v!.slice(1).map(Number);
     };
-    const luz = (hex: string) => {
-      const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    const luz = (rgb: number[]) => {
+      const [r, g, b] = rgb.map((c) => c / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
       return 0.2126 * r + 0.7152 * g + 0.0722 * b;
     };
     for (const tono of TONOS) {
       expect(trazos, `falta el icono de «${tono}»`).toMatch(new RegExp(`\\b${tono}: 'M`));
       const linea = clases.match(new RegExp(`\\b${tono}: 'bg-([a-z-]+) text-([a-z-]+)'`));
       expect(linea, `falta el color de «${tono}»`).not.toBeNull();
-      const [fondo, texto] = [luz(color(linea![1])), luz(color(linea![2]))].sort((x, y) => y - x);
-      expect((fondo + 0.05) / (texto + 0.05), `contraste insuficiente en «${tono}»`).toBeGreaterThanOrEqual(4.5);
+      for (const aspecto of ['claro', 'oscuro'] as const) {
+        const [fondo, texto] = [luz(color(aspecto, linea![1])), luz(color(aspecto, linea![2]))].sort((x, y) => y - x);
+        expect((fondo + 0.05) / (texto + 0.05), `contraste insuficiente en «${tono}», aspecto ${aspecto}`).toBeGreaterThanOrEqual(4.5);
+      }
     }
   });
 

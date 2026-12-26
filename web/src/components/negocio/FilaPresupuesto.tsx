@@ -80,12 +80,12 @@ export function QuoteRow({ q, showCustomer = true }: { q: QuoteSummary; showCust
       </div>
       <Importes q={q} className="lg:order-last" />
       <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-subtle max-lg:col-span-2 lg:hidden">
-        <span className="font-mono">{q.number}</span>
+        <span className="tnum">{q.number}</span>
         <StatusBadge tone={QUOTE_STATUS_TONE[q.status]} label={QUOTE_STATUS_LABEL[q.status]} />
         {detalle && <span className={detalle.aviso ? 'text-warn' : undefined}>{detalle.texto}</span>}
       </p>
       <div className="min-w-0 max-lg:hidden">
-        <p className="truncate font-mono text-xs text-sub">{q.number}</p>
+        <p className="tnum truncate text-xs text-sub">{q.number}</p>
         <p className="tnum text-xs text-subtle">{fecha(q.createdAt)}</p>
       </div>
       <div className="flex min-w-0 flex-col items-start max-lg:hidden">

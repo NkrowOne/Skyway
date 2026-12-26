@@ -101,7 +101,7 @@ export default function WhatsAppPage() {
   const [params, setParams] = useSearchParams();
   const vista = params.get('ver') === 'ajustes' ? 'ajustes' : 'bandeja';
   return (
-    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-8 sm:py-8">
       <PageHeader
         title="WhatsApp"
         className="mb-6"

@@ -258,7 +258,7 @@ export default function SitesPage() {
   const online = all.filter((s) => s.state === 'running').length;
 
   return (
-    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-6 sm:py-9">
+    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-8 sm:py-8">
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="flex items-center gap-2.5 text-2xl font-semibold leading-[1.875rem]">
