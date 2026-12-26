@@ -9,12 +9,12 @@
 import crypto from 'node:crypto';
 import { intencionCorreo } from './correopresupuestointencion';
 import { pedirAcuse } from './acusesolicitud';
-import { alCambiarEstado, type CambiosSolicitud } from './gestiontienda';
+import { alCambiarEstado, alEliminar, type CambiosSolicitud } from './gestiontienda';
 import { pedirCierre } from './cierresolicitud';
 import { avisarSeguro, avisoResuelto, tocaAvisar } from './avisoseguro';
 import { notifyAdmin, portalPublicUrl } from './brandmail';
 import { skywayPublicUrl } from './sso';
-import { ALFABETO_CODIGO_CLIENTE, getWorkspace, negocioAll, negocioGet, negocioRun } from './db';
+import { ALFABETO_CODIGO_CLIENTE, getWorkspace, negocioAll, negocioGet, negocioRun, transaction } from './db';
 import { QuoteError } from './quotes';
 import { asuntoConPrioridad, MARCA_PRIORITARIO, tieneSoportePrioritario } from './soporteprioritario';
 import { huellaGestion, identidadGestion, leerGestion, prepararRegistroGestion } from './gestioncontrato';
@@ -458,7 +458,10 @@ export function marcarRespondida(requestId: string, ahora = Date.now()): void {
 }
 
 export function deleteRequest(requestId: string): boolean {
-  const borradas = negocioRun('DELETE FROM requests WHERE id = ?', requestId);
+  const borradas = transaction(() => {
+    alEliminar(requestId);
+    return negocioRun('DELETE FROM requests WHERE id = ?', requestId);
+  });
   if (borradas > 0) {
     negocioRun('UPDATE quotes SET request_id = NULL WHERE request_id = ?', requestId);
     negocioRun('UPDATE captacion_respuestas SET solicitud_id = NULL WHERE solicitud_id = ?', requestId);

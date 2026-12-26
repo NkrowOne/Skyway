@@ -195,8 +195,60 @@ export function cambiosDeSolicitud(requestId: string) {
 export function corregirCambios(requestId: string, cambios: number): boolean {
   const f = filaDe(requestId);
   if (!f || f.tienda_cambios === null || cargoVivo(f)) return false;
-  negocioRun('UPDATE requests SET tienda_cambios = ?, updated_at = ? WHERE id = ?', cambios, Date.now(), requestId);
-  return true;
+  return transaction(() => {
+    negocioRun('UPDATE requests SET tienda_cambios = ?, updated_at = ? WHERE id = ?', cambios, Date.now(), requestId);
+    ajustarCobros(f);
+    return true;
+  });
+}
+
+/** El cargo de los cambios de más de una solicitud, para la próxima factura. */
+function crearCargo(f: FilaTienda, qty: number): void {
+  // El precio es el que aceptó; del catálogo salen el concepto y el IVA, también si ya no está a la venta.
+  const p = aLaVenta('flat_one_off') ?? listProducts(true).find((x) => x.service_group === GESTION_TIENDA && x.billing_model === 'flat_one_off');
+  const cargo = createPendingCharge({
+    workspace_id: f.workspace_id!,
+    product_id: p?.id ?? null,
+    label: `${GESTION_TIENDA}: ${qty === 1 ? '1 cambio adicional' : `${qty} cambios adicionales`}${f.numero ? `, solicitud ${f.numero}` : ''}`,
+    kind: 'product',
+    qty,
+    unit_cents: f.tienda_extra_cents,
+    tax_rate: p ? (p.tax_exempt ? 0 : p.tax_rate) : 21,
+    irpf_rate: p?.irpf_rate ?? 0,
+    aceptado: 1,
+  });
+  negocioRun('UPDATE requests SET tienda_cargo = ? WHERE id = ?', cargo.id, f.id);
+}
+
+/**
+ * Esa solicitud ya no suma lo mismo en su mes: los cambios de más de las otras que
+ * ahora caben en los incluidos dejan de cobrarse. Lo ya facturado no se toca aquí.
+ */
+function ajustarCobros(f: FilaTienda): void {
+  if (!f.workspace_id) return;
+  const cobradas = negocioAll<FilaTienda>(
+    'SELECT * FROM requests WHERE workspace_id = ? AND tienda_cargo IS NOT NULL AND created_at >= ? AND created_at < ? ORDER BY created_at DESC, id DESC',
+    f.workspace_id,
+    ...mesDeMadrid(f.created_at),
+  ).filter(cargoVivo);
+  const usados = usadosEn(f.workspace_id, f.created_at);
+  let cobrados = cobradas.reduce((n, o) => n + cargoVivo(o)!.qty, 0);
+  for (const o of cobradas) {
+    const cargo = cargoVivo(o)!;
+    const sobran = Math.min(cargo.qty, cobrados - Math.max(0, usados - (o.tienda_incluidos ?? CAMBIOS_MES)));
+    if (sobran <= 0 || cargo.status !== 'pending') continue;
+    cancelPendingCharge(cargo.id);
+    if (cargo.qty > sobran) crearCargo(o, cargo.qty - sobran);
+    cobrados -= sobran;
+  }
+}
+
+/** Antes de eliminar una solicitud: si no se hizo, sus cambios dejan de contar en el mes. */
+export function alEliminar(requestId: string): void {
+  const f = filaDe(requestId);
+  if (!f?.tienda_cambios || !negocioGet('SELECT 1 FROM requests WHERE id = ? AND tienda_hecha_at IS NULL', requestId)) return;
+  negocioRun('UPDATE requests SET tienda_cambios = 0 WHERE id = ?', requestId);
+  ajustarCobros(f);
 }
 
 /**
@@ -206,7 +258,8 @@ export function corregirCambios(requestId: string, cambios: number): boolean {
 export function alCambiarEstado(requestId: string, ahora = Date.now()): void {
   transaction(() => {
     const f = filaDe(requestId);
-    if (!f || f.tienda_cambios === null || !f.workspace_id || f.status === 'archived') return;
+    if (!f || f.tienda_cambios === null || !f.workspace_id) return;
+    if (f.status === 'archived') return ajustarCobros(f);
     if (f.status !== 'done') {
       negocioRun('UPDATE requests SET tienda_hecha_at = NULL WHERE id = ?', f.id);
       if (cargoVivo(f)?.status === 'pending') cancelPendingCharge(f.tienda_cargo!);
@@ -214,20 +267,6 @@ export function alCambiarEstado(requestId: string, ahora = Date.now()): void {
     }
     negocioRun('UPDATE requests SET tienda_hecha_at = COALESCE(tienda_hecha_at, ?) WHERE id = ?', ahora, f.id);
     const qty = porCobrar(f);
-    if (qty === 0) return;
-    // El precio es el que aceptó; del catálogo salen el concepto y el IVA, también si ya no está a la venta.
-    const p = aLaVenta('flat_one_off') ?? listProducts(true).find((x) => x.service_group === GESTION_TIENDA && x.billing_model === 'flat_one_off');
-    const cargo = createPendingCharge({
-      workspace_id: f.workspace_id,
-      product_id: p?.id ?? null,
-      label: `${GESTION_TIENDA}: ${qty === 1 ? '1 cambio adicional' : `${qty} cambios adicionales`}${f.numero ? `, solicitud ${f.numero}` : ''}`,
-      kind: 'product',
-      qty,
-      unit_cents: f.tienda_extra_cents,
-      tax_rate: p ? (p.tax_exempt ? 0 : p.tax_rate) : 21,
-      irpf_rate: p?.irpf_rate ?? 0,
-      aceptado: 1,
-    });
-    negocioRun('UPDATE requests SET tienda_cargo = ? WHERE id = ?', cargo.id, f.id);
+    if (qty > 0) crearCargo(f, qty);
   });
 }

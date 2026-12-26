@@ -9,7 +9,7 @@ import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { closeDb, createProject, createService, createProduct, createSubscription, createUser, createWorkspaceRow, initDb, insertApiToken, insertPortalKey, listPendingCharges, markChargesInvoiced, negocioRun, setEnv, updateProduct, updateSubscription } from '../src/db';
 import { MAX_IMAGENES, MAX_IMAGENES_TIENDA, topesDe } from '../src/imagenessolicitud';
 import { generatePortalKey } from '../src/portalauth';
-import { getRequest } from '../src/requests';
+import { deleteRequest, getRequest } from '../src/requests';
 import { CAMBIOS_MES, contarCambios } from '../src/gestiontienda';
 import { hashPassword, randomToken } from '../src/util';
 
@@ -206,6 +206,36 @@ describe('los 30 cambios del mes', () => {
     await estado(id, 'done');
     await estado(otra.json.id, 'done');
     expect(cargos(c).map((x) => x[0]).sort()).toEqual([1, 2]);
+  });
+
+  it('si otra solicitud del mes no se hace, lo que ahora cabe en los incluidos deja de cobrarse', async () => {
+    const c = cuenta(tienda, gestion);
+    const pedir = async (k: number, extra = 0) => (await solicitar(c, { message: lineas(k), ...(extra ? { store: { extra, extraCents: 599 } } : {}) })).json.id as string;
+    const primera = await pedir(28);
+    const pequena = await pedir(2);
+    const cara = await pedir(5, 5);
+    await estado(cara, 'done');
+    expect(cargos(c)).toEqual([[5, 599, 1]]);
+    await estado(pequena, 'archived');
+    expect(cargos(c)).toEqual([[3, 599, 1]]);
+    expect(listPendingCharges(c.ws, 'pending')[0].label).toContain('3 cambios adicionales');
+    await call('PATCH', `/api/requests/${primera}`, sesion, { tiendaCambios: 26 });
+    expect(cargos(c)).toEqual([[1, 599, 1]]);
+    expect(deleteRequest(primera)).toBe(true);
+    expect(cargos(c)).toEqual([]);
+    expect(await ficha(cara)).toMatchObject({ cargo: null, cobro: 0 });
+  });
+
+  it('archivar otra no toca lo ya facturado ni lo que sigue pasando de los incluidos', async () => {
+    const { c, id } = await conExtra(2);
+    await estado(id, 'done');
+    markChargesInvoiced(listPendingCharges(c.ws, 'pending').map((x) => x.id), 'inv_prueba_2');
+    const tercera = await solicitar(c, { message: lineas(3), store: { extra: 3, extraCents: 599 } });
+    const cuarta = await solicitar(c, { message: lineas(4), store: { extra: 4, extraCents: 599 } });
+    await estado(tercera.json.id, 'done');
+    await estado(cuarta.json.id, 'archived');
+    expect(cargos(c)).toEqual([[3, 599, 1]]);
+    expect(await ficha(id)).toMatchObject({ cargo: 'facturado', cobro: 2 });
   });
 
   it('cada mes empieza de cero, y archivar sin hacer devuelve los cambios', async () => {
