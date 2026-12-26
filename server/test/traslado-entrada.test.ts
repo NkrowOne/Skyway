@@ -207,13 +207,14 @@ describe('.es automático', () => {
     const hasta = new Date(Date.UTC(anio, mes - 1, dia + 10)).toLocaleDateString('es-ES', { timeZone: 'UTC', dateStyle: 'long' });
     expect(m.details[0]).toEqual({ label: 'Fecha límite', value: hasta });
     expect(m.subject).toBe('Falta un paso: acepta el traslado de aceptar.es');
-    expect(m.pasos[0]).toMatch(/plandedominios@red\.es.*contacto que tienes en IONOS/);
+    expect(m.pasos[0].texto).toMatch(/plandedominios@red\.es.*contacto que tienes en IONOS/);
     // Red.es exige iniciar sesión y volver después al correo (26-12-2026): sin el segundo «Acepte» no se acepta.
-    expect(m.pasos.at(-1)).toMatch(/Vuelve al correo y pulsa «Acepte» otra vez/);
-    expect(m.enlace.url).toMatch(/^https:\/\/www\.nic\.es\//);
+    expect(m.pasos.at(-1).texto).toMatch(/Vuelve al correo y pulsa «Acepte» otra vez/);
+    expect(m.pasos[1].enlace.url).toMatch(/^https:\/\/www\.nic\.es\//);
+    expect(m.pasos.every((p: any) => p.dibujo)).toBe(true);
     falso.correos.length = 0;
     await pedir(c, 'sin-empresa.es');
-    expect(falso.correos[0].pasos[0]).toContain('contacto que tienes en tu proveedor actual');
+    expect(falso.correos[0].pasos[0].texto).toContain('contacto que tienes en tu proveedor actual');
   });
 
   it('el correo del titular nunca es del dominio que se trae: si se suspende, no leería el mensaje', async () => {

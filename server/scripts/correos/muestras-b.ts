@@ -8,6 +8,7 @@
 import type { BrandMail } from '../../src/brandmail';
 import { correoPrimerosPasos } from '../../src/correobienvenida';
 import { respuestaDeMarca } from '../../src/respuestamarca';
+import { pasosParaAceptar } from '../../src/trasladoentrada';
 
 type Antes = {
   heading: string;
@@ -85,18 +86,12 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
         'Si no lo aceptas en plazo, el traslado se cancela y el dominio permanece en IONOS.',
         'En el correo de Dominios.es aparece «SCIP»: es el registrador con el que Nubimio gestiona los dominios .es.',
       ],
-      pasos: [
-        'Abre el correo de **plandedominios@red.es**. Llega a la dirección de contacto que tienes en IONOS.',
-        'Crea tu contraseña de Dominios.es con el identificador que aparece en ese correo. Si ya la tienes, continúa.',
-        'Pulsa «Acepte» en el correo e inicia sesión con ese identificador y tu contraseña.',
-        '**Vuelve al correo y pulsa «Acepte» otra vez** para confirmarlo.',
-      ],
+      pasos: pasosParaAceptar('IONOS'),
       details: [
         { label: 'Fecha límite', value: '5 de enero de 2027' },
         { label: 'Dominio', value: 'clinica-ejemplo.es' },
       ],
-      action: { label: 'Ver los pasos', url: 'https://nubimio.com/clientes/dominios/traer?dominio=clinica-ejemplo.es&paso=aceptar' },
-      enlace: { label: 'Crear la contraseña de Dominios.es', url: 'https://www.nic.es/sgnd/contacto/passRecoverInicializar.action' },
+      action: { label: 'Ver el estado del traslado', url: 'https://nubimio.com/clientes/dominios/traer?dominio=clinica-ejemplo.es&paso=aceptar' },
     },
   },
   {

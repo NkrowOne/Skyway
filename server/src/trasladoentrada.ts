@@ -23,13 +23,14 @@
  * el dominio sea suyo, y ahí lo añade quien ha hecho el traslado.
  */
 import { createHmac, randomBytes } from 'node:crypto';
-import { saludoCorreo, brandName, getPortalSettings, notifyAdmin, savePortalSettings, sendBrandMail } from './brandmail';
+import { type PasoCorreo, saludoCorreo, brandName, getPortalSettings, notifyAdmin, savePortalSettings, sendBrandMail } from './brandmail';
 import { lineaTraslado } from './captacioncircuito';
 import { auditSystem } from './audit';
 import { workspaceOverdueCents } from './billingauto';
 import { listProducts, negocioAll, negocioGet, negocioRun, transaction, getWorkspace, yaAvisado } from './db';
 import { direccionDeAviso, direccionesDelCliente, esDelDominio } from './direccionaviso';
 import { MARGEN_TRASLADO_DIAS } from './condicionescorreo';
+import { ALTO_DIBUJO_PASO, ANCHO_DIBUJO_PASO, DIBUJOS_TRASLADO } from './dibujostraslado';
 import { DnsPropioError } from './dnspropio';
 import { DominioIncorporado, DominioTrasladadoError, incorporarDominio } from './dominiotrasladado';
 import { DatosDominio, EMPRESAS_DOMINIO, EmpresaDominio, NOMBRE_EMPRESA, SinRegistrarError, datosDelDominio } from './empresadominio';
@@ -514,6 +515,28 @@ async function avisarEspera(f: Fila, ws: WorkspaceRow): Promise<void> {
   if (!r?.ok) auditSystem('domain_transfer_unconfirmed_mail', f.dominio, { type: 'workspace', id: ws.id });
 }
 
+/** Cada paso con su dibujo, los mismos que en la pantalla de la web. Los usa también la muestra de `scripts/correos/`. */
+export function pasosParaAceptar(empresa: string): PasoCorreo[] {
+  const paso = (nombre: keyof typeof DIBUJOS_TRASLADO, texto: string, enlace?: PasoCorreo['enlace']): PasoCorreo => ({
+    texto,
+    enlace,
+    dibujo: {
+      imagen: { cid: `traslado-${nombre}@correo`, filename: `${nombre}.png`, content: DIBUJOS_TRASLADO[nombre] },
+      ancho: ANCHO_DIBUJO_PASO,
+      alto: ALTO_DIBUJO_PASO,
+    },
+  });
+  return [
+    paso('correo', `Abre el correo de **plandedominios@red.es**. Llega a la dirección de contacto que tienes en ${empresa}.`),
+    paso('contrasena', 'Crea tu contraseña de Dominios.es con el identificador que aparece en ese correo. Si ya la tienes, continúa.', {
+      label: 'Crear la contraseña',
+      url: CONTRASENA_DOMINIOS_ES,
+    }),
+    paso('sesion', 'Pulsa «Acepte» en el correo e inicia sesión con ese identificador y tu contraseña.'),
+    paso('confirmar', '**Vuelve al correo y pulsa «Acepte» otra vez** para confirmarlo.'),
+  ];
+}
+
 /**
  * Lo que le queda por hacer: sin aceptar el correo de Dominios.es no hay traslado (Eduardo, 26-12-2026). Los pasos,
  * los del correo que envía Red.es (nbmio.es, 26-12-2026): se inicia sesión en su panel y después hay que volver al
@@ -538,15 +561,9 @@ async function avisarAceptar(f: Fila, ws: WorkspaceRow): Promise<void> {
       `En el correo de Dominios.es aparece «SCIP»: es el registrador con el que ${brandName()} gestiona los dominios .es.`,
       ...(aceptado?.paragraphs ?? []),
     ],
-    pasos: [
-      `Abre el correo de **plandedominios@red.es**. Llega a la dirección de contacto que tienes en ${enEmpresa(f)}.`,
-      'Crea tu contraseña de Dominios.es con el identificador que aparece en ese correo. Si ya la tienes, continúa.',
-      'Pulsa «Acepte» en el correo e inicia sesión con ese identificador y tu contraseña.',
-      '**Vuelve al correo y pulsa «Acepte» otra vez** para confirmarlo.',
-    ],
+    pasos: pasosParaAceptar(enEmpresa(f)),
     details: [{ label: 'Fecha límite', value: hasta }, { label: 'Dominio', value: f.dominio }, ...(aceptado?.details ?? [])],
-    action: url ? { label: 'Ver los pasos', url } : undefined,
-    enlace: { label: 'Crear la contraseña de Dominios.es', url: CONTRASENA_DOMINIOS_ES },
+    action: url ? { label: 'Ver el estado del traslado', url } : undefined,
     kind: 'domain_transfer_requested',
     workspaceId: ws.id,
   });

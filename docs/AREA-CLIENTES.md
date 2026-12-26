@@ -1091,6 +1091,10 @@ el pie, el nombre es el logotipo, transparente y en un tono medio que se lee en 
 dos imágenes y Mailway admite cinco adjuntos por mensaje: con cuatro propios, el pie lleva el nombre en
 texto.
 
+Un paso (`pasos`) puede llevar su dibujo y su enlace. Los de «Acepta el correo de Dominios.es» son los de la
+pantalla del traslado de la web, sin el dominio de nadie: `dibujostraslado.ts` lo genera
+`scripts/dibujos-traslado-correo.mjs` del repositorio de Nubimio. Si cambia un paso, cambia en los dos sitios.
+
 `letrascorreo.ts` y `dibujoscorreo.ts` son ficheros generados (`scripts/letras-correo.ts` y
 `scripts/dibujos-correo.ts`): se cambia el generador, no el fichero. Los tres son idénticos en Mailway
 (`server/src/core/`): si cambia uno, se copia en el otro repositorio en el mismo cambio.
