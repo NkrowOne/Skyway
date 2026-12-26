@@ -1348,6 +1348,8 @@ export function initDb(): void {
 
   // Transferencias recibidas en Qonto y su conciliación (bloque propio al final).
   ensureQontoSchema();
+  // Verificación del móvil por SMS (verificacionmovil.ts).
+  ensureSmsSchema();
   // Visitas de las webs alojadas: totales por día (visitas.ts).
   crearTablasDeVisitas(db);
   // Reseñas de Google: la ficha de cada web y los usos del día (resenasgoogle.ts).
@@ -7609,3 +7611,25 @@ function ensureQontoSchema(): void {
   `);
 }
 // ---------- fin de Transferencias recibidas en Qonto ----------
+// ---------- Verificación del móvil por SMS ----------
+// Los envíos frenan el gasto y los intentos; `sms_moviles`, qué número verificó cada cuenta.
+function ensureSmsSchema(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS sms_envios (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      numero TEXT NOT NULL,
+      enviado_at INTEGER NOT NULL,
+      intentos INTEGER NOT NULL DEFAULT 0,
+      cerrado INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_sms_envios_ws ON sms_envios(workspace_id, enviado_at);
+    CREATE INDEX IF NOT EXISTS idx_sms_envios_fecha ON sms_envios(enviado_at);
+    CREATE TABLE IF NOT EXISTS sms_moviles (
+      workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
+      numero TEXT NOT NULL,
+      verificado_at INTEGER NOT NULL
+    );
+  `);
+}
+// ---------- fin de Verificación del móvil por SMS ----------

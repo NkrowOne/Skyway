@@ -135,6 +135,7 @@ describe('claves de cobro, correo, Mailway y Cloudflare', () => {
     'ai.openaiApiKey': 'sk-secretoDePruebaDeOpenAI',
     'listaRobinson.claveAcceso': 'AKIACLAVEDEPRUEBA0001',
     'listaRobinson.secreto': 'secretoDePruebaDeLaListaRobinson/0123456',
+    'sms.labsmobileToken': 'tokenDePruebaDeLabsMobile0123456789',
   };
   const conCorreo = () => {
     setSetting('smtpHost', 'smtp.ejemplo.com');

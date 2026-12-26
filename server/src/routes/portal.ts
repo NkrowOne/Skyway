@@ -12,6 +12,7 @@
  * - Errores siempre `{ error, code }` (y `errors` en las validaciones).
  */
 import { numerosDeCuenta, quitarNumero, vistaNumero } from '../whatsapp';
+import { SmsError, comprobarCodigo, estadoMovil, pedirCodigo } from '../verificacionmovil';
 import { leerAjustesWhatsapp, lineaWhatsapp, telefonoLegible } from '../whatsappavisos';
 import { metodosDeCobro } from '../cobro';
 import { errorNifCliente } from '../nif';
@@ -1093,6 +1094,36 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
       if (!r) return portalError(reply, 404, 'domain_not_found', 'El dominio no existe en esta cuenta.');
       if (r.cambia) portalAudit(req, 'portal_dnssec_changed', { type: 'workspace', id: ws.id, detail: `${r.dominio.dominio}: ${body.activado ? 'activado' : 'desactivado'}` });
       return { dominio: r.dominio };
+    });
+
+    // Verificación del móvil de contacto con un código por SMS (verificacionmovil.ts).
+    const movilDe = (ws: WorkspaceRow) => ({ movil: estadoMovil(ws.id, (ws as ConContacto).contact_phone) });
+    cuenta.get('/api/portal/accounts/:ws/movil', async (req) => movilDe(req.portalWorkspace!));
+
+    cuenta.post('/api/portal/accounts/:ws/movil/codigo', async (req, reply) => {
+      const ws = req.portalWorkspace!;
+      try {
+        await pedirCodigo(ws.id, (ws as ConContacto).contact_phone);
+      } catch (err) {
+        if (err instanceof SmsError) return portalError(reply, err.status, err.code, err.message);
+        throw err;
+      }
+      portalAudit(req, 'portal_movil_codigo', { type: 'workspace', id: ws.id });
+      return movilDe(ws);
+    });
+
+    cuenta.post('/api/portal/accounts/:ws/movil/comprobar', async (req, reply) => {
+      const body = parseBody(z.object({ codigo: z.string().trim().regex(/^\d{4,9}$/, 'El código son solo cifras.') }).strict(), req.body, reply);
+      if (!body) return reply;
+      const ws = req.portalWorkspace!;
+      try {
+        await comprobarCodigo(ws.id, (ws as ConContacto).contact_phone, body.codigo);
+      } catch (err) {
+        if (err instanceof SmsError) return portalError(reply, err.status, err.code, err.message);
+        throw err;
+      }
+      portalAudit(req, 'portal_movil_verificado', { type: 'workspace', id: ws.id });
+      return movilDe(ws);
     });
 
     cuenta.patch('/api/portal/accounts/:ws/profile', async (req, reply) => {

@@ -9,6 +9,7 @@ import { Plegado } from '../components/ajustes/Seccion';
 import { CertificadosSupresion } from '../components/cuenta/CertificadosSupresion';
 import { CorreosNegocios } from '../components/cuenta/CorreosNegocios';
 import { ListaRobinson } from '../components/cuenta/ListaRobinson';
+import { VerificacionMovil } from '../components/cuenta/VerificacionMovil';
 import { FirmaAutomatica } from '../components/cuenta/FirmaAutomatica';
 import { Button, Chip, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Modal, Segmented, Skeleton, StatusBadge, Toggle, useFlash, useToast } from '../components/ui';
 import { INICIO_SERVICIOS, PortalKey, PortalSelfService, PortalSettings, QuoteSettings, RecurringStart, fecha, inicioServicios } from '../negocio';
@@ -46,6 +47,7 @@ export default function AreaClientesPage() {
         />
         <AjustesPortal q={portal} />
         <Autoservicio q={portal} />
+        <VerificacionMovil />
       </PanelPestana>
 
       <PanelPestana clave="claves">
