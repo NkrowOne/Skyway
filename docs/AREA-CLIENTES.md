@@ -999,7 +999,8 @@ terminar el servicio (cláusula 13 del contrato de encargo). La lógica está en
 Todos los correos salen por `renderBrandMail` (`server/src/brandmail.ts`), con la plantilla de Diseño:
 cabecera en tinta, preencabezado (`preheader`), título, la frase que explica el correo, los datos que
 importan en grande, **un botón**, el resto de los párrafos, los demás datos (`details`) en filas, la
-firma y el pie, fuera de la tarjeta. Lleva estilos para el móvil y el modo oscuro, y `**negrita**` en
+firma y el pie, fuera de la tarjeta. En el móvil, si algún dato no cabe junto a su nombre (un buzón,
+un dominio, un IBAN), los nombres van encima. Lleva estilos para el móvil y el modo oscuro, y `**negrita**` en
 los párrafos. El pie de un correo a un cliente sale de los ajustes y del perfil fiscal (marca,
 actividad, dirección de la oficina, web, soporte, WhatsApp, aviso legal y privacidad) y nunca lleva la
 razón social ni el NIF; `brandName()` ya no cae en la razón social. Los avisos a la administración

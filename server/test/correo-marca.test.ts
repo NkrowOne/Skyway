@@ -175,6 +175,13 @@ describe('renderBrandMail', () => {
     }
   });
 
+  it('en un móvil, la etiqueta va encima si algún dato no cabe a su lado: un buzón, un dominio o un IBAN', () => {
+    const tabla = (value: string) => renderBrandMail({ ...msg, details: [{ label: 'Concepto', value: 'Web' }, { label: 'Dato', value }] }, 'Marca').html;
+    for (const largo of ['laura@clinica.es', 'clinica-ejemplo.es', 'ES00 0000 0000 0000 0000 0000']) expect(tabla(largo)).toContain('class="apila"');
+    for (const corto of ['Talleres Ruiz S.L.', '1.284', '15 de diciembre de 2026']) expect(tabla(corto)).not.toContain('class="apila"');
+    expect(tabla('Web')).toContain('@media (max-width:480px){.apila,');
+  });
+
   it('el botón no es tinta ni blanco: los modos oscuros que no leen los estilos lo dejarían del color del fondo', () => {
     const { html } = renderBrandMail(msg, contextoMarca());
     const color = /class="btn"[^>]*><tr><td align="center" bgcolor="(#[0-9a-f]{6})"/.exec(html)![1]!;

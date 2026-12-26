@@ -434,6 +434,8 @@ const POZO = '#e9eaf0';
 const BOTON = '#007e9c';
 /** Hasta esta longitud, la etiqueta del resumen no se parte («Válido hasta»); una más larga dejaría sin sitio al valor en un móvil. */
 const ETIQUETA_CORTA = 14;
+/** Un buzón, un dominio o un valor más largo que una fecha («15 de diciembre de 2026») no cabe junto a su etiqueta en un móvil: la etiqueta va encima. */
+const valorLargo = (valor: string): boolean => /@|\.[a-z]{2}/.test(valor) || valor.length > 23;
 
 /**
  * Estilos que no caben en línea: el móvil (menos de 620 px) y el modo oscuro
@@ -455,6 +457,15 @@ const ESTILOS = [
   '.cifra{font-size:24px!important}',
   '.larga{font-size:19px!important}',
   '}',
+  // Con un valor largo (un buzón, un IBAN), el nombre va encima y el valor cabe en una línea.
+  '@media (max-width:480px){',
+  '.apila,.apila tbody,.apila tr,.apila td{display:block!important;width:auto!important}',
+  '.apila .lbl{padding:11px 0 0!important}',
+  '.apila .val{padding:1px 0 11px!important;border-top:0!important;text-align:left!important}',
+  '}',
+  // Una fecha del panel destacado, en dos líneas también en los móviles más estrechos.
+  '@media (max-width:380px){.dest .fecha{font-size:16px!important}}',
+  '@media (max-width:340px){.dest-td{padding-left:12px!important;padding-right:6px!important}.dest .fecha{font-size:15px!important}}',
   '@media (prefers-color-scheme:dark){',
   'body,.exterior{background:#0b0f19!important}',
   '.caja{background:#161b28!important}',
@@ -649,7 +660,7 @@ export function renderBrandMail(
           ? `<span class="val" style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:24px;line-height:1.4;font-weight:700;color:${TINTA};word-break:break-all;">${escapeHtml(d.value)}</span>`
           : cifra
             ? `<span class="val cifra${cifra.length >= CIFRA_LARGA ? ' larga' : ''}" style="font-size:${cifra.length >= CIFRA_LARGA ? 24 : 28}px;line-height:1.25;font-weight:700;letter-spacing:-.02em;color:${TINTA};font-variant-numeric:tabular-nums;white-space:nowrap;">${espaciosDuros(escapeHtml(cifra))}</span>${detalle ? `<br><span class="sub" style="font-size:13px;line-height:1.45;color:${GRIS};">${espaciosDuros(escapeHtml(detalle))}</span>` : ''}`
-            : `<span class="val" style="display:inline-block;padding-top:${destacados.length > 1 ? 5 : 0}px;font-size:18px;line-height:1.35;font-weight:700;color:${TINTA};">${parrafoHtml(d.value).replace(/ de (\d{4})$/, ' de&nbsp;$1')}</span>`;
+            : `<span class="val fecha" style="display:inline-block;padding-top:${destacados.length > 1 ? 5 : 0}px;font-size:18px;line-height:1.35;font-weight:700;color:${TINTA};">${parrafoHtml(d.value).replace(/ de (\d{4})$/, ' de&nbsp;$1')}</span>`;
       return `<td class="dest-td" style="${lados(i)}padding-bottom:18px;vertical-align:top;">${valor}</td>`;
     });
     return `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" class="dest" style="margin:22px 0 ${conAccion ? '0' : '24px'};background:${PAPEL};border-radius:14px;"><tr>${nombres.join('')}</tr><tr>${valores.join('')}</tr></table>`;
@@ -682,7 +693,7 @@ export function renderBrandMail(
     ...despues.map(P),
     enlace && eligiendo ? `<p style="margin:0 0 16px;font-size:16px;line-height:1.6;"><a href="${escapeHtml(enlace)}" class="val" style="color:${TINTA};font-weight:600;">${escapeHtml(etiqueta)}</a></p>` : '',
     resto.length > 0
-      ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:24px 0 4px;border-collapse:collapse;">${resto
+      ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0"${resto.some((d) => valorLargo(d.value)) ? ' class="apila"' : ''} style="margin:24px 0 4px;border-collapse:collapse;">${resto
           .map(
             (d) =>
               `<tr><td class="lbl linea" style="padding:11px 16px 11px 0;border-top:1px solid ${LINEA};font-size:14px;line-height:1.5;color:${GRIS};vertical-align:top;${d.label.length <= ETIQUETA_CORTA ? 'white-space:nowrap;' : ''}">${espaciosDuros(escapeHtml(d.label))}</td>` +
