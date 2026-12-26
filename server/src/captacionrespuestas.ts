@@ -882,7 +882,7 @@ export async function avisarNuevas(ahora: number): Promise<void> {
 const claveSinLeer = (uso: UsoLeido) => `captacion:buzon_sin_leer:${uso}`;
 
 /** Sin leer el buzón, lo que llega no avisa a nadie: es la avería que hay que contar. */
-function avisarSinLeer(uso: UsoBuzon): void {
+function avisarSinLeer(uso: UsoBuzon, clave = claveSinLeer(uso)): void {
   const cual = { captacion: 'de captación', soporte: 'general', clientes: 'de clientes' }[uso];
   fireAlert({
     severity: 'warning',
@@ -890,7 +890,7 @@ function avisarSinLeer(uso: UsoBuzon): void {
     title: `No se puede leer el buzón ${cual}`,
     message: 'Skyway lleva más de una hora sin poder leerlo. Los mensajes que lleguen no generan ningún aviso hasta que se recupere.',
     explanation: 'Consulta el buzón directamente. El motivo figura en «Área de clientes» → «Buzones de respuestas», donde se puede volver a conectar. El aviso se cierra automáticamente con la primera lectura correcta.',
-    dedupeKey: claveSinLeer(uso),
+    dedupeKey: clave,
   });
 }
 
@@ -1057,13 +1057,15 @@ function tratarSpam(uso: UsoBuzon, c: Correo, leidosEnCaptacion: ReadonlyMap<str
 const SPAM_VISIBLE_MS = 30 * DIA_MS;
 const claveSpam = (uso: UsoBuzon) => `captacion.spam_leido.${uso}`;
 const claveSpamError = (uso: UsoBuzon) => `captacion.spam_error.${uso}`;
+/** Con su propia clave: la lectura correcta de la bandeja de entrada no debe cerrar este aviso. */
+const claveSpamSinLeer = (uso: UsoBuzon) => `${claveSinLeer(uso)}:spam`;
 
 /** La bandeja de entrada se lee bien y la carpeta de spam no: se avisa igual, porque puede haber algo bueno dentro. */
 function spamSinLeer(uso: UsoBuzon, now: number, err: unknown): void {
   console.warn(`[captación] no se ha podido leer la carpeta de spam (${uso}): ${err instanceof Error ? err.message : String(err)}`);
   const desde = Number(getSetting(claveSpamError(uso))) || now;
   setSetting(claveSpamError(uso), String(desde));
-  if (now - desde >= SIN_LEER_MS) avisarSinLeer(uso);
+  if (now - desde >= SIN_LEER_MS) avisarSinLeer(uso, claveSpamSinLeer(uso));
 }
 
 async function leerSpam(uso: UsoBuzon, a: AjusteBuzon, now: number, leidosEnCaptacion: ReadonlyMap<string, string>): Promise<void> {
@@ -1293,7 +1295,13 @@ async function leerBuzones(now: number): Promise<void> {
         anotarLectura(uso, a.appPasswordId, { hasta: correos.at(-1)?.recibidaAt ?? a.hasta, leidoAt: now, error: null, errorDesde: null });
         resolveAlertsByDedupe(claveSinLeer(uso));
         // Aparte: si falla la carpeta de spam, la bandeja de entrada se ha leído bien. La próxima pasada lo repite desde el mismo punto.
-        await leerSpam(uso, a, now, enCaptacion).then(() => setSetting(claveSpamError(uso), null), (err) => spamSinLeer(uso, now, err));
+        await leerSpam(uso, a, now, enCaptacion).then(
+          () => {
+            setSetting(claveSpamError(uso), null);
+            resolveAlertsByDedupe(claveSpamSinLeer(uso));
+          },
+          (err) => spamSinLeer(uso, now, err),
+        );
       } catch (err) {
         const errorDesde = a.errorDesde ?? now;
         anotarLectura(uso, a.appPasswordId, { error: ((err as Error)?.message || 'Error desconocido.').slice(0, 300), errorDesde });

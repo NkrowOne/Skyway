@@ -1170,6 +1170,8 @@ describe('el spam', () => {
     expect(estaDeBaja('x@luego-si.test')).toBe(true);
   });
 
+  const sinLeer = () => listAlerts({ openOnly: true }).filter((a) => a.type === 'captacion_buzon_sin_leer' && a.dedupe_key?.endsWith(':spam') && a.dedupe_key.includes('soporte'));
+
   it('si falla la carpeta de spam, la bandeja de entrada consta como leída', async () => {
     falloSpam = true;
     try {
@@ -1177,11 +1179,19 @@ describe('el spam', () => {
       expect(fila(id)).toBeDefined();
       expect(JSON.parse(getSetting('captacion.buzon.soporte')!)).toMatchObject({ error: null });
       expect(getSetting('captacion.spam_error.soporte')).not.toBeNull();
+      // Pasada una hora se avisa una vez, y las pasadas siguientes no cierran ni repiten el aviso.
+      setSetting('captacion.spam_error.soporte', String(Date.now() - 2 * 60 * 60_000));
+      await respuestasCaptacionTick();
+      const aviso = sinLeer();
+      expect(aviso).toHaveLength(1);
+      await respuestasCaptacionTick();
+      expect(sinLeer().map((a) => a.id)).toEqual(aviso.map((a) => a.id));
     } finally {
       falloSpam = false;
     }
     await respuestasCaptacionTick();
     expect(getSetting('captacion.spam_error.soporte')).toBeNull();
+    expect(sinLeer()).toHaveLength(0);
   });
 
   function listPendientesDe(id: string): boolean {
