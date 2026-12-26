@@ -142,7 +142,7 @@ export function textoCambioDeModelo(o: {
 }): Pick<BrandMail, 'subject' | 'label' | 'preheader' | 'heading' | 'paragraphs' | 'details'> {
   const sube = typeof o.precio === 'object' ? o.precio : null;
   const precio = sube
-    ? `${sube.pct > 0 ? `El precio por uso del nuevo modelo aumenta alrededor de un ${sube.pct} % de media.` : 'El precio por uso del nuevo modelo cambia, aunque de media no aumenta.'} **No se aplicará hasta el ${fechaLargaMadrid(o.subeDesde)}**; hasta entonces, el precio máximo será el actual. Si no estás de acuerdo, responde a este correo antes de esa fecha para darte de baja de la IA sin coste. La baja será efectiva desde el día de tu respuesta.`
+    ? `${sube.pct > 0 ? `El precio por uso del nuevo modelo aumenta alrededor de un ${sube.pct} % de media.` : 'El precio por uso del nuevo modelo cambia, aunque de media no aumenta.'} **No se aplicará hasta el ${fechaLargaMadrid(o.subeDesde)}**; hasta entonces, el precio máximo será el actual. Si no estás de acuerdo, responde a este correo antes de esa fecha para solicitar la baja del servicio de IA sin coste. La baja será efectiva desde el día de tu respuesta.`
     : o.precio === 'igual'
       // La misma cuenta puede tener además un servicio que paga al proveedor: solo se habla de lo que cobra Nubimio.
       ? 'El precio que pagas a Nubimio no aumenta.'
@@ -150,7 +150,7 @@ export function textoCambioDeModelo(o: {
   return {
     subject: 'Cambio del modelo de IA de tu servicio',
     label: 'Inteligencia artificial',
-    preheader: sube ? 'El precio por uso cambia. Consulta la fecha y cómo darte de baja sin coste.' : 'El cambio es automático y no requiere ninguna acción por tu parte.',
+    preheader: sube ? 'El precio por uso cambia. Consulta la fecha y las condiciones de baja sin coste.' : 'El cambio es automático y no requiere ninguna acción por tu parte.',
     heading: 'Cambio del modelo de IA',
     paragraphs: [
       o.hecho
