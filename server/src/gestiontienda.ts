@@ -243,6 +243,18 @@ function ajustarCobros(f: FilaTienda): void {
   }
 }
 
+/**
+ * Tras anular, eliminar o editar una factura: un cargo que vuelve a estar pendiente puede
+ * sobrar si, mientras estaba facturado, otra solicitud de su mes no se hizo.
+ */
+export function repasarCobros(workspaceId: string): void {
+  const filas = negocioAll<FilaTienda>(
+    "SELECT r.* FROM requests r JOIN pending_charges c ON c.id = r.tienda_cargo WHERE r.workspace_id = ? AND c.status = 'pending'",
+    workspaceId,
+  );
+  for (const f of filas) ajustarCobros(f);
+}
+
 /** Antes de eliminar una solicitud: si no se hizo, sus cambios dejan de contar en el mes. */
 export function alEliminar(requestId: string): void {
   const f = filaDe(requestId);

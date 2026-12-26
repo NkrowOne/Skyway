@@ -238,6 +238,44 @@ describe('los 30 cambios del mes', () => {
     expect(await ficha(id)).toMatchObject({ cargo: 'facturado', cobro: 2 });
   });
 
+  /** Factura lo pendiente y devuelve la factura en borrador, con una línea por cargo. */
+  async function facturar(c: Cuenta) {
+    const r = await call('POST', `/api/workspaces/${c.ws}/invoices/generate`, sesion, {});
+    expect(r.status, JSON.stringify(r.json)).toBeLessThan(300);
+    expect(cargos(c)).toEqual([]);
+    return r.json.invoice as { id: string; lines: Json };
+  }
+  const quitar = {
+    'se anula': (f: Json) => call('PATCH', `/api/invoices/${f.id}`, sesion, { status: 'void' }),
+    'se elimina': (f: Json) => app.inject({ method: 'DELETE', url: `/api/invoices/${f.id}`, headers: sesion }).then((r) => ({ status: r.statusCode, json: null })),
+    'pierde la línea': (f: Json) => call('PATCH', `/api/invoices/${f.id}`, sesion, { lines: [{ label: 'Otra cosa', qty: 1, unitCents: 100, taxRate: 21 }] }),
+  };
+  for (const [como, accion] of Object.entries(quitar)) {
+    it(`si la factura ${como}, un cambio reabierto no se cobra hasta que se haga`, async () => {
+      const { c, id } = await conExtra(2);
+      await estado(id, 'done');
+      const f = await facturar(c);
+      await estado(id, 'in_progress');
+      const r = await accion(f);
+      expect(r.status, JSON.stringify(r.json)).toBeLessThan(300);
+      expect(cargos(c)).toEqual([]);
+      await estado(id, 'done');
+      expect(cargos(c)).toEqual([[2, 599, 1]]);
+    });
+  }
+
+  it('si la factura se anula, un cambio hecho se vuelve a cobrar, sin lo que ya cabe en los incluidos', async () => {
+    const c = cuenta(tienda, gestion);
+    await solicitar(c, { message: lineas(29) });
+    const otra = await solicitar(c, { message: lineas(1) });
+    const cara = await solicitar(c, { message: lineas(3), store: { extra: 3, extraCents: 599 } });
+    await estado(cara.json.id, 'done');
+    const f = await facturar(c);
+    await estado(otra.json.id, 'archived');
+    await quitar['se anula'](f);
+    expect(cargos(c)).toEqual([[2, 599, 1]]);
+  });
+
   it('cada mes empieza de cero, y archivar sin hacer devuelve los cambios', async () => {
     const c = cuenta(tienda, gestion);
     const a = await solicitar(c, { message: lineas(10) });
