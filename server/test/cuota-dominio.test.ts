@@ -284,7 +284,7 @@ describe('recordatorio', () => {
 describe('precios escritos en las condiciones', () => {
   const textos = {
     defaultTerms:
-      'Una web por 200 € + IVA. El dominio, 12 € + IVA si es .es o 20 € + IVA si es .com. La renovación cuesta 39 € + IVA. El espacio, 3 € + IVA. Los cambios, 22,50 € + IVA por cada 30 minutos.',
+      'Una web por 200 € + IVA. El dominio, 12 € + IVA si es .es o 20 € + IVA si es .com. La renovación cuesta 39 € + IVA. El espacio, 3 € + IVA. Los cambios, 19,50 € + IVA por cada 30 minutos.',
     mailOnlyTerms: CONDICIONES_SOLO_CORREO,
     mailDomainTerms: CONDICIONES_CORREO_CON_DOMINIO,
     mailTransferTerms: CONDICIONES_CORREO_CON_TRASLADO,
@@ -296,7 +296,7 @@ describe('precios escritos en las condiciones', () => {
     p('Web de una página', 20000),
     p('Renovación de la web de una página', 3900),
     p('Espacio adicional de la web, 10 GB al mes', 300),
-    p('Desarrollo a medida, hora', 4500),
+    p('Desarrollo a medida, hora', 3900),
     p('Dominio .es', 1200, true),
     p('Dominio .com', 2000, true),
     p('Solo correo Básico: alta', 4900),
