@@ -815,6 +815,10 @@ describe('página del dominio (portal)', () => {
     expect(correosA(email).at(-1)!.text).toMatch(/Hola, (Ana García|Floristería Luz):/);
     const extra = getQuote(altaDe(quoteId).extra_quote_id!)!;
     expect(extra.terms).toContain('Condiciones aplicables. Se aplican las condiciones de dominios');
+    // Los datos de facturación que dio al contratar la web no se le piden otra vez.
+    const cuenta = getWorkspace(extra.workspace_id!)!;
+    expect(extra.tax_id).toBeTruthy();
+    expect(extra).toMatchObject({ tax_id: cuenta.billing_tax_id, address: cuenta.billing_address });
     expect(JSON.parse(extra.lines)[0]).toMatchObject({ unitCents: 2000, provision: { kind: 'domain' } });
     await pagar(extra.id);
     const a = altaDe(quoteId);

@@ -31,7 +31,7 @@ import { API_TOKEN_PREFIX, hashApiToken, signToken } from '../src/auth';
 import { exigibleAlTerminar, textoAvisoImpago } from '../src/avisosimpago';
 import { dunningTick, reactivateWorkspaceIfCurrent } from '../src/billingauto';
 import { esAvisoInterno, savePortalSettings } from '../src/brandmail';
-import { closeDb, createUser, getInvoice, getWorkspace, initDb, insertApiToken, listWorkspaceAlerts, negocioGet, negocioRun, updateInvoice } from '../src/db';
+import { closeDb, createUser, getInvoice, getWorkspace, initDb, insertApiToken, listWorkspaceAlerts, negocioGet, negocioRun, setSetting, updateInvoice } from '../src/db';
 import type { InvoiceLine, InvoiceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
 
@@ -172,6 +172,21 @@ describe('aviso de impago al cliente', () => {
     dunningTick(Date.now());
     await asentar();
     expect(avisosA('pagos@vencida.test')).toHaveLength(1);
+  });
+
+  it('si la cuenta puede pagar con tarjeta, el aviso lo dice y el botón lleva a pagar', async () => {
+    setSetting('stripeSecretKey', 'sk_live_prueba');
+    try {
+      const ws = await cuenta('Tarjeta', 'pagos@tarjeta.test');
+      await facturaVencida(ws, 12100, 2);
+      dunningTick(Date.now());
+      await asentar();
+      const texto = String(avisosA('pagos@tarjeta.test')[0].msg.text);
+      expect(texto).toContain('Puedes pagar con tarjeta desde tu Área de clientes o por transferencia bancaria con los datos del resumen.');
+      expect(texto).toContain('Pagar la factura: https://nubimio.test/clientes/facturas');
+    } finally {
+      setSetting('stripeSecretKey', '');
+    }
   });
 
   it('avisa también de la suspensión y de la cancelación, una vez cada una y nunca antes de la fecha comunicada', async () => {

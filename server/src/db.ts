@@ -5130,7 +5130,10 @@ const SUBSCRIPTION_COLUMNS = new Set(['service_id', 'qty', 'unit_cents', 'curren
 
 export function updateSubscription(subId: string, fields: Record<string, unknown>): void {
   // Todo cambio de estado deja fecha: el prorrateo de la baja depende de saberla.
-  if (fields.status !== undefined && fields.status_changed_at === undefined) fields = { ...fields, status_changed_at: now() };
+  if (fields.status !== undefined && fields.status_changed_at === undefined) {
+    const s = fields.status === 'cancelled' ? getSubscription(subId) : undefined;
+    fields = { ...fields, status_changed_at: (s?.status === 'paused' && s.status_changed_at) || now() };
+  }
   const keys = Object.keys(fields).filter((k) => SUBSCRIPTION_COLUMNS.has(k));
   if (keys.length === 0) return;
   const sets = keys.map((k) => `${k} = ?`).join(', ');
@@ -5148,7 +5151,10 @@ export function deleteSubscription(subId: string): void {
  * regularizar el pago solo revive lo que cortó la morosidad.
  */
 export function setWorkspaceSubscriptionsStatus(workspaceId: string, from: string, to: string, actor: 'dunning' | 'manual' = 'dunning'): number {
-  return stmt('UPDATE workspace_subscriptions SET status = ?, status_changed_at = ?, paused_by = ? WHERE workspace_id = ? AND status = ?')
+  // Cancelar lo que estaba en pausa no cambia su fecha: dejó de prestarse al pausarla, y los
+  // días desde entonces no se facturan.
+  const fecha = from === 'paused' && to === 'cancelled' ? 'COALESCE(status_changed_at, ?)' : '?';
+  return stmt(`UPDATE workspace_subscriptions SET status = ?, status_changed_at = ${fecha}, paused_by = ? WHERE workspace_id = ? AND status = ?`)
     .run(to, now(), to === 'active' ? null : actor, workspaceId, from).changes;
 }
 

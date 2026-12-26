@@ -1043,6 +1043,26 @@ describe('en el presupuesto', () => {
     expect(await permisoAlPagar(con.ruta)).toMatchObject({ accepted: false });
   });
 
+  it('la primera cuota mensual de lo contratado se carga en la tarjeta con la que se pagó el presupuesto', async () => {
+    configurarLegal();
+    saveQuoteSettings({ onAccept: 'issue' });
+    setBillingAutomation({ monthlyAutopay: true });
+    const { ws, ruta } = await aceptar({ ...nuevo('plan@cliente.test'), terms: getQuoteSettings().domainTerms, lines: [web, { ...anual, label: 'Mantenimiento', unitCents: 1000, period: 'monthly' }] });
+    const { version } = await permisoAlPagar(ruta);
+    expect((await api('POST', `${ruta}/stripe-link`, undefined, { guardarTarjeta: version })).status).toBe(200);
+    stripe.sesiones.get(ultimaSesion())!.status = 'complete';
+    await webhook('checkout.session.completed', ultimaSesion());
+    const cuota = negocioGet<{ id: string }>('SELECT id FROM workspace_subscriptions WHERE workspace_id = ?', ws)!;
+    expect(JSON.parse(tarjetaActiva(ws)!.cuota_precios!)).toEqual({ [`sub:${cuota.id}`]: 1000 });
+    const mensual = () => negocioGet<{ status: string; total_cents: number }>("SELECT * FROM workspace_invoices WHERE workspace_id = ? AND total_cents < 2000 ORDER BY created_at LIMIT 1", ws);
+    for (let i = 0; i < 60 && mensual()?.status !== 'paid'; i++) {
+      await vivir(1);
+      for (let n = 0; n < 200 && negocioGet('SELECT 1 FROM workspace_invoices WHERE workspace_id = ? AND envio_pendiente > 0', ws); n++) await new Promise((r) => setTimeout(r, 5));
+    }
+    expect(mensual()).toMatchObject({ status: 'paid' });
+    expect(stripe.intentos.map((i) => i.amount)).toEqual([mensual()!.total_cents]);
+  });
+
   it('la cláusula del presupuesto autoriza guardar la tarjeta al pagar, sin casilla', async () => {
     configurarLegal();
     saveQuoteSettings({ onAccept: 'issue' });
