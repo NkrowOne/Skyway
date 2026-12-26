@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, KeyRound, MessageCircle, Send, X } from 'lucide-react';
@@ -67,6 +67,16 @@ interface Variables {
   manuales: string[];
   desplegado: boolean;
 }
+
+interface PuntoMeta {
+  id: string;
+  titulo: string;
+  estado: 'bien' | 'falta' | 'aviso';
+  detalle: string;
+}
+
+const PUNTO_LABEL: Record<PuntoMeta['estado'], string> = { bien: 'Correcto', falta: 'Falta', aviso: 'Revisar' };
+const PUNTO_TONE: Record<PuntoMeta['estado'], 'ok' | 'err' | 'warn'> = { bien: 'ok', falta: 'err', aviso: 'warn' };
 
 const ESTADO_LABEL: Record<EstadoConversacion, string> = { bot: 'Automática', persona: 'Solicita una persona', cerrada: 'Cerrada' };
 const ESTADO_TONE: Record<EstadoConversacion, 'ok' | 'warn' | 'neutral'> = { bot: 'ok', persona: 'warn', cerrada: 'neutral' };
@@ -213,6 +223,13 @@ function DetalleConversacion({ id, onVolver, mostrarVolver }: { id: string; onVo
     void qc.invalidateQueries({ queryKey: ['whatsapp'] });
   };
 
+  // Se abre por el último mensaje y lo sigue al llegar uno nuevo; en el móvil, el primero queda lejos del cuadro de respuesta.
+  const hilo = useRef<HTMLOListElement>(null);
+  const ultimoId = detalle.data?.mensajes.at(-1)?.id;
+  useLayoutEffect(() => {
+    if (hilo.current) hilo.current.scrollTop = hilo.current.scrollHeight;
+  }, [id, ultimoId]);
+
   const responder = useMutation({
     mutationFn: () => api.post(`/whatsapp/conversaciones/${encodeURIComponent(id)}/responder`, { texto }),
     onSuccess: () => {
@@ -293,7 +310,7 @@ function DetalleConversacion({ id, onVolver, mostrarVolver }: { id: string; onVo
         <div className="border-b border-line bg-warn/[.07] px-5 py-2.5 text-xs text-warn">Motivo de la derivación: {c.motivo}</div>
       )}
 
-      <ol className="flex max-h-[32.5rem] min-h-40 flex-col gap-2 overflow-y-auto px-5 py-4" aria-label="Mensajes">
+      <ol ref={hilo} className="flex max-h-[min(32.5rem,50dvh)] min-h-40 flex-col gap-2 overflow-y-auto px-5 py-4" aria-label="Mensajes">
         {mensajes.length === 0 && <li className="text-sm text-sub">Sin mensajes.</li>}
         {mensajes.map((m) => m.tipo === 'derivacion' ? (
           // La derivación queda anotada en la conversación, pero nunca se envía al cliente.
@@ -549,6 +566,8 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
         </div>
       </section>
 
+      <ConexionMeta />
+
       <section className="card flex flex-col gap-4 p-5">
         <div>
           <h2 className="text-base font-semibold">Avisos y topes</h2>
@@ -645,5 +664,81 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
         loading={revocacion.isPending}
       />
     </div>
+  );
+}
+
+/** Comprobar en Meta lo guardado y configurar lo que falte. */
+function ConexionMeta() {
+  const toast = useToast();
+  const [puntos, setPuntos] = useState<PuntoMeta[]>([]);
+  const comprobar = useMutation({
+    mutationFn: () => api.get<{ puntos: PuntoMeta[] }>('/whatsapp/meta'),
+    onSuccess: (r) => setPuntos(r.puntos),
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+  const preparar = useMutation({
+    mutationFn: () => api.post<{ puntos: PuntoMeta[]; hechos: string[]; errores: string[] }>('/whatsapp/meta/preparar'),
+    onSuccess: (r) => {
+      setPuntos(r.puntos);
+      if (r.errores.length) toast(r.errores.join(' '), 'err');
+      else toast(r.hechos.length ? 'Conexión preparada en Meta' : 'No ha sido necesario ningún cambio en Meta', 'ok');
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+  const [pin, setPin] = useState('');
+  const registrar = useMutation({
+    mutationFn: () => api.post<{ puntos: PuntoMeta[]; registrado: boolean; error: string | null }>('/whatsapp/meta/registrar', { pin }),
+    onSuccess: (r) => {
+      setPuntos(r.puntos);
+      if (r.registrado) setPin('');
+      toast(r.error ?? 'Número registrado, con los mensajes en Alemania', r.error ? 'err' : 'ok');
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+  const ocupado = comprobar.isPending || preparar.isPending || registrar.isPending;
+  return (
+    <section className="card flex flex-col gap-4 p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-base font-semibold">Conexión con Meta</h2>
+          <p className="mt-0.5 text-sm text-sub">Utiliza los datos guardados. Preparar configura en Meta los avisos y la plantilla.</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="secondary" onClick={() => comprobar.mutate()} loading={comprobar.isPending} disabled={ocupado}>
+            Comprobar
+          </Button>
+          <Button size="sm" onClick={() => preparar.mutate()} loading={preparar.isPending} disabled={ocupado}>
+            Preparar en Meta
+          </Button>
+        </div>
+      </div>
+      {puntos.length > 0 && (
+        <ul className="divide-y divide-line border-t border-line">
+          {puntos.map((p) => (
+            <li key={p.id} className="flex items-start justify-between gap-3 py-2.5 text-sm">
+              <div className="min-w-0">
+                <div className="font-medium">{p.titulo}</div>
+                <div className="text-sub">{p.detalle}</div>
+              </div>
+              <StatusBadge tone={PUNTO_TONE[p.estado]} label={PUNTO_LABEL[p.estado]} />
+            </li>
+          ))}
+        </ul>
+      )}
+      <form
+        className="flex flex-wrap items-end gap-3 border-t border-line pt-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          registrar.mutate();
+        }}
+      >
+        <Field label="Registrar un número nuevo" hint="Elige un PIN de 6 cifras y guárdalo: Meta lo pide si el número cambia de sistema. Los mensajes se guardan en Alemania. El número de prueba no lo necesita.">
+          <input className="input w-48" type="password" inputMode="numeric" autoComplete="new-password" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} maxLength={6} />
+        </Field>
+        <Button type="submit" size="sm" variant="secondary" loading={registrar.isPending} disabled={pin.length !== 6 || ocupado}>
+          Registrar número
+        </Button>
+      </form>
+    </section>
   );
 }
