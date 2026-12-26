@@ -89,7 +89,7 @@ export function Buscador({
     <label className={cx('relative block min-w-0 flex-1 lg:min-w-52 lg:max-w-72', className)}>
       <span className="sr-only">{etiqueta}</span>
       <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-subtle" aria-hidden />
-      <input className="input text-ellipsis pl-8 max-sm:h-10" type="search" value={valor} onChange={(e) => onChange(e.target.value)} placeholder={marcador} />
+      <input className="input text-ellipsis pl-8" type="search" value={valor} onChange={(e) => onChange(e.target.value)} placeholder={marcador} />
     </label>
   );
 }

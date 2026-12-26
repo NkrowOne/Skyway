@@ -31,11 +31,11 @@ export function DateRangeFields({ range }: { range: ReturnType<typeof useDateRan
     <div className="flex min-w-0 flex-wrap items-end gap-2 max-sm:w-full">
       <label className="flex flex-col gap-1 text-xs text-subtle max-sm:min-w-[10.5rem] max-sm:flex-1">
         Desde
-        <input type="date" className="input h-9 w-full sm:w-40" value={range.fromDay} max={range.toDay} onChange={(e) => range.setFromDay(e.target.value)} />
+        <input type="date" className="input w-full sm:w-40" value={range.fromDay} max={range.toDay} onChange={(e) => range.setFromDay(e.target.value)} />
       </label>
       <label className="flex flex-col gap-1 text-xs text-subtle max-sm:min-w-[10.5rem] max-sm:flex-1">
         Hasta
-        <input type="date" className="input h-9 w-full sm:w-40" value={range.toDay} min={range.fromDay} onChange={(e) => range.setToDay(e.target.value)} />
+        <input type="date" className="input w-full sm:w-40" value={range.toDay} min={range.fromDay} onChange={(e) => range.setToDay(e.target.value)} />
       </label>
     </div>
   );

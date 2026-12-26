@@ -1076,7 +1076,7 @@ function KitActual({
           <a
             href="/api/system/copias-externas/kit"
             download
-            className="inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-line bg-surface2 px-2.5 text-xs font-medium text-txt transition-colors hover:border-line2 hover:bg-surface3"
+            className="inline-flex h-mini items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-line bg-surface2 px-2.5 text-xs font-medium text-txt transition-colors hover:border-line2 hover:bg-surface3"
           >
             <Download size={13} /> Descargar
           </a>

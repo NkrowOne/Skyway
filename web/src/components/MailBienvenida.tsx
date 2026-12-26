@@ -24,7 +24,7 @@ const INVITE_STATUS: Record<MailInviteStatus, { tone: Tone; label: string }> = {
 
 /** Un enlace mailto con aspecto de botón secundario pequeño (como `Button size="sm" variant="secondary"`). */
 const ENLACE_BOTON =
-  'inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-line bg-surface2 px-2.5 text-xs font-medium text-txt transition-colors hover:border-line2 hover:bg-surface3';
+  'inline-flex h-mini items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-line bg-surface2 px-2.5 text-xs font-medium text-txt transition-colors hover:border-line2 hover:bg-surface3';
 
 const inviteKey = (projectId: string) => ['mailInvites', projectId];
 

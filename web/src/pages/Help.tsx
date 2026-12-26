@@ -70,7 +70,7 @@ function RichText({ text, className }: { text: string; className?: string }) {
 function HelpLinkButton({ link, small }: { link: HelpLink; small?: boolean }) {
   const cls = cx(
     'press inline-flex max-w-full items-center gap-1.5 rounded-lg border border-line bg-surface font-medium text-txt transition-colors hover:border-line2 hover:bg-surface2',
-    small ? 'h-8 px-2.5 text-xs max-sm:h-10' : 'h-9 px-3 text-xs max-sm:h-11',
+    small ? 'h-mini px-2.5 text-xs' : 'h-campo px-3 text-xs',
   );
   if (link.to.startsWith('/')) {
     return (
@@ -441,7 +441,7 @@ export default function HelpPage() {
               <div className="flex gap-2">
                 <input
                   ref={inputRef}
-                  className="input min-w-0 flex-1 max-sm:h-11"
+                  className="input min-w-0 flex-1"
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
                   placeholder="Escribe tu consulta y pulsa Intro"

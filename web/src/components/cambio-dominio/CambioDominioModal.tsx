@@ -209,11 +209,11 @@ function EnCurso({ projectId, m, onCambio }: { projectId: string; m: MigracionSk
       </Aviso>
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
         {m.estado === 'pasando' && m.puedeVolver && (
-          <Button variant="secondary" onClick={() => volver.mutate()} loading={volver.isPending} className="max-sm:h-11">
+          <Button variant="secondary" onClick={() => volver.mutate()} loading={volver.isPending}>
             Volver a {m.fromDomain}
           </Button>
         )}
-        <Button onClick={() => reintentar.mutate()} loading={reintentar.isPending} className="max-sm:h-11">
+        <Button onClick={() => reintentar.mutate()} loading={reintentar.isPending}>
           Reintentar
         </Button>
       </div>

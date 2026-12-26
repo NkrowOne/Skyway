@@ -810,7 +810,7 @@ function Editor({
               <label className="min-w-0 sm:w-72">
                 <span className="sr-only">Añadir una línea del catálogo</span>
                 <select
-                  className="input h-8 text-xs"
+                  className="input h-mini"
                   value=""
                   disabled={catalogo.length === 0}
                   onChange={(e) => {

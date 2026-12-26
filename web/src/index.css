@@ -847,7 +847,7 @@ details[open] > .details-body {
  */
 @layer components {
   .input {
-    @apply h-9 w-full rounded-lg border border-line bg-bg px-3 text-sm text-txt placeholder-subtle outline-none transition-[border-color,box-shadow] duration-[--dur-1];
+    @apply h-campo w-full rounded-lg border border-line bg-bg px-[--relleno-campo] text-campo text-txt placeholder-subtle outline-none transition-[border-color,box-shadow] duration-[--dur-1];
   }
   /*
    * Valor tapado sobre un campo de texto normal (ver VariablesTab): evita

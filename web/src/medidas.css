@@ -1,0 +1,24 @@
+/*
+ * Las medidas de lo que se rellena y lo que se pulsa. Son las de la web de
+ * Nubimio (su `src/styles/medidas.css`) y las del panel de Mailway: una sola
+ * escala para todo (decisión de Eduardo, 26-12-2026). Si cambia una, cambian
+ * los tres ficheros. Ninguna pantalla escribe un alto propio en una casilla o
+ * en un botón: `h-campo` y `h-mini` (lo vigila test/medidas.test.ts).
+ */
+:root {
+  /* Con el dedo: 44 px (WCAG 2.5.5) y letra de 16, para que el iPhone no amplíe al enfocar. */
+  --tactil: 2.75rem;
+  --alto-campo: var(--tactil);
+  --letra-campo: 1rem;
+  --relleno-campo: 0.875rem;
+  --radio-campo: 10px;
+  --alto-mini: var(--tactil);
+  --alto-fila: 3rem;
+}
+@media (min-width: 700px) and (hover: hover) and (pointer: fine) {
+  :root {
+    --tactil: 2.5rem;
+    --letra-campo: 0.9375rem;
+    --alto-mini: 2rem;
+  }
+}

@@ -1398,7 +1398,7 @@ function LogViewerImpl({
                   type="button"
                   onClick={triggerLoadOlder}
                   disabled={loadingOlder}
-                  className="press inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-term2 px-3 text-xs text-sub hover:text-txt disabled:opacity-50"
+                  className="press inline-flex h-mini items-center gap-1.5 rounded-lg border border-line bg-term2 px-3 text-xs text-sub hover:text-txt disabled:opacity-50"
                 >
                   {loadingOlder ? 'Cargando líneas anteriores…' : 'Cargar líneas anteriores'}
                 </button>

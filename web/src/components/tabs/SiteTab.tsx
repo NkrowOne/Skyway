@@ -363,7 +363,7 @@ export default function SiteTab({
               href={`http://${domain}`}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-xs text-sub hover:border-line2 hover:text-txt"
+              className="inline-flex h-mini items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-xs text-sub hover:border-line2 hover:text-txt"
             >
               <Globe size={12} aria-hidden /> Ver la web <ExternalLink size={11} aria-hidden />
             </a>

@@ -977,7 +977,7 @@ export default function ServiceSettingsTab({
                     }
                   }}
                 />
-                <Button size="sm" variant="secondary" className="h-9" onClick={addVolume} aria-label="Añadir volumen">
+                <Button size="sm" variant="secondary" className="h-campo" onClick={addVolume} aria-label="Añadir volumen">
                   <Plus size={13} />
                 </Button>
               </div>

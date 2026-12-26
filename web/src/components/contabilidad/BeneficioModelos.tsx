@@ -268,7 +268,7 @@ export function BeneficioModelos({ allowedModels }: { allowedModels: string[] })
                 <span className="w-16 shrink-0 text-xs text-subtle">Margen</span>
                 <input type="range" min={0} max={90} step={1} value={Math.min(90, Math.round(margin))} onChange={(e) => setDraft(model, { margin: e.target.value })} className="h-1.5 min-w-0 flex-1 accent-acc" />
                 <div className="relative">
-                  <input className="input h-8 w-16 tnum pr-6 text-right" inputMode="decimal" value={d.margin} onChange={(e) => setDraft(model, { margin: e.target.value })} placeholder="0" />
+                  <input className="input h-mini w-16 tnum pr-6 text-right" inputMode="decimal" value={d.margin} onChange={(e) => setDraft(model, { margin: e.target.value })} placeholder="0" />
                   <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-xs text-subtle">%</span>
                 </div>
               </div>
@@ -283,7 +283,7 @@ export function BeneficioModelos({ allowedModels }: { allowedModels: string[] })
                   return (
                     <Fragment key={t.key}>
                       <span className="text-xs text-subtle" title={t.hint}>{t.label}</span>
-                      <input className="input h-8 tnum" inputMode="decimal" value={d[t.key]} onChange={(e) => setDraft(model, { [t.key]: e.target.value })} placeholder="0" />
+                      <input className="input h-mini tnum" inputMode="decimal" value={d[t.key]} onChange={(e) => setDraft(model, { [t.key]: e.target.value })} placeholder="0" />
                       <span className="tnum text-right text-sm text-acc-soft">{price == null ? '—' : eurMd(price, currency)}</span>
                     </Fragment>
                   );
@@ -421,7 +421,7 @@ function PriceSyncBar({
       <div className="mt-3 grid gap-3 border-t border-line/60 pt-3 sm:grid-cols-2">
         <Field label={`Cambio 1 USD → ${sync.currency}`} hint={sync.fxAt ? `Referencia del BCE, ${timeAgo(sync.fxAt)}` : 'Sin tipo de cambio guardado; indícalo si el servidor no tiene acceso a internet'}>
           <input
-            className="input h-8 tnum"
+            className="input h-mini tnum"
             inputMode="decimal"
             value={fx}
             onChange={(e) => setFx(e.target.value)}
@@ -437,7 +437,7 @@ function PriceSyncBar({
         <Field label="Margen para modelos nuevos" hint="Se aplica a los modelos que aparezcan; los que ya tienen margen lo conservan">
           <div className="relative">
             <input
-              className="input h-8 tnum pr-6"
+              className="input h-mini tnum pr-6"
               inputMode="decimal"
               value={margin}
               onChange={(e) => setMargin(e.target.value)}
