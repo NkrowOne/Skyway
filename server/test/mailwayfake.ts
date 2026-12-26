@@ -188,6 +188,8 @@ export const mw = {
   fallarRecepcion: false,
   traefikToken: TRAEFIK_TOKEN,
   down: false,
+  /** Cambia la contraseña del buzón y corta antes de contestar. */
+  cortarTrasContrasena: false,
   /** Rechaza los dominios y buzones que no caben en el plan, como Mailway. */
   exigirPlan: false,
   plans: PLANES,
@@ -1129,6 +1131,7 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
       if (typeof b.password !== 'string') return json(200, { ok: true, password: 'Contraseña-Nueva-2' });
       if (b.password.length < 10 || b.password.length > 200) return json(400, { error: 'La contraseña debe tener entre 10 y 200 caracteres.', code: 'validation' });
       box.contrasena = b.password;
+      if (mw.cortarTrasContrasena) throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNRESET' } });
       return json(200, { ok: true });
     }
     if (m[2] === '/setup-links') {

@@ -13,7 +13,7 @@ export function marcarBuzonEnUso(mailboxId: string): void {
   );
   for (const a of altas) {
     const creados = safeParse<{ id: string; email: string; nuevo: boolean }[]>(a.buzones_creados, []);
-    const nuevos = creados.map((b) => (b.id === mailboxId ? { ...b, nuevo: false } : b));
+    const nuevos = creados.map((b) => (b.id === mailboxId ? { ...b, nuevo: false, yaExistia: true } : b));
     negocioRun('UPDATE altas_web SET buzones_creados = ? WHERE id = ?', JSON.stringify(nuevos), a.id);
   }
 }

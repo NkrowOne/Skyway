@@ -705,14 +705,16 @@ describe('página del dominio (portal)', () => {
       };
       const { id } = buzon();
       const e = `info@${d}`;
-      expect(antes('esperando_dns', [{ id, email: e, enlace_enc: 'x' }, { id: 'otro', email: `ana@${d}`, yaExistia: true }])).toEqual([
+      expect(antes('esperando_dns', [{ id, email: e }, { id: 'otro', email: `ana@${d}`, yaExistia: true }])).toEqual([
         { id, email: e, nuevo: true },
-        { id: 'otro', email: `ana@${d}`, nuevo: false },
+        { id: 'otro', email: `ana@${d}`, yaExistia: true, nuevo: false },
       ]);
+      // El que tenía el enlace anterior: pudo utilizarlo, y no se le cambia la contraseña.
+      expect(antes('esperando_dns', [{ id, email: e, enlace_enc: 'x' }])).toEqual([{ id, email: e, nuevo: false, yaExistia: true }]);
       // Repetirla no cambia lo que ya tiene la marca.
       expect(antes('esperando_dns', [{ id, email: e, nuevo: false }])).toEqual([{ id, email: e, nuevo: false }]);
       // Al cerrarse perdía cuáles ya utilizaba: no se pide en ninguno.
-      expect(antes('hecho', [{ id, email: e }])).toEqual([{ id, email: e, nuevo: false }]);
+      expect(antes('hecho', [{ id, email: e }])).toEqual([{ id, email: e, nuevo: false, yaExistia: true }]);
       expect((await verAlta(token)).activarCorreo.buzones).toEqual([{ email: e, estado: 'suya' }]);
       expect((await activar('contrasena', { buzon: e, contrasena: BUENA })).json.code).toBe('contrasena_creada');
       expect((await activar('dispositivos', { buzon: e })).json.code).toBe('buzon_en_uso');
@@ -764,6 +766,35 @@ describe('página del dominio (portal)', () => {
       expect(r.status).toBe(503);
       expect(r.json.code).toBe('correo_sin_respuesta');
       expect((await activar('contrasena', { buzon: `info@${d}`, contrasena: BUENA })).status).toBe(200);
+    });
+
+    it('si se cambia y se pierde la respuesta, el titular también lo sabe; si se rechaza, no se avisa de nada', async () => {
+      const avisos = () => correosA(email).filter((c) => /^Contraseña (creada|solicitada): /.test(c.subject)).map((c) => c.subject);
+      expect((await activar('contrasena', { buzon: `info@${d}`, contrasena: 'corta' })).json.code).toBe('contrasena_invalida');
+      await altasTick(Date.now() + 6 * 60_000);
+      expect(avisos()).toEqual([]);
+
+      mw.cortarTrasContrasena = true;
+      const r = await activar('contrasena', { buzon: `info@${d}`, contrasena: BUENA });
+      mw.cortarTrasContrasena = false;
+      expect(r.json.code).toBe('correo_sin_respuesta');
+      expect(buzon().contrasena).toBe(BUENA);
+      await altasTick(Date.now() + 6 * 60_000);
+      await altasTick(Date.now() + 12 * 60_000);
+      expect(avisos()).toEqual([expect.stringMatching(new RegExp(`^Contraseña solicitada: info@${d} `))]);
+      // No consta que se haya creado: puede repetirla.
+      expect((await activar('contrasena', { buzon: `info@${d}`, contrasena: BUENA })).status).toBe(200);
+    });
+
+    it('con el contrato terminado no se crea ni se configura nada', async () => {
+      const { workspace_id } = altaDe(quoteId);
+      expect((await activar('contrasena', { buzon: `info@${d}`, contrasena: BUENA })).status).toBe(200);
+      await terminarContrato(workspace_id);
+      for (const [ruta, body] of [['contrasena', { buzon: `info@${d}`, contrasena: 'Otra-Distinta-77' }], ['dispositivos', { buzon: `info@${d}` }]] as const) {
+        const r = await activar(ruta, body);
+        expect([ruta, r.status, r.json.code]).toEqual([ruta, 409, 'alta_cerrada']);
+      }
+      expect(buzon().contrasena).toBe(BUENA);
     });
   });
 

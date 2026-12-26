@@ -12,7 +12,8 @@ import { AltaError, AltaRow, buzonExistente, buzonesCreados, enviar, getAlta, re
 import { buzonesEnEspera } from './altabuzones';
 import { marcarBuzonEnUso } from './buzonenuso';
 import { olvidarCorreoCuenta, vistaCorreoCuenta } from './cuentacorreo';
-import { negocioAll } from './db';
+import { negocioAll, negocioRun } from './db';
+import { finDeContrato } from './legal';
 import { MailwayError, MailwayMailbox, createSetupLink, safeHttpUrl, setMailboxPassword } from './mailway';
 
 /** Las que admite Mailway. */
@@ -23,6 +24,8 @@ const ENLACE_DISPOSITIVO_HORAS = 24;
 
 /** Se anota como suceso, y no junto al buzón: el alta reescribe esa lista mientras crea los demás. */
 const suceso = (buzonId: string): string => `contrasena:${buzonId}`;
+/** Se anota antes de pedírsela a Mailway: si la aplica y se pierde su respuesta, el titular también recibe el aviso. */
+const pedida = (buzonId: string): string => `contrasena_pedida:${buzonId}`;
 const creadas = (a: AltaRow): Set<string> =>
   new Set(negocioAll<{ tipo: string }>("SELECT tipo FROM altas_web_eventos WHERE alta_id = ? AND tipo LIKE 'contrasena:%'", a.id).map((e) => e.tipo));
 
@@ -62,6 +65,7 @@ export function contrasenaDebil(contrasena: string, email: string): boolean {
 const noResponde = (): AltaError => new AltaError(503, 'correo_sin_respuesta', 'El correo no responde en este momento. Inténtalo de nuevo en unos minutos.');
 
 async function buzonDelAlta(a: AltaRow, email: string): Promise<{ id: string; estado: EstadoContrasena; enMailway: MailwayMailbox }> {
+  if (finDeContrato(a.workspace_id) !== null) throw new AltaError(409, 'alta_cerrada', 'El contrato ha terminado y esta alta está detenida.');
   const vista = vistaActivarCorreo(a);
   const b = buzonesCreados(a).find((x) => x.email === email.trim().toLowerCase());
   if (!vista || !b || !a.mail_domain_id) throw new AltaError(409, 'buzon_no_disponible', 'Este buzón no está disponible.');
@@ -94,11 +98,16 @@ export async function crearContrasena(a: AltaRow, email: string, contrasena: str
   try {
     // Mientras se consultaba Mailway puede haber llegado otra petición.
     if (creadas(a).has(suceso(b.id))) throw yaCreada();
+    registrarEventoAlta(a.id, pedida(b.id), `Creando la contraseña de ${b.enMailway.email}.`);
     await setMailboxPassword(b.id, contrasena);
     registrarEventoAlta(a.id, suceso(b.id), `El cliente ha creado la contraseña de ${b.enMailway.email}.`);
   } catch (err) {
     if (err instanceof AltaError) throw err;
-    if (err instanceof MailwayError && err.status === 400) throw new AltaError(400, 'contrasena_invalida', `Escribe entre ${CONTRASENA_MIN} y ${CONTRASENA_MAX} caracteres.`);
+    if (err instanceof MailwayError && err.status === 400) {
+      // Mailway la ha rechazado: no hay nada que avisar.
+      negocioRun('DELETE FROM altas_web_eventos WHERE alta_id = ? AND tipo = ?', a.id, pedida(b.id));
+      throw new AltaError(400, 'contrasena_invalida', `Escribe entre ${CONTRASENA_MIN} y ${CONTRASENA_MAX} caracteres.`);
+    }
     throw noResponde();
   } finally {
     enCurso.delete(b.id);
@@ -135,8 +144,8 @@ const avisada = (buzonId: string): string => `contrasena_avisada:${buzonId}`;
 export async function avisarContrasenas(now: number): Promise<void> {
   const porAvisar = negocioAll<{ id: string; ultima: number }>(
     `SELECT e.alta_id AS id, MAX(e.created_at) AS ultima FROM altas_web_eventos e
-      WHERE e.tipo LIKE 'contrasena:%' AND e.created_at > ?
-        AND NOT EXISTS (SELECT 1 FROM altas_web_eventos v WHERE v.alta_id = e.alta_id AND v.tipo = replace(e.tipo, 'contrasena:', 'contrasena_avisada:'))
+      WHERE (e.tipo LIKE 'contrasena:%' OR e.tipo LIKE 'contrasena_pedida:%') AND e.created_at > ?
+        AND NOT EXISTS (SELECT 1 FROM altas_web_eventos v WHERE v.alta_id = e.alta_id AND v.tipo = 'contrasena_avisada:' || substr(e.tipo, instr(e.tipo, ':') + 1))
       GROUP BY e.alta_id HAVING ultima <= ?`,
     now - AVISO_CADUCA_MS,
     now - AVISO_ESPERA_MS,
@@ -145,26 +154,28 @@ export async function avisarContrasenas(now: number): Promise<void> {
     const a = getAlta(id);
     if (!a) continue;
     const hechos = new Set(negocioAll<{ tipo: string }>("SELECT tipo FROM altas_web_eventos WHERE alta_id = ? AND tipo LIKE 'contrasena%'", id).map((e) => e.tipo));
-    const buzones = buzonesCreados(a).filter((b) => hechos.has(suceso(b.id)) && !hechos.has(avisada(b.id)));
+    const buzones = buzonesCreados(a).filter((b) => (hechos.has(suceso(b.id)) || hechos.has(pedida(b.id))) && !hechos.has(avisada(b.id)));
     if (buzones.length === 0) continue;
     const una = buzones.length === 1;
     const direcciones = buzones.map((b) => b.email).join(', ');
+    // Sin la respuesta de Mailway no se sabe si se ha cambiado: se dice solo lo que consta.
+    const creada = buzones.every((b) => hechos.has(suceso(b.id)));
     const area = portalPublicUrl();
     const enviado = await enviar(
       a,
       {
-        subject: una ? `Contraseña creada: ${direcciones}` : `Contraseñas creadas: correo de ${a.dominio}`,
+        subject: `${una ? 'Contraseña' : 'Contraseñas'} ${creada ? 'creada' : 'solicitada'}${una ? `: ${direcciones}` : `s: correo de ${a.dominio}`}`,
         label: 'Correo',
-        preheader: una ? 'Tu buzón ya tiene contraseña.' : 'Tus buzones ya tienen contraseña.',
-        heading: una ? 'Tu buzón ya tiene contraseña' : 'Tus buzones ya tienen contraseña',
+        preheader: !creada ? 'Se ha solicitado una contraseña para tu correo.' : una ? 'Tu buzón ya tiene contraseña.' : 'Tus buzones ya tienen contraseña.',
+        heading: !creada ? 'Se ha solicitado una contraseña para tu correo' : una ? 'Tu buzón ya tiene contraseña' : 'Tus buzones ya tienen contraseña',
         paragraphs: [
-          `Se ha creado la contraseña de ${direcciones}.`,
-          '**Si no la has creado tú ni nadie de tu equipo**, cámbiala en el Área de clientes y responde a este correo.',
+          `Se ha ${creada ? 'creado' : 'solicitado'} la contraseña de ${direcciones}.`,
+          `**Si no la has ${creada ? 'creado' : 'solicitado'} tú ni nadie de tu equipo**, cámbiala en el Área de clientes y responde a este correo.`,
         ],
         action: area ? { label: 'Gestionar mi correo', url: `${area}/clientes/correo` } : undefined,
       },
       `contrasena-creada:${ultima}`,
     );
-    if (enviado) for (const b of buzones) registrarEventoAlta(id, avisada(b.id), `Avisado de que se ha creado la contraseña de ${b.email}.`);
+    if (enviado) for (const b of buzones) registrarEventoAlta(id, avisada(b.id), `Avisado de que se ha ${hechos.has(suceso(b.id)) ? 'creado' : 'solicitado'} la contraseña de ${b.email}.`);
   }
 }

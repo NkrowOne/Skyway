@@ -263,6 +263,8 @@ interface BuzonCreado {
   email: string;
   /** Lo ha creado esta alta y nadie tiene su contraseña: solo en estos la crea el cliente (`altaactivar.ts`). Sin la marca, ya lo utiliza. */
   nuevo: boolean;
+  /** Lo contrario de `nuevo`, para la versión anterior: sin ella, al volver atrás cambiaría su contraseña. */
+  yaExistia?: true;
 }
 
 interface EstadoDns {
@@ -1917,7 +1919,7 @@ async function asegurarBuzones(a: AltaRow): Promise<AltaRow> {
       if (!existente) throw new FalloPaso(`No se ha podido crear el buzón ${email}: ${err.message}`, false);
       // Uno que el cliente ya utilizaba conserva su contraseña.
       const nuestro = pedidoAntes !== null && !existente.configuredAt && (existente.createdAt ?? 0) >= pedidoAntes - MARGEN_RELOJ_MS;
-      creados.push({ id: existente.id, email, nuevo: nuestro });
+      creados.push({ id: existente.id, email, nuevo: nuestro, ...(nuestro ? {} : { yaExistia: true as const }) });
       a = guardar();
       evento(a.id, 'buzon', nuestro ? `Buzón ${email} creado.` : `El buzón ${email} ya existía: no se cambia su contraseña.`);
     }
