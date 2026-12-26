@@ -317,6 +317,25 @@ describe('de qué cuenta es lo que se ha hablado', () => {
     expect(conversacion(a.wa)).toBeUndefined();
   });
 
+  it('lo de una cuenta eliminada nunca pasa a la siguiente, tuviera aún el número o lo hubiera dejado', async () => {
+    // Ya lo había dejado.
+    const { a, b } = await dosCuentas();
+    deleteWorkspace(a.ws.id);
+    updateWorkspace(b.ws.id, { contact_phone: `+${a.wa}` });
+    expect(await verificarNumero(a.wa, getWorkspace(b.ws.id)!.client_code!)).toBe('vinculado');
+    escribe(a.wa, 'De la cuenta B', Date.now() + 1000);
+    expect(textos(b.ws)).toEqual([['De la cuenta B']]);
+    // Aún lo tenía.
+    const c = cuenta();
+    const d = cuenta();
+    escribe(c.wa, 'De la cuenta C');
+    deleteWorkspace(c.ws.id);
+    updateWorkspace(d.ws.id, { contact_phone: `+${c.wa}` });
+    expect(await verificarNumero(c.wa, getWorkspace(d.ws.id)!.client_code!)).toBe('vinculado');
+    escribe(c.wa, 'De la cuenta D', Date.now() + 1000);
+    expect(textos(d.ws)).toEqual([['De la cuenta D']]);
+  });
+
   it('lo de una cuenta eliminada es de quien ha sido cliente: no se lee ni se purga a los 30 días', () => {
     const { ws, wa } = cuenta();
     escribe(wa, 'Mi factura');

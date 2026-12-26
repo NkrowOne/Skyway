@@ -4542,6 +4542,14 @@ export function updateWorkspace(workspaceId: string, fields: Record<string, unkn
 
 export function deleteWorkspace(workspaceId: string): void {
   // Lo hablado por WhatsApp es de quien ha sido cliente: no lo lee quien escriba después desde ese número.
+  // Y su parte queda marcada como suya: la cuenta siguiente de ese número no la recibe en su copia.
+  stmt(
+    `INSERT INTO whatsapp_tramos (id, conversation_id, workspace_id, desde, hasta)
+     SELECT 'wtr_' || lower(hex(randomblob(8))), c.id, c.workspace_id,
+            COALESCE((SELECT MAX(hasta) FROM whatsapp_tramos t WHERE t.conversation_id = c.id), 0),
+            MAX(?, COALESCE((SELECT MAX(created_at) + 1 FROM whatsapp_messages m WHERE m.conversation_id = c.id), 0))
+       FROM whatsapp_conversations c WHERE c.workspace_id = ?`,
+  ).run(now(), workspaceId);
   stmt('UPDATE whatsapp_conversations SET historial_desde = ? WHERE workspace_id = ?').run(now(), workspaceId);
   // Los proyectos quedan sin asignar (no se borran): SET NULL manual + limpia el reflejo.
   stmt('UPDATE projects SET workspace_id = NULL, client = NULL WHERE workspace_id = ?').run(workspaceId);
@@ -7475,7 +7483,8 @@ function crearTramosWhatsapp(): void {
     CREATE TABLE whatsapp_tramos (
       id TEXT PRIMARY KEY,
       conversation_id TEXT NOT NULL REFERENCES whatsapp_conversations(id) ON DELETE CASCADE,
-      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      -- Sin clave ajena: la marca sigue aunque se elimine la cuenta, o lo suyo pasaría a la siguiente.
+      workspace_id TEXT NOT NULL,
       desde INTEGER NOT NULL,
       hasta INTEGER NOT NULL
     );
