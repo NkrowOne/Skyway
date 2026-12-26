@@ -42,7 +42,9 @@ const llano = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').
 const HABLA_DE_PROPUESTA = new RegExp(
   [
     '(?:la|su|vuestra|tu|esta) (?:propuesta|maqueta)',
-    '(?:he|hemos|acabo de|acabamos de) (?:recibido|recibir|visto|ver|leido|leer) (?:la|el|un|una|su|vuestr[oa]|tu) (?:propuesta|correo|e-?mail|mensaje|carta|web|maqueta|pagina)',
+    '(?:he|hemos|acabo de|acabamos de) (?:recibido|recibir|visto|ver|leido|leer) (?:la|el|un|una|su|vuestr[oa]|tu) (?:propuesta|correo|e-?mail|mensaje|carta|maqueta)',
+    // «He visto vuestra web» es quien llega desde nubimio.com; la de la propuesta es la que se le ha preparado o enviado.
+    '(?:web|pagina) que (?:me|nos) (?:habeis|han|ha|has) (?:enviado|mandado|hecho|preparado|ensenado)',
     '(?:me|nos) (?:habeis|han|ha|has) escrito',
   ]
     .map((x) => `\\b(?:${x})\\b`)
@@ -66,7 +68,8 @@ export function quienAtiende(waId: string, texto: string, o: { primeraVez: boole
   const correo = { asunto: '', texto, para: [] };
   const negocios = negociosDeNumero(waId);
   const negocio = negocios[0] ?? null;
-  const no = negocio ? negocios.some((n) => esBaja(n.slug, correo, o.respondida)) : esBaja(null, correo, !o.primeraVez);
+  // Quien ha elegido volver al asistente le contesta a él: un «no» suelto no es una baja.
+  const no = negocio ? negocios.some((n) => esBaja(n.slug, correo, o.respondida || o.volvioAlBot)) : esBaja(null, correo, !o.primeraVez);
   const reservado = pideDerechosDeDatos(correo) || RECLAMACION.test(llano(texto));
 
   if (negocio) {

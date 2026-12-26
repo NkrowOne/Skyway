@@ -580,6 +580,10 @@ function atenderSinCuenta(conv: ConversacionRow, e: Entrada, texto: string, prim
   if (r.negocio) negocioRun('UPDATE whatsapp_conversations SET negocio_slug = ? WHERE id = ?', r.negocio.slug, conv.id);
   if (r.nota) anotarSistema(conv, r.nota, ahora);
   if (r.quien === 'nadie') {
+    // Quien iba a contestarle tiene que saberlo antes de escribirle.
+    if (conv.estado === 'persona') {
+      avisarAdminWhatsapp({ conversationId: conv.id, texto: `${quienEs(getConversacion(conv.id)!)} ha pedido que no se le escriba: «${texto.slice(0, 200)}». No le respondas.` });
+    }
     negocioRun("UPDATE whatsapp_conversations SET estado = 'cerrada', persona_fija = 1, motivo = NULL, updated_at = ? WHERE id = ?", ahora, conv.id);
     return true;
   }
@@ -645,7 +649,7 @@ export function derivar(waId: string, motivoRecibido: string, ahora = Date.now()
   const { conv } = asegurarConversacion(waId, ahora);
   negocioRun("UPDATE whatsapp_conversations SET estado = 'persona', motivo = ?, derivada_at = ?, updated_at = ? WHERE id = ?", motivo.slice(0, 500), ahora, ahora, conv.id);
   anotarSistema(conv, `Derivada a una persona: ${motivo.slice(0, 500)}`, ahora);
-  avisarConversacion(conv, 'derivada', `Cliente ${quienEs(conv)} pide hablar con una persona: ${motivo.slice(0, 500)}`, ahora);
+  avisarConversacion(conv, 'derivada', `${conv.workspace_id ? 'Cliente ' : ''}${quienEs(conv)} pide hablar con una persona: ${motivo.slice(0, 500)}`, ahora);
 }
 
 export function avisosDelNumero(waId: string): boolean {

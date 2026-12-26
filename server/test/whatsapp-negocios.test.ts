@@ -105,6 +105,27 @@ describe('un negocio contesta a su propuesta', () => {
     expect(getConversacion(escribe('34600112288', 'Hola').conversacion.id)).toMatchObject({ estado: 'bot', negocio_slug: null, persona_fija: null });
   });
 
+  it('si dice que no le escriban antes de que le contesten, se avisa a quien atiende', () => {
+    negocio('lopez', '600112233');
+    escribe('34600112233', 'Hola, ¿cuánto cuesta?');
+    escribe('34600112233', 'No me escribáis más', T0 + 60_000);
+    expect(avisos()).toHaveLength(2);
+    expect(avisos()[1].texto).toContain('No le respondas');
+  });
+
+  it('tras volver al asistente, un «no» suelto no es una baja', () => {
+    negocio('lopez', '600112233');
+    escribe('34600112233', 'Buenas');
+    volverAlAsistente('34600112233', T0 + 1000);
+    expect(escribe('34600112233', 'no', T0 + 2000).conversacion.estado).toBe('bot');
+    expect(getCaptacionOportunidad('lopez')?.no_contactar).toBeFalsy();
+  });
+
+  it('quien ha visto nubimio.com no viene de una propuesta', () => {
+    expect(escribe('34611000001', 'Hola, he visto vuestra web y quiero información').conversacion.estado).toBe('bot');
+    expect(escribe('34611000002', 'He visto la web que me habéis preparado').conversacion.estado).toBe('persona');
+  });
+
   it('sin propuesta enviada, o ya cliente, lo atiende el bot', () => {
     negocio('nueva', '600112299', 'maqueta');
     negocio('firmada', '600112300', 'aceptada');
