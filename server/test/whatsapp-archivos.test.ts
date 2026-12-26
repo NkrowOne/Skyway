@@ -14,10 +14,11 @@ import { config } from '../src/config';
 import { cambiarEstadoCaptacion, closeDb, createUser, createWorkspaceRow, getCaptacionOportunidad, guardarCaptacionOportunidad, initDb, insertApiToken, negocioAll, negocioGet, negocioRun } from '../src/db';
 import { hashPassword, randomToken } from '../src/util';
 import { generateWhatsappKey, hashWhatsapp } from '../src/whatsappauth';
-import { AUDIOS_AL_DIA, anotarArchivo, archivosDeCuenta, descargarArchivos, purgarArchivos, suprimirArchivosDeCuenta } from '../src/whatsapparchivos';
+import { AUDIOS_AL_DIA, MAX_NUMERO_BYTES, MAX_TOTAL_BYTES, anotarArchivo, archivosDeCuenta, descargarArchivos, purgarArchivos, suprimirArchivosDeCuenta } from '../src/whatsapparchivos';
 import { quitarNumero, registrarEntrada } from '../src/whatsapp';
 import { guardarAjustesWhatsapp, guardarSecretoWhatsapp, leerAjustesWhatsapp } from '../src/whatsappavisos';
 import { comprobarPrueba } from '../src/whatsappprueba';
+import { bandejaWhatsappTick } from '../src/whatsappresumen';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
 type Json = any;
@@ -248,6 +249,37 @@ describe('descarga', () => {
     expect((await call('DELETE', primero.url)).status).toBe(200);
     expect(fila((await recibido('audio', ogg())).id)).toMatchObject({ estado: 'no_disponible', motivo: 'tope' });
   });
+
+  it('un número no puede ocupar el sitio de los demás, y ni se pide a Meta', async () => {
+    const primera = await recibido('imagen', jpeg());
+    negocioRun('UPDATE whatsapp_archivos SET bytes = ? WHERE id = ?', MAX_NUMERO_BYTES - MB, primera.id);
+    pedidas = [];
+    expect(fila((await recibido('imagen', jpeg())).id)).toMatchObject({ estado: 'no_disponible', motivo: 'tope' });
+    expect(pedidas).toEqual([]);
+    const otro = llega('imagen', { waId: '34600000002' });
+    await descargarArchivos();
+    expect(fila(otro.id).estado).toBe('guardado');
+    // Al eliminar lo suyo vuelve a tener sitio.
+    await call('DELETE', primera.url);
+    expect(fila((await recibido('imagen', jpeg())).id).estado).toBe('guardado');
+  });
+
+  it('sin sitio no se pide a Meta, avisa y se repite cuando lo hay, hasta 6 días', async () => {
+    const lleno = llega('imagen', { waId: '34600000003' });
+    negocioRun("UPDATE whatsapp_archivos SET estado = 'guardado', bytes = ? WHERE id = ?", MAX_TOTAL_BYTES - MB, lleno.id);
+    const [a, b] = [llega('imagen'), llega('audio')];
+    const ahora = Date.now();
+    for (let i = 0; i < 8; i++) await descargarArchivos(ahora + i * 4 * 3_600_000);
+    expect(pedidas).toEqual([]);
+    expect(fila(a.id)).toMatchObject({ estado: 'pendiente', motivo: 'sin_sitio', intentos: 0 });
+    expect(negocioGet("SELECT title FROM alerts WHERE type = 'whatsapp_archivos'")).toEqual({ title: 'Archivos de WhatsApp detenidos' });
+    negocioRun('UPDATE whatsapp_archivos SET created_at = ? WHERE id = ?', ahora - 7 * DIA, b.id);
+    await descargarArchivos(ahora + 2 * DIA);
+    expect(fila(b.id)).toMatchObject({ estado: 'no_disponible', motivo: 'sin_sitio' });
+    negocioRun('UPDATE whatsapp_archivos SET bytes = 1 WHERE id = ?', lleno.id);
+    await descargarArchivos(ahora + 3 * DIA);
+    expect(fila(a.id)).toMatchObject({ estado: 'guardado', motivo: null });
+  });
 });
 
 describe('ver y eliminar', () => {
@@ -332,5 +364,25 @@ describe('ver y eliminar', () => {
     expect(suprimirArchivosDeCuenta(ws.id)).toBe(1);
     expect(archivosDeCuenta(ws.id)).toEqual([]);
     expect(carpeta()).toEqual([]);
+  });
+
+  it('al eliminar la cuenta desde el panel se eliminan los suyos', async () => {
+    const ws = createWorkspaceRow('Floristería');
+    const a = await recibido('imagen', jpeg());
+    negocioRun('UPDATE whatsapp_conversations SET workspace_id = ? WHERE id = ?', ws.id, a.conv);
+    expect((await call('DELETE', `/api/workspaces/${ws.id}`)).status).toBe(200);
+    expect(fila(a.id).estado).toBe('eliminado');
+    expect(carpeta()).toEqual([]);
+  });
+
+  it('si no se puede eliminar lo vencido, avisa y el resto del ciclo sigue', async () => {
+    const a = await recibido('imagen', jpeg());
+    const borrar = vi.spyOn(fs, 'rmSync').mockImplementation(() => { throw new Error('disco'); });
+    await bandejaWhatsappTick(Date.now() + 31 * DIA);
+    borrar.mockRestore();
+    expect(fila(a.id).estado).toBe('guardado');
+    expect(negocioGet("SELECT title FROM alerts WHERE title LIKE '%sin eliminar'")).toEqual({ title: 'Archivos de WhatsApp sin eliminar' });
+    await bandejaWhatsappTick(Date.now() + 31 * DIA);
+    expect(fila(a.id).estado).toBe('eliminado');
   });
 });

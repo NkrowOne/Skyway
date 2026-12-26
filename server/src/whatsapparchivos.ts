@@ -36,8 +36,10 @@ const TOPES: Partial<Record<ArchivoFirmado['clase'], number>> = { imagen: 5 * MB
 export const AUDIOS_AL_DIA = 20;
 const BYTES_AUDIO_AL_DIA = 50 * MB;
 export const IMAGENES_AL_DIA = 40;
+/** Lo que se guarda a la vez de un número: con los topes del día, uno solo llenaría el total en unos días. */
+export const MAX_NUMERO_BYTES = 200 * MB;
 /** Entre todas las conversaciones. */
-const MAX_TOTAL_BYTES = 2048 * MB;
+export const MAX_TOTAL_BYTES = 2048 * MB;
 const MAX_LADO = 12_000;
 const MAX_PIXELES = 64_000_000;
 
@@ -48,6 +50,9 @@ const HOSTS_META = new Set(['lookaside.fbsbx.com']);
 const PLAZO_MS = 30_000;
 /** Meta conserva el identificador 7 días; tras el último intento se da por perdido. */
 const REINTENTOS_MS = [MIN, 5 * MIN, 30 * MIN, 3 * 60 * MIN];
+/** Sin sitio se espera a que lo haya, sin gastar los intentos y mientras Meta lo conserve. */
+const ESPERA_SITIO_MS = 3 * 60 * MIN;
+const PLAZO_SITIO_MS = 6 * DIA;
 
 type Motivo = 'formato' | 'tamano' | 'tope' | 'sin_sitio' | 'descarga';
 type Estado = 'pendiente' | 'guardado' | 'solo_nombre' | 'no_disponible' | 'eliminado';
@@ -120,6 +125,9 @@ class NoAdmitido extends Error {
   }
 }
 
+/** No cabe ahora: se repite cuando se libere sitio. */
+class SinSitio extends Error {}
+
 /** Lee la respuesta y la corta en cuanto pasa del tope: lo que declare su cabecera no cuenta. */
 async function leerHasta(r: Response, tope: number): Promise<Buffer> {
   if (!r.body) throw new Error('sin contenido');
@@ -165,19 +173,28 @@ function comprobar(clase: ArchivoRow['clase'], crudo: Buffer): { tipo: TipoImage
   return limpia;
 }
 
+const guardado = (waId?: string): number =>
+  negocioGet<{ b: number }>(`SELECT COALESCE(SUM(bytes), 0) AS b FROM whatsapp_archivos WHERE estado = 'guardado'${waId ? ' AND wa_id = ?' : ''}`, ...(waId ? [waId] : []))!.b;
+
+/** Antes de pedirlo a Meta, contando con el tope de su clase: aún no se sabe cuánto ocupa. */
+function exigirSitio(a: ArchivoRow): void {
+  const tope = TOPES[a.clase]!;
+  if (guardado(a.wa_id) + tope > MAX_NUMERO_BYTES) throw new NoAdmitido('tope');
+  if (guardado() + tope <= MAX_TOTAL_BYTES) return;
+  fireAlert({
+    severity: 'warning',
+    type: 'whatsapp_archivos',
+    title: 'Archivos de WhatsApp detenidos',
+    message: `Las imágenes y los audios recibidos ocupan ${MAX_TOTAL_BYTES / MB} MB. Los mensajes siguen entrando, sin sus archivos.`,
+    dedupeKey: 'whatsapp:archivos:total',
+  });
+  throw new SinSitio();
+}
+
 async function descargar(a: ArchivoRow, ahora: number): Promise<void> {
+  exigirSitio(a);
   const { tipo, datos } = comprobar(a.clase, await pedirAMeta(a.media_id, TOPES[a.clase]!));
   if (a.clase === 'audio' && recibidos(a.wa_id, true, a.created_at - DIA).b + datos.length > BYTES_AUDIO_AL_DIA) throw new NoAdmitido('tope');
-  if (negocioGet<{ b: number }>("SELECT COALESCE(SUM(bytes), 0) AS b FROM whatsapp_archivos WHERE estado = 'guardado'")!.b + datos.length > MAX_TOTAL_BYTES) {
-    fireAlert({
-      severity: 'warning',
-      type: 'whatsapp_archivos',
-      title: 'Archivos de WhatsApp detenidos',
-      message: `Las imágenes y los audios recibidos ocupan ${MAX_TOTAL_BYTES / MB} MB. Los mensajes siguen entrando, sin sus archivos.`,
-      dedupeKey: 'whatsapp:archivos:total',
-    });
-    throw new NoAdmitido('sin_sitio');
-  }
   const g = await archivo.guardar(a.id, contexto(a), datos);
   // Mientras se descargaba, la conversación ha podido eliminarse o haber vencido el plazo.
   const n = negocioRun(
@@ -208,7 +225,10 @@ export async function descargarArchivos(ahora?: number): Promise<void> {
       } catch (err) {
         const espera = REINTENTOS_MS[a.intentos];
         // El error no se registra: puede llevar la dirección del archivo.
-        if (err instanceof NoAdmitido || espera === undefined) {
+        if (err instanceof SinSitio) {
+          const queda = reloj() < a.created_at + PLAZO_SITIO_MS;
+          negocioRun("UPDATE whatsapp_archivos SET estado = ?, motivo = 'sin_sitio', siguiente_at = ? WHERE id = ? AND estado = 'pendiente'", queda ? 'pendiente' : 'no_disponible', reloj() + ESPERA_SITIO_MS, a.id);
+        } else if (err instanceof NoAdmitido || espera === undefined) {
           negocioRun("UPDATE whatsapp_archivos SET estado = 'no_disponible', motivo = ? WHERE id = ? AND estado = 'pendiente'", err instanceof NoAdmitido ? err.motivo : 'descarga', a.id);
         } else {
           negocioRun('UPDATE whatsapp_archivos SET intentos = intentos + 1, siguiente_at = ? WHERE id = ?', reloj() + espera, a.id);

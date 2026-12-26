@@ -64,6 +64,7 @@ import { PasswordLinkError, sendPasswordLink } from '../passwordlinks';
 import { dentroDelLimite, limiteAltasEquipoDia, limiteAltasEquipoHora, rateLimit } from '../ratelimit';
 import { UserRow, WorkspaceRow } from '../types';
 import { hashPasswordAsync } from '../util';
+import { suprimirArchivosDeCuenta } from '../whatsapparchivos';
 import { MAX_TAGS, MAX_TAG_LENGTH, normalizeTags } from '../workspacetags';
 import { ETIQUETA_SIN_OFERTAS, anotarSinOfertas, estadoOfertas, etiquetasDeCuenta, llevaEtiquetaDeOfertas, retirarSinOfertas, sinEtiquetaDeOfertas, sinOfertasDesde } from '../ofertas';
 
@@ -586,6 +587,8 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     }
     // Los proyectos quedan sin asignar; sus sub-usuarios se eliminan (perderían su ámbito).
     const members = listWorkspaceUsers(id);
+    // Sus imágenes y audios de WhatsApp: después ya no se sabría cuáles son suyos.
+    suprimirArchivosDeCuenta(id);
     transaction(() => {
       // Fin del contrato: desde hoy cuentan los 5 años de sus aceptaciones. Antes
       // de borrarla: si es un cliente que volvió, el fin anterior no cuenta.

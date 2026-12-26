@@ -5474,7 +5474,9 @@ las etiquetas, el tema y el resumen se vacían.
   Skyway con el identificador del mensaje firmado, después de contestar al bot, y repite hasta
   cuatro veces si Meta falla. El token solo se envía a `HOSTS_META`, sin seguir redirecciones. El tipo
   sale del contenido: JPEG, PNG y WebP (5 MB; un sticker, 500 KB), y OGG con Opus, MP3, AAC y
-  MP4 de audio (16 MB, 20 audios o 50 MB por número y día). Un vídeo o un documento, solo tipo y
+  MP4 de audio (16 MB, 20 audios o 50 MB por número y día). De un número se guardan a la vez 200 MB
+  como mucho y entre todos 2 GB, y se comprueba antes de pedir nada a Meta. Sin sitio (`sin_sitio`), sigue
+  `pendiente` y se repite cada 3 horas durante 6 días. Un vídeo o un documento, solo tipo y
   nombre. Se guardan cifrados en `DATA_DIR/whatsapp` (`whatsapp-archivos.key`), sin los datos
   ocultos de las fotografías, y se eliminan a los 30 días, con la conversación o cuando lo decide
   la administración. Nunca van a la IA, a un correo ni a un aviso; sí a la exportación de la cuenta.
