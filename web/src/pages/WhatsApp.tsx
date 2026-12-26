@@ -408,6 +408,8 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
     topeAccionesDiario: String(ajustes.topeAccionesDiario),
     correoCambios: ajustes.correoCambios,
   }));
+  // Comprobar y preparar usan lo guardado: con cambios pendientes dirían que falta lo que ya está escrito.
+  const [guardado, setGuardado] = useState(f);
   const [token, setToken] = useState('');
   const [appSecret, setAppSecret] = useState('');
   const [pin, setPin] = useState('');
@@ -436,6 +438,7 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
         ...(appSecret ? { appSecret } : {}),
       }),
     onSuccess: (r) => {
+      setGuardado(f);
       setToken('');
       setAppSecret('');
       toast(avisoVariables(r.variables), 'ok');
@@ -566,7 +569,7 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
         </div>
       </section>
 
-      <ConexionMeta />
+      <ConexionMeta pendiente={JSON.stringify(f) !== JSON.stringify(guardado) || !!token || !!appSecret} />
 
       <section className="card flex flex-col gap-4 p-5">
         <div>
@@ -668,7 +671,7 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
 }
 
 /** Comprobar en Meta lo guardado y configurar lo que falte. */
-function ConexionMeta() {
+function ConexionMeta({ pendiente }: { pendiente: boolean }) {
   const toast = useToast();
   const [puntos, setPuntos] = useState<PuntoMeta[]>([]);
   const comprobar = useMutation({
@@ -702,12 +705,13 @@ function ConexionMeta() {
         <div className="min-w-0">
           <h2 className="text-base font-semibold">Conexión con Meta</h2>
           <p className="mt-0.5 text-sm text-sub">Utiliza los datos guardados. Preparar configura en Meta los avisos y la plantilla.</p>
+          {pendiente && <p className="mt-1 text-sm text-warn">Hay cambios sin guardar. Guarda los ajustes para continuar.</p>}
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="secondary" onClick={() => comprobar.mutate()} loading={comprobar.isPending} disabled={ocupado}>
+          <Button size="sm" variant="secondary" onClick={() => comprobar.mutate()} loading={comprobar.isPending} disabled={ocupado || pendiente}>
             Comprobar
           </Button>
-          <Button size="sm" onClick={() => preparar.mutate()} loading={preparar.isPending} disabled={ocupado}>
+          <Button size="sm" onClick={() => preparar.mutate()} loading={preparar.isPending} disabled={ocupado || pendiente}>
             Preparar en Meta
           </Button>
         </div>
@@ -737,7 +741,7 @@ function ConexionMeta() {
             <input className="input w-48" type="password" inputMode="numeric" autoComplete="new-password" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} maxLength={6} />
           </Field>
         </div>
-        <Button type="submit" size="sm" variant="secondary" loading={registrar.isPending} disabled={pin.length !== 6 || ocupado}>
+        <Button type="submit" size="sm" variant="secondary" loading={registrar.isPending} disabled={pin.length !== 6 || ocupado || pendiente}>
           Registrar número
         </Button>
       </form>
