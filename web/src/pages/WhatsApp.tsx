@@ -21,6 +21,8 @@ interface Conversacion {
   motivo: string | null;
   avisosWhatsapp: boolean;
   cuenta: { id: string; codigo: string; nombre: string } | null;
+  /** Sin cuenta: el negocio con propuesta que escribe. */
+  negocio?: string | null;
   ultimoMensaje: number | null;
   ultimoDelCliente: number | null;
   derivadaEl: number | null;
@@ -80,6 +82,9 @@ const PUNTO_TONE: Record<PuntoMeta['estado'], 'ok' | 'err' | 'warn'> = { bien: '
 
 const ESTADO_LABEL: Record<EstadoConversacion, string> = { bot: 'Automática', persona: 'Solicita una persona', cerrada: 'Cerrada' };
 const ESTADO_TONE: Record<EstadoConversacion, 'ok' | 'warn' | 'neutral'> = { bot: 'ok', persona: 'warn', cerrada: 'neutral' };
+
+/** La cuenta, el negocio que se reconoce, su nombre en WhatsApp o el número. */
+const quienEs = (c: Conversacion): string => c.cuenta?.nombre || c.negocio || c.nombrePerfil || c.numero;
 
 function fecha(ms: number | null): string {
   return ms ? new Date(ms).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' }) : '—';
@@ -184,13 +189,13 @@ function Bandeja() {
                     aria-current={seleccion === c.id ? 'true' : undefined}
                   >
                     <span className="flex min-w-0 items-center justify-between gap-2">
-                      <span className="min-w-0 truncate text-sm font-medium">{c.cuenta ? c.cuenta.nombre : c.nombrePerfil || c.numero}</span>
+                      <span className="min-w-0 truncate text-sm font-medium">{quienEs(c)}</span>
                       <StatusBadge tone={ESTADO_TONE[c.estado]} label={ESTADO_LABEL[c.estado]} />
                     </span>
                     <span className="flex min-w-0 items-center justify-between gap-2 text-xs text-sub">
                       <span className="min-w-0 truncate">
                         {c.numero}
-                        {c.cuenta ? ` · ${c.cuenta.codigo}` : ' · sin verificar'}
+                        {c.cuenta ? ` · ${c.cuenta.codigo}` : c.negocio ? ' · negocio con propuesta' : ' · sin verificar'}
                       </span>
                       <span className="shrink-0">{c.ultimoMensaje ? timeAgo(c.ultimoMensaje) : ''}</span>
                     </span>
@@ -276,7 +281,7 @@ function DetalleConversacion({ id, onVolver, mostrarVolver }: { id: string; onVo
               <ArrowLeft size={13} /> Volver a la bandeja
             </button>
           )}
-          <h2 className="truncate text-base font-semibold">{c.cuenta ? c.cuenta.nombre : c.nombrePerfil || c.numero}</h2>
+          <h2 className="truncate text-base font-semibold">{quienEs(c)}</h2>
           <p className="mt-0.5 text-xs text-sub">
             {c.numero}
             {c.cuenta ? (
@@ -287,7 +292,7 @@ function DetalleConversacion({ id, onVolver, mostrarVolver }: { id: string; onVo
                 </Link>
               </>
             ) : (
-              ' · número sin verificar'
+              c.negocio ? ' · negocio con propuesta' : ' · número sin verificar'
             )}
             {c.avisosWhatsapp ? ' · recibe avisos por WhatsApp' : ''}
           </p>
@@ -296,7 +301,7 @@ function DetalleConversacion({ id, onVolver, mostrarVolver }: { id: string; onVo
           <StatusBadge tone={ESTADO_TONE[c.estado]} label={ESTADO_LABEL[c.estado]} />
           {c.estado !== 'cerrada' && (
             <Button size="sm" variant="secondary" onClick={() => setCerrar(true)}>
-              <X size={13} /> Devolver al asistente
+              <X size={13} /> {c.negocio ? 'Cerrar' : 'Devolver al asistente'}
             </Button>
           )}
         </div>
@@ -360,9 +365,9 @@ function DetalleConversacion({ id, onVolver, mostrarVolver }: { id: string; onVo
 
       <ConfirmModal
         open={cerrar}
-        title="Devolver al asistente"
-        message="El asistente vuelve a contestar desde el próximo mensaje del cliente."
-        confirmLabel="Devolver"
+        title={c.negocio ? 'Cerrar la conversación' : 'Devolver al asistente'}
+        message={c.negocio ? 'Se abrirá de nuevo si el negocio vuelve a escribir y la atenderá una persona.' : 'El asistente vuelve a contestar desde el próximo mensaje del cliente.'}
+        confirmLabel={c.negocio ? 'Cerrar' : 'Devolver'}
         confirmVariant="primary"
         onConfirm={() => cierre.mutate()}
         onClose={() => setCerrar(false)}
@@ -702,13 +707,23 @@ function ConexionMeta({ pendiente }: { pendiente: boolean }) {
     },
     onError: (err: Error) => toast(err.message, 'err'),
   });
-  const ocupado = comprobar.isPending || preparar.isPending || registrar.isPending;
+  const [confirmar, setConfirmar] = useState(false);
+  const retirar = useMutation({
+    mutationFn: () => api.post<{ puntos: PuntoMeta[]; retirado: boolean; error: string | null }>('/whatsapp/meta/retirar'),
+    onSuccess: (r) => {
+      setPuntos(r.puntos);
+      setConfirmar(false);
+      toast(r.error ?? 'Número retirado. Ya puedes registrarlo en la aplicación del móvil', r.error ? 'err' : 'ok');
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+  const ocupado = comprobar.isPending || preparar.isPending || registrar.isPending || retirar.isPending;
   return (
     <section className="card flex flex-col gap-4 p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-base font-semibold">Conexión con Meta</h2>
-          <p className="mt-0.5 text-sm text-sub">Utiliza los datos guardados. Preparar configura en Meta los avisos y la plantilla.</p>
+          <p className="mt-0.5 text-sm text-sub">Utiliza los datos guardados. Preparar configura en Meta los avisos y las plantillas.</p>
           {pendiente && <p className="mt-1 text-sm text-warn">Hay cambios sin guardar. Guarda los ajustes para continuar.</p>}
         </div>
         <div className="flex flex-wrap gap-2">
@@ -749,6 +764,26 @@ function ConexionMeta({ pendiente }: { pendiente: boolean }) {
           Registrar número
         </Button>
       </form>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
+        <div className="min-w-0">
+          <div className="text-sm font-medium">Volver a la aplicación del móvil</div>
+          <p className="mt-0.5 text-sm text-sub">Retira el número de Meta para registrarlo de nuevo en WhatsApp Business.</p>
+        </div>
+        <Button size="sm" variant="secondary" onClick={() => setConfirmar(true)} disabled={ocupado || pendiente}>
+          Retirar número
+        </Button>
+      </div>
+      <ConfirmModal
+        open={confirmar}
+        title="Retirar el número"
+        message="El asistente dejará de recibir y responder mensajes en este número. Las conversaciones se conservan en Skyway y no aparecerán en el móvil."
+        confirmLabel="Retirar número"
+        typeToConfirm="retirar"
+        typeToConfirmIgnoreCase
+        onConfirm={() => retirar.mutate()}
+        onClose={() => setConfirmar(false)}
+        loading={retirar.isPending}
+      />
     </section>
   );
 }

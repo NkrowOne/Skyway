@@ -19,7 +19,7 @@ let sky = '';
 let servicio = '';
 
 /** Meta de mentira, con memoria: lo que se configura se lee después. */
-let meta: { scopes: string[]; expira: number; secretoOk: boolean; estado: string; region: string; webhook: string | null; unida: boolean; plantilla: string | null; cuentaDelNumero: string; botCaido: boolean; plataforma: string; verificado: boolean; ignoraRegion: boolean };
+let meta: { scopes: string[]; expira: number; secretoOk: boolean; estado: string; region: string; webhook: string | null; unida: boolean; plantillas: Record<string, string>; cuentaDelNumero: string; botCaido: boolean; plataforma: string; verificado: boolean; ignoraRegion: boolean };
 let escrituras: { camino: string; auth: string; cuerpo: Record<string, unknown> }[];
 
 function fetchMeta(input: string | URL | Request, init: RequestInit = {}): Promise<Response> {
@@ -36,9 +36,10 @@ function fetchMeta(input: string | URL | Request, init: RequestInit = {}): Promi
       if (meta.botCaido) return error(2200);
       meta.webhook = cuerpo.callback_url;
     } else if (camino === `${CUENTA}/subscribed_apps`) meta.unida = true;
-    else if (camino === `${CUENTA}/message_templates`) meta.plantilla = 'PENDING';
+    else if (camino === `${CUENTA}/message_templates`) meta.plantillas[cuerpo.name] = 'PENDING';
     else if (camino === `${NUMERO}/settings`) meta.region = meta.ignoraRegion ? '' : cuerpo.storage_configuration.data_localization_region;
     else if (camino === `${NUMERO}/register`) Object.assign(meta, { estado: 'CONNECTED', plataforma: 'CLOUD_API' });
+    else if (camino === `${NUMERO}/deregister`) Object.assign(meta, { estado: 'PENDING', plataforma: 'NOT_APPLICABLE' });
     else return error(100);
     return r(200, { success: true });
   }
@@ -49,7 +50,7 @@ function fetchMeta(input: string | URL | Request, init: RequestInit = {}): Promi
   if (camino === `${CUENTA}/phone_numbers`) return r(200, { data: [{ id: meta.cuentaDelNumero }] });
   if (camino === `${APP}/subscriptions`) return r(200, { data: meta.webhook ? [{ object: 'whatsapp_business_account', active: true, callback_url: meta.webhook, fields: [{ name: 'messages' }] }] : [] });
   if (camino === `${CUENTA}/subscribed_apps`) return r(200, { data: meta.unida ? [{ whatsapp_business_api_data: { id: APP } }] : [] });
-  if (camino === `${CUENTA}/message_templates`) return r(200, { data: meta.plantilla ? [{ name: 'aviso_nubimio', language: 'es', status: meta.plantilla, category: 'UTILITY' }] : [] });
+  if (camino === `${CUENTA}/message_templates`) return r(200, { data: Object.entries(meta.plantillas).map(([name, status]) => ({ name, language: 'es', status, category: 'UTILITY' })) });
   return error(100);
 }
 
@@ -75,7 +76,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  meta = { scopes: ['whatsapp_business_messaging', 'whatsapp_business_management'], expira: 0, secretoOk: true, estado: 'CONNECTED', region: 'DE', webhook: null, unida: false, plantilla: null, cuentaDelNumero: NUMERO, botCaido: false, plataforma: 'CLOUD_API', verificado: true, ignoraRegion: false };
+  meta = { scopes: ['whatsapp_business_messaging', 'whatsapp_business_management'], expira: 0, secretoOk: true, estado: 'CONNECTED', region: 'DE', webhook: null, unida: false, plantillas: {}, cuentaDelNumero: NUMERO, botCaido: false, plataforma: 'CLOUD_API', verificado: true, ignoraRegion: false };
   escrituras = [];
   guardarAjustesWhatsapp({ ...AJUSTES_POR_DEFECTO, phoneNumberId: NUMERO, wabaId: CUENTA, serviceId: servicio });
   guardarSecretoWhatsapp('token', TOKEN);
@@ -107,6 +108,7 @@ describe('WhatsApp en Meta', () => {
     expect(escrituras[0]).toMatchObject({ camino: `${APP}/subscriptions`, auth: `Bearer ${APP}|${SECRETO}`, cuerpo: { callback_url: URL_BOT, fields: 'messages' } });
     // Preparar nunca registra el número.
     expect(escrituras.some((e) => /register/.test(e.camino))).toBe(false);
+    expect(escrituras.filter((e) => e.camino.endsWith('message_templates')).map((e) => e.cuerpo.name)).toEqual(['aviso_nubimio', 'respuesta_nubimio']);
 
     escrituras = [];
     expect((await call('POST', '/api/whatsapp/meta/preparar', sesion())).json.hechos).toEqual([]);
@@ -182,10 +184,23 @@ describe('WhatsApp en Meta', () => {
     expect((await call('POST', '/api/whatsapp/meta/registrar', { authorization: `Bearer ${sky}` }, { pin: '493817' })).status).toBe(403);
   });
 
-  it('una plantilla rechazada no se vuelve a enviar', async () => {
-    meta.plantilla = 'REJECTED';
+  it('retirar el número es la vuelta atrás: solo con la sesión y solo si está registrado', async () => {
+    const retirar = (h = sesion()) => call('POST', '/api/whatsapp/meta/retirar', h as Record<string, string>);
+    expect((await retirar({ authorization: `Bearer ${sky}` } as never)).status).toBe(403);
+    expect(escrituras).toHaveLength(0);
+    const r = await retirar();
+    expect(r.json, r.raw).toMatchObject({ retirado: true, error: null });
+    expect(escrituras.map((e) => e.camino)).toEqual([`${NUMERO}/deregister`]);
+    expect(estados(r.json).numero).toBe('aviso');
+    escrituras = [];
+    expect((await retirar()).json).toMatchObject({ retirado: false });
+    expect(escrituras).toHaveLength(0);
+  });
+
+  it('una plantilla rechazada no se vuelve a enviar; la que falta, sí se crea', async () => {
+    meta.plantillas = { aviso_nubimio: 'REJECTED' };
     const r = await call('POST', '/api/whatsapp/meta/preparar', sesion());
     expect(estados(r.json).plantilla).toBe('falta');
-    expect(escrituras.some((e) => e.camino.endsWith('message_templates'))).toBe(false);
+    expect(escrituras.filter((e) => e.camino.endsWith('message_templates')).map((e) => e.cuerpo.name)).toEqual(['respuesta_nubimio']);
   });
 });

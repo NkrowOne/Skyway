@@ -609,8 +609,8 @@ describe('derivación, cola de salida y PIN', () => {
     const s = await call('GET', '/api/whatsapp/bot/salida?limite=20', bot());
     const aviso = s.json.mensajes.find((m: Json) => m.texto.includes('Quiere cambiar el diseño'));
     expect(aviso.waId).toBe(ADMIN_WA);
-    // Eduardo no ha escrito en 24 h: va como plantilla.
-    expect(aviso.plantilla).toEqual({ nombre: 'aviso_nubimio', idioma: 'es', variables: [aviso.texto] });
+    // Eduardo no ha escrito en 24 h: va como plantilla, sin los saltos de línea que Meta rechaza.
+    expect(aviso.plantilla).toEqual({ nombre: 'aviso_nubimio', idioma: 'es', variables: [aviso.texto.replace(/\n+/g, ' · ')] });
     avisoId = aviso.id;
     // Reservado: una segunda lectura no lo vuelve a dar.
     const s2 = await call('GET', '/api/whatsapp/bot/salida', bot());

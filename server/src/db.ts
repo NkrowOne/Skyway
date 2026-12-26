@@ -7447,6 +7447,10 @@ function ensureWhatsappSchema(): void {
   // reescribir filas ni ampliar el CHECK histórico de estado de la cola.
   ensureColumn('whatsapp_salida', 'envio_id', 'TEXT');
   ensureColumn('whatsapp_salida', 'numero_id_envio', 'TEXT');
+  // Conversación sin cuenta que lleva siempre una persona (1), o que ha vuelto al bot (0); null, sin decidir.
+  ensureColumn('whatsapp_conversations', 'persona_fija', 'INTEGER');
+  // El negocio de captación que escribe, si se reconoce su teléfono.
+  ensureColumn('whatsapp_conversations', 'negocio_slug', 'TEXT');
   // Todas las cuentas que ya existían reciben su código (idempotente: solo las que no lo tienen).
   const sinCodigo = stmt('SELECT id FROM workspaces WHERE client_code IS NULL').all() as { id: string }[];
   for (const w of sinCodigo) asignarCodigoCliente(w.id);

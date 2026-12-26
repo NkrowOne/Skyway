@@ -60,7 +60,7 @@ import { documentoDeCuenta, historialDe, serviciosOfrecidos, visitasDeCuenta } f
 import { admiteBuzones } from '../whatsappprivacidad';
 import { portalPublicUrl, supportEmail } from '../brandmail';
 import { MensajeFirmado, Prueba, PruebaError, comprobarPrueba, pruebaSchema } from '../whatsappprueba';
-import { comprobarMeta, prepararMeta, registrarNumero } from '../whatsappmeta';
+import { comprobarMeta, prepararMeta, registrarNumero, retirarNumero } from '../whatsappmeta';
 import { WHATSAPP_DIAS, actorWhatsapp, generateWhatsappKey, hashWhatsapp } from '../whatsappauth';
 import {
   WhatsappAjustes,
@@ -514,7 +514,8 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
       // El botón «Cerrar» de esa conversación.
       probar(b, 'cerrar', esBoton(`cerrar:${b.conversacionId}`));
       conPin();
-      const conv = cerrarConversacion(b.conversacionId, 'bot');
+      // La de un negocio con propuesta no vuelve al bot: queda cerrada hasta que escriba.
+      const conv = cerrarConversacion(b.conversacionId, getConversacion(b.conversacionId)?.negocio_slug ? 'cerrada' : 'bot');
       anotar(req, 'whatsapp_admin_cerrar', { type: 'whatsapp_conversacion', id: conv.id });
       return { ok: true };
     });
@@ -585,6 +586,13 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
       const b = parse(z.object({ pin: z.string().regex(/^\d{6}$/, 'El PIN debe tener 6 cifras.') }).strict(), req.body);
       const r = await registrarNumero(b.pin, urlWebhook(leerAjustesWhatsapp().serviceId));
       audit(req, 'whatsapp_meta_registro', { type: 'whatsapp', id: 'meta', detail: r.registrado ? 'registrado' : 'sin registrar' });
+      return r;
+    });
+
+    // La vuelta atrás: el número deja de atender y puede volver a la aplicación del móvil.
+    admin.post('/api/whatsapp/meta/retirar', { preHandler: requireSession }, async (req) => {
+      const r = await retirarNumero(urlWebhook(leerAjustesWhatsapp().serviceId));
+      audit(req, 'whatsapp_meta_retirada', { type: 'whatsapp', id: 'meta', detail: r.retirado ? 'retirado' : 'sin retirar' });
       return r;
     });
 
