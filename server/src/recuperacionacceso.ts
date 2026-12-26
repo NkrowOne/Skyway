@@ -220,7 +220,7 @@ function avisarSolicitud(f: Fila & { correo_nuevo: string }, cancelar: string): 
     paragraphs: [
       saludoCorreo(ws?.name),
       `Vamos a revisar el cambio de tu correo de acceso. Por seguridad, tarda ${HORAS_ESPERA} horas como mínimo.`,
-      'Te avisaremos en este correo cuando puedas acceder. No tienes que hacer nada más.',
+      'Te avisaremos en este correo cuando puedas acceder. No es necesaria ninguna acción más por tu parte.',
     ],
   }).catch(() => undefined);
   void notifyAdmin({
