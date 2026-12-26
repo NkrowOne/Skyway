@@ -469,6 +469,9 @@ describe('qué ha sido del código', () => {
 
     const no = await otroCodigo(c, 'malo.es');
     expect([no.status, no.json.code]).toEqual([409, 'transfer_rejected']);
+    dd.otroCodigo = 'cuenta';
+    expect((await otroCodigo(c, 'malo.es')).status).toBe(502);
+    expect(falso.avisos.map((x) => x.paragraphs[0])).toEqual([expect.stringContaining('No se vuelve a intentar automáticamente')]);
     expect((await suyo(c)).codigo).toBe('no_valido');
     dd.otroCodigo = '';
     dd.estado = 'set-auth';

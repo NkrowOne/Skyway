@@ -553,7 +553,7 @@ function olvidarCodigos(ahora: number): void {
 const enCursoTodavia = (id: string): boolean => !!negocioGet("SELECT 1 FROM traslados_entrada WHERE id = ? AND estado = 'en_curso'", id);
 
 /** Dondominio no recoge el código por algo de nuestra cuenta (acceso, saldo, mantenimiento): el cliente no puede arreglarlo. */
-async function avisarFalloNuestro(ws: WorkspaceRow, f: Fila, err: RegistradorError): Promise<void> {
+async function avisarFalloNuestro(ws: WorkspaceRow, f: Fila, err: RegistradorError, seRepite: boolean): Promise<void> {
   const clave = `traslado-codigo-fallo:${f.id}:${codigoEnviado(f)}`;
   if (yaAvisado(clave)) return;
   auditSystem('domain_transfer_status', `${f.dominio}: ${err.message}`, { type: 'workspace', id: ws.id });
@@ -561,7 +561,7 @@ async function avisarFalloNuestro(ws: WorkspaceRow, f: Fila, err: RegistradorErr
     subject: `Código de traslado sin entregar: ${f.dominio}`,
     label: 'Dominio',
     heading: 'Dondominio no recoge un código de traslado',
-    paragraphs: [`${err.message} No es por el código del cliente: suele ser el acceso a la API, el saldo de la cuenta o un mantenimiento. Se vuelve a intentar cada dos minutos durante media hora; después, el cliente tendrá que escribir otro.`],
+    paragraphs: [`${err.message} No es por el código del cliente: suele ser el acceso a la API, el saldo de la cuenta o un mantenimiento. ${seRepite ? 'Se vuelve a intentar cada dos minutos durante media hora; después, el cliente tendrá que escribir otro.' : 'No se vuelve a intentar automáticamente: el cliente tiene que escribirlo otra vez cuando esté resuelto.'}`],
     details: [{ label: 'Cuenta', value: ws.name }, { label: 'Dominio', value: f.dominio }],
     workspaceId: ws.id,
     dedupeKey: clave,
@@ -588,7 +588,7 @@ async function entregarCodigo(f: Fila, ws: WorkspaceRow, ahora: number): Promise
     e.enviando = false;
     if (!(err instanceof RegistradorError)) throw err;
     // Sin respuesta puede haberle llegado: en la pasada siguiente se mira antes de repetirlo.
-    if (err.code === 'red') await avisarFalloNuestro(ws, f, err);
+    if (err.code === 'red') await avisarFalloNuestro(ws, f, err, true);
     if (err.code !== 'proveedor') return;
     auditSystem('domain_transfer_status', `${f.dominio}: ${err.message}`, { type: 'workspace', id: ws.id });
     e.rechazos += 1;
@@ -702,7 +702,7 @@ export async function cambiarCodigo(ws: WorkspaceRow, escrito: string, codigoEsc
       negocioRun("UPDATE traslados_entrada SET codigo_estado = 'no_valido', codigo_at = ?, avisado = ? WHERE id = ?", f.codigo_at, f.avisado, f.id);
       if (!(e instanceof RegistradorError)) throw e;
       if (e.code === 'red') {
-        await avisarFalloNuestro(ws, { ...f, codigo_at: ahora }, e);
+        await avisarFalloNuestro(ws, { ...f, codigo_at: ahora }, e, false);
         throw new TrasladoError(502, 'transfer_unavailable', 'El registrador no responde. Vuelve a intentarlo en unos minutos.');
       }
       auditSystem('domain_transfer_status', `${dominio}: ${e.message}`, { type: 'workspace', id: ws.id });
