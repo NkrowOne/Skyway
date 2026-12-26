@@ -694,7 +694,7 @@ describe('dominio propio escrito por error', () => {
     expect((await propio(c, c.dominio)).status).toBe(200);
     const v = await vista(c);
     expect(v.registros.map((r: Json) => r.nombre)).toEqual([`_mailway.${c.dominio}`]);
-    expect(correosA(c.email, `Prepara el dominio ${c.dominio}`)).toHaveLength(1);
+    expect(correosA(c.email, `Conecta el dominio ${c.dominio}`)).toHaveLength(1);
 
     mw.dnsDelDominio.set(c.dominio, { txt: true });
     await altasTick(Date.now() + 60 * MINUTO);

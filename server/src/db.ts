@@ -6628,6 +6628,11 @@ function ensureAltaWebSchema(): void {
   ensureColumn('altas_web', 'servidores', 'TEXT');
   ensureColumn('altas_web', 'servidores_at', 'INTEGER');
   ensureColumn('altas_web', 'correo_cambio_at', 'INTEGER');
+  // Si ya tenía correo en su dominio, las direcciones que esperan a que contrate su buzón y si deja el correo donde está.
+  ensureColumn('altas_web', 'correo_previo', 'TEXT');
+  ensureColumn('altas_web', 'buzones_extra', 'TEXT');
+  ensureColumn('altas_web', 'buzones_quote_id', 'TEXT');
+  ensureColumn('altas_web', 'correo_fuera_at', 'INTEGER');
   // Desde cuándo se está publicando y cuándo se avisó a la administración del retraso.
   ensureColumn('altas_web', 'publicando_at', 'INTEGER');
   ensureColumn('altas_web', 'retraso_avisado_at', 'INTEGER');

@@ -91,5 +91,5 @@ export const ALTAS_WEB_SE_CONSERVA: readonly string[] = [
   'proyecto_id', 'servicio_id', 'mail_domain_id', 'buzon_id', 'recordatorios', 'recordatorio_at', 'intentos', 'siguiente_at',
   'created_at', 'updated_at', 'hecha_at', 'tipo', 'extension', 'fase', 'fase_at', 'buzones_max', 'aviso_pedido_at', 'revisada_at', 'revisada_por', 'revisada_huella',
   'primeros_pasos', 'primeros_pasos_at', 'web_at', 'cookies_pendiente', 'dns_web_at', 'publicando_at', 'retraso_avisado_at', 'retraso_cliente_at', 'sobrecoste_pagado_cents',
-  'zona_id', 'zona_pedida', 'servidores_at', 'correo_cambio_at',
+  'zona_id', 'zona_pedida', 'servidores_at', 'correo_cambio_at', 'correo_previo', 'buzones_quote_id', 'correo_fuera_at',
 ];
