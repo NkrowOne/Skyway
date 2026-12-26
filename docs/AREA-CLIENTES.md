@@ -297,11 +297,17 @@ Su alojamiento, sus dominios y sus claves de alojamiento (`routes/portalcontrol.
     presupuesto. Con él apagado, se puede autorizar un dominio concreto para una cuenta concreta
     (`PUT` y `DELETE /api/portal-admin/transfer-domains`, nunca con la clave de gestión): vale una vez,
     se gasta en el mismo paso en que se anota el traslado y vuelve solo si el registrador lo rechaza.
-    A las demás cuentas se les contesta como con cualquier otro dominio. El código de traslado nunca se guarda, se registra ni se devuelve.
+    A las demás cuentas se les contesta como con cualquier otro dominio. El código de traslado nunca se guarda en disco, se registra ni se devuelve.
   - Un dominio que ya está en las cuentas de Nubimio no se le da a quien lo pida: *preparar*
     contesta como con cualquier otro y *solicitar*, lo mismo que con uno bloqueado, para no revelar los
     de otros clientes. Solo se añade sin una persona lo que el registrador aceptó con el código de
     esa cuenta.
+  - *La entrega del código* (sin presupuesto). Va en la solicitud (`domain/transfer`), pero Dondominio puede
+    dejar el traslado en `pending-auth` y esperarlo aparte (visto con nbmio.es, 26-12-2026). En ese caso
+    se le entrega con `domain/transferrestart`, sin que el cliente lo escriba otra vez. Hasta entonces se
+    recuerda solo en memoria, media hora como mucho. A los tres rechazos, o si Skyway se reinicia antes
+    de entregarlo, se le pide otro. Si Dondominio no lo recoge por algo de nuestra cuenta (acceso, saldo
+    o mantenimiento), no cuenta como rechazo y se avisa a la administración.
   - *El código* (sin presupuesto). Dondominio admite la solicitud sin decir si el código vale. Se le
     pregunta al momento, cada dos minutos mientras no contesta (dos horas y media) y después cada media
     hora. En el `GET`, `codigo` es `comprobando`; `comunicado` (`set-auth`: el registro lo tiene);

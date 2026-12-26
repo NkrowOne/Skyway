@@ -882,7 +882,13 @@ export async function cambiarCodigoEnDondominio(dominio: string, codigo: string)
     return await reiniciarTrasladoDd(ddConfigurado(), limpiar(dominio), codigo);
   } catch (e) {
     if (e instanceof DdError && e.tipo === 'red') throw new RegistradorError('No se sabe si el código ha llegado.', 'en_curso', false);
-    throw errorDeProveedor(e);
+    if (!(e instanceof DdError)) throw errorDeProveedor(e);
+    // La cuenta, el saldo o el registro en mantenimiento (tabla de errores de su API): no es culpa del código.
+    const n = e.errorCode ?? 0;
+    const ajeno = e.tipo === 'auth' || n === 300 || (n >= 1000 && n <= 1100) || n === 2003;
+    // Solo el número: su mensaje puede repetir el código.
+    const texto = `Dondominio no ha recogido el código (error ${e.errorCode ?? 'sin número'}).`;
+    throw new RegistradorError(texto, ajeno ? 'red' : 'proveedor', ajeno);
   }
 }
 
