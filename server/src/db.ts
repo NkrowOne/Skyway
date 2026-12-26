@@ -1206,6 +1206,14 @@ export function initDb(): void {
   ensureColumn('requests', 'respondida_at', 'INTEGER');
   ensureColumn('requests', 'auto_quote_estado', 'TEXT');
   ensureColumn('requests', 'auto_quote_motivo', 'TEXT');
+  // «Gestión de tienda» (`gestiontienda.ts`): cuántos cambios lleva, los incluidos ese mes, los de más que
+  // aceptó pagar y a qué precio, el cargo que los cobra y cuándo se resolvió.
+  ensureColumn('requests', 'tienda_cambios', 'INTEGER');
+  ensureColumn('requests', 'tienda_incluidos', 'INTEGER');
+  ensureColumn('requests', 'tienda_extra', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('requests', 'tienda_extra_cents', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('requests', 'tienda_cargo', 'TEXT');
+  ensureColumn('requests', 'tienda_hecha_at', 'INTEGER');
   db.exec("CREATE INDEX IF NOT EXISTS idx_requests_auto_quote ON requests(created_at) WHERE auto_quote_estado='pendiente'");
   db.exec("CREATE INDEX IF NOT EXISTS idx_requests_acuse ON requests(acuse, acuse_at) WHERE acuse IS NOT NULL");
   db.exec('CREATE INDEX IF NOT EXISTS idx_requests_aviso ON requests(created_at) WHERE aviso_at IS NULL');
@@ -4739,11 +4747,18 @@ export function updateInvoice(invoiceId: string, fields: Record<string, unknown>
 }
 
 /**
+ * Un cargo de los cambios de una tienda cuya solicitud se reabrió después de facturarla
+ * no vuelve a la próxima factura: ese cambio no está hecho. Si se resuelve, se cobra entonces.
+ */
+const VUELVE_A = `status = CASE WHEN id IN (SELECT tienda_cargo FROM requests WHERE tienda_cargo IS NOT NULL AND tienda_hecha_at IS NULL)
+  THEN 'cancelled' ELSE 'pending' END, invoice_id = NULL`;
+
+/**
  * Devuelve a «pendiente» los cargos puntuales que estaban enlazados a una factura
  * (al borrarla o anularla), para que no se pierdan y vuelvan a la próxima factura.
  */
 export function reopenChargesForInvoice(invoiceId: string): void {
-  stmt("UPDATE pending_charges SET status = 'pending', invoice_id = NULL WHERE invoice_id = ? AND status = 'invoiced'").run(invoiceId);
+  stmt(`UPDATE pending_charges SET ${VUELVE_A} WHERE invoice_id = ? AND status = 'invoiced'`).run(invoiceId);
 }
 
 /**
@@ -4754,8 +4769,8 @@ export function reopenChargesForInvoice(invoiceId: string): void {
 export function reopenChargesNotIn(invoiceId: string, keepIds: string[]): void {
   const marcadores = keepIds.map(() => '?').join(',');
   const sql = keepIds.length
-    ? `UPDATE pending_charges SET status = 'pending', invoice_id = NULL WHERE invoice_id = ? AND status = 'invoiced' AND id NOT IN (${marcadores})`
-    : "UPDATE pending_charges SET status = 'pending', invoice_id = NULL WHERE invoice_id = ? AND status = 'invoiced'";
+    ? `UPDATE pending_charges SET ${VUELVE_A} WHERE invoice_id = ? AND status = 'invoiced' AND id NOT IN (${marcadores})`
+    : `UPDATE pending_charges SET ${VUELVE_A} WHERE invoice_id = ? AND status = 'invoiced'`;
   stmt(sql).run(invoiceId, ...keepIds);
 }
 

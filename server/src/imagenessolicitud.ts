@@ -18,6 +18,7 @@ import { fireAlert } from './alerts';
 import { archivoCifrado } from './archivocifrado';
 import { jwtSecret } from './auth';
 import { negocioAll, negocioGet, negocioRun, transaction } from './db';
+import { META_TIENDA } from './gestiontienda';
 import { EXTENSION_IMAGEN, TipoImagen, esAnimada, limpiarImagen, medidasImagen } from './imagenlimpia';
 import { id as newId, safeEqual } from './util';
 
@@ -27,6 +28,9 @@ export const MAX_IMAGEN_BYTES = 5 * MB;
 export const MAX_PETICION_IMAGEN = Math.ceil((MAX_IMAGEN_BYTES * 4) / 3) + 4096;
 export const MAX_IMAGENES = 5;
 const MAX_SOLICITUD_BYTES = 10 * MB;
+/** Con «Gestión de tienda» llegan varios productos en una solicitud, cada uno con su fotografía. */
+export const MAX_IMAGENES_TIENDA = 20;
+const MAX_TIENDA_BYTES = 40 * MB;
 const MAX_LADO = 12_000;
 const MAX_PIXELES = 64_000_000;
 /** Entre todas las solicitudes, para que un abuso no llene el disco. */
@@ -97,6 +101,12 @@ const admiteImagenes = (solicitudId: string): boolean =>
     solicitudId,
   );
 
+/** Lo que admite cada solicitud. `meta.tienda` solo lo pone Skyway, con la cuota comprobada. */
+export function topesDe(solicitudId: string): { imagenes: number; bytes: number } {
+  const tienda = negocioGet("SELECT 1 FROM requests WHERE id = ? AND kind = 'change' AND source = 'portal' AND json_extract(meta, '$.tienda') = ?", solicitudId, META_TIENDA);
+  return tienda ? { imagenes: MAX_IMAGENES_TIENDA, bytes: MAX_TIENDA_BYTES } : { imagenes: MAX_IMAGENES, bytes: MAX_SOLICITUD_BYTES };
+}
+
 // ---------- turno ----------
 
 let enCurso = 0;
@@ -158,8 +168,9 @@ export async function subirImagen(permiso: string, recibida: Buffer, ahora = Dat
       const suyas = negocioAll<ImagenRow>('SELECT * FROM solicitud_imagenes WHERE solicitud_id = ?', solicitudId);
       if (suyas.some((i) => i.sha256 === sha256)) return { solicitudId, total: suyas.length };
       if (!admiteImagenes(solicitudId)) throw permisoNoValido();
-      if (suyas.length >= MAX_IMAGENES || suyas.reduce((n, i) => n + i.bytes, 0) + bytes > MAX_SOLICITUD_BYTES) {
-        throw new ImagenError(409, 'imagenes_tope', `Se admiten ${MAX_IMAGENES} imágenes y ${MAX_SOLICITUD_BYTES / MB} MB en total.`);
+      const tope = topesDe(solicitudId);
+      if (suyas.length >= tope.imagenes || suyas.reduce((n, i) => n + i.bytes, 0) + bytes > tope.bytes) {
+        throw new ImagenError(409, 'imagenes_tope', `Se admiten ${tope.imagenes} imágenes y ${tope.bytes / MB} MB en total.`);
       }
       if (ocupado(ahora - DIA_MS) + bytes > MAX_DIA_BYTES) lleno.push('dia');
       else if (ocupado() + bytes > MAX_TOTAL_BYTES) lleno.push('total');

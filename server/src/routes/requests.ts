@@ -7,6 +7,8 @@ import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { currentUser, requireAdmin, requireAuth } from '../auth';
 import { pideAprobacion } from '../borradosintoken';
+import { avisaAlResolver } from '../cierresolicitud';
+import { conToken } from '../sinsesion';
 import { audit } from '../audit';
 import { createQuote, getQuote, getQuoteSettings, quoteAdminView } from '../quotes';
 import { EnvioRespuestaError, MAX_TEXTO_RESPUESTA } from '../respuestamarca';
@@ -23,6 +25,7 @@ import { QuoteLineInput } from '../quotes';
 import { RequestRow, requestItems } from '../requests';
 import { gestionAdministrativa } from '../gestioncontrato';
 import { cambioWebAdministrativo } from '../cambiowebportal';
+import { CON_COBRO, META_TIENDA, cambiosDeSolicitud, corregirCambios, tieneCobro } from '../gestiontienda';
 import { MINUTOS_HORA, tarifaCambios, tarifaHoraCambios } from '../minutoscuenta';
 
 export async function requestRoutes(app: FastifyInstance): Promise<void> {
@@ -49,7 +52,7 @@ export async function requestRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/api/requests/:id', async (req) => {
     const r = load((req.params as { id: string }).id);
-    return { request: r, imagenes: vistaImagenes(r.id), respuesta: respuestaInicial(r), gestion: gestionAdministrativa(r), cambioWeb: cambioWebAdministrativo(r) };
+    return { request: r, imagenes: vistaImagenes(r.id), respuesta: respuestaInicial(r), gestion: gestionAdministrativa(r), cambioWeb: cambioWebAdministrativo(r), tienda: cambiosDeSolicitud(r.id) };
   });
 
   // Siempre como descarga, con el tipo que comprobó el servidor y sin caché.
@@ -92,16 +95,28 @@ export async function requestRoutes(app: FastifyInstance): Promise<void> {
     return { request: load(r.id) };
   });
 
-  app.patch('/api/requests/:id', async (req) => {
+  app.patch('/api/requests/:id', async (req, reply) => {
     const r = load((req.params as { id: string }).id);
-    const body = parseBody(z.object({ status: z.enum(['new', 'in_progress', 'done', 'archived']).optional(), notes: z.string().max(5000).optional() }), req.body);
-    const next = updateRequest(r.id, body)!;
-    audit(req, 'request_updated', { type: 'request', id: r.id, detail: body.status ?? 'notas' });
+    const body = parseBody(z.object({ tiendaCambios: z.number().int().min(0).max(500).optional(), status: z.enum(['new', 'in_progress', 'done', 'archived']).optional(), notes: z.string().max(5000).optional() }), req.body);
+    // Resolver la de un cliente le envía un correo y, en su tienda, cobra los cambios de más: con un token, lo decide una persona.
+    if (body.status === 'done' && avisaAlResolver(r.id) && pideAprobacion(req, reply, 'resolver_solicitud')) return reply;
+    // Reabrirla retira el cobro de sus cambios de más.
+    if ((body.status === 'new' || body.status === 'in_progress') && conToken(req) && cambiosDeSolicitud(r.id)?.cargo === 'pendiente') {
+      return reply.code(403).send({ error: 'Esta solicitud tiene un cobro pendiente. Reábrela con la sesión del panel.', code: 'session_required' });
+    }
+    const { tiendaCambios, ...cambio } = body;
+    if (tiendaCambios !== undefined) {
+      if (conToken(req)) return reply.code(403).send({ error: 'El número de cambios se corrige con la sesión del panel.', code: 'session_required' });
+      if (!corregirCambios(r.id, tiendaCambios)) throw new QuoteError(409, 'store_changes_locked', 'El número de cambios de esta solicitud ya no se puede corregir.');
+    }
+    const next = updateRequest(r.id, cambio)!;
+    audit(req, 'request_updated', { type: 'request', id: r.id, detail: body.status ?? (tiendaCambios !== undefined ? `cambios de la tienda: ${tiendaCambios}` : 'notas') });
     return { request: next };
   });
 
   app.delete('/api/requests/:id', async (req, reply) => {
     const r = load((req.params as { id: string }).id);
+    if (tieneCobro(r.id)) throw new QuoteError(409, 'request_charged', CON_COBRO);
     if (pideAprobacion(req, reply, 'borrar_solicitud')) return reply;
     deleteRequest(r.id);
     audit(req, 'request_deleted', { type: 'request', id: r.id });
@@ -156,6 +171,7 @@ export async function requestRoutes(app: FastifyInstance): Promise<void> {
  * lo paga con tarjeta o por transferencia. Si está incluido en su contrato, no lleva línea.
  */
 function lineasDeCambio(r: RequestRow): { lines: QuoteLineInput[]; incluido: string } {
+  if (r.meta.tienda === META_TIENDA) return { lines: [], incluido: 'Incluido en su contrato: tiene «Gestión de tienda». No se presupuesta.' };
   const hora = tarifaHoraCambios();
   const t = r.kind === 'change' && r.workspaceId ? tarifaCambios(r.workspaceId) : null;
   if (!t || !hora) return { lines: [], incluido: '' };

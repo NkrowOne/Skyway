@@ -84,6 +84,11 @@ function limitesDeMes(mes: string): { desde: number; hasta: number } {
   return { desde: inicioDiaMadrid(anio, m, 1), hasta: m === 12 ? inicioDiaMadrid(anio + 1, 1, 1) : inicioDiaMadrid(anio, m + 1, 1) };
 }
 
+const mesSiguiente = (mes: string): string => {
+  const [anio, m] = mes.split('-').map(Number);
+  return m === 12 ? `${anio + 1}-01` : `${anio}-${String(m + 1).padStart(2, '0')}`;
+};
+
 export function mesesHasta(ahora: number, n: number): string[] {
   const [anio, m] = mesDe(ahora).split('-').map(Number);
   return Array.from({ length: n }, (_, i) => {
@@ -154,7 +159,7 @@ export interface MesDeMinutos {
   sinCobro: number;
   /** Minutos por encima de lo incluido. */
   deMas: number;
-  /** Tramos de 30 minutos ya pasados a un cargo que sigue en pie o cobrados con el presupuesto de un cambio. */
+  /** Tramos de más ya pasados a un cargo que sigue en pie o pagados con el presupuesto de un cambio, de ese mes o anterior. */
   tramosCobrados: number;
   /** Tramos de 30 minutos que faltan por cobrar. */
   tramosPorCobrar: number;
@@ -175,9 +180,9 @@ function calcularMes(mes: string, incluidos: number, gasto: { cuentan: number; s
 }
 
 /**
- * Tramos del mes que el cliente ya ha aceptado con el presupuesto de una solicitud de
+ * Tramos que el cliente ya ha aceptado con el presupuesto de una solicitud de
  * cambio (`POST /api/requests/:id/quote`). Sin restarlos, se cobrarían otra vez en la
- * factura. Los demás presupuestos con horas son trabajos a medida: no cuentan aquí.
+ * factura. Van por el mes en que lo aceptó. Los demás presupuestos con horas son trabajos a medida: no cuentan aquí.
  */
 function tramosPresupuestados(workspaceId: string): Map<string, number> {
   const horas = new Map<string, number>();
@@ -205,8 +210,7 @@ export function resumenMinutos(workspaceId: string, meses: string[]): MesDeMinut
       workspaceId,
     ).map((f) => [f.mes, f.n]),
   );
-  const presupuestados = tramosPresupuestados(workspaceId);
-  return meses.map((mes) => {
+  const calcular = (mes: string, pagados = 0): MesDeMinutos => {
     const { desde, hasta } = limitesDeMes(mes);
     const gasto = negocioGet<{ cuentan: number; sin_cobro: number }>(
       `SELECT COALESCE(SUM(CASE WHEN motivo IS NULL THEN minutos END), 0) AS cuentan,
@@ -217,8 +221,21 @@ export function resumenMinutos(workspaceId: string, meses: string[]): MesDeMinut
       desde,
       hasta,
     );
-    return calcularMes(mes, guardados.get(mes) ?? incluidosEn(mes, cuotas), gasto, (cobrados.get(mes) ?? 0) + (presupuestados.get(mes) ?? 0));
-  });
+    return calcularMes(mes, guardados.get(mes) ?? incluidosEn(mes, cuotas), gasto, (cobrados.get(mes) ?? 0) + pagados);
+  };
+  // Un cambio aceptado en un mes se puede hacer en otro: lo pagado y sin gastar pasa al mes siguiente.
+  const presupuestados = tramosPresupuestados(workspaceId);
+  const pagados = new Map<string, number>();
+  const ultimo = meses.reduce((a, b) => (a > b ? a : b), '');
+  const primero = [...presupuestados.keys()].sort()[0];
+  let saldo = 0;
+  for (let mes = primero; mes && mes <= ultimo; mes = mesSiguiente(mes)) {
+    saldo += presupuestados.get(mes) ?? 0;
+    const usa = Math.min(saldo, calcular(mes).tramosPorCobrar);
+    pagados.set(mes, usa);
+    saldo -= usa;
+  }
+  return meses.map((mes) => calcular(mes, pagados.get(mes)));
 }
 
 export interface ApunteMinutos {
