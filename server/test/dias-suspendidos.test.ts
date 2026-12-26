@@ -89,6 +89,16 @@ describe('los días suspendidos no se facturan al terminar', () => {
     expect(subtotal(ws)).toBe(2000);
   });
 
+  it.each(['paused', 'cancelled'])('volver a marcar como «%s» lo que ya lo estaba no cambia la fecha ni el importe', (status) => {
+    const { ws, sub } = activa();
+    dia(11);
+    updateSubscription(sub, { status, paused_by: 'manual', cancelled_at: status === 'cancelled' ? Date.now() : null });
+    const antes = { fecha: getSubscription(sub)!.status_changed_at, importe: subtotal(ws) };
+    dia(20);
+    updateSubscription(sub, { status, paused_by: 'manual' });
+    expect({ fecha: getSubscription(sub)!.status_changed_at, importe: subtotal(ws) }).toEqual(antes);
+  });
+
   it('una pausa de un minuto apenas cambia el importe', () => {
     const { ws, sub } = activa();
     pausar(ws, 20);
