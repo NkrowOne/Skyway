@@ -302,6 +302,21 @@ describe('de qué cuenta es lo que se ha hablado', () => {
     expect(conversacion(a.wa)).toBeUndefined();
   });
 
+  it('también la respuesta que se puso en cola en el mismo milisegundo en que el número deja la cuenta', async () => {
+    const a = cuenta();
+    registrarEntrada({ waId: a.wa, wamid: `wamid.g${++n}`, tipo: 'texto', texto: 'De la cuenta A', nombrePerfil: 'Ana' });
+    updateWorkspace(a.ws.id, { contact_phone: '+34611999555' });
+    const reloj = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 5);
+    try {
+      encolarSalida({ waId: a.wa, tipo: 'respuesta', texto: 'Respuesta para A', urgente: true });
+      await whatsappTick();
+    } finally {
+      reloj.mockRestore();
+    }
+    suprimirConversaciones(a.ws.id);
+    expect(negocioGet('SELECT id FROM whatsapp_salida WHERE wa_id = ?', a.wa)).toBeUndefined();
+  });
+
   it('suprimir la cuenta que tiene hoy el número conserva lo de la anterior, y sin nadie más no queda nada', async () => {
     const { a, b } = await dosCuentas();
     updateWorkspace(b.ws.id, { contact_phone: `+${a.wa}` });
