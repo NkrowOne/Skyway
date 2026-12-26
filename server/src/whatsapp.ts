@@ -326,7 +326,7 @@ export async function verificarNumero(waId: string, codigoCliente: string, ahora
     heading: 'Código de verificación de WhatsApp',
     label: 'Seguridad',
     preheader: 'El código caduca en 10 minutos.',
-    paragraphs: [saludoCorreo(ws.contact_name || ws.name), `Tu código de verificación de WhatsApp es ${seis}. Caduca en 10 minutos y solo puede usarse una vez.`, 'Si no lo has pedido tú, ignora este correo.'],
+    paragraphs: [saludoCorreo(ws.contact_name || ws.name), `Tu código de verificación de WhatsApp es ${seis}. Caduca en 10 minutos y solo puede usarse una vez.`, 'Si no lo has solicitado tú, ignora este correo.'],
     kind: 'whatsapp_codigo',
     sinFirma: true,
     workspaceId: ws.id,
@@ -826,7 +826,7 @@ async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record
   switch (tipo) {
     case 'enlace_pago': {
       const inv = facturaPagable(ws, String(params.facturaId));
-      return `¿Te envío el enlace para pagar con tarjeta ${textoFactura(inv)}?`;
+      return `¿Quieres que te envíe el enlace para pagar con tarjeta ${textoFactura(inv)}?`;
     }
     case 'elegir_dominio': {
       const a = comoLaVeElCliente(altaDeCuenta(ws, String(params.altaId)));
@@ -840,7 +840,7 @@ async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record
     case 'dominio_propio': {
       const a = comoLaVeElCliente(altaDeCuenta(ws, String(params.altaId)));
       if (a.estado !== 'esperando_dominio' || a.modo === 'nuevo') throw noEncontrado();
-      return `¿Usamos ${String(params.dominio)}, el dominio que ya tienes? Después te explicaremos qué registros DNS debes configurar.`;
+      return `¿Utilizamos ${String(params.dominio)}, el dominio que ya tienes? Después te explicaremos qué registros DNS debes configurar.`;
     }
     case 'crear_buzon': {
       const v = await correoDeLaCuenta(ws);
@@ -849,7 +849,7 @@ async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record
       if (v.usage.mailboxes >= v.limits.maxMailboxes) throw new WhatsappError(409, 'limite_plan', sinMasBuzones(ws, v.usage.mailboxes));
       const correo = correoDeCuenta(ws);
       if (!correo) throw new WhatsappError(409, 'sin_correo', 'La cuenta no tiene un correo al que enviar la configuración.');
-      return `¿Creo el buzón ${String(params.usuario)}@${d.domain}? Enviaré el enlace de configuración a ${correoEnmascarado(correo)}.`;
+      return `¿Confirmas la creación del buzón ${String(params.usuario)}@${d.domain}? Enviaré el enlace de configuración a ${correoEnmascarado(correo)}.`;
     }
     case 'crear_alias': {
       const v = await correoDeLaCuenta(ws);
@@ -859,7 +859,7 @@ async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record
       if (v.limits.maxAliases > 0 && v.usage.aliases >= v.limits.maxAliases) {
         throw new WhatsappError(409, 'limite_plan', 'Tu plan de correo no admite más alias.');
       }
-      return `¿Creo el alias ${String(params.alias)}@${d.domain}? Sus mensajes llegarán a ${destino.email}.`;
+      return `¿Confirmas la creación del alias ${String(params.alias)}@${d.domain}? Sus mensajes llegarán a ${destino.email}.`;
     }
     case 'reenviar_configuracion': {
       const v = await correoDeLaCuenta(ws);
@@ -867,13 +867,13 @@ async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record
       if (!m) throw noEncontrado();
       const correo = correoDeCuenta(ws);
       if (!correo || correo === m.email.toLowerCase()) throw new WhatsappError(409, 'sin_correo', 'La cuenta no tiene otro correo al que enviar el enlace.');
-      return `¿Envío a ${correoEnmascarado(correo)} el enlace de configuración de ${m.email}?`;
+      return `¿Quieres que envíe a ${correoEnmascarado(correo)} el enlace de configuración de ${m.email}?`;
     }
     case 'contratar': {
       const s = servicioOfrecido(ws, String(params.servicio));
       if (!s) throw noEncontrado();
       exigirSolicitud(ws);
-      return `¿Te preparamos un presupuesto de «${s.titulo}»? Precio: ${s.precio}. Solo contratas y pagas si después aceptas el presupuesto.`;
+      return `¿Quieres que preparemos un presupuesto de «${s.titulo}»? Precio: ${s.precio}. Solo contratas y pagas si después aceptas el presupuesto.`;
     }
     case 'cambio_web': {
       exigirSolicitud(ws);
@@ -882,7 +882,7 @@ async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record
     case 'aviso_transferencia': {
       const inv = facturaPagable(ws, String(params.facturaId));
       if (inv.transfer_notified_at) throw new WhatsappError(409, 'ya_avisada', 'Ya nos has avisado de esta transferencia. Registraremos el pago al recibir el ingreso.');
-      return `¿Aviso al equipo de que ya has pagado por transferencia ${textoFactura(inv)}? Registraremos el pago al recibir el ingreso.`;
+      return `¿Quieres que comunique al equipo que ya has pagado por transferencia ${textoFactura(inv)}? Registraremos el pago al recibir el ingreso.`;
     }
   }
 }
@@ -981,16 +981,16 @@ export async function confirmarAccion(id: string, waId: string, ahora = Date.now
   const a = negocioGet<AccionRow>('SELECT * FROM whatsapp_acciones WHERE id = ?', id);
   // El id se compara en la consulta (índice); el número, en tiempo constante.
   if (!a || !igualesEnTiempoConstante(a.wa_id, waId)) throw noEncontrado();
-  if (a.used_at !== null || a.expires_at <= ahora) throw new WhatsappError(410, 'accion_caducada', 'La acción ya se ha usado o ha caducado.');
+  if (a.used_at !== null || a.expires_at <= ahora) throw new WhatsappError(410, 'accion_caducada', 'La acción ya se ha utilizado o ha caducado.');
   // Un tipo retirado (p. ej. `enlace_contrasena`) o unos parámetros que ya no pasan la validación no se ejecutan.
   if (!(TIPOS_ACCION as readonly string[]).includes(a.tipo) || !PARAMS_ACCION[a.tipo].safeParse(JSON.parse(a.params)).success) {
-    throw new WhatsappError(410, 'accion_caducada', 'La acción ya se ha usado o ha caducado.');
+    throw new WhatsappError(410, 'accion_caducada', 'La acción ya se ha utilizado o ha caducado.');
   }
   const ws = cuentaDeNumero(waId);
   // El número tiene que seguir siendo de la misma cuenta que cuando se propuso.
   if (!ws || ws.id !== a.workspace_id) throw noEncontrado();
   if (negocioRun('UPDATE whatsapp_acciones SET used_at = ? WHERE id = ? AND used_at IS NULL', ahora, a.id) !== 1) {
-    throw new WhatsappError(410, 'accion_caducada', 'La acción ya se ha usado o ha caducado.');
+    throw new WhatsappError(410, 'accion_caducada', 'La acción ya se ha utilizado o ha caducado.');
   }
   let resultado: ResultadoAccion;
   try {
@@ -1013,7 +1013,7 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
     case 'enlace_pago': {
       const inv = facturaPagable(ws, String(p.facturaId));
       const urls = urlsDeVuelta(undefined, vueltaFacturasAreaClientes());
-      if (!urls) return { resultado: 'no_disponible', texto: 'Perdona, ahora no puedo generar el enlace de pago. Una persona del equipo te lo enviará.' };
+      if (!urls) return { resultado: 'no_disponible', texto: 'Disculpa, en este momento no puedo generar el enlace de pago. Puedes pagar la factura desde tu Área de clientes.' };
       const r = await enlaceStripeFactura(inv, {
         ...urls,
         emitirBorrador: false,
@@ -1022,7 +1022,7 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
         alRegistrar: (accion, detail) =>
           auditSystem(accion === 'caducado' ? 'whatsapp_enlace_pago_caducado' : 'whatsapp_enlace_pago', `${inv.number ?? inv.id} · ${detail}`, { type: 'invoice', id: inv.id }),
       });
-      if (!r.ok) return { resultado: 'no_disponible', texto: 'Perdona, ahora no puedo generar el enlace de pago. Una persona del equipo te lo enviará.' };
+      if (!r.ok) return { resultado: 'no_disponible', texto: 'Disculpa, en este momento no puedo generar el enlace de pago. Puedes pagar la factura desde tu Área de clientes.' };
       return {
         resultado: 'hecho',
         texto: `Este es el enlace para pagar con tarjeta ${textoFactura(inv)}:`,
@@ -1043,7 +1043,7 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
       }
       return r.presupuestoUrl
         ? { resultado: 'hecho', texto: `Has elegido ${String(p.dominio)}. Para continuar, acepta y paga el presupuesto del coste adicional:`, url: r.presupuestoUrl, boton: 'Ver presupuesto' }
-        : { resultado: 'hecho', texto: `Vamos a registrar ${String(p.dominio)} a tu nombre y te avisaremos cuando tu web y tu correo estén listos.` };
+        : { resultado: 'hecho', texto: `Registraremos ${String(p.dominio)} a tu nombre y te avisaremos cuando tu web y tu correo estén preparados.` };
     }
     case 'dominio_propio': {
       const a = altaDeCuenta(ws, String(p.altaId));
@@ -1099,8 +1099,8 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
       const q = r.quote ? getQuote(r.quote.id) : null;
       const url = q ? quotePublicUrl(q) : null;
       return url
-        ? { resultado: 'hecho', texto: `¡Tu presupuesto de «${s.titulo}» ya está listo! Es el ${r.quote!.number}. Aquí puedes revisarlo y aceptarlo:`, url, boton: 'Ver presupuesto' }
-        : { resultado: 'hecho', texto: `¡Gracias! Ya tenemos tu solicitud de «${s.titulo}». Prepararemos el presupuesto y te llegará a ${correoEnmascarado(correo)}.` };
+        ? { resultado: 'hecho', texto: `Tu presupuesto de «${s.titulo}» ya está disponible: es el ${r.quote!.number}. Puedes revisarlo y aceptarlo aquí:`, url, boton: 'Ver presupuesto' }
+        : { resultado: 'hecho', texto: `¡Gracias! Hemos recibido tu solicitud de «${s.titulo}». Prepararemos el presupuesto y lo recibirás en ${correoEnmascarado(correo)}.` };
     }
     case 'cambio_web': {
       const correo = exigirSolicitud(ws);
@@ -1127,7 +1127,7 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
         : '';
       return {
         resultado: 'hecho',
-        texto: `¡Gracias! Ya tenemos tu petición de cambio. El equipo de Nubimio la revisará y te responderá por correo.${fotografias}`,
+        texto: `¡Gracias! Hemos recibido tu petición de cambio. El equipo de Nubimio la revisará y te responderá por correo.${fotografias}`,
         ...(base ? { url: `${base}/clientes/solicitudes`, boton: 'Ver mis solicitudes' } : {}),
       };
     }
