@@ -333,6 +333,21 @@ clientes (`portal`).
 
 ## Solicitudes
 
+**Una sola lista para todos los canales**: la web, el Área de clientes, Nubi (el asistente
+del Área), WhatsApp y el panel crean la misma fila de `requests`. Cada una tiene:
+
+- `numero`: «SOL-7K4Q», o el código «CAMBIO-…» de sus fotografías si lo lleva. El cliente
+  lo ve en su Área y sirve para buscarla. No es correlativo. Las anteriores no tienen.
+- `canal`: `web`, `area`, `nubi`, `whatsapp` o `panel`. Sale de `source` y de `meta.canal`;
+  la web solo puede indicar `Nubi`. En WhatsApp crean solicitud los cambios de la web y las
+  contrataciones; una conversación derivada a una persona sigue en su propia lista.
+
+**Correo al terminar** (`cierresolicitud.ts`): al marcar «Hecha» una solicitud del Área, de
+Nubi o de WhatsApp, el cliente recibe un correo con el número y el enlace a su Área. Sale
+a los 10 minutos, por si se marcó por error, una sola vez por solicitud. No se envía en
+las de presupuesto, en las gestiones del contrato ni si ya se contestó por correo en las
+últimas 24 horas. Si falla, se repite; pasadas 48 horas, no se envía.
+
 **Soporte prioritario** (`soporteprioritario.ts`): si la cuenta tiene al corriente la
 cuota «Soporte prioritario, cuota», el asunto de sus solicitudes (salvo las de
 presupuesto) empieza por «Prioritario · », igual que el aviso y el correo de aviso.

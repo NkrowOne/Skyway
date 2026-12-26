@@ -223,8 +223,13 @@ export const TIPOS_CONDICIONES: { clave: ClaveCondiciones; label: string }[] = [
 export type RequestKind = 'quote' | 'change' | 'support' | 'other';
 export type RequestStatus = 'new' | 'in_progress' | 'done' | 'archived';
 
+export type RequestCanal = 'web' | 'area' | 'nubi' | 'whatsapp' | 'panel';
+
 export interface RequestRow {
   id: string;
+  /** «SOL-7K4Q»: el que ve el cliente. Las antiguas no tienen. */
+  numero: string | null;
+  canal: RequestCanal;
   kind: RequestKind;
   status: RequestStatus;
   source: 'web_form' | 'portal' | 'admin';
@@ -388,10 +393,12 @@ export const REQUEST_STATUS_TONE: Record<RequestStatus, Tone> = {
   archived: 'neutral',
 };
 
-export const REQUEST_SOURCE_LABEL: Record<RequestRow['source'], string> = {
-  web_form: 'Formulario de la web',
-  portal: 'Área de clientes',
-  admin: 'Panel',
+export const REQUEST_CANAL_LABEL: Record<RequestCanal, string> = {
+  web: 'Formulario de la web',
+  area: 'Área de clientes',
+  nubi: 'Nubi',
+  whatsapp: 'WhatsApp',
+  panel: 'Panel',
 };
 
 /** Nombre legible de los campos de `meta` que manda el formulario de la web. */

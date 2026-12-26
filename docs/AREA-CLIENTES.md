@@ -97,7 +97,7 @@ mensaje>` en `400 validation`). Importes en céntimos; fechas en milisegundos.
 | `GET /api/portal/ping` | `{ ok, brand, features: { login, sso, mail, ai, selfService: { ai, mail, team } } }` |
 | `GET /api/portal/tarifa` | Precios del catálogo que enseña la web → `{ items: [{ slug, name, priceCents, currency, interval }] }`: productos activos a precio fijo, sin IVA. `slug` no cambia al renombrar el producto; `interval`, `one_off`, `monthly` o `yearly`. El catálogo es el único sitio donde se cambia un precio |
 | `GET /api/portal/emisor` | `{ titular, nif, domicilio }` del perfil de facturación, para el aviso legal, la privacidad y los contratos de la web. Lista cerrada; vacíos si faltan. Si cambian con los documentos legales ya configurados, aviso `legal_emisor` |
-| `POST /api/portal/requests` | Solicitud (idempotente por `externalId`) → `{ id, created, imagenes? }`. `imagenes.permiso`, solo si la solicitud es de una web |
+| `POST /api/portal/requests` | Solicitud (idempotente por `externalId`) → `{ id, created, numero, imagenes? }`. `numero` («SOL-7K4Q») es el que ve el cliente. `imagenes.permiso`, solo si la solicitud es de una web. `meta.canal` solo se admite con el valor `Nubi` y una cuenta |
 | `POST /api/portal/requests/imagenes` | `{ permiso, datos }` → `201 { total }`: logotipo o fotografía de esa solicitud ([PRESUPUESTOS.md](PRESUPUESTOS.md), «Vista previa e imágenes») |
 | `POST /api/portal/access/request` | `{ email, next? }` → `202 { ok: true }`. `next`, el nombre de la sección a la que se quería entrar (`primeros-pasos`), viaja en el enlace como `&ir=`; si no es un nombre, se ignora |
 | `POST /api/portal/access/verify` | `{ token }` → `{ user: { id, email, role }, workspace: { id, name } }` o `401 invalid_token` |
@@ -113,7 +113,7 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 
 | Método y ruta | Qué hace |
 |---|---|
-| `GET /api/portal/accounts/:ws/overview` | `PortalOverview`. `offers.receive` dice si recibe recomendaciones de otros servicios por correo. `account.contractEnd` es `null` o `{ at, ended, downloadUntil, mailClosedAt? }`: fin del contrato, con fecha (`ended: false`) o ya cumplido (`null` si terminó antes de existir el corte y sus servicios siguen en marcha). Cumplido, la web y el correo están retirados y crear buzones, alias o claves de IA responde `409 contract_ended`; `mailClosedAt` dice desde cuándo sus buzones rechazan el correo (`null`, lo siguen recibiendo) |
+| `GET /api/portal/accounts/:ws/overview` | `PortalOverview`. `changes` es lo que cuesta un cambio, sin IVA: `{ blockMinutes, blockCents, currency, minutesLeft }`, o `null` si el catálogo no tiene la hora de cambios. `offers.receive` dice si recibe recomendaciones de otros servicios por correo. `account.contractEnd` es `null` o `{ at, ended, downloadUntil, mailClosedAt? }`: fin del contrato, con fecha (`ended: false`) o ya cumplido (`null` si terminó antes de existir el corte y sus servicios siguen en marcha). Cumplido, la web y el correo están retirados y crear buzones, alias o claves de IA responde `409 contract_ended`; `mailClosedAt` dice desde cuándo sus buzones rechazan el correo (`null`, lo siguen recibiendo) |
 | `GET /api/portal/accounts/:ws/mail` | Correo de la cuenta (Mailway con plazo de 6 s y caché de 15 s; ver «Correo») |
 | `PATCH /api/portal/accounts/:ws/profile` | `{ billingEmail?, taxId?, address?, country?, contactName?, contactPhone? }` → `{ account }` |
 | `GET /api/portal/accounts/:ws/invoices/:id/pdf` | PDF (404 si es borrador o de otra cuenta) |

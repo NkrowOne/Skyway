@@ -32,6 +32,22 @@ export function tarifaHoraCambios(): ProductRow | null {
   return listProducts().find((p) => p.active && p.billing_model === 'flat_one_off' && p.change_minutes === MINUTOS_HORA) ?? null;
 }
 
+/**
+ * Lo que ve el cliente antes de solicitar un cambio: el precio de cada tramo, sin
+ * IVA, y los minutos incluidos que le quedan este mes. Los apuntes no salen.
+ */
+export function tarifaCambios(workspaceId: string, ahora = Date.now()): { blockMinutes: number; blockCents: number; currency: string; minutesLeft: number } | null {
+  const hora = tarifaHoraCambios();
+  if (!hora || hora.price_cents <= 0) return null;
+  const { incluidos, gastados } = resumenMinutos(workspaceId, [mesDe(ahora)])[0];
+  return {
+    blockMinutes: TRAMO_MINUTOS,
+    blockCents: Math.round((hora.price_cents * TRAMO_MINUTOS) / MINUTOS_HORA),
+    currency: hora.currency.toUpperCase(),
+    minutesLeft: Math.max(0, incluidos - gastados),
+  };
+}
+
 /** El mes en Madrid, AAAA-MM. */
 export const mesDe = (ms: number): string => diaMadrid(ms).slice(0, 7);
 

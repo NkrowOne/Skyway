@@ -1195,6 +1195,13 @@ export function initDb(): void {
   // Acuse de recibo a quien rellena el formulario: 'pendiente', 'enviado' u 'omitido'; vacío, no se pidió.
   ensureColumn('requests', 'acuse', 'TEXT');
   ensureColumn('requests', 'acuse_at', 'INTEGER');
+  // El número que ve el cliente, «SOL-7K4Q» (`requests.ts`). Las anteriores a esto no tienen.
+  ensureColumn('requests', 'numero', 'TEXT');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_requests_numero ON requests(numero) WHERE numero IS NOT NULL');
+  // Correo de «solicitud resuelta» (`cierresolicitud.ts`): 'pendiente', 'enviado' u 'omitido'; vacío, no toca.
+  ensureColumn('requests', 'cierre', 'TEXT');
+  ensureColumn('requests', 'cierre_at', 'INTEGER');
+  db.exec("CREATE INDEX IF NOT EXISTS idx_requests_cierre ON requests(cierre, cierre_at) WHERE cierre = 'pendiente'");
   // La última vez que se contestó desde el panel (`respuestasolicitud.ts`).
   ensureColumn('requests', 'respondida_at', 'INTEGER');
   ensureColumn('requests', 'auto_quote_estado', 'TEXT');
