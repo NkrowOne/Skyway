@@ -65,7 +65,7 @@ export default function AbrirCorreoPage() {
               <button
                 type="button"
                 onClick={reintentar}
-                className="inline-flex h-9 items-center rounded-lg bg-acc px-4 text-sm font-semibold text-bg transition-colors hover:bg-white max-sm:h-11"
+                className="inline-flex h-9 items-center rounded-lg bg-acc px-4 text-sm font-semibold text-bg transition-colors hover:bg-acc-encima max-sm:h-11"
               >
                 Reintentar
               </button>

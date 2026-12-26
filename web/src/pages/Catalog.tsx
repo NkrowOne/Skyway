@@ -229,7 +229,7 @@ export default function CatalogPage() {
   const metered = draft && (draft.billingModel === 'metered' || draft.billingModel === 'tiered');
 
   return (
-    <div className="mx-auto max-w-[62.5rem] px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-[62.5rem] px-4 py-7 sm:px-8 sm:py-8">
       <Link to="/workspaces" className="mb-4 inline-flex items-center gap-1.5 text-xs text-subtle hover:text-txt max-sm:-mt-2 max-sm:mb-2 max-sm:py-2">
         <ArrowLeft size={13} /> Cuentas y clientes
       </Link>

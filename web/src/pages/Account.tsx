@@ -1,18 +1,26 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bot, Fingerprint, KeyRound, Plus, Trash2 } from 'lucide-react';
+import { Bot, Fingerprint, KeyRound, Plus, SunMoon, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { CodigosRecuperacion } from '../components/CodigosRecuperacion';
 import { SeccionPerfil as Section } from '../components/SeccionPerfil';
-import { Button, ConfirmModal, CopyButton, ErrorState, Field, Modal, useToast } from '../components/ui';
+import { Button, ConfirmModal, CopyButton, ErrorState, Field, Modal, Segmented, useToast } from '../components/ui';
 import { ApiToken, Me, Passkey } from '../types';
 import { fmtDate, timeAgo } from '../utils';
 import { passkeysSupported, registerPasskey } from '../webauthn';
 import { EnLinea } from '../components/listas';
+import { useAspecto, type Aspecto } from '../tema';
+
+const ASPECTOS: { key: Aspecto; label: string }[] = [
+  { key: 'dispositivo', label: 'Automático' },
+  { key: 'claro', label: 'Claro' },
+  { key: 'noche', label: 'Oscuro' },
+];
 
 export default function AccountPage() {
   const toast = useToast();
   const queryClient = useQueryClient();
+  const [aspecto, setAspecto] = useAspecto();
 
   const me = useQuery({ queryKey: ['me'], queryFn: () => api.get<Me>('/auth/me'), staleTime: 60_000 });
 
@@ -101,7 +109,7 @@ export default function AccountPage() {
   });
 
   return (
-    <div className="mx-auto flex max-w-[48.75rem] flex-col gap-5 px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto flex max-w-[48.75rem] flex-col gap-5 px-4 py-7 sm:px-8 sm:py-8">
       <div className="mb-2">
         <h1 className="text-2xl font-semibold">Mi perfil</h1>
         <p className="mt-1.5 text-sm text-sub">
@@ -175,6 +183,10 @@ export default function AccountPage() {
       </Section>
 
       <CodigosRecuperacion />
+
+      <Section icon={<SunMoon size={15} />} iconClass="text-sub" title="Aspecto" description="En automático, el del dispositivo. Se recuerda en este navegador.">
+        <Segmented options={ASPECTOS} value={aspecto} onChange={setAspecto} label="Aspecto del panel" />
+      </Section>
 
       <Section
         icon={<Bot size={15} />}

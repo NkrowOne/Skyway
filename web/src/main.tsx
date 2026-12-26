@@ -8,6 +8,7 @@ import { instalarAutocentrado } from './autocentrar';
 import ErrorBoundary from './components/ErrorBoundary';
 import { ToastProvider } from './components/ui';
 import { leerSesionInicial } from './sesioninicial';
+import { aplicarTemaGuardado } from './tema';
 // Figtree Variable, la letra de Nubimio, servida por la propia app (OFL 1.1).
 import '@fontsource-variable/figtree';
 import './medidas.css';
@@ -18,6 +19,7 @@ import './index.css';
 import './hosting/hosting.css';
 
 instalarAutocentrado();
+aplicarTemaGuardado();
 
 const queryClient = new QueryClient({
   defaultOptions: {

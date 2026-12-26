@@ -40,6 +40,14 @@
   --mw-radio-fila: 1rem;
   --mw-radio: 1.25rem; /* tarjetas y ventanas */
   --mw-sombra: 0 1px 2px rgba(19, 25, 40, 0.05);
+  --mw-boton-texto: #ffffff;
+  --mw-ok: #0a6e44;
+  --mw-ok-bg: #e3f3ea;
+  --mw-curso: #1f4fa3;
+  --mw-curso-bg: #e4edfb;
+  --mw-coral-raya: #e7a59f;
+  --mw-seleccion: #cdeff7;
+  --mw-velo: rgba(19, 25, 40, 0.45);
 
   position: relative;
   height: 100%;
@@ -54,14 +62,49 @@
   -webkit-font-smoothing: antialiased;
 }
 
+/* El aspecto oscuro (tema.ts), con los mismos tonos que el panel. */
+[data-tema='noche'] .mw {
+  --mw-papel: #131928;
+  --mw-blanco: #1b2234;
+  --mw-pozo: #242c41;
+  --mw-raya: #2d364b;
+  --mw-raya-2: #3f4a63;
+  --mw-tinta: #f4f4f7;
+  --mw-tinta-2: #a7aebe;
+  --mw-tinta-3: #969eb0;
+  --mw-borde-campo: #717c9a;
+  --mw-boton: #f4f4f7;
+  --mw-boton-encima: #ffffff;
+  --mw-boton-texto: #131928;
+  --mw-hoja: #54c57a;
+  --mw-hoja-bg: #23393e;
+  --mw-ambar: #ebb143;
+  --mw-ambar-bg: #383636;
+  --mw-coral: #ff7a6e;
+  --mw-coral-bg: #3b2e3c;
+  --mw-coral-raya: #7a4450;
+  --mw-ok: #54c57a;
+  --mw-ok-bg: #23393e;
+  --mw-curso: #8ad9ec;
+  --mw-curso-bg: #2b3c4e;
+  --mw-seleccion: #1f5a72;
+  --mw-sombra: none;
+  --mw-velo: rgba(5, 8, 16, 0.66);
+
+  color-scheme: dark;
+}
+
 /* Con el panel sencillo abierto, el fondo de la página también es el suyo
    (lo que asoma al rebotar el scroll en el móvil). */
 body.mw-body {
   background: #f4f4f7;
 }
+[data-tema='noche'] body.mw-body {
+  background: #131928;
+}
 
 .mw ::selection {
-  background: #cdeff7;
+  background: var(--mw-seleccion);
   color: var(--mw-tinta);
 }
 
@@ -199,7 +242,7 @@ body.mw-body {
 .mw-btn-principal {
   border-color: var(--mw-boton);
   background: var(--mw-boton);
-  color: #ffffff;
+  color: var(--mw-boton-texto);
 }
 
 .mw-btn-principal:hover:not(:disabled),
@@ -209,7 +252,7 @@ body.mw-body {
 }
 
 .mw-btn-peligro {
-  border-color: #e7a59f;
+  border-color: var(--mw-coral-raya);
   color: var(--mw-coral);
 }
 
@@ -369,13 +412,13 @@ body.mw-body {
 
 /* Los colores de estado son los de la escala única (Diseño, 25-12). */
 .mw-estado-ok {
-  background: #e3f3ea;
-  color: #0a6e44;
+  background: var(--mw-ok-bg);
+  color: var(--mw-ok);
 }
 
 .mw-estado-curso {
-  background: #e4edfb;
-  color: #1f4fa3;
+  background: var(--mw-curso-bg);
+  color: var(--mw-curso);
 }
 
 .mw-estado-curso svg {
@@ -383,8 +426,8 @@ body.mw-body {
 }
 
 .mw-estado-mal {
-  background: #fdeceb;
-  color: #b42318;
+  background: var(--mw-coral-bg);
+  color: var(--mw-coral);
 }
 
 @keyframes mw-late {
@@ -705,7 +748,7 @@ button.mw-fila-nombre:hover .mw-fila-texto {
 }
 
 .mw-dialogo::backdrop {
-  background: rgba(19, 25, 40, 0.45);
+  background: var(--mw-velo);
 }
 
 .mw-dialogo-dentro {
@@ -726,7 +769,7 @@ button.mw-fila-nombre:hover .mw-fila-texto {
   padding: 0.625rem 1rem;
   border-radius: 999px;
   background: var(--mw-tinta);
-  color: #ffffff;
+  color: var(--mw-papel);
   font-size: 0.875rem;
   font-weight: 500;
   transform: translateX(-50%);

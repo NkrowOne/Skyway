@@ -67,7 +67,7 @@ export default function RedPage() {
   const soloLocal = servidores.length > 0 && servidores.every((s) => s.isLocal);
 
   return (
-    <div className="mx-auto max-w-[60rem] space-y-6 px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-[60rem] space-y-6 px-4 py-7 sm:px-8 sm:py-8">
       <PageHeader
         title="Red de servidores"
         description="Todo está alojado en este servidor. Si añades otros, aquí se muestra su estado y cada cuenta indica en cuál está."
