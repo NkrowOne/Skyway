@@ -15,6 +15,7 @@ export function crearEsquemaAgentes(db: Database.Database): void {
       prefix TEXT NOT NULL,
       project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
       dominio TEXT,
+      perfil TEXT NOT NULL DEFAULT 'operacion' CHECK (perfil IN ('operacion','consulta')),
       created_by TEXT,
       created_at INTEGER NOT NULL,
       expires_at INTEGER NOT NULL,
@@ -29,4 +30,9 @@ export function crearEsquemaAgentes(db: Database.Database): void {
       PRIMARY KEY (token, ruta)
     );
   `);
+  // Las claves ya emitidas siguen operando exactamente como antes.
+  const columnas = db.pragma('table_info(agentes_keys)') as { name: string }[];
+  if (!columnas.some((c) => c.name === 'perfil')) {
+    db.exec("ALTER TABLE agentes_keys ADD COLUMN perfil TEXT NOT NULL DEFAULT 'operacion' CHECK (perfil IN ('operacion','consulta'))");
+  }
 }

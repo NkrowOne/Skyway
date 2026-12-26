@@ -4,17 +4,19 @@
  * `aislamiento-rutas.test.ts`.
  */
 import type { FastifyInstance } from 'fastify';
+import Database from 'better-sqlite3';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../src/ratelimit', async (o) => ({ ...(await o<object>()), rateLimit: () => async () => undefined }));
 
 import { guardarSecreto } from '../src/ajustessecretos';
-import { AGENTES_DIAS, RUTAS_AGENTES, TODAS_LAS_RUTAS } from '../src/agentesauth';
+import { AGENTES_DIAS, RUTAS_AGENTES, RUTAS_CONSULTA, TODAS_LAS_RUTAS } from '../src/agentesauth';
+import { crearEsquemaAgentes } from '../src/agentesesquema';
 import { vistaAlerta, vistaDespliegue, vistaFactura } from '../src/agentesvistas';
 import { buildApp } from '../src/app';
-import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
+import { DEFAULT_PROFILE, getBillingProfile, setBillingProfile } from '../src/company';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
-import { closeDb, createDeployment, createProject, createService, createUser, createWorkspaceRow, getService, initDb, insertApiToken, negocioAll, negocioRun, setEnv, updateDeployment, updateWorkspace } from '../src/db';
+import { closeDb, createDeployment, createProduct, createProject, createService, createUser, createWorkspaceRow, getService, getSetting, initDb, insertApiToken, negocioAll, negocioRun, setEnv, setSetting, updateDeployment, updateWorkspace } from '../src/db';
 import { ORDENES } from '../src/ordenes';
 import { saveQuoteSettings } from '../src/quotes';
 import { guardarAjustesRegistrador } from '../src/registrador';
@@ -136,6 +138,130 @@ describe('crear y revocar', () => {
       const [m, url] = r.split(' ') as [Metodo, string];
       const x = await pedir(m, url.replace(/:\w+/g, 'x'), clave);
       expect([x.status, x.json.code], r).toEqual([401, 'agentes_key_invalid']);
+    }
+  });
+});
+
+describe('perfil de solo consulta', () => {
+  const nueva = (datos: object = {}, cabeceras = sesion) => crear({ name: 'Integración de consulta', perfil: 'consulta', projectId: null, dominio: null, ...datos }, cabeceras);
+
+  it('migra una tabla anterior sin alterar las claves existentes', () => {
+    const db = new Database(':memory:');
+    try {
+      db.exec(`CREATE TABLE agentes_keys (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE,
+        prefix TEXT NOT NULL, project_id TEXT, dominio TEXT, created_by TEXT,
+        created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, last_used_at INTEGER, revoked_at INTEGER
+      )`);
+      db.prepare('INSERT INTO agentes_keys (id, name, key_hash, prefix, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)').run('akey_antes', 'Anterior', 'hash', 'ska_prueba', 1, 1234);
+      crearEsquemaAgentes(db);
+      crearEsquemaAgentes(db);
+      expect(db.prepare('SELECT * FROM agentes_keys').get()).toMatchObject({ id: 'akey_antes', key_hash: 'hash', expires_at: 1234, perfil: 'operacion' });
+      expect(() => db.prepare("UPDATE agentes_keys SET perfil = 'otro'").run()).toThrow();
+    } finally {
+      db.close();
+    }
+  });
+
+  it('requiere sesión de administración y no vincula proyecto ni releva un token', async () => {
+    expect((await nueva({}, tokenAdmin)).status).toBe(403);
+    expect((await nueva({}, sesionCliente)).status).toBe(403);
+    expect((await nueva({ projectId: propio.id, dominio: DOMINIO })).json.code).toBe('perfil_consulta');
+    expect((await nueva({ sustituye: 'token-no-relevar' })).json.code).toBe('perfil_consulta');
+    expect((await nueva({ perfil: 'inventado' })).status).toBe(400);
+  });
+
+  it('anuncia solo la lista efectiva; la clave anterior sigue con operación y no revela secretos', async () => {
+    const r = await nueva();
+    expect(r.status).toBe(201);
+    expect(r.json.key).toMatchObject({ perfil: 'consulta', projectId: null, dominio: null });
+    expect(r.headers['cache-control']).toBe('no-store');
+    const consulta = { authorization: `Bearer ${r.json.secret}` };
+    try {
+      const resumen = await pedir('GET', '/api/agentes', consulta);
+      expect(resumen.status).toBe(200);
+      expect(resumen.json.clave.perfil).toBe('consulta');
+      expect(resumen.json.webs).toEqual({ proyecto: null, dominio: null });
+      expect(Object.keys(resumen.json.rutas).sort()).toEqual([...RUTAS_CONSULTA].sort());
+      expect(resumen.texto).not.toContain(r.json.secret);
+      expect(resumen.texto).not.toContain('key_hash');
+      const anterior = (await pedir('GET', '/api/agentes', agente)).json;
+      expect(anterior.clave.perfil).toBe('operacion');
+      expect(anterior.rutas).toEqual(TODAS_LAS_RUTAS);
+      const lista = await pedir('GET', '/api/agentes-admin/keys', sesion);
+      expect(lista.json.keys.find((k: Json) => k.id === r.json.key.id).perfil).toBe('consulta');
+      expect(lista.json.rutasConsulta.map((x: Json) => x.ruta).sort()).toEqual([...RUTAS_CONSULTA].sort());
+      expect(lista.texto).not.toContain(r.json.secret);
+      expect((await pedir('GET', '/api/agentes/Estado', consulta)).status).toBe(403);
+      await revocar(r.json.key.id);
+      expect((await pedir('GET', '/api/agentes', consulta)).status).toBe(401);
+    } finally {
+      await revocar(r.json.key.id);
+    }
+  });
+
+  it('todas las rutas de escritura y las lecturas fuera de su lista se deniegan, también con cookie de administrador', async () => {
+    const r = await nueva();
+    expect(r.status).toBe(201);
+    const consulta = { ...sesion, authorization: `Bearer ${r.json.secret}` };
+    const permite = new Set<string>(RUTAS_CONSULTA);
+    try {
+      for (const ruta of RUTAS_CONSULTA) {
+        expect(ruta.startsWith('GET '), ruta).toBe(true);
+        expect(registradas.has(ruta), ruta).toBe(true);
+      }
+      for (const ruta of Object.keys(TODAS_LAS_RUTAS).filter((x) => !permite.has(x))) {
+        const [m, url] = ruta.split(' ') as [Metodo, string];
+        const x = await pedir(m, url.replace(/:\w+/g, 'x'), consulta, m === 'GET' || m === 'DELETE' ? undefined : {});
+        expect([x.status, x.json.code], ruta).toEqual([403, 'agentes_route_forbidden']);
+      }
+      for (const url of ['/api/projects', '/api/agentes-admin/keys', '/api/users', '/api/auth/me', `/api/services/${servicioAjeno}/env`]) {
+        expect((await pedir('GET', url, consulta)).json.code, url).toBe('agentes_route_forbidden');
+      }
+      expect((await app.inject({ method: 'HEAD', url: '/api/agentes/estado', headers: consulta })).statusCode).toBe(403);
+      expect((await pedir('GET', '/api/agentes/servicios?repo=Nubimio/Cliente', consulta)).json.code).toBe('agentes_route_forbidden');
+      for (const url of ['/api/health', '/api/agentes/estado', '/api/agentes/conexiones', '/api/agentes/configuracion', '/api/agentes/planes', '/api/agentes/catalogo', '/api/agentes/pendientes', '/api/agentes/presupuestos', '/api/agentes/facturas', '/api/agentes/servicios', '/api/agentes/solicitudes', '/api/agentes/altas', '/api/agentes/trabajos', '/api/agentes/actividad']) {
+        expect((await pedir('GET', url, consulta)).status, url).toBe(200);
+      }
+    } finally {
+      await revocar(r.json.key.id);
+    }
+  }, 60_000);
+
+  it('omite contactos, condiciones, nombres propios y productos archivados de las consultas', async () => {
+    const r = await nueva();
+    expect(r.status).toBe(201);
+    const consulta = { authorization: `Bearer ${r.json.secret}` };
+    const anterior = getBillingProfile();
+    const marcador = 'dato-privado-de-prueba';
+    const remitenteAnterior = getSetting('remitente');
+    const presupuestosAnteriores = getSetting('quotes');
+    const productos: string[] = [];
+    try {
+      setBillingProfile({ ...DEFAULT_PROFILE, tradeName: marcador, email: `${marcador}@example.test`, companyName: marcador, address: marcador, taxId: marcador });
+      guardarRemitente({ titular: marcador, nif: marcador, direccion: marcador, correo: `${marcador}@example.test`, whatsapp: marcador });
+      saveQuoteSettings({ defaultTerms: marcador });
+      const activo = createProduct({ name: marcador, description: marcador, category: 'custom', active: 1 });
+      const archivado = createProduct({ name: marcador, category: 'custom', archived: 1 });
+      productos.push(activo.id, archivado.id);
+      const config = await pedir('GET', '/api/agentes/configuracion', consulta);
+      expect(config.status).toBe(200);
+      expect(config.texto).not.toContain(marcador);
+      expect(config.json).not.toHaveProperty('remitente');
+      expect(config.json.presupuestos).not.toHaveProperty('condiciones');
+      const catalogo = await pedir('GET', '/api/agentes/catalogo', consulta);
+      expect(catalogo.status).toBe(200);
+      expect(catalogo.texto).not.toContain(marcador);
+      expect(catalogo.json.productos.some((p: Json) => p.id === activo.id)).toBe(true);
+      expect(catalogo.json.productos.some((p: Json) => p.id === archivado.id)).toBe(false);
+      // El perfil original conserva su formato y su acceso.
+      expect((await pedir('GET', '/api/agentes/catalogo', agente)).texto).toContain(marcador);
+    } finally {
+      setBillingProfile(anterior);
+      setSetting('remitente', remitenteAnterior);
+      setSetting('quotes', presupuestosAnteriores);
+      for (const id of productos) negocioRun('DELETE FROM catalog_products WHERE id = ?', id);
+      await revocar(r.json.key.id);
     }
   });
 });
