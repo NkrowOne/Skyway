@@ -18,6 +18,8 @@ import { historialDe } from './whatsappservicios';
 
 const POR_PASADA = 5;
 const MAX_RESUMEN = 280;
+/** Como en `historialDe`: nada anterior a las últimas 24 horas ni a la vinculación del número. */
+const DIA = 24 * 3_600_000;
 
 const respuestaSchema = z.object({ resumen: z.string().trim().min(1), tema: z.enum(TEMAS) });
 const ESQUEMA = {
@@ -34,20 +36,22 @@ En «tema», elige el que mejor describe lo que necesita.`;
 
 const QUIEN = { cliente: 'Cliente', bot: 'Asistente', persona: 'Equipo' } as const;
 
-/** Sin etiquetas que cierren la nuestra. */
-const sinEtiquetas = (t: string): string => t.replace(/[<>]/g, ' ');
+/** En una línea y sin etiquetas: un cliente no puede cerrar la nuestra ni escribir «Equipo: …» en otra. */
+const enLinea = (t: string): string => t.replace(/[<>\s]+/g, ' ').trim();
 
 async function resumir(c: ConversacionRow, ahora: number): Promise<void> {
   const ultimo = negocioGet<{ wamid: string | null; texto: string }>(
-    "SELECT wamid, texto FROM whatsapp_messages WHERE conversation_id = ? AND autor = 'cliente' AND texto <> '' ORDER BY created_at DESC, rowid DESC LIMIT 1",
+    `SELECT wamid, texto FROM whatsapp_messages WHERE conversation_id = ? AND autor = 'cliente' AND texto <> ''
+        AND created_at >= MAX(?, COALESCE((SELECT verified_at FROM whatsapp_numbers WHERE wa_id = whatsapp_messages.wa_id), 0)) ORDER BY created_at DESC, rowid DESC LIMIT 1`,
     c.id,
+    ahora - DIA,
   );
   const uso = ultimo?.wamid ? usarIa(c.wa_id, { wamid: ultimo.wamid, texto: ultimo.texto }, ahora) : null;
-  if (!uso?.permitido) return guardarResumen(c.id, null, ahora);
+  if (!uso?.permitido) return guardarResumen(c, null, ahora);
   const mensajes = [...historialDe(c.wa_id, ultimo!.wamid!, ahora).slice(-9), { autor: 'cliente' as const, texto: uso.texto }];
-  const conversacion = mensajes.map((m) => `${QUIEN[m.autor]}: ${sinEtiquetas(m.texto)}`).join('\n');
+  const conversacion = mensajes.map((m) => `${QUIEN[m.autor]}: ${enLinea(m.texto)}`).join('\n');
   const r = respuestaSchema.safeParse(await preguntarJson({ sistema: SISTEMA, mensaje: `<conversacion>\n${conversacion}\n</conversacion>`, esquema: ESQUEMA }));
-  guardarResumen(c.id, r.success ? { resumen: retirarDatos(r.data.resumen.replace(/\s+/g, ' ')).slice(0, MAX_RESUMEN), tema: r.data.tema } : null, ahora);
+  guardarResumen(c, r.success ? { resumen: retirarDatos(r.data.resumen.replace(/\s+/g, ' ')).slice(0, MAX_RESUMEN), tema: r.data.tema } : null, ahora);
 }
 
 async function resumenesTick(ahora: number): Promise<void> {
@@ -56,8 +60,9 @@ async function resumenesTick(ahora: number): Promise<void> {
     try {
       await resumir(c, ahora);
     } catch (err) {
+      // Se da por hecho también si falla: repetirlo gastaría los usos con los que el asistente le contesta.
+      guardarResumen(c, null, ahora);
       if (err instanceof IaInternaError && (err.detiene || err.code === 'sin_respuesta')) return;
-      guardarResumen(c.id, null, ahora);
     }
   }
 }

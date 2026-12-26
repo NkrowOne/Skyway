@@ -299,7 +299,7 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
       const firmado = probar(b);
       const { prueba: _prueba, ...entrada } = b;
       const r = transaction(() => {
-        const recibida = registrarEntrada(entrada);
+        const recibida = registrarEntrada({ ...entrada, textoFirmado: firmado.texto });
         // No depende del estado de la conversación, ni del texto remitido por
         // el bot: solo de lo escrito y firmado por el propio número.
         if (esBaja(firmado) && aplicarBaja(b)) anotar(req, 'whatsapp_avisos_off', { type: 'whatsapp_numero', id: b.waId.slice(-4) });

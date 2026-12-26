@@ -529,6 +529,7 @@ function vaciarDatosPersonales(s: SupresionRow, conservarCobro: boolean): void {
   negocioRun('DELETE FROM sms_moviles WHERE workspace_id = ?', ws);
   negocioRun('DELETE FROM whatsapp_verifications WHERE workspace_id = ?', ws);
   negocioRun('DELETE FROM whatsapp_acciones WHERE workspace_id = ?', ws);
+  negocioRun('DELETE FROM whatsapp_notas WHERE workspace_id = ?', ws);
   negocioRun('DELETE FROM whatsapp_conversations WHERE workspace_id = ?', ws);
   negocioRun('DELETE FROM workspace_api_keys WHERE workspace_id = ?', ws);
   negocioRun('DELETE FROM alojamiento_keys WHERE workspace_id = ?', ws);

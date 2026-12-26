@@ -63,7 +63,7 @@ import { accountCurrency } from './routes/launch';
 import { serviciosDeProyectos } from './routes/portal';
 import { InvoiceRow, WorkspaceRow } from './types';
 import { DATO_RETIRADO, admiteBuzones, motivoReservado, retirarDatos } from './whatsappprivacidad';
-import { nombreDeNegocio, pideQueNoSeLeEscriba, quienAtiende } from './whatsappnegocios';
+import { nombreDeNegocio, pideQueNoSeLeEscriba, quienAtiende, retiraElPermiso } from './whatsappnegocios';
 import { historialDe, servicioOfrecido } from './whatsappservicios';
 import { purgarPruebas } from './whatsappprueba';
 import { PLANTILLA_AVISO, PLANTILLA_RESPUESTA } from './whatsappmeta';
@@ -223,9 +223,15 @@ export function quitarNumero(workspaceId: string, numeroId: string): NumeroRow |
   transaction(() => {
     negocioRun('DELETE FROM whatsapp_numbers WHERE id = ?', n.id);
     negocioRun('UPDATE whatsapp_conversations SET workspace_id = NULL, avisos_whatsapp = 0, updated_at = ? WHERE wa_id = ?', Date.now(), n.wa_id);
+    dejarBandeja(n.wa_id);
     cancelarSalidasNumero(n.wa_id, true);
   });
   return n;
+}
+
+/** El número deja su cuenta: lo que el equipo anotó sobre ella no pasa a la siguiente. Las notas se conservan con su cuenta. */
+function dejarBandeja(waId: string): void {
+  negocioRun("UPDATE whatsapp_bandeja SET etiquetas = '[]', tema = NULL, resumen = NULL, resumen_at = NULL, mantener_abierta = 0 WHERE conversation_id IN (SELECT id FROM whatsapp_conversations WHERE wa_id = ?)", waId);
 }
 
 /** Correo de la cuenta: el de facturación (el mismo al que van las facturas). */
@@ -249,7 +255,10 @@ function vincular(ws: WorkspaceRow, waId: string, metodo: 'telefono' | 'correo',
   if (actual?.workspace_id === ws.id) return true;
   if (numerosDeCuenta(ws.id).length >= MAX_NUMEROS_POR_CUENTA) return false;
   transaction(() => {
-    if (actual) negocioRun('DELETE FROM whatsapp_numbers WHERE id = ?', actual.id);
+    if (actual) {
+      negocioRun('DELETE FROM whatsapp_numbers WHERE id = ?', actual.id);
+      dejarBandeja(waId);
+    }
     negocioRun(
       'INSERT INTO whatsapp_numbers (id, workspace_id, wa_id, method, verified_at, created_at) VALUES (?, ?, ?, ?, ?, ?)',
       newId('wan'),
@@ -260,6 +269,8 @@ function vincular(ws: WorkspaceRow, waId: string, metodo: 'telefono' | 'correo',
       ahora,
     );
     negocioRun('UPDATE whatsapp_conversations SET workspace_id = ?, avisos_whatsapp = 0, persona_fija = NULL, negocio_slug = NULL, updated_at = ? WHERE wa_id = ?', ws.id, ahora, waId);
+    // Lo anotado mientras no tenía cuenta es de quien se acaba de identificar.
+    negocioRun('UPDATE whatsapp_notas SET workspace_id = ? WHERE workspace_id IS NULL AND conversation_id IN (SELECT id FROM whatsapp_conversations WHERE wa_id = ?)', ws.id, waId);
     // Una nueva vinculación necesita su propio consentimiento; las respuestas
     // pendientes de una cuenta anterior tampoco deben pasar a la nueva.
     cancelarSalidasNumero(waId, !!actual, ahora);
@@ -375,6 +386,10 @@ export interface ConversacionRow {
   persona_fija: number | null;
   /** El negocio de captación que escribe. */
   negocio_slug: string | null;
+  /** Ha pedido que no se le escriba. Solo lo levanta que vuelva a aceptar los avisos. */
+  baja_at: number | null;
+  /** Una reclamación o una petición sobre sus datos, hasta que una persona la resuelve. */
+  prioritaria_at: number | null;
   created_at: number;
   updated_at: number;
 }
@@ -472,6 +487,8 @@ export interface Entrada {
   texto?: string;
   botonId?: string;
   citaWamid?: string;
+  /** Lo escrito y firmado por el número. Un permiso solo se retira con esto, nunca con lo que diga el bot. */
+  textoFirmado?: string;
 }
 
 /** Lo que parece un PIN: «pin 123456» o solo cifras (4 a 12), con o sin espacios. */
@@ -602,6 +619,23 @@ function atenderSinCuenta(conv: ConversacionRow, e: Entrada, texto: string, prim
   return true;
 }
 
+/**
+ * Lo que pide el cliente y tiene que durar: que no se le escriba, y una reclamación
+ * o una petición sobre sus datos, que tienen plazo legal. Se guarda al llegar: si se
+ * dedujera de los últimos mensajes, dejaría de verse cuando llegaran otros.
+ */
+function anotarPeticion(conv: ConversacionRow, texto: string, ahora: number): void {
+  const cuenta = conv.workspace_id ? getWorkspace(conv.workspace_id) : undefined;
+  const reservado = motivoReservado(texto, cuenta);
+  if (reservado === 'datos' || reservado === 'legal') negocioRun('UPDATE whatsapp_conversations SET prioritaria_at = COALESCE(prioritaria_at, ?) WHERE id = ?', ahora, conv.id);
+  if (!retiraElPermiso(texto)) return;
+  transaction(() => {
+    if (avisosDelNumero(conv.wa_id)) anotarSistema(conv, 'Ha solicitado que no se le escriba. Los avisos por WhatsApp quedan desactivados.', ahora);
+    negocioRun('UPDATE whatsapp_conversations SET baja_at = ?, avisos_whatsapp = 0 WHERE id = ?', ahora, conv.id);
+    cancelarSalidasNumero(conv.wa_id, false, ahora);
+  });
+}
+
 const SIN_TEXTO = 'ha enviado un archivo que no se puede abrir desde aquí. Solicítaselo por correo.';
 
 /** Mensaje recibido por el bot. Idempotente por `wamid`. */
@@ -615,7 +649,8 @@ export function registrarEntrada(e: Entrada, ahora = Date.now()) {
     const deAdmin = esNumeroAdmin(e.waId);
     const sinCuenta = !deAdmin && !cuentaDeNumero(e.waId);
     // La de un negocio con propuesta no caduca: puede contestar días después y nunca le atiende el bot.
-    if (conv.estado === 'persona' && conv.persona_fija !== 1) {
+    // Tampoco una reclamación o una petición sobre sus datos: la resuelve una persona.
+    if (conv.estado === 'persona' && conv.persona_fija !== 1 && conv.prioritaria_at === null) {
       const atendida = personaHaContestado(conv.id, conv.derivada_at ?? 0);
       const bandeja = leerAjustesBandeja();
       const plazo = bandeja.cierreAutomatico ? Math.max(VUELTA_ATENDIDA_MS, bandeja.cierreHoras * HORA) : VUELTA_ATENDIDA_MS;
@@ -629,6 +664,7 @@ export function registrarEntrada(e: Entrada, ahora = Date.now()) {
     const esOpcion = e.tipo === 'boton' || e.tipo === 'lista';
     const texto = esOpcion ? (e.texto ?? e.botonId ?? '') : retirarDatos(textoSinPin(e.waId, e.texto ?? ''));
     anotarMensaje({ conversation_id: conv.id, wa_id: e.waId, direccion: 'in', autor: 'cliente', tipo: e.tipo, texto, wamid: e.wamid, cita_wamid: e.citaWamid ?? null }, ahora);
+    if (!deAdmin && !esOpcion) anotarPeticion(conv, e.textoFirmado ?? texto, ahora);
     if (sinCuenta) callar = atenderSinCuenta(getConversacion(conv.id)!, e, texto, primeraVez, ahora);
     const tras = getConversacion(conv.id)!;
     // Quien atiende desde su teléfono recibe la conversación entera, no solo el primer mensaje.
@@ -682,7 +718,7 @@ export function cambiarAvisos(waId: string, activar: boolean, ahora = Date.now()
   }
   transaction(() => {
     const { conv } = asegurarConversacion(waId, ahora);
-    negocioRun('UPDATE whatsapp_conversations SET avisos_whatsapp = ?, updated_at = ? WHERE id = ?', activar ? 1 : 0, ahora, conv.id);
+    negocioRun('UPDATE whatsapp_conversations SET avisos_whatsapp = ?, baja_at = CASE WHEN ? = 1 THEN NULL ELSE baja_at END, updated_at = ? WHERE id = ?', activar ? 1 : 0, activar ? 1 : 0, ahora, conv.id);
     if (!activar) cancelarSalidasNumero(waId, false, ahora);
   });
 }
@@ -1472,7 +1508,7 @@ export function responderACliente(conversacionId: string, texto: string, ahora =
 export function cerrarConversacion(conversacionId: string, estado: 'bot' | 'cerrada', ahora = Date.now()): ConversacionRow {
   const conv = getConversacion(conversacionId);
   if (!conv) throw noEncontrado();
-  negocioRun("UPDATE whatsapp_conversations SET estado = ?, motivo = NULL, persona_fija = CASE WHEN negocio_slug IS NULL THEN 0 ELSE persona_fija END, updated_at = ? WHERE id = ?", estado, ahora, conv.id);
+  negocioRun("UPDATE whatsapp_conversations SET estado = ?, motivo = NULL, persona_fija = CASE WHEN negocio_slug IS NULL THEN 0 ELSE persona_fija END, prioritaria_at = CASE WHEN ? = 'cerrada' THEN NULL ELSE prioritaria_at END, updated_at = ? WHERE id = ?", estado, estado, ahora, conv.id);
   return getConversacion(conv.id)!;
 }
 

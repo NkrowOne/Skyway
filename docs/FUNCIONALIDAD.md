@@ -5411,7 +5411,9 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
 
 **Bandeja** (`whatsappbandeja.ts`, `whatsappbandejaajustes.ts`, `whatsappresumen.ts`,
 `routes/whatsappbandeja.ts`). Lo que añade a cada conversación va en `whatsapp_bandeja` y
-`whatsapp_notas`, que se borran con ella y salen en la exportación de la cuenta.
+`whatsapp_notas`, que se borran con ella y salen en la exportación de la cuenta. Cada nota es
+de la cuenta que tenía entonces el número: si pasa a otra, ni se ve ni se entrega con ella, y
+las etiquetas, el tema y el resumen se vacían.
 
 - **Montones**: `por_responder` (el cliente ha escrito después de lo último que hizo el
   equipo), `en_espera`, `asistente` y `resueltas`. Se calculan con los mensajes, no se
@@ -5427,16 +5429,22 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
   48 h de la respuesta y sin enviar nada. Las horas y el texto están en los ajustes; el texto
   lo revisa Legal.
 - **Sin recordatorio** (condición de Legal): lo reservado (`motivoReservado`) y quien ha pedido que
-  no se le escriba (`pideBaja`). Tampoco se cierran automáticamente las reclamaciones, las
-  peticiones sobre datos, las de un negocio con propuesta ni las marcadas «Mantener abierta».
+  no se le escriba. Tampoco se cierran automáticamente, ni vuelven al asistente si el cliente
+  escribe, las reclamaciones y las peticiones sobre datos: la marca se guarda al llegar el
+  mensaje (`prioritaria_at`) y solo se quita al resolver la conversación. Ni se cierran las de un negocio con propuesta ni las marcadas «Mantener abierta».
   Cerrar una conversación no cierra su solicitud.
 - **Escribir primero** (`escribirPrimero`): solo a un cliente que acepta los avisos, con un
   texto de `PLANTILLAS_MENSAJE` (avisos de su servicio, nunca una oferta). El número sale de la
-  conversación. 20 al día, una vez por `Idempotency-Key`, y el permiso se comprueba otra vez al
-  enviar.
+  conversación. 20 al día y 2 por persona, una vez por `Idempotency-Key`, y el permiso se comprueba otra
+  vez al enviar.
+- **Retirar el permiso** (`retiraElPermiso`): si un cliente escribe que no se le escriba o que se
+  opone, se desactivan sus avisos, se cancela lo que esperaba en la cola y queda anotado
+  (`baja_at`) hasta que vuelva a aceptarlos. Se lee del texto firmado por Meta, no del que
+  envía el bot. Un simple «No, gracias» no lo retira, pero en los 30 días siguientes tampoco
+  se le escribe primero ni se le recuerda nada.
 - **Resumen y tema**: con la IA interna, para las que esperan una persona, con las reglas y los
   topes de la IA del bot (`usarIa`): número con cuenta, diez mensajes, 24 horas y nada
-  reservado. El tema sale de una lista cerrada. No cambian el estado ni envían nada.
+  reservado. Uno por mensaje del cliente, también si falla. El tema sale de una lista cerrada. No cambian el estado ni envían nada.
 
 **Avisos a la administración** (`avisarAdminWhatsapp`, sin repetir por
 clave): derivaciones, bloqueos, pagos recibidos, altas que piden atención y

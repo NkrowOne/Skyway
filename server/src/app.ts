@@ -198,9 +198,9 @@ function esErrorInterno(err: unknown): boolean {
   return typeof e?.errno === 'number';
 }
 
-/** Ruta para el registro, sin los tokens de los enlaces públicos (`by-token/<token>`, `altas/<token>`). */
+/** Ruta para el registro, sin los tokens de los enlaces públicos (`by-token/<token>`, `altas/<token>`) ni lo que se busca, que suele ser un nombre o un teléfono. */
 export function ocultarTokensDeRuta(url: string): string {
-  return url.replace(/\/(by-token|altas)\/[A-Za-z0-9_-]{20,}/g, '/$1/***');
+  return url.replace(/\/(by-token|altas)\/[A-Za-z0-9_-]{20,}/g, '/$1/***').replace(/([?&]buscar=)[^&]+/g, '$1***');
 }
 
 export function buildApp(): FastifyInstance {

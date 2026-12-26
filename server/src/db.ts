@@ -7452,6 +7452,9 @@ function ensureWhatsappSchema(): void {
   ensureColumn('whatsapp_conversations', 'persona_fija', 'INTEGER');
   // El negocio de captación que escribe, si se reconoce su teléfono.
   ensureColumn('whatsapp_conversations', 'negocio_slug', 'TEXT');
+  // Lo que ha pedido el cliente y no puede depender de cuántos mensajes lleguen después.
+  ensureColumn('whatsapp_conversations', 'baja_at', 'INTEGER');
+  ensureColumn('whatsapp_conversations', 'prioritaria_at', 'INTEGER');
   // Todas las cuentas que ya existían reciben su código (idempotente: solo las que no lo tienen).
   const sinCodigo = stmt('SELECT id FROM workspaces WHERE client_code IS NULL').all() as { id: string }[];
   for (const w of sinCodigo) asignarCodigoCliente(w.id);
@@ -7479,6 +7482,7 @@ function ensureWhatsappBandejaSchema(): void {
     CREATE TABLE IF NOT EXISTS whatsapp_notas (
       id TEXT PRIMARY KEY,
       conversation_id TEXT NOT NULL REFERENCES whatsapp_conversations(id) ON DELETE CASCADE,
+      workspace_id TEXT,
       texto TEXT NOT NULL,
       autor TEXT NOT NULL,
       created_at INTEGER NOT NULL

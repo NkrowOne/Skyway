@@ -52,6 +52,8 @@ const MENSAJES_RESERVA = 20;
 const DIAS_RESERVA = 30;
 export const MAX_ETIQUETAS = 8;
 export const MENSAJES_NUEVOS_AL_DIA = 20;
+/** A una misma persona. */
+const MENSAJES_NUEVOS_POR_CLIENTE = 2;
 
 export const MONTONES = ['por_responder', 'en_espera', 'asistente', 'resueltas'] as const;
 export type Monton = (typeof MONTONES)[number];
@@ -113,18 +115,23 @@ function montonDe(f: Fila): Monton {
   return (f.last_inbound_at ?? 0) > atendidaHasta(f) ? 'por_responder' : 'en_espera';
 }
 
-type Reserva = MotivoAMano | 'baja' | null;
-const reservas = new Map<string, { hasta: number; ws: string | null; motivo: Reserva }>();
+interface Reserva {
+  motivo: MotivoAMano | null;
+  /** Ha dicho que no: ni recordatorio ni un mensaje nuevo, aunque además escriba de algo reservado. */
+  rechaza: boolean;
+}
+const reservas = new Map<string, { hasta: number; ws: string | null; reserva: Reserva }>();
 
 /**
- * Por qué no se le puede insistir: lo que ha escrito es reservado o ha pedido que
- * no se le escriba. Se recuerda hasta su siguiente mensaje: la bandeja se pide cada
- * pocos segundos.
+ * Por qué no se le puede insistir: lo que ha escrito hace poco es reservado o es un
+ * «no». Lo que no puede caducar (una baja, una reclamación) se guarda al llegar, en
+ * `registrarEntrada`. Se recuerda hasta su siguiente mensaje: la bandeja se pide
+ * cada pocos segundos.
  */
 function reservaDe(f: Fila, ahora: number): Reserva {
   const hasta = f.last_inbound_at ?? 0;
   const vista = reservas.get(f.id);
-  if (vista && vista.hasta === hasta && vista.ws === f.workspace_id) return vista.motivo;
+  if (vista && vista.hasta === hasta && vista.ws === f.workspace_id) return vista.reserva;
   const ws = f.workspace_id ? getWorkspace(f.workspace_id) : undefined;
   const textos = negocioAll<{ texto: string }>(
     "SELECT texto FROM whatsapp_messages WHERE conversation_id = ? AND autor = 'cliente' AND created_at >= ? AND texto <> '' ORDER BY created_at DESC LIMIT ?",
@@ -132,15 +139,23 @@ function reservaDe(f: Fila, ahora: number): Reserva {
     ahora - DIAS_RESERVA * DIA,
     MENSAJES_RESERVA,
   ).map((m) => m.texto);
-  const motivos = textos.map((t): Reserva => motivoReservado(t, ws) ?? (pideBaja('', t) ? 'baja' : null)).filter((m) => m !== null);
+  const motivos = textos.map((t) => motivoReservado(t, ws)).filter((m) => m !== null);
   // Lo que tiene plazo legal manda sobre lo demás.
-  const motivo = motivos.find((m) => m === 'datos' || m === 'legal') ?? motivos[0] ?? null;
+  const reserva: Reserva = { motivo: motivos.find((m) => m === 'datos' || m === 'legal') ?? motivos[0] ?? null, rechaza: textos.some((t) => pideBaja('', t)) };
   if (reservas.size > 1000) reservas.clear();
-  reservas.set(f.id, { hasta, ws: f.workspace_id, motivo });
-  return motivo;
+  reservas.set(f.id, { hasta, ws: f.workspace_id, reserva });
+  return reserva;
 }
 
-const esPrioritaria = (r: Reserva): boolean => r === 'datos' || r === 'legal';
+/** Una reclamación o una petición sobre sus datos. */
+function esPrioritaria(f: Fila, ahora: number): boolean {
+  if (f.prioritaria_at !== null) return true;
+  const motivo = f.estado === 'persona' ? reservaDe(f, ahora).motivo : null;
+  return motivo === 'datos' || motivo === 'legal';
+}
+
+/** No se le escribe sin que escriba antes: ni un recordatorio ni un mensaje nuevo. */
+const noEscribirle = (f: Fila, ahora: number): boolean => f.baja_at !== null || reservaDe(f, ahora).rechaza;
 
 // ---------- recordatorio y cierre ----------
 
@@ -162,15 +177,14 @@ function plazosDe(f: Fila, a: AjustesBandeja, silencio: Silencio, ahora: number)
   if (!a.cierreAutomatico || f.mantener_abierta || f.enviando_at || f.negocio_slug || montonDe(f) !== 'en_espera' || esNumeroAdmin(f.wa_id)) return nada;
   const nuestra = atendidaHasta(f);
   if (!nuestra) return nada;
-  const reserva = reservaDe(f, ahora);
-  // Una reclamación o una petición sobre sus datos la cierra siempre una persona.
-  if (esPrioritaria(reserva)) return nada;
+  // La cierra siempre una persona.
+  if (esPrioritaria(f, ahora)) return nada;
   // Una que se ha vuelto a abrir cuenta desde entonces: con la fecha de la respuesta se cerraría al momento.
   const desde = Math.max(nuestra, f.derivada_at ?? 0);
   const cliente = f.last_inbound_at ?? 0;
   const recordada = (f.recordatorio_at ?? 0) > cliente;
   // Solo tras una respuesta: a quien se ha escrito primero no se le insiste.
-  const cabe = a.recordatorio && !reserva && !recordada && (f.persona_at ?? 0) > cliente && nuestra === f.persona_at;
+  const cabe = a.recordatorio && !reservaDe(f, ahora).motivo && !noEscribirle(f, ahora) && !recordada && (f.persona_at ?? 0) > cliente && nuestra === f.persona_at;
   return { recordatorio: cabe ? horaDelRecordatorio(cliente, desde, a.recordatorioHoras, silencio) : null, cierre: desde + a.cierreHoras * HORA };
 }
 
@@ -214,10 +228,10 @@ function resolver(f: ConversacionRow, por: 'persona' | 'automatico', ahora: numb
   if (por === 'automatico') auditSystem('whatsapp_cierre_automatico', 'sin respuesta del cliente', { type: 'whatsapp_conversacion', id: f.id });
 }
 
-/** Notas y resúmenes caducan como los mensajes. Con cuenta, las notas duran lo que su conversación (Legal, 26-12-2026). */
+/** Notas y resúmenes caducan como los mensajes. Las de la cuenta que hoy tiene la conversación duran lo que ella (Legal, 26-12-2026). */
 function purgarBandeja(ahora: number): void {
   const antes = ahora - RETENCION_MENSAJES_MS;
-  negocioRun('DELETE FROM whatsapp_notas WHERE created_at < ? AND conversation_id IN (SELECT id FROM whatsapp_conversations WHERE workspace_id IS NULL)', antes);
+  negocioRun('DELETE FROM whatsapp_notas WHERE created_at < ? AND NOT EXISTS (SELECT 1 FROM whatsapp_conversations c WHERE c.id = whatsapp_notas.conversation_id AND c.workspace_id = whatsapp_notas.workspace_id)', antes);
   negocioRun('UPDATE whatsapp_bandeja SET resumen = NULL, tema = NULL, resumen_at = NULL WHERE resumen_at < ?', antes);
 }
 
@@ -227,7 +241,6 @@ const etiquetasDe = (f: Pick<BandejaRow, 'etiquetas'>): string[] => safeParse<st
 
 function vistaFila(f: Fila, a: AjustesBandeja, silencio: Silencio, ahora: number) {
   const monton = montonDe(f);
-  const reserva = f.estado === 'persona' ? reservaDe(f, ahora) : null;
   const plazos = plazosDe(f, a, silencio, ahora);
   // Lo anterior a pasar al equipo ya lo contestó el asistente.
   const espera =
@@ -237,7 +250,7 @@ function vistaFila(f: Fila, a: AjustesBandeja, silencio: Silencio, ahora: number
   return {
     ...vistaConversacion(f),
     monton,
-    prioritaria: esPrioritaria(reserva),
+    prioritaria: esPrioritaria(f, ahora),
     /** Desde cuándo espera el cliente una respuesta. */
     esperaDesde: espera,
     noLeida: (f.last_inbound_at ?? 0) > f.leida_at && monton !== 'resueltas',
@@ -335,7 +348,8 @@ export function detalleBandeja(id: string, ahora = Date.now()) {
     conversacion: vistaFila(f, leerAjustesBandeja(), leerAjustesWhatsapp().silencio, ahora),
     resumen: f.resumen ? { texto: f.resumen, fecha: f.resumen_at } : null,
     envios: enviosDe(f.id, ahora - 7 * DIA),
-    notas: negocioAll<NotaRow>('SELECT id, texto, autor, created_at FROM whatsapp_notas WHERE conversation_id = ? ORDER BY created_at', f.id).map(vistaNota),
+    // Las de la cuenta que la tiene hoy: un número puede haber sido antes de otra.
+    notas: negocioAll<NotaRow>('SELECT id, texto, autor, created_at FROM whatsapp_notas WHERE conversation_id = ? AND workspace_id IS ? ORDER BY created_at', f.id, f.workspace_id).map(vistaNota),
   };
 }
 
@@ -393,9 +407,9 @@ export function guardarEtiquetas(id: string, etiquetas: string[]): string[] {
 }
 
 export function crearNota(id: string, texto: string, autor: string, ahora = Date.now()) {
-  exigirFila(id);
+  const { workspace_id } = exigirFila(id);
   const nota: NotaRow = { id: newId('wan'), texto: retirarDatos(texto), autor, created_at: ahora };
-  negocioRun('INSERT INTO whatsapp_notas (id, conversation_id, texto, autor, created_at) VALUES (?, ?, ?, ?, ?)', nota.id, id, nota.texto, nota.autor, nota.created_at);
+  negocioRun('INSERT INTO whatsapp_notas (id, conversation_id, workspace_id, texto, autor, created_at) VALUES (?, ?, ?, ?, ?, ?)', nota.id, id, workspace_id, nota.texto, nota.autor, nota.created_at);
   return vistaNota(nota);
 }
 
@@ -423,8 +437,9 @@ const quedanHoy = (ahora: number): number => Math.max(0, MENSAJES_NUEVOS_AL_DIA 
 
 /** Por qué no se le puede escribir primero; null si se puede. */
 function impedimento(f: Fila, ahora: number): string | null {
+  if (noEscribirle(f, ahora)) return 'Ha pedido que no se le escriba.';
   if (!avisosDelNumero(f.wa_id)) return 'No ha aceptado recibir avisos por WhatsApp.';
-  if (reservaDe(f, ahora) === 'baja') return 'Ha pedido que no se le escriba.';
+  if (contarIntentos(INTENTO_NUEVO, f.id, ahora - DIA) >= MENSAJES_NUEVOS_POR_CLIENTE) return `Ya ha recibido ${MENSAJES_NUEVOS_POR_CLIENTE} mensajes nuevos en las últimas 24 horas.`;
   return null;
 }
 
@@ -453,6 +468,7 @@ export function escribirPrimero(m: { conversacionId: string; plantilla: Plantill
     if (no) throw new WhatsappError(409, 'sin_permiso', no);
     if (quedanHoy(ahora) === 0) throw new WhatsappError(429, 'tope_mensajes', `Se ha alcanzado el máximo de ${MENSAJES_NUEVOS_AL_DIA} mensajes nuevos al día.`);
     registrarIntento(INTENTO_NUEVO, 'todos', ahora);
+    registrarIntento(INTENTO_NUEVO, f.id, ahora);
     encolarSalida({ waId: f.wa_id, texto: PLANTILLAS_MENSAJE[m.plantilla].texto, tipo: 'aviso_cliente', conversationId: f.id }, clave, ahora);
     // Lo que conteste lo atiende el equipo, que es quien ha escrito, aunque tarde.
     if (f.estado !== 'persona') negocioRun("UPDATE whatsapp_conversations SET estado = 'persona', motivo = NULL, derivada_at = NULL, persona_fija = 1, updated_at = ? WHERE id = ?", ahora, f.id);
@@ -469,11 +485,11 @@ export const TEMAS = ['Web', 'Correo', 'Dominio', 'Factura', 'Presupuesto', 'Cam
 export function pendientesDeResumen(limite: number, ahora = Date.now()): ConversacionRow[] {
   if (!leerAjustesBandeja().resumenAutomatico || !leerAjustesWhatsapp().activo) return [];
   return negocioAll<Fila>(`SELECT ${CAMPOS} WHERE c.estado = 'persona' AND c.workspace_id IS NOT NULL AND c.last_inbound_at > COALESCE(b.resumen_at, 0) AND c.last_inbound_at < ? ORDER BY c.last_inbound_at LIMIT 50`, ahora - MIN)
-    .filter((f) => montonDe(f) === 'por_responder' && !reservaDe(f, ahora))
+    .filter((f) => montonDe(f) === 'por_responder' && !esPrioritaria(f, ahora) && !reservaDe(f, ahora).motivo && !noEscribirle(f, ahora))
     .slice(0, limite);
 }
 
-/** `resumen` nulo: no se ha podido hacer. La fecha se anota igual, para no repetirlo hasta que vuelva a escribir. */
-export function guardarResumen(id: string, r: { resumen: string; tema: (typeof TEMAS)[number] } | null, ahora = Date.now()): void {
-  if (getConversacion(id)) anotar(id, { resumen: r?.resumen ?? null, tema: r?.tema ?? null, resumen_at: ahora });
+/** `resumen` nulo: no se ha podido hacer. La fecha se anota igual, para no repetirlo hasta que vuelva a escribir. Si mientras tanto ha cambiado de cuenta, no se guarda. */
+export function guardarResumen(c: ConversacionRow, r: { resumen: string; tema: (typeof TEMAS)[number] } | null, ahora = Date.now()): void {
+  if (getConversacion(c.id)?.workspace_id === c.workspace_id) anotar(c.id, { resumen: r?.resumen ?? null, tema: r?.tema ?? null, resumen_at: ahora });
 }
