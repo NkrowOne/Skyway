@@ -682,6 +682,13 @@ describe('página del dominio (portal)', () => {
       expect(mw.calls.at(-1)!.body).toEqual({ ttlHours: 24 });
     });
 
+    it('dice si ya le llega el correo, aunque la web siga sin publicarse', async () => {
+      expect((await verAlta(token)).activarCorreo.recibe).toBe(false);
+      mw.dnsDelDominio.set(d, { txt: true, mx: true });
+      await altasTick(Date.now() + 20 * 60_000);
+      expect(await verAlta(token)).toMatchObject({ estado: 'publicando', activarCorreo: { buzones: [{ estado: 'pendiente' }], recibe: true } });
+    });
+
     it('el titular recibe un solo aviso de que se ha creado, por si no ha sido él', async () => {
       const avisos = () => correosA(email).filter((c) => c.subject.startsWith(`Contraseña creada: info@${d}`));
       expect((await activar('contrasena', { buzon: `info@${d}`, contrasena: BUENA })).status).toBe(200);

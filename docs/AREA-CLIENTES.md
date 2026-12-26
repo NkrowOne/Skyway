@@ -726,7 +726,8 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
     - `dominioSinRegistrar`: el registro de su terminación dice que ese dominio no existe (mal
       escrito o recién comprado). Se le avisa y puede continuar; si no se ha podido saber, `false`.
     - `activarCorreo`: `null` hasta que están creados todos sus buzones (y si deja el correo en
-      su proveedor), o `{ buzones: [{ email, estado }], correoWeb }`. `estado` es `pendiente` (falta
+      su proveedor), o `{ buzones: [{ email, estado }], correoWeb, recibe }`. `recibe` es `true` cuando el DNS ya
+      trae aquí los mensajes, aunque la web siga sin publicarse. `estado` es `pendiente` (falta
       la contraseña), `creada` (la ha creado aquí) o `suya` (un buzón que ya utilizaba). `correoWeb`
       es la dirección de su correo web, solo sin contraseñas pendientes.
     - `POST …/contrasena` (`{ buzon, contrasena }`), una vez por buzón y también con el alta
