@@ -747,6 +747,8 @@ describe('la confirmación de lo que ha aceptado', () => {
     expect(llevaLoAceptado(aviso)).toBe(true);
     const limite = new Date(filas('atascado.es')[0].created_at + DAY).toLocaleTimeString('es-ES', { timeZone: 'Europe/Madrid', hour: '2-digit', minute: '2-digit' });
     expect(aviso.paragraphs[1]).toContain(`a las ${limite}**`);
+    // El texto para copiar va entero: sin el dominio, la cuota y la fecha, la confirmación quedaría incompleta.
+    for (const dato of ['atascado.es', '12,00', 'Desde: ']) expect(aviso.paragraphs[2]).toContain(dato);
     // Con la alerta ya creada, no se repite.
     fireWorkspaceAlert({ workspaceId: c.ws.id, severity: 'warning', type: 'negocio', title: aviso.heading, message: '', dedupeKey: aviso.dedupeKey });
     await trasladosEntradaTick(Date.now() + 14 * HORA, true);
@@ -766,6 +768,18 @@ describe('la confirmación de lo que ha aceptado', () => {
     falso.sinDireccion = false;
     await trasladosEntradaTick(Date.now() + 1.1 * HORA, true);
     expect(falso.correos.map(llevaLoAceptado)).toEqual([true]);
+  });
+
+  it('si ya ha llegado y no hay dirección, el aviso no promete un correo que no va a salir', async () => {
+    const c = cuenta();
+    falso.sinCorreo = true;
+    await pedir(c, 'llegado.es');
+    falso.sinDireccion = true;
+    dd.enCuenta.set('llegado.es', { status: 'active', tsExpir: fecha(200) });
+    await trasladosEntradaTick(Date.now() + 0.5 * HORA, true);
+    expect(filas('llegado.es')[0].estado).toBe('hecho');
+    expect(falso.avisos).toMatchObject([{ subject: 'Confirmación de un traslado sin enviar: llegado.es' }]);
+    expect(falso.avisos[0].paragraphs[0]).toBe('Ha solicitado un traslado y su cuenta no tiene una dirección de correo a la que escribirle.');
   });
 
   it('dice la versión que aceptó, aunque se haya publicado otra antes de salir', async () => {

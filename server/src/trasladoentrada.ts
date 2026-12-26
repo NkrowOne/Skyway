@@ -522,6 +522,8 @@ async function avisarSinConfirmar(f: Fila, ws: WorkspaceRow, ahora: number, sinD
     paragraphs: [
       `Ha solicitado un traslado y ${motivo}.${sigue}`,
       `La ley exige que lo reciba en 24 horas. **${ahora < limite ? `Envíaselo antes del ${fechaLargaMadrid(limite)} a las ${diaYHoraMadrid(limite).slice(11, 16)}` : 'El plazo ha terminado: envíaselo hoy'}**, con este texto:`,
+      // Lo que hay que copiar va entero en el texto: el dominio, la cuota y la fecha no pueden quedarse en el resumen.
+      `Has solicitado el traslado de ${f.dominio} a ${brandName()}. ${details.map((d) => `${d.label}: ${d.value}`).join('. ')}.`,
       ...paragraphs,
     ],
     details: [{ label: 'Cuenta', value: ws.name }, { label: 'Dominio', value: f.dominio }, ...details],
@@ -1003,7 +1005,8 @@ async function terminado(f: Fila, ws: WorkspaceRow, { expiraMs, anioCargado }: D
   // Ha llegado antes de que saliera ningún correo que lo diga.
   const sinConfirmar = f.quote_id === null && f.aceptado_at === null;
   const { correo } = await direccionDeAviso(ws);
-  if (!correo) return sinConfirmar ? avisarSinConfirmar(f, ws, Date.now(), true) : undefined;
+  // Ya ha llegado: el aviso no puede decir que el correo saldrá solo.
+  if (!correo) return sinConfirmar ? avisarSinConfirmar({ ...f, estado: 'hecho' }, ws, Date.now(), true) : undefined;
   const r = await sendBrandMail({
     to: correo,
     subject: `El dominio ${f.dominio} ya está en Nubimio`,
