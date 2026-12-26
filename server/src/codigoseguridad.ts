@@ -146,7 +146,7 @@ export async function pedirCodigoSeguridad(user: UserRow, ws: WorkspaceRow, ambi
   const movil = movilParaCodigos(ws.id, user.id);
   const destino = movil?.numero ?? user.email;
   exigirSinBloqueo(destino, ahora);
-  const ultimo = negocioGet<{ enviado_at: number }>('SELECT enviado_at FROM codigos_seguridad WHERE user_id = ? AND cerrado = 0 ORDER BY id DESC LIMIT 1', user.id);
+  const ultimo = negocioGet<{ enviado_at: number }>('SELECT enviado_at FROM codigos_seguridad WHERE user_id = ? AND ambito = ? AND cerrado = 0 ORDER BY id DESC LIMIT 1', user.id, ambito);
   if (ultimo && ahora - ultimo.enviado_at < ESPERA_MS) throw new SmsError(429, 'codigo_espera', 'Acabamos de enviarte un código. Espera un minuto antes de solicitar otro.');
   const recientes = negocioGet<{ n: number }>('SELECT COUNT(*) AS n FROM codigos_seguridad WHERE user_id = ? AND enviado_at > ?', user.id, ahora - 60 * MINUTO)!.n;
   if (recientes >= TOPE_CORREOS_HORA) throw new SmsError(429, 'codigo_tope', 'Has solicitado demasiados códigos. Inténtalo de nuevo más tarde.');
@@ -187,6 +187,15 @@ export async function pedirCodigoSeguridad(user: UserRow, ws: WorkspaceRow, ambi
     negocioRun('UPDATE codigos_seguridad SET cerrado = 1 WHERE id = ?', id);
     throw err;
   }
+}
+
+/** El código que se le acaba de enviar y aún puede escribir; `null` si toca enviar otro. */
+export function codigoReciente(user: UserRow, ambito: Ambito, ahora = Date.now()): CodigoEnviado | null {
+  const fila = negocioGet<CodigoRow>(
+    'SELECT id, canal, destino, hash, enviado_at FROM codigos_seguridad WHERE user_id = ? AND ambito = ? AND cerrado = 0 AND intentos < ? AND enviado_at > ? ORDER BY id DESC LIMIT 1',
+    user.id, ambito, MAX_INTENTOS, ahora - ESPERA_MS,
+  );
+  return fila ? { canal: fila.canal, destino: fila.canal === 'sms' ? movilTapado(fila.destino) : correoTapado(fila.destino), caduca: fila.enviado_at + MINUTOS_CODIGO * MINUTO } : null;
 }
 
 /** Comprueba el código y devuelve por dónde llegó. El intento se gasta antes de comparar. */

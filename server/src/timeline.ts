@@ -313,6 +313,8 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   },
   password_link_requested: { cat: 'account', admin: 'Enlace para restablecer la contraseña solicitado' },
   login: { cat: 'account', admin: 'Inicio de sesión' },
+  login_codigo: { cat: 'account', admin: 'Código solicitado al iniciar sesión' },
+  equipos_olvidados: { cat: 'account', admin: 'Equipos recordados eliminados', cliente: fijo('Equipos recordados eliminados') },
   login_sso: { cat: 'account', admin: 'Inicio de sesión desde el Área de clientes' },
   portal_sso: { cat: 'account', admin: 'Acceso al panel desde el Área de clientes' },
   cuenta_correo: { cat: 'account', admin: 'Correo abierto con la cuenta' },

@@ -1105,5 +1105,13 @@ Verificación del móvil; apagado de fábrica), lo delicado pide además un cód
 - **Móvil perdido.** Lo quita una persona con su sesión en la ficha del cliente, «Móvil verificado»
   (`DELETE /api/workspaces/:id/movil-verificado`), y se avisa al cliente por correo.
 
+**En el panel de Skyway** (`accesopanel.ts`), a quien no es administrador se le pide también al entrar
+con contraseña: si no, «Recuperar el acceso» abriría con el buzón lo mismo que el Área protege.
+`POST /api/auth/login` devuelve entonces `{ codigo: { solicitud, canal, destino, caduca } }` y ninguna
+sesión; se entra con `POST /api/auth/login/codigo` (`{ solicitud, codigo, recordar? }`) y se reenvía con
+`/reenviar`. No se pide con una llave de acceso ni con un código de recuperación. Un equipo recordado
+no lo pide en 30 días; se olvida al cambiar la contraseña, con «Olvidar todos» en Mi perfil, o si se
+recordó con un código del correo y después se verifica el móvil.
+
 Motivos: NIST SP 800-63B-4 admite el SMS como segundo factor «restringido» y descarta el correo
 como tal; OWASP pide el factor en vigor para cambiarlo por otro y avisar de cada cambio.

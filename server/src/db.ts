@@ -1910,6 +1910,7 @@ export function revocarCredencialesDeUsuario(userId: string): { tokens: number; 
     stmt('UPDATE alojamiento_keys SET revoked_at = ? WHERE created_by = ? AND revoked_at IS NULL').run(now(), userId);
     // Las sesiones del panel de Nubimio ya caen con el epoch; se borran para no dejar rastro.
     stmt('DELETE FROM gestion_sessions WHERE user_id = ?').run(userId);
+    stmt('DELETE FROM equipos_recordados WHERE user_id = ?').run(userId);
     return {
       tokens: stmt('DELETE FROM api_tokens WHERE user_id = ?').run(userId).changes,
       llaves: stmt('DELETE FROM passkeys WHERE user_id = ?').run(userId).changes,
@@ -7676,6 +7677,15 @@ function ensureSmsSchema(): void {
     );
     CREATE INDEX IF NOT EXISTS idx_pases_seguridad_user ON pases_seguridad(user_id);
     CREATE INDEX IF NOT EXISTS idx_pases_seguridad_ws ON pases_seguridad(workspace_id);
+    -- Equipos en los que el panel no vuelve a pedir el código en 30 días.
+    CREATE TABLE IF NOT EXISTS equipos_recordados (
+      hash TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      epoch INTEGER NOT NULL,
+      canal TEXT NOT NULL,
+      creado_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_equipos_recordados_user ON equipos_recordados(user_id, creado_at);
   `);
   ensureColumn('sms_envios', 'uso', "TEXT NOT NULL DEFAULT 'movil'");
   // Quién lo verificó: los códigos de otra persona de la cuenta no van a su móvil (Legal, 26-12-2026).
