@@ -458,6 +458,7 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   transfer_domain_allowed: { cat: 'billing', admin: 'Traslado automático de un dominio autorizado' },
   transfer_domain_revoked: { cat: 'billing', admin: 'Autorización de traslado automático retirada' },
   domain_dns_disconnected: { cat: 'billing', admin: 'El dominio ha pasado a otra cuenta: esta deja de administrar su DNS' },
+  domain_transfer_code_sent: { cat: 'billing', admin: 'Código de traslado entregado al registrador' },
   domain_transfer_status: { cat: 'billing', admin: 'Estado del traslado de un dominio en el registrador' },
   domain_transfer_undone: { cat: 'billing', admin: 'El dominio sigue en el registrador: continúan los avisos' },
   domain_nameservers_fixed: { cat: 'billing', admin: 'Servidores de nombres del dominio corregidos en el registrador' },
