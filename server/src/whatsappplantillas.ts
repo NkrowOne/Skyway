@@ -13,9 +13,9 @@ import { safeParse } from './util';
  * teléfono de la ficha basta para vincular la cuenta, y ese número puede haber cambiado de manos.
  */
 export const PLANTILLAS_MENSAJE = {
-  novedades: { titulo: 'Novedades de una consulta', nombre: 'nubimio_consulta', texto: 'Cuenta de {{1}} en Nubimio: hemos revisado la consulta que enviaste. Responde a este mensaje y te indicamos el resultado.' },
-  falta_dato: { titulo: 'Falta un dato', nombre: 'nubimio_falta_dato', texto: 'Cuenta de {{1}} en Nubimio: necesitamos un dato para continuar con la solicitud que enviaste. Responde a este mensaje y te indicamos cuál es.' },
-  trabajo_terminado: { titulo: 'Trabajo terminado', nombre: 'nubimio_cambio_terminado', texto: 'Cuenta de {{1}} en Nubimio: hemos terminado el cambio que solicitaste. Revísalo e indícanos en este chat si todo es correcto.' },
+  novedades: { titulo: 'Novedades de una consulta', nombre: 'nubimio_consulta', texto: 'Cuenta de {{1}} en Nubimio: hemos revisado la consulta que enviaste. Responde a este mensaje y te indicaremos el resultado.' },
+  falta_dato: { titulo: 'Falta un dato', nombre: 'nubimio_falta_dato', texto: 'Cuenta de {{1}} en Nubimio: necesitamos un dato para continuar con la solicitud que enviaste. Responde a este mensaje y te indicaremos cuál es.' },
+  trabajo_terminado: { titulo: 'Trabajo terminado', nombre: 'nubimio_cambio_terminado', texto: 'Cuenta de {{1}} en Nubimio: hemos terminado el cambio que solicitaste. Revísalo y confirma en este chat si todo es correcto.' },
 } as const;
 export type PlantillaMensaje = keyof typeof PLANTILLAS_MENSAJE;
 export const CLAVES_PLANTILLA = Object.keys(PLANTILLAS_MENSAJE) as [PlantillaMensaje, ...PlantillaMensaje[]];

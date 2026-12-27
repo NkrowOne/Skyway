@@ -409,7 +409,7 @@ describe('escribir primero', () => {
     const [m] = enviarCola(T0 + 1);
     expect(m.plantilla).toEqual({ nombre: 'nubimio_consulta', idioma: 'es', variables: ['Panadería 002'] });
     // Lo que se guarda y se ve en la bandeja es lo que le llega. Nunca su código: basta para vincularse con el teléfono de la ficha.
-    expect(m.texto).toBe('Cuenta de Panadería 002 en Nubimio: hemos revisado la consulta que enviaste. Responde a este mensaje y te indicamos el resultado.');
+    expect(m.texto).toBe('Cuenta de Panadería 002 en Nubimio: hemos revisado la consulta que enviaste. Responde a este mensaje y te indicaremos el resultado.');
     expect(JSON.stringify(m)).not.toMatch(/NB-/);
     escribe('34600000002', 'Dime', T0 + 30 * HORA);
     expect(vista(id, T0 + 30 * HORA).monton).toBe('por_responder');

@@ -91,14 +91,14 @@ function resumen(ahora: number): RespuestaAdmin {
     presupuestos && `${cuantas(presupuestos, 'presupuesto', 'presupuestos')} sin respuesta del cliente`,
     altas && `${cuantas(altas, 'alta', 'altas')} por revisar`,
   ].filter((x): x is string => !!x);
-  return { texto: puntos.length ? ['Esto es lo que hay pendiente:', ...lineas(puntos)].join('\n') : 'No hay nada pendiente.' };
+  return { texto: puntos.length ? ['Asuntos pendientes:', ...lineas(puntos)].join('\n') : 'No hay nada pendiente.' };
 }
 
 function pendientes(): RespuestaAdmin {
   const convs = esperanPersona();
   if (!convs.length) return { texto: 'No hay conversaciones esperando a una persona.' };
   return {
-    texto: [`${cuantas(convs.length, 'conversación espera', 'conversaciones esperan')} a una persona:`, ...lineas(convs.map((c) => `${quienEs(c)}: ${c.motivo ?? 'sin motivo'}`)), '', 'Elige una para leerla y contestar.'].join('\n'),
+    texto: [`${cuantas(convs.length, 'conversación espera', 'conversaciones esperan')} a una persona:`, ...lineas(convs.map((c) => `${quienEs(c)}: ${c.motivo ?? 'sin motivo'}`)), '', 'Elige una para leerla y responder.'].join('\n'),
     filas: convs.slice(0, FILAS).map((c) => ({ id: idConsulta('conversacion', c.id), titulo: c.workspace_id ? (getWorkspace(c.workspace_id)?.name ?? quienEs(c)) : quienEs(c), descripcion: c.motivo ?? undefined })),
   };
 }
@@ -159,7 +159,7 @@ function presupuestos(ahora: number): RespuestaAdmin {
     [q.onceTotalCents && euros(q.onceTotalCents), q.monthlyTotalCents && `${euros(q.monthlyTotalCents)} al mes`, q.yearlyTotalCents && `${euros(q.yearlyTotalCents)} al año`].filter(Boolean).join(' + ');
   return {
     texto: [
-      `${cuantas(enviados.length, 'presupuesto espera', 'presupuestos esperan')} la respuesta del cliente:`,
+      `${cuantas(enviados.length, 'presupuesto pendiente', 'presupuestos pendientes')} de respuesta del cliente:`,
       ...lineas(enviados.map((q) => linea(q.workspaceName ?? q.customerName, importe(q), q.validUntil && q.validUntil < ahora ? 'caducado' : q.viewedAt ? 'lo ha abierto' : 'sin abrir'))),
     ].join('\n'),
     ...enlaceA('Ver presupuestos', '/panel/presupuestos'),

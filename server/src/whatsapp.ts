@@ -318,7 +318,7 @@ function vincular(ws: WorkspaceRow, waId: string, metodo: 'telefono' | 'correo',
       preheader: 'Aviso de seguridad: se ha vinculado un número a tu cuenta.',
       paragraphs: [
         saludoCorreo(ws.contact_name || ws.name),
-        `Se ha vinculado el ${numeroOUsuario(waId)} a tu cuenta de Nubimio para atenderte por WhatsApp. Si no has sido tú, responde a este correo y lo desvincularemos.`,
+        `Se ha vinculado el ${numeroOUsuario(waId)} a tu cuenta de Nubimio para atenderte por WhatsApp. Si no has sido tú, responde a este correo para desvincularlo.`,
       ],
       kind: 'whatsapp_vinculado',
       workspaceId: ws.id,
