@@ -71,14 +71,17 @@ const sinRespuesta = () => new TrasladoError(502, 'transfer_unavailable', 'El re
 const noDisponible = () => new TrasladoError(409, 'transfer_not_available', 'En este momento no se puede solicitar el traslado en línea.');
 const enRevision = () => new TrasladoError(409, 'transfer_review', 'Estamos revisando el traslado. Te escribiremos cuando puedas continuar.');
 
-/** Lo que contesta Cloudflare, en lo que puede hacer el cliente. Lo demás es `noAdmitido`. */
+/**
+ * Lo que contesta Cloudflare, en lo que puede hacer el cliente. Lo demás es `noAdmitido`. Los de otro fichero van con su
+ * propia función: se importan entre sí y, según por dónde arranque, todavía no existen al leer esta tabla.
+ */
 const MOTIVOS: Record<string, () => TrasladoError> = {
   invalid_auth_code: codigoMalo,
   invalid_auth_code_format: codigoMalo,
   domain_locked: conBloqueo,
-  dnssec_enabled: conDnssec,
-  zone_not_found: sinServidores,
-  zone_status_invalid: sinServidores,
+  dnssec_enabled: () => conDnssec(),
+  zone_not_found: () => sinServidores(),
+  zone_status_invalid: () => sinServidores(),
   domain_outside_transfer_window: () => new TrasladoError(409, 'transfer_recent', 'Un .com no se puede trasladar en los 60 días siguientes a su registro o a su último traslado o cambio de titular.'),
 };
 

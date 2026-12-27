@@ -359,7 +359,8 @@ Su alojamiento, sus dominios y sus claves de alojamiento (`routes/portalcontrol.
     (`activo`, o `quitando` mientras se siga viendo) no se le dan los servidores: su dominio dejaría de funcionar al
     cambiarlos. Sin él, se crea la zona, se copian sus registros y salen los dos `nameServers` y lo `copiados`.
     `cambio`: `pendiente`, `visto` (ya los ha cambiado y Cloudflare lo comprueba) o `activo`. Hasta que los cambia, la
-    copia se repasa cada día. Si lo deja a medias se le escribe cuando ya puede continuar; sin cambiarlos en 30 días, la
+    copia se repasa cada día. Si lo deja a medias se le escribe cuando ya puede continuar (y, si esperaba a DNSSEC, cuando
+    ya puede cambiar los servidores); sin cambiarlos en 30 días, la
     zona se retira con un aviso una semana antes. Una zona que alguien usa nunca se elimina. Si la cuenta tiene un alta
     con ese dominio, comparten zona. Con el DNS aquí, sus registros se administran en «Dominios» (`externo: true`).
   - *Cuándo lo hace una persona*. `com` es `null` y queda el presupuesto de siempre, sin decir por qué: su empresa no deja
