@@ -953,6 +953,16 @@ export interface SiteState {
   limits: { siteBytes: number; fileBytes: number; zipBytes: number; files: number };
   /** Credenciales propias de la web, si las tiene (la contraseña no se puede consultar). */
   access: { username: string; createdAt: number; lastUsedAt: number | null } | null;
+  /** Dónde conecta FileZilla, la clave temporal del equipo y el último cambio del cliente. */
+  sftp: { servidor: string; puerto: number; huella: string | null };
+  /** Archivos que no se pueden cambiar (textos legales). */
+  protected: string[];
+  /** Aviso de riesgo que acepta un cliente antes de crear su contraseña. */
+  notice: { accepted: boolean; text: string; box: string } | null;
+  /** Por qué ahora un cliente no puede cambiar nada. */
+  blocked: string | null;
+  teamAccess: { username: string; expiresAt: number; lastUsedAt: number | null } | null;
+  clientChangedAt: number | null;
   endpoints: { dav: string; deploy: string };
 }
 
@@ -1259,6 +1269,8 @@ export interface Alert {
   reintentable?: boolean;
   /** Pantalla del panel donde se arregla; null si es algo del servidor. */
   enlace?: string | null;
+  /** Si se resuelve en el panel de Nubimio, su dirección allí. */
+  enNubimio?: string | null;
   /** El tipo en palabras; null en uno sin nombre. */
   nombre?: string | null;
 }

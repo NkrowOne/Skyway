@@ -15,16 +15,40 @@
  * se repite el código, no su mensaje, que puede llevar parte de la petición.
  */
 import { asegurarVerifyToken, leerAjustesWhatsapp, secretosWhatsapp } from './whatsappavisos';
+import { PLANTILLAS_MENSAJE, estadoPlantillas, guardarEstadoPlantillas } from './whatsappplantillas';
 
 const GRAPH = 'https://graph.facebook.com';
 const PLAZO_MS = 15_000;
-export const PLANTILLA_AVISO = 'aviso_nubimio';
 /** Lo que contesta una persona pasadas 24 horas: también a quien no tiene cuenta, así que no habla de «tu servicio». */
 export const PLANTILLA_RESPUESTA = 'respuesta_nubimio';
-const PLANTILLAS = [
-  { nombre: PLANTILLA_AVISO, texto: 'Tienes un aviso de Nubimio sobre tu servicio:\n\n{{1}}\n\nSi necesitas algo, responde a este mensaje.', ejemplo: 'La factura F-2027-0012 vence el 15 de enero.' },
-  { nombre: PLANTILLA_RESPUESTA, texto: 'El equipo de Nubimio ha respondido a tu consulta:\n\n{{1}}\n\nPuedes responder en este chat.', ejemplo: 'El cambio de horario ya se ha publicado en tu web.' },
-] as const;
+/** A la administración: abre el chat, y los avisos salen después como mensajes normales. */
+export const PLANTILLA_ADMINISTRACION = 'nubimio_alerta_cuenta';
+export const BOTON_AVISOS = 'Ver los avisos';
+
+interface PlantillaMeta {
+  nombre: string;
+  texto: string;
+  /** Uno por variable: Meta los exige para revisar el texto. */
+  ejemplos?: readonly string[];
+  boton?: string;
+}
+/**
+ * Las de la administración y el equipo; las de los clientes, en `PLANTILLAS_MENSAJE`
+ * (`whatsappplantillas.ts`). Meta trata como publicidad un texto que no dice de qué
+ * es, y la cobra más cara: el texto va cerrado y solo cambian los datos que lo concretan.
+ * La de la administración dice cuándo, cuántos y que se han solicitado, porque la primera
+ * (`nubimio_avisos`, «hay avisos pendientes») pasó a publicidad el 27-12-2026.
+ */
+const PLANTILLAS: readonly PlantillaMeta[] = [
+  { nombre: PLANTILLA_RESPUESTA, texto: 'El equipo de Nubimio ha respondido a tu consulta:\n\n{{1}}\n\nPuedes responder en este chat.', ejemplos: ['El cambio de horario ya se ha publicado en tu web.'] },
+  {
+    nombre: PLANTILLA_ADMINISTRACION,
+    texto: `Alerta de tu cuenta de administración de Nubimio, registrada el {{1}}.\n\nAvisos pendientes de revisar: {{2}}.\n\nRecibes este mensaje porque has solicitado las alertas del servicio en este número. Pulsa «${BOTON_AVISOS}» para consultarlos en este chat.`,
+    ejemplos: ['27 de diciembre a las 09:21', '3'],
+    boton: BOTON_AVISOS,
+  },
+  ...Object.values(PLANTILLAS_MENSAJE).map((p) => ({ nombre: p.nombre, texto: p.texto, ejemplos: ['Panadería Sol'] })),
+];
 /** Lo que el bot necesita del token. */
 const PERMISOS = ['whatsapp_business_messaging', 'whatsapp_business_management'];
 const DIA_MS = 86_400_000;
@@ -37,7 +61,7 @@ const RETIRADO = 'DISCONNECTED';
 
 export type EstadoPunto = 'bien' | 'falta' | 'aviso';
 export interface Punto {
-  id: 'datos' | 'token' | 'secreto' | 'numero' | 'almacenamiento' | 'webhook' | 'suscripcion' | 'plantilla';
+  id: 'datos' | 'token' | 'secreto' | 'numero' | 'envio' | 'nombre' | 'almacenamiento' | 'webhook' | 'suscripcion' | 'plantilla';
   titulo: string;
   estado: EstadoPunto;
   detalle: string;
@@ -137,10 +161,55 @@ async function enAlemania(c: Contexto): Promise<{ si: boolean } | { si: null; co
   return { si: cadena(s.status).toUpperCase() === 'IN_COUNTRY_STORAGE_ENABLED' && cadena(s.data_localization_region) === REGION };
 }
 
+/** Las piezas de las que depende un envío, tal y como las nombra Meta. */
+const PIEZAS_ENVIO: Record<string, { de: string; en: string }> = {
+  PHONE_NUMBER: { de: 'del número', en: 'en el número' },
+  WABA: { de: 'de la cuenta de mensajes', en: 'en la cuenta de mensajes' },
+  BUSINESS: { de: 'de la empresa', en: 'en la empresa' },
+  APP: { de: 'de la aplicación', en: 'en la aplicación' },
+};
+
+/**
+ * Si Meta deja enviar mensajes. Un número puede constar como conectado y tener la
+ * cuenta limitada o bloqueada. El motivo llega en texto libre: aquí se dice qué
+ * pieza es y su código, y el texto se lee en el administrador de WhatsApp.
+ */
+function puntoEnvio(r: Respuesta): Punto {
+  const base = { id: 'envio', titulo: 'Envío de mensajes' } as const;
+  if (!r.ok) return { ...base, estado: 'aviso', detalle: `No se ha podido comprobar si Meta limita los envíos. ${fallo(r)}` };
+  const salud = objeto(r.datos.health_status);
+  const estado = cadena(salud.can_send_message);
+  if (estado === 'AVAILABLE') return { ...base, estado: 'bien', detalle: 'Meta no limita los envíos.' };
+  if (estado !== 'LIMITED' && estado !== 'BLOCKED') return { ...base, estado: 'aviso', detalle: 'Meta no indica si limita los envíos.' };
+  const afectadas = lista(salud.entities).filter((e) => cadena(e.can_send_message) === estado);
+  const piezas = afectadas.map((e) => PIEZAS_ENVIO[cadena(e.entity_type)]).filter((x) => x !== undefined);
+  const codigos = [...new Set(afectadas.flatMap((e) => lista(e.errors)).map((e) => cadena(e.error_code)))].filter((x) => /^\d{1,10}$/.test(x));
+  const donde = (clave: 'de' | 'en') => `${piezas.length ? ` ${new Intl.ListFormat('es').format(piezas.map((p) => p[clave]))}` : ''}${codigos.length ? ` (${codigos.length > 1 ? 'errores' : 'error'} ${codigos.join(', ')})` : ''}`;
+  return estado === 'BLOCKED'
+    ? { ...base, estado: 'falta', detalle: `Meta ha bloqueado los envíos${donde('en')}. El motivo se encuentra en el administrador de WhatsApp.` }
+    : { ...base, estado: 'aviso', detalle: `Meta limita los envíos${donde('de')}. El motivo se encuentra en el administrador de WhatsApp.` };
+}
+
+/** Hasta que Meta aprueba el nombre, en la lista de chats de los clientes sale el teléfono. */
+function puntoNombre(estado: string, limite: string): Punto {
+  const base = { id: 'nombre', titulo: 'Nombre en los chats' } as const;
+  const clientes = /^TIER_(\d+K?|UNLIMITED)$/.exec(limite)?.[1];
+  const tope = clientes ? ` Límite actual: ${clientes === 'UNLIMITED' ? 'sin límite de' : clientes.replace('K', '.000')} clientes nuevos al día.` : '';
+  if (estado === 'APPROVED') return { ...base, estado: 'bien', detalle: `Aprobado por Meta.${tope}` };
+  // Así lo deja Meta sin revisarlo: el nombre vale, pero la lista de chats no lo enseña hasta verificar la empresa.
+  if (estado === 'AVAILABLE_WITHOUT_REVIEW') return { ...base, estado: 'aviso', detalle: `Meta lo admite sin revisión. En la lista de chats se muestra el teléfono hasta que Meta verifique la empresa.${tope}` };
+  if (estado === 'DECLINED' || estado === 'REJECTED') return { ...base, estado: 'falta', detalle: `Meta lo ha rechazado. Revísalo en el administrador de WhatsApp.${tope}` };
+  return { ...base, estado: 'aviso', detalle: `Meta todavía no lo ha aprobado (estado: ${/^[A-Z_]{1,40}$/.test(estado) ? estado : 'desconocido'}). Mientras tanto, se muestra el teléfono.${tope}` };
+}
+
 async function mirarNumero(c: Contexto): Promise<Punto[]> {
   const titulo = 'Número';
-  const [n, enCuenta, guardado] = await Promise.all([
+  const [n, nombre, limite, salud, enCuenta, guardado] = await Promise.all([
     graph(c.version, `${c.phoneNumberId}?fields=status,platform_type`, c.token),
+    // Aparte: si Meta cambia uno de estos campos, el resto se sigue comprobando.
+    graph(c.version, `${c.phoneNumberId}?fields=name_status`, c.token),
+    graph(c.version, `${c.phoneNumberId}?fields=whatsapp_business_manager_messaging_limit`, c.token),
+    graph(c.version, `${c.phoneNumberId}?fields=health_status`, c.token),
     graph(c.version, `${c.wabaId}/phone_numbers?fields=id&limit=100`, c.token),
     enAlemania(c),
   ]);
@@ -151,6 +220,8 @@ async function mirarNumero(c: Contexto): Promise<Punto[]> {
     puntos.push({ id: 'numero', titulo, estado: 'falta', detalle: 'El número no pertenece a la cuenta indicada. Revisa los dos identificadores.' });
   } else if (estado === 'CONNECTED') {
     puntos.push({ id: 'numero', titulo, estado: 'bien', detalle: 'Registrado y listo para enviar y recibir.' });
+    puntos.push(puntoEnvio(salud));
+    puntos.push(puntoNombre(nombre.ok ? cadena(nombre.datos.name_status) : '', limite.ok ? cadena(limite.datos.whatsapp_business_manager_messaging_limit) : ''));
   } else {
     puntos.push({ id: 'numero', titulo, estado: 'aviso', detalle: `Todavía no está preparado para su uso (estado de Meta: ${/^[A-Z_]{1,40}$/.test(estado) ? estado : 'desconocido'}).` });
   }
@@ -182,11 +253,59 @@ async function mirarSuscripcion(c: Contexto): Promise<Punto> {
   return unida ? { ...base, estado: 'bien', detalle: 'La aplicación recibe los avisos de esta cuenta.' } : { ...base, estado: 'falta', detalle: 'La aplicación no recibe los avisos de esta cuenta.' };
 }
 
-/** Las dos plantillas, o el fallo al leerlas. */
-async function leerPlantillas(c: Contexto): Promise<{ ok: true; plantillas: (Json | undefined)[] } | { ok: false; codigo: number | null }> {
+type Cuenta = Pick<Contexto, 'version' | 'token' | 'wabaId'>;
+
+/** Las plantillas, o el fallo al leerlas. Anota cuáles se pueden utilizar. */
+async function leerPlantillas(c: Cuenta): Promise<{ ok: true; plantillas: (Json | undefined)[] } | { ok: false; codigo: number | null }> {
   const r = await graph(c.version, `${c.wabaId}/message_templates?name=nubimio&fields=name,status,language,category&limit=50`, c.token);
+  if (!r.ok) return r;
   // El filtro de Meta busca por parte del nombre: se compara entero.
-  return r.ok ? { ok: true, plantillas: PLANTILLAS.map((p) => lista(r.datos.data).find((x) => x.name === p.nombre && x.language === 'es')) } : r;
+  const plantillas = PLANTILLAS.map((p) => lista(r.datos.data).find((x) => x.name === p.nombre && x.language === 'es'));
+  guardarEstadoPlantillas({ ...estadoPlantillas(), utiles: PLANTILLAS.filter((_, i) => plantillas[i]?.status === 'APPROVED' && plantillas[i]?.category === 'UTILITY').map((p) => p.nombre) });
+  return { ok: true, plantillas };
+}
+
+async function crearPlantilla(c: Cuenta, p: PlantillaMeta): Promise<Respuesta> {
+  const r = await graph(c.version, `${c.wabaId}/message_templates`, c.token, {
+    name: p.nombre,
+    language: 'es',
+    category: 'UTILITY',
+    components: [
+      { type: 'BODY', text: p.texto, ...(p.ejemplos ? { example: { body_text: [p.ejemplos] } } : {}) },
+      ...(p.boton ? [{ type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: p.boton }] }] : []),
+    ],
+  });
+  const e = estadoPlantillas();
+  const { [p.nombre]: _, ...fallos } = e.fallos;
+  guardarEstadoPlantillas({ ...e, fallos: r.ok ? fallos : { ...fallos, [p.nombre]: r.codigo } });
+  return r;
+}
+
+const CADA_HORA_MS = 3_600_000;
+
+/**
+ * Cada hora: qué plantillas admite Meta como de servicio, porque puede cambiarlas
+ * de categoría, y de precio, sin preguntar. Crea las que faltan, cada una una sola
+ * vez: si Meta no la admite, la revisa una persona.
+ */
+export async function vigilarPlantillas(ahora = Date.now()): Promise<void> {
+  const a = leerAjustesWhatsapp();
+  const { token } = secretosWhatsapp();
+  if (!a.activo || !token || !a.wabaId || ahora - estadoPlantillas().revisado < CADA_HORA_MS) return;
+  const c: Cuenta = { version: a.graphVersion, token, wabaId: a.wabaId };
+  const r = await leerPlantillas(c);
+  if (!r.ok) return;
+  guardarEstadoPlantillas({ ...estadoPlantillas(), revisado: Date.now() });
+  for (const [i, p] of PLANTILLAS.entries()) {
+    const marca = `${a.wabaId}:${p.nombre}`;
+    const e = estadoPlantillas();
+    if (r.plantillas[i] || e.creadas.includes(marca)) continue;
+    // Antes de enviarla: una respuesta perdida no la crea dos veces.
+    guardarEstadoPlantillas({ ...e, creadas: [...e.creadas, marca] });
+    const x = await crearPlantilla(c, p);
+    // Sin respuesta de Meta no se sabe si está: la próxima revisión lo ve y, si falta, la crea.
+    if (!x.ok && x.codigo === null) guardarEstadoPlantillas({ ...estadoPlantillas(), creadas: e.creadas });
+  }
 }
 
 async function mirarPlantilla(c: Contexto): Promise<Punto> {
@@ -195,12 +314,14 @@ async function mirarPlantilla(c: Contexto): Promise<Punto> {
   if (!r.ok) return { ...base, estado: 'falta', detalle: fallo(r) };
   const { plantillas } = r;
   if (plantillas.some((p) => p && p.status !== 'APPROVED' && p.status !== 'PENDING')) return { ...base, estado: 'falta', detalle: 'Meta no ha aprobado alguna. Revísala en el administrador de WhatsApp.' };
-  const faltan = plantillas.filter((p) => !p).length;
-  if (faltan) return { ...base, estado: 'falta', detalle: faltan === plantillas.length ? 'No están creadas.' : 'Falta crear una.' };
-  if (plantillas.some((p) => p?.status === 'PENDING')) return { ...base, estado: 'aviso', detalle: 'En revisión por Meta.' };
-  return plantillas.every((p) => p?.category === 'UTILITY')
-    ? { ...base, estado: 'bien', detalle: 'Aprobadas por Meta.' }
-    : { ...base, estado: 'aviso', detalle: 'Aprobadas, pero Meta no las considera de servicio: pueden tener otro precio.' };
+  const { fallos } = estadoPlantillas();
+  const faltan = PLANTILLAS.filter((_, k) => !plantillas[k]).map((p) => `${p.nombre}${fallos[p.nombre] ? ` (error ${fallos[p.nombre]} de Meta)` : ''}`);
+  if (faltan.length) return { ...base, estado: 'falta', detalle: faltan.length === plantillas.length ? 'No están creadas.' : `Falta crear ${faltan.join(', ')}.` };
+  const publicidad = PLANTILLAS.filter((_, k) => plantillas[k]?.category !== 'UTILITY').map((p) => p.nombre);
+  const pendientes = PLANTILLAS.filter((_, k) => plantillas[k]?.status === 'PENDING').map((p) => p.nombre);
+  if (publicidad.length) return { ...base, estado: 'aviso', detalle: `Meta considera publicidad ${publicidad.length === 1 ? 'la plantilla' : 'las plantillas'} ${publicidad.join(', ')}, por lo que Skyway no ${publicidad.length === 1 ? 'la' : 'las'} envía.${pendientes.length ? ` ${pendientes.length === 1 ? 'Plantilla' : 'Plantillas'} en revisión por Meta: ${pendientes.join(', ')}.` : ''}` };
+  if (pendientes.length) return { ...base, estado: 'aviso', detalle: 'En revisión por Meta.' };
+  return { ...base, estado: 'bien', detalle: 'Aprobadas por Meta.' };
 }
 
 async function mirarTodo(puntos: Punto[], ctx: Contexto): Promise<Punto[]> {
@@ -242,16 +363,7 @@ export async function prepararMeta(webhookUrl: string | null): Promise<{ puntos:
   if (creadas.ok) {
     for (const [i, p] of PLANTILLAS.entries()) {
       if (creadas.plantillas[i]) continue;
-      await hacer(
-        'plantilla',
-        'No se ha podido crear una plantilla.',
-        graph(ctx.version, `${ctx.wabaId}/message_templates`, ctx.token, {
-          name: p.nombre,
-          language: 'es',
-          category: 'UTILITY',
-          components: [{ type: 'BODY', text: p.texto, example: { body_text: [[p.ejemplo]] } }],
-        }),
-      );
+      await hacer('plantilla', 'No se ha podido crear una plantilla.', crearPlantilla(ctx, p));
     }
   }
   return { puntos: await mirarTodo(puntos, ctx), hechos, errores };

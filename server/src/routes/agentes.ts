@@ -87,6 +87,7 @@ import { correosPorSolicitud, listRequests } from '../requests';
 import { saldosDeFacturas } from '../saldofacturas';
 import { bytesSitio, publicarWeb } from '../sitioacceso';
 import { borrarRuta, esBasura, escribirArchivo, listarSitio, normalizarRuta } from '../sitios';
+import { copiaAntesDeCambiar } from '../archivosweb';
 import { GitConfig, ImageConfig, ProjectRow, ServiceRow } from '../types';
 import { fmtBytesEs } from '../util';
 import { MAX_DIAS_CONSULTA } from '../visitas';
@@ -660,6 +661,7 @@ export async function agentesRoutes(app: FastifyInstance): Promise<void> {
         try {
           const rel = normalizarRuta(ruta);
           const origen = req.body instanceof Readable ? req.body : Buffer.alloc(0);
+          await copiaAntesDeCambiar(web.service.id);
           const res = await escribirArchivo(web.service.id, rel, origen, { bytesSitio: bytesSitio(web.service) });
           audit(req, 'site_uploaded', { type: 'service', id: web.service.id, detail: `${web.service.name}: ${rel} (${fmtBytesEs(res.size)})` });
           return reply.code(res.created ? 201 : 200).send({ ok: true, ruta: rel, bytes: res.size, nuevo: res.created });

@@ -315,17 +315,42 @@ export interface PortalSettings {
   skywayUrlFromEnv?: boolean;
   /** Qué gestiona el propio cliente desde su área. */
   selfService?: PortalSelfService;
-  /** Dominios .es que se trasladan automáticamente con el general desactivado, cada uno para una cuenta. Salen de la lista al solicitarse. */
+  /** Dominios que se trasladan automáticamente con el general desactivado, cada uno para una cuenta. Un .es sale de la lista al solicitarse; un .com, al terminar. */
   transferDomains?: { dominio: string; cuenta: string; nombre: string }[];
 }
+
+/** Un .com que una cuenta está preparando o trasladando. */
+export interface TrasladoCom {
+  dominio: string;
+  cuenta: string;
+  nombre: string;
+  situacion: keyof typeof TRASLADO_COM;
+  desde: number;
+}
+
+/** En ámbar, lo que espera a la administración. */
+export const TRASLADO_COM = {
+  preparando: { label: 'En preparación', tone: 'info' },
+  otra_cuenta: { label: 'Consta en otra cuenta', tone: 'warn' },
+  por_aceptar: { label: 'Presupuesto por aceptar', tone: 'info' },
+  por_pagar: { label: 'Por pagar', tone: 'info' },
+  por_autorizar: { label: 'Por autorizar', tone: 'warn' },
+  codigo: { label: 'Falta el código del cliente', tone: 'info' },
+  devuelto: { label: 'Pago devuelto', tone: 'warn' },
+  en_duda: { label: 'Pago devuelto en parte o reclamado', tone: 'warn' },
+  solicitado: { label: 'Solicitado a Cloudflare', tone: 'info' },
+} satisfies Record<string, { label: string; tone: Tone }>;
 
 export interface PortalSelfService {
   ai: boolean;
   mail: boolean;
   team: boolean;
   hosting: boolean;
+  files: boolean;
   domains: boolean;
   transfers: boolean;
+  /** Un Skyway anterior no lo da. */
+  transfersCom?: boolean;
 }
 
 export interface PortalKey {

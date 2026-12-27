@@ -16,6 +16,7 @@
  *   existen.
  */
 import { destinoDeAlerta } from './alertasdestino';
+import { enNubimio } from './enlacenubimio';
 import { legalConfigurado } from './legal';
 import {
   anyProviderConfigured,
@@ -31,10 +32,11 @@ import { cuentasConBuzonesPorRevisar } from './buzonescontratados';
 import { preciosFueraDeCondiciones } from './condicionescorreo';
 import { adminNotifyEmail, fechaCorreo, getPortalSettings } from './brandmail';
 import { FilaRespuesta, textoAviso, vistaBuzones } from './captacionrespuestas';
+import { estadoDelCobro } from './cobroretirado';
 import { getBillingProfile } from './company';
 import { vendeIa } from './conexiones';
 import { getFallbackSmtp, getMailTransport, mailReady, motivoDeEnvio, smtpConfigured } from './correo';
-import { getInvoice, getSetting, negocioAll, negocioGet, setSetting } from './db';
+import { getInvoice, getSetting, getWorkspace, negocioAll, negocioGet, setSetting } from './db';
 import { hostDisk } from './disk';
 import { encargosPorAprobar } from './encargosweb';
 import { paradaIaInterna } from './iainterna';
@@ -56,6 +58,7 @@ import { MILLARES_SIEMPRE, safeParse } from './util';
 import { plazosFiscalesPendientes } from './plazosfiscales';
 import { DIAS_AVISO_CERTIFICADO, DIAS_URGENTE_CERTIFICADO, FALLOS_PARA_AVISAR } from './vigiladominios';
 import { estadoTopeIa } from './topeia';
+import { esperaPersona } from './trasladocom';
 
 export type Gravedad = 'urgente' | 'atencion' | 'info';
 
@@ -72,6 +75,8 @@ export interface Pendiente {
   cuenta: { id: string; nombre: string } | null;
   /** Ruta del panel donde se resuelve. */
   enlace: string;
+  /** Si se resuelve en el panel de Nubimio, su dirección allí (`enlacenubimio.ts`). */
+  enNubimio?: string;
   /** Texto del enlace (en infinitivo). */
   accion: string;
   /** Desde cuándo está pendiente (ms); null en lo que no tiene fecha (la puesta en marcha). */
@@ -115,8 +120,10 @@ const LIMITE = 25;
 const LIMITE_TOTAL = 120;
 /** Un presupuesto aceptado que sigue sin cobrar pasa a urgente a la semana. */
 const DIAS_COBRO_URGENTE = 7;
-/** Una solicitud sin contestar pasa a urgente a los dos días. */
-const HORAS_SOLICITUD_URGENTE = 48;
+/** Una solicitud sin contestar pasa a urgente a las 12 horas: la web promete responder en menos de 24 (Eduardo, 27-12-2026). */
+const HORAS_SOLICITUD_URGENTE = 12;
+/** La respuesta de un negocio a una propuesta no lleva ese plazo: a los dos días. */
+const HORAS_RESPUESTA_URGENTE = 48;
 /** Margen para avisar de que un presupuesto enviado caduca. */
 const DIAS_AVISO_CADUCIDAD = 3;
 /** Una activación que lleva este rato en cola ya no es «en curso»: algo la retiene. */
@@ -358,8 +365,8 @@ function recogerAceptados(ahora: number): { items: Borrador[]; lleno: boolean; f
  * trasladado (`dominiotrasladado.ts`).
  */
 function recogerTraslados(ahora: number): { items: Borrador[]; lleno: boolean } {
-  const filas = negocioAll<Pick<FilaAceptado, 'id' | 'number' | 'customer_name' | 'workspace_id' | 'ws_name' | 'lines' | 'discount_pct' | 'deposit_pct' | 'plan_id' | 'accepted_at' | 'paid_at' | 'inv_status' | 'v_content'>>(
-    `SELECT q.id, q.number, q.customer_name, q.workspace_id, w.name AS ws_name, q.lines, q.discount_pct, q.deposit_pct, q.plan_id, q.accepted_at, q.paid_at,
+  const filas = negocioAll<Pick<FilaAceptado, 'id' | 'number' | 'customer_name' | 'workspace_id' | 'ws_name' | 'lines' | 'discount_pct' | 'deposit_pct' | 'plan_id' | 'accepted_at' | 'paid_at' | 'deposit_invoice_id' | 'inv_status' | 'v_content'>>(
+    `SELECT q.id, q.number, q.customer_name, q.workspace_id, w.name AS ws_name, q.lines, q.discount_pct, q.deposit_pct, q.plan_id, q.accepted_at, q.paid_at, q.deposit_invoice_id,
             i.status AS inv_status, v.content AS v_content
        FROM quotes q
        LEFT JOIN workspaces w ON w.id = q.workspace_id
@@ -389,6 +396,13 @@ function recogerTraslados(ahora: number): { items: Borrador[]; lleno: boolean } 
     }
     const cobrado = f.paid_at != null || f.inv_status === 'paid' || c.lines.every((l) => l.unitCents === 0);
     if (!cobrado || faltan === 0) return [];
+    // El de un .com preparado es automático: solo espera a una persona si nadie lo ha autorizado o si el pago ya no es seguro.
+    const com = esperaPersona(f.id, f.workspace_id ? getWorkspace(f.workspace_id) : undefined);
+    if (com && !com.espera) return [];
+    // Con el dinero devuelto no queda nada que trasladar.
+    const factura = f.deposit_invoice_id ? getInvoice(f.deposit_invoice_id) : undefined;
+    if (!com && factura && estadoDelCobro(factura) === 'devuelto') return [];
+    const porCobro = com?.espera === 'cobro';
     const desde = f.paid_at ?? f.accepted_at ?? ahora;
     return [
       {
@@ -396,11 +410,15 @@ function recogerTraslados(ahora: number): { items: Borrador[]; lleno: boolean } 
         tipo: 'traslado_dominio',
         grupo: 'servicios',
         gravedad: 'atencion',
-        titulo: `Traslado de dominio por hacer: ${f.number} · ${f.customer_name}`,
-        detalle: `${f.paid_at != null || f.inv_status === 'paid' ? 'Pagado' : 'Aceptado'} ${hace(desde, ahora)}. Solicita al cliente el código de transferencia, traslada el dominio y añádelo a su cuenta: desde ese momento, Skyway cobra y renueva su cuota.`,
+        titulo: com ? `${porCobro ? 'Traslado con el pago devuelto o reclamado' : 'Traslado por autorizar'}: ${com.dominio} · ${f.customer_name}` : `Traslado de dominio por hacer: ${f.number} · ${f.customer_name}`,
+        detalle: porCobro
+          ? 'El cliente no puede escribir el código. Si el traslado no sigue adelante, ciérralo en «Área de clientes → Gestiones disponibles para el cliente», en «Traslados de dominios .com».'
+          : com
+          ? `Pagado ${hace(desde, ahora)}. Autorízalo en «Área de clientes → Gestiones disponibles para el cliente», en «Traslado automático de un solo dominio»: al hacerlo, se le solicita el código y el traslado es automático.`
+          : `${f.paid_at != null || f.inv_status === 'paid' ? 'Pagado' : 'Aceptado'} ${hace(desde, ahora)}. Solicita al cliente el código de transferencia, traslada el dominio y añádelo a su cuenta: desde ese momento, Skyway cobra y renueva su cuota.`,
         cuenta: cuentaDe(f.workspace_id, f.ws_name),
-        enlace: `/quotes/${f.id}`,
-        accion: 'Abrir el presupuesto',
+        enlace: com ? '/client-area#autoservicio' : `/quotes/${f.id}`,
+        accion: porCobro ? 'Revisar el traslado' : com ? 'Autorizar el traslado' : 'Abrir el presupuesto',
         desde,
         omitible: true,
       },
@@ -598,7 +616,7 @@ function recogerRespuestas(ahora: number): Borrador[] {
   const sueltas = interesados.length <= RESPUESTAS_SUELTAS ? interesados : [];
   const automaticos = filas.filter((f) => f.categoria === 'automatico');
   const resto = filas.filter((f) => !sueltas.includes(f) && !automaticos.includes(f));
-  const gravedad = (desde: number): Gravedad => ((ahora - desde) / HORA >= HORAS_SOLICITUD_URGENTE ? 'urgente' : 'atencion');
+  const gravedad = (desde: number): Gravedad => ((ahora - desde) / HORA >= HORAS_RESPUESTA_URGENTE ? 'urgente' : 'atencion');
   const items = sueltas.map(
     (f): Borrador => ({
       id: `respuesta:${f.id}`,
@@ -613,8 +631,11 @@ function recogerRespuestas(ahora: number): Borrador[] {
       desde: f.recibida_at,
     }),
   );
+  const deSoporte = (fs: FilaRespuesta[]) => fs.filter((f) => f.uso !== 'captacion').length;
   /** El apartado de la página de Nubimio donde están: con uno solo de un negocio, el de los negocios. */
-  const apartado = (fs: FilaRespuesta[]) => (fs.every((f) => f.uso !== 'captacion') ? 'soporte' : 'negocios');
+  const apartado = (fs: FilaRespuesta[]) => (deSoporte(fs) === fs.length ? 'soporte' : 'negocios');
+  /** Lo automático no espera respuesta: el apartado que más tenga. */
+  const apartadoConMas = (fs: FilaRespuesta[]) => (deSoporte(fs) * 2 >= fs.length ? 'soporte' : 'negocios');
   if (resto.length > 0) {
     const desde = resto[0].recibida_at;
     items.push({
@@ -639,7 +660,7 @@ function recogerRespuestas(ahora: number): Borrador[] {
       titulo: automaticos.length === 1 ? '1 mensaje automático por revisar' : `${automaticos.length} mensajes automáticos por revisar`,
       detalle: 'Códigos y avisos de otros servicios. No esperan respuesta.',
       cuenta: null,
-      enlace: `/client-area?ver=${apartado(automaticos)}&clase=automaticas#buzones`,
+      enlace: `/client-area?ver=${apartadoConMas(automaticos)}&clase=automaticas#buzones`,
       accion: 'Ver los mensajes',
       desde: automaticos[0].recibida_at,
     });
@@ -1759,7 +1780,8 @@ export async function listarPendientes(opts: { incluirOmitidos?: boolean; ahora?
   const todos = [...aceptados.items, ...traslados.items, ...activaciones.items, ...ventas.items, ...respuestas, ...aprobaciones, ...encargos.items, ...facturacion.items, ...correo, ...devueltos, ...certificados, ...buzones.items, ...contratos, ...ia.items, ...plataforma.items, ...dominios.items, ...puesta]
     .map((b): Pendiente => {
       const omitible = b.omitible === true;
-      return { ...b, omitible, omitido: omitible && omitidos.has(b.id) };
+      const fuera = enNubimio(b.alerta ?? b.tipo, b.enlace);
+      return { ...b, ...(fuera ? { enNubimio: fuera } : {}), omitible, omitido: omitible && omitidos.has(b.id) };
     })
     .sort(
       (a, b) =>

@@ -120,6 +120,19 @@ describe('.com', () => {
     const d = leerRdap(rdap({ alta: -10 }));
     expect(Math.round((d.desdeMs! - Date.now()) / DIA)).toBe(50);
   });
+  it('lo que impide trasladarlo: DNSSEC, el rescate, una retención y la renovación que se anula', () => {
+    const com = (o: Parameters<typeof rdap>[0] & { dnssec?: unknown }) => leerRdap({ ...rdap(o), secureDNS: o?.dnssec }).com;
+    expect(com({})).toEqual({ dnssec: false, caducado: false, retenido: false, renovadoHastaMs: null });
+    expect(com({ dnssec: { delegationSigned: true } })?.dnssec).toBe(true);
+    // En rescate, el registro ya puede mostrar la fecha del año siguiente.
+    expect(com({ caduca: 330, estado: ['redemption period', 'pending delete'] })?.caducado).toBe(true);
+    // El bloqueo de su empresa lo quita el cliente; el del registro, no.
+    expect(com({ estado: ['client transfer prohibited'] })?.retenido).toBe(false);
+    for (const e of ['server transfer prohibited', 'pending transfer', 'client hold', 'server hold']) expect(com({ estado: [e] })?.retenido, e).toBe(true);
+    const caducaba = new Date(iso(350));
+    caducaba.setUTCFullYear(caducaba.getUTCFullYear() - 1);
+    expect(Math.round((com({ caduca: 350, estado: ['auto renew period'] })!.renovadoHastaMs! - caducaba.getTime()) / DIA)).toBe(45);
+  });
   it('sin registrar, sin respuesta y con una respuesta que no se entiende', async () => {
     falso.rdap = { estado: 404 };
     await expect(datosDelDominio(ws, 'negocio.com')).rejects.toBeInstanceOf(SinRegistrarError);

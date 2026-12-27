@@ -39,7 +39,7 @@ import {
 } from '../src/db';
 import type { WorkspaceRow } from '../src/types';
 import { hashPassword } from '../src/util';
-import { IA_SIN_CUENTA_AL_DIA, IA_SIN_CUENTA_POR_NUMERO, SOLICITUDES_POR_CUENTA_Y_DIA, confirmarAccion, cuentaDeNumero, numerosDeCuenta, proponerAccion, purgarWhatsapp, registrarEntrada, usarIa, verificarNumero, whatsappTick } from '../src/whatsapp';
+import { IA_SIN_CUENTA_AL_DIA, IA_SIN_CUENTA_POR_NUMERO, SOLICITUDES_POR_CUENTA_Y_DIA, confirmarAccion, cuentaDeNumero, numerosDeCuenta, proponerAccion, purgarWhatsapp, quitarNumero, registrarEntrada, usarIa, verificarNumero, whatsappTick } from '../src/whatsapp';
 import { AJUSTES_POR_DEFECTO, encolarSalida, guardarAjustesWhatsapp } from '../src/whatsappavisos';
 import { ESTADOS_WEB_POR_HORA, TEXTO_BAJA, estadoDeWebs, gestionDeCuenta, usarSondaDePrueba } from '../src/whatsappgestiones';
 import { historialDe } from '../src/whatsappservicios';
@@ -401,8 +401,7 @@ describe('quien todavía no es cliente', () => {
     escribe('34655000011', 'Hola', Date.now() - 29 * DIA);
     escribe(wa, 'Hola', hace);
     escribe(antiguo.wa, 'Hola', hace);
-    negocioRun('UPDATE whatsapp_conversations SET historial_desde = ? WHERE wa_id = ?', hace, antiguo.wa);
-    negocioRun('DELETE FROM whatsapp_numbers WHERE wa_id = ?', antiguo.wa);
+    quitarNumero(antiguo.ws.id, negocioGet<{ id: string }>('SELECT id FROM whatsapp_numbers WHERE wa_id = ?', antiguo.wa)!.id);
     purgarWhatsapp();
     const quedan = (w: string) => negocioGet<{ n: number }>('SELECT COUNT(*) AS n FROM whatsapp_messages WHERE wa_id = ?', w)!.n;
     expect([quedan('34655000010'), quedan('34655000011'), quedan(wa), quedan(antiguo.wa)]).toEqual([0, 1, 1, 1]);

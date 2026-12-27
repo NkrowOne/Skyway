@@ -4,7 +4,7 @@ import { PassThrough } from 'stream';
 import { StringDecoder } from 'string_decoder';
 import { docker, dockerQuery } from './client';
 import { olvidarEtiquetas } from './etiquetas';
-import { baselineFrom, CpuBaseline, cpuPercentFromBaseline, cpuPercentFromDocker, DockerStatsSample } from './cpu';
+import { baselineFrom, CpuBaseline, cpuPercentFromBaseline, cpuPercentFromDocker, DockerStatsSample, memoriaEnUso } from './cpu';
 import { countStrictlyBefore } from './logcursor';
 import { EDGE_NETWORK, ensureNetwork, projectNetworkName } from './networks';
 import { erroresDeServicio } from '../paginaerrortraefik';
@@ -1107,7 +1107,7 @@ export async function getStats(name: string, signal?: AbortSignal): Promise<Serv
     }
     return {
       cpuPercent: Math.round(cpuPercent * 10) / 10,
-      memUsage: s.memory_stats?.usage || 0,
+      memUsage: memoriaEnUso(s),
       memLimit: s.memory_stats?.limit || 0,
       netRx,
       netTx,

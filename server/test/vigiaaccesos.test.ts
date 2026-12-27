@@ -32,6 +32,18 @@ describe('lo que decide el panel', () => {
     expect(situacionAccesos()).toMatchObject({ puertosInesperados: [], fail2ban: true });
   });
 
+  it('el puerto de SFTP es de la plataforma, también si se cambia con SFTP_PORT', () => {
+    leida({ puertos: [...BUENA.puertos, '2222/tcp'] });
+    expect(abiertas()).toEqual([]);
+    process.env.SFTP_PORT = '2022';
+    try {
+      leida({ puertos: [...BUENA.puertos, '2022/tcp', '2222/tcp'] });
+      expect(titulos()).toEqual(['Puerto 2222/tcp abierto en el servidor']);
+    } finally {
+      delete process.env.SFTP_PORT;
+    }
+  });
+
   it('avisa si SSH admite contraseña, una vez, y se cierra al corregirlo', () => {
     leida({ ssh: { ...SSH, contrasena: true }, fail2ban: false });
     vigilarAccesosTick();

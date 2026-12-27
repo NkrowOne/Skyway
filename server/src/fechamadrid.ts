@@ -21,6 +21,11 @@ const FECHA_LARGA = new Intl.DateTimeFormat('es-ES', { timeZone: 'Europe/Madrid'
 /** «12 de enero de 2027», para un texto. */
 export const fechaLargaMadrid = (ms: number): string => FECHA_LARGA.format(ms);
 
+const FECHA_Y_HORA = new Intl.DateTimeFormat('es-ES', { timeZone: 'Europe/Madrid', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+
+/** «12 de enero a las 09:05», para un texto. */
+export const fechaYHoraMadrid = (ms: number): string => FECHA_Y_HORA.format(ms);
+
 export const anioMadrid = (ms: number): number => Number(diaMadrid(ms).slice(0, 4));
 
 /** El instante en que empieza ese día en Madrid. `mes`, de 1 a 12. */

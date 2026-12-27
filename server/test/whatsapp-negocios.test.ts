@@ -14,6 +14,7 @@ vi.mock('../src/brandmail', async (importOriginal) => ({
 import { createWorkspaceRow, getCaptacionOportunidad, getWorkspace, guardarCaptacionOportunidad, cambiarEstadoCaptacion, initDb, negocioAll, negocioRun, updateWorkspace } from '../src/db';
 import { cerrarConversacion, derivar, getConversacion, marcarSalida, registrarEntrada, responderACliente, tomarSalida, verificarNumero, vistaConversacion, volverAlAsistente } from '../src/whatsapp';
 import { AJUSTES_POR_DEFECTO, guardarAjustesWhatsapp } from '../src/whatsappavisos';
+import { plantillasAprobadas } from './plantillaswhatsapp';
 
 const ADMIN = '34699000111';
 const HORA = 3_600_000;
@@ -202,19 +203,20 @@ describe('avisos a quien atiende', () => {
     expect(avisos()[0].no_antes_de).toBeGreaterThan(noche + 6 * HORA);
   });
 
-  it('vuelve al asistente a las 12 h sin atender, con aviso; atendida, a las 48 h', () => {
+  it('vuelve al asistente a las 24 h sin atender, con aviso; atendida, a las 48 h', () => {
     const ws = createWorkspaceRow('Panadería', { billing_email: 'hola@panaderia.test' });
     negocioRun("INSERT INTO whatsapp_numbers (id, workspace_id, wa_id, method, verified_at, created_at) VALUES ('wan_1', ?, '34615000001', 'correo', 0, 0)", ws.id);
     escribe('34615000001', 'Hola');
     derivar('34615000001', 'Pide una persona', T0);
-    expect(escribe('34615000001', 'Hola', T0 + 13 * HORA).conversacion.estado).toBe('bot');
+    expect(escribe('34615000001', '¿Hay novedades?', T0 + 20 * HORA).conversacion.estado).toBe('persona');
+    expect(escribe('34615000001', 'Hola', T0 + 45 * HORA).conversacion.estado).toBe('bot');
     expect(avisos().some((a) => a.texto.includes('sin que ninguna persona haya respondido'))).toBe(true);
-    derivar('34615000001', 'Pide una persona', T0 + 14 * HORA);
-    const conv = getConversacion(escribe('34615000001', 'Hola', T0 + 14 * HORA).conversacion.id)!;
+    derivar('34615000001', 'Pide una persona', T0 + 46 * HORA);
+    const conv = getConversacion(escribe('34615000001', 'Hola', T0 + 46 * HORA).conversacion.id)!;
     // En la cola todavía: cuenta igual.
-    responderACliente(conv.id, 'Lo miro mañana.', T0 + 15 * HORA);
-    expect(escribe('34615000001', 'Gracias', T0 + 40 * HORA).conversacion.estado).toBe('persona');
-    expect(escribe('34615000001', 'Hola', T0 + 89 * HORA).conversacion.estado).toBe('bot');
+    responderACliente(conv.id, 'Lo miro mañana.', T0 + 47 * HORA);
+    expect(escribe('34615000001', 'Gracias', T0 + 72 * HORA).conversacion.estado).toBe('persona');
+    expect(escribe('34615000001', 'Hola', T0 + 121 * HORA).conversacion.estado).toBe('bot');
   });
 });
 
@@ -222,6 +224,8 @@ describe('fuera de las 24 horas', () => {
   it('la respuesta va en su plantilla y sin saltos de línea; una demasiado larga no se corta', () => {
     const { conversacion } = escribe('34616000001', 'Hola');
     const luego = T0 + 30 * HORA;
+    expect(() => responderACliente(conversacion.id, 'Ya está', luego)).toThrow('Meta todavía no ha aprobado');
+    plantillasAprobadas();
     responderACliente(conversacion.id, 'Hola:\n\nYa está.\t    Un saludo', luego);
     const [m] = tomarSalida(5, luego, true);
     expect(m.plantilla).toEqual({ nombre: 'respuesta_nubimio', idioma: 'es', variables: ['Hola: · Ya está. Un saludo'] });

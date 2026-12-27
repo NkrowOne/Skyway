@@ -16,6 +16,7 @@ import crypto from 'crypto';
 import { getSetting, negocioRun, setSetting } from './db';
 import { cifrarToken, descifrarToken } from './servers';
 import { id as newId, safeParse } from './util';
+import { esUsuario } from './whatsappidentidad';
 
 export interface Silencio {
   /** «HH:MM», hora de Madrid. */
@@ -161,8 +162,9 @@ export function normalizarTelefono(texto: string | null | undefined): string | n
   return digitos;
 }
 
-/** «+34 ··· ·· 12 34»: lo justo para reconocer el número en un correo. */
+/** «+34 ··· ·· 12 34»: lo justo para reconocer el número en un correo. De quien no lo enseña, «usuario ···1234». */
 export function telefonoEnmascarado(waId: string): string {
+  if (esUsuario(waId)) return `usuario ···${waId.slice(-4)}`;
   const prefijo = PREFIJOS.find((p) => waId.startsWith(p) && waId.length - p.length >= 6) ?? '';
   const resto = waId.slice(prefijo.length);
   return `${prefijo ? `+${prefijo} ` : '+'}··· ·· ${resto.slice(-4, -2)} ${resto.slice(-2)}`;
@@ -233,12 +235,14 @@ export interface NuevoMensajeSalida {
   tipo: 'aviso_admin' | 'respuesta' | 'aviso_cliente' | 'recordatorio';
   conversationId?: string | null;
   urgente?: boolean;
+  /** Además de lo que marque el horario de silencio, no sale antes de este momento. */
+  noAntesDe?: number;
 }
 
 /** Encola un mensaje para el bot. Devuelve su id. */
 export function encolarSalida(m: NuevoMensajeSalida, dedupeKey: string | null = null, ahora = Date.now()): string | null {
   const id = newId('wso');
-  const noAntes = m.urgente ? ahora : finDelSilencio(ahora, leerAjustesWhatsapp().silencio);
+  const noAntes = Math.max(m.urgente ? ahora : finDelSilencio(ahora, leerAjustesWhatsapp().silencio), m.noAntesDe ?? 0);
   const n = negocioRun(
     `INSERT OR IGNORE INTO whatsapp_salida (id, wa_id, texto, botones, tipo, conversation_id, dedupe_key, no_antes_de, estado, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pendiente', ?, ?)`,
@@ -256,25 +260,43 @@ export function encolarSalida(m: NuevoMensajeSalida, dedupeKey: string | null = 
   return n === 1 ? id : null;
 }
 
+interface AvisoAdmin {
+  clave?: string;
+  texto: string;
+  urgente?: boolean;
+  conversationId?: string | null;
+  botones?: Boton[];
+  noAntesDe?: number;
+}
+
 /**
  * Aviso a Eduardo por WhatsApp. Con `clave`, sale una sola vez hasta que se
  * olvide (`olvidarAviso`). Sin número de Eduardo o con WhatsApp apagado no hace
  * nada. Nunca lanza: un aviso no puede romper lo que lo provoca.
  */
-export function avisarAdminWhatsapp(a: { clave?: string; texto: string; urgente?: boolean; conversationId?: string | null; botones?: Boton[] }): boolean {
+export function avisarAdminWhatsapp(a: AvisoAdmin): boolean {
+  return encolarAvisoAdmin(a) !== null;
+}
+
+/** Lo mismo, y devuelve su identificador en la cola: null si no ha entrado. */
+export function encolarAvisoAdmin(a: AvisoAdmin): string | null {
   try {
     const ajustes = leerAjustesWhatsapp();
-    if (!ajustes.activo || !ajustes.adminNumber) return false;
+    if (!ajustes.activo || !ajustes.adminNumber) return null;
     const ahora = Date.now();
     if (a.clave) {
       const nuevo = negocioRun('INSERT OR IGNORE INTO whatsapp_avisos (clave, created_at) VALUES (?, ?)', a.clave, ahora);
-      if (nuevo !== 1) return false;
+      if (nuevo !== 1) return null;
     }
-    encolarSalida({ waId: ajustes.adminNumber, texto: a.texto, tipo: 'aviso_admin', urgente: a.urgente, conversationId: a.conversationId, botones: a.botones }, null, ahora);
-    return true;
+    return encolarSalida({ waId: ajustes.adminNumber, texto: a.texto, tipo: 'aviso_admin', urgente: a.urgente, conversationId: a.conversationId, botones: a.botones, noAntesDe: a.noAntesDe }, null, ahora);
   } catch {
-    return false;
+    return null;
   }
+}
+
+/** Cambia el texto de un aviso que espera su resumen y lo deja salir. Uno que ya ha salido no se toca. */
+export function completarAvisoAdmin(id: string, texto: string | null, ahora = Date.now()): boolean {
+  return negocioRun("UPDATE whatsapp_salida SET texto = COALESCE(?, texto), no_antes_de = ?, updated_at = ? WHERE id = ? AND tipo = 'aviso_admin' AND estado = 'pendiente'", texto?.slice(0, 4000) ?? null, ahora, ahora, id) === 1;
 }
 
 /** Lo que provocó el aviso ha cambiado: el siguiente vuelve a salir. */

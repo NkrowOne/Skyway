@@ -17,6 +17,9 @@ import './index.css';
 // Estilos del panel sencillo «Skyway Web» (/web). Van en la misma hoja que el
 // resto: todo cuelga de `.mw`, así que no tocan al panel.
 import './hosting/hosting.css';
+// El gestor de archivos, con el resto de estilos: un solo fichero CSS.
+import './components/archivos/gestor.css';
+import './components/archivos/tema.css';
 
 instalarAutocentrado();
 aplicarTemaGuardado();

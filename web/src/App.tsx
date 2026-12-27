@@ -25,6 +25,7 @@ const SitesPage = lazy(() => import('./pages/Sites'));
 const UsersPage = lazy(() => import('./pages/Users'));
 const WorkspacesPage = lazy(() => import('./pages/Workspaces'));
 const WorkspacePage = lazy(() => import('./pages/Workspace'));
+const VistaClientePage = lazy(() => import('./pages/VistaCliente'));
 const PlansPage = lazy(() => import('./pages/Plans'));
 const CatalogPage = lazy(() => import('./pages/Catalog'));
 const ConexionesPage = lazy(() => import('./pages/Conexiones'));
@@ -36,6 +37,7 @@ const PresupuestosPage = lazy(() => import('./pages/Presupuestos'));
 const PresupuestoPage = lazy(() => import('./pages/Presupuesto'));
 const PresupuestoEditorPage = lazy(() => import('./pages/PresupuestoEditor'));
 const SolicitudesPage = lazy(() => import('./pages/Solicitudes'));
+const ProyectosPage = lazy(() => import('./pages/Proyectos'));
 const WhatsAppPage = lazy(() => import('./pages/WhatsApp'));
 const EncargosPage = lazy(() => import('./pages/Encargos'));
 const AprobacionesPage = lazy(() => import('./pages/Aprobaciones'));
@@ -68,12 +70,14 @@ const PRECARGAS: [RegExp, () => Promise<unknown>][] = [
   [/^\/$/, () => import('./pages/Dashboard')],
   [/^\/projects\//, () => import('./pages/Project')],
   [/^\/web(\/|$)/, () => import('./hosting/HostingApp')],
+  [/^\/projects$/, () => import('./pages/Proyectos')],
   [/^\/monitor$/, () => import('./pages/Monitor')],
   [/^\/sites$/, () => import('./pages/Sites')],
   [/^\/account$/, () => import('./pages/Account')],
   [/^\/alerts$/, () => import('./pages/Alerts')],
   [/^\/help$/, () => import('./pages/Help')],
   [/^\/workspaces$/, () => import('./pages/Workspaces')],
+  [/^\/workspaces\/[^/]+\/vista$/, () => import('./pages/VistaCliente')],
   [/^\/workspaces\//, () => import('./pages/Workspace')],
   [/^\/plans$/, () => import('./pages/Plans')],
   [/^\/catalog$/, () => import('./pages/Catalog')],
@@ -198,6 +202,8 @@ export default function App() {
           )}
           {user?.role === 'admin' && (
             <>
+              <Route path="/projects" element={<ProyectosPage />} />
+              <Route path="/workspaces/:id/vista" element={<VistaClientePage />} />
               <Route path="/plans" element={<PlansPage />} />
               <Route path="/catalog" element={<CatalogPage />} />
               <Route path="/accounting" element={<AccountingPage />} />

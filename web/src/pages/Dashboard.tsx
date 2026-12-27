@@ -15,6 +15,7 @@ import { ModuleLogo, moduleFg, moduleKind } from '../components/ModuleIcon';
 const RailwayImportModal = lazy(() => import('../components/RailwayImportModal'));
 import { Me, Project, ProjectServiceSummary } from '../types';
 import type { AiAvailability, ProjectAiCreateResult } from '../aitypes';
+import { buscarProyectos, compararProyectos } from '../proyectos';
 import { cx, EMPTY_LIST, timeAgo } from '../utils';
 
 const REJILLA_PROYECTOS = 'lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1.4fr)_9.5rem_8.5rem_1rem]';
@@ -79,17 +80,6 @@ const FilaProyecto = memo(function FilaProyecto({ project }: { project: Project 
     </Link>
   );
 });
-
-/**
- * Orden dentro de cada grupo: lo que se mueve o falla arriba, el resto por
- * nombre. Un despliegue en marcha es a lo que se entra a mirar; una alerta,
- * lo que hay que atender; y lo demás debe encontrarse sin buscar.
- */
-function compararProyectos(a: Project, b: Project): number {
-  const despliegue = (p: Project) => ((p.activeDeploys ?? 0) > 0 ? 0 : 1);
-  const alerta = (p: Project) => ((p.openAlerts ?? 0) > 0 ? 0 : 1);
-  return despliegue(a) - despliegue(b) || alerta(a) - alerta(b) || a.name.localeCompare(b.name, 'es');
-}
 
 function DashboardSkeleton() {
   return (
@@ -184,18 +174,8 @@ export default function Dashboard() {
   const totalServices = all.reduce((sum, p) => sum + (p.serviceCount ?? 0), 0);
 
   const visible = useMemo(() => {
-    let list = filter === null ? all : all.filter((p) => p.client === filter);
-    if (projectQuery.trim()) {
-      const q = projectQuery.toLowerCase().trim();
-      list = list.filter(
-        (p) =>
-          p.name.toLowerCase().includes(q) ||
-          p.slug.toLowerCase().includes(q) ||
-          (p.client ?? '').toLowerCase().includes(q) ||
-          (p.services ?? []).some((s) => s.name.toLowerCase().includes(q)),
-      );
-    }
-    return [...list].sort(compararProyectos);
+    const list = buscarProyectos(filter === null ? all : all.filter((p) => p.client === filter), projectQuery);
+    return list.sort(compararProyectos);
   }, [all, filter, projectQuery]);
 
   return (
@@ -293,12 +273,19 @@ export default function Dashboard() {
           <BarraLista
             className="border-b border-line px-4 py-3"
             filtros={
-              <h2 id="proyectos-titulo" className="flex items-baseline gap-2 text-base font-semibold">
-                Proyectos
-                <span className="tnum text-sm font-normal text-subtle">
-                  {totalProjects} · {totalServices === 1 ? '1 servicio' : `${totalServices} servicios`}
-                </span>
-              </h2>
+              <div className="flex shrink-0 items-baseline gap-4">
+                <h2 id="proyectos-titulo" className="flex items-baseline gap-2 text-base font-semibold">
+                  Proyectos
+                  <span className="tnum text-sm font-normal text-subtle">
+                    {totalProjects} · {totalServices === 1 ? '1 servicio' : `${totalServices} servicios`}
+                  </span>
+                </h2>
+                {isAdmin && (
+                  <Link to="/projects" className="tap text-sm font-medium text-acc-soft hover:underline max-lg:ml-auto">
+                    Ver por cliente
+                  </Link>
+                )}
+              </div>
             }
           >
             <Buscador valor={projectQuery} onChange={setProjectQuery} etiqueta="Buscar proyectos" marcador="Cliente, proyecto o servicio" />

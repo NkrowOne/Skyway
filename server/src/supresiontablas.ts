@@ -8,6 +8,7 @@ export type Destino = 'se_borra' | 'se_vacia' | 'se_conserva';
 
 export const DESTINO_DE_TABLAS: Readonly<Record<string, readonly [Destino, string]>> = {
   // Personas, accesos y conversaciones.
+  site_access_aceptaciones: ['se_conserva', 'Aceptación del aviso de riesgo sobre los archivos de la web: prueba, 5 años como el contrato'],
   users: ['se_borra', 'Con sus sesiones, llaves y códigos'],
   portal_login_tokens: ['se_borra', 'Enlaces de acceso'],
   sso_tickets: ['se_borra', 'Saltos de un solo uso'],
@@ -23,6 +24,7 @@ export const DESTINO_DE_TABLAS: Readonly<Record<string, readonly [Destino, strin
   alojamiento_keys: ['se_borra', 'Claves de alojamiento'],
   traslados_entrada: ['se_borra', 'Dominios que traía de otro proveedor'],
   traslados_preparados: ['se_borra', 'Traslados que empezó a preparar'],
+  traslados_dns: ['se_borra', 'Servidores DNS de los dominios que traía, con la copia de sus registros'],
   recomendaciones: ['se_borra', 'También si es el recomendado; un premio ya concedido queda sin decir de quién vino'],
   recomendaciones_codigos: ['se_borra', 'Código para recomendar'],
   avisos_buzon: ['se_borra', 'Avisos de buzón casi lleno'],

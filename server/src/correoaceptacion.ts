@@ -1,11 +1,12 @@
 /**
  * Confirmación al cliente de un presupuesto aceptado: UN solo correo.
  *
- * Antes salían hasta tres seguidos (acceso al Área de clientes, factura y
- * confirmación) con los mismos datos de pago repetidos. Ahora va todo junto: el
+ * Antes salían hasta cuatro seguidos (acceso al Área de clientes, factura,
+ * contrato y confirmación) con los mismos datos de pago repetidos. Ahora va todo junto: el
  * presupuesto aceptado en PDF, la versión de cada documento legal aceptado
  * (LSSI art. 28), cómo pagar, la factura si ya está emitida y toca enviarla, y
- * el acceso al Área de clientes si se acaba de crear.
+ * el acceso al Área de clientes si se acaba de crear, y el contrato firmado
+ * si se ha podido generar.
  *
  * Lo que no pueda ir en ese correo sale por su camino de siempre, con sus avisos:
  * la factura, si la cuenta la recibe en otra dirección; y la factura y el acceso,
@@ -13,7 +14,7 @@
  * silencio.
  */
 import { auditSystem } from './audit';
-import { EMAIL_RE, brandName, canSendMail, fechaCorreo, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
+import { type BrandMail, EMAIL_RE, brandName, canSendMail, fechaCorreo, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { sendPortalWelcome } from './clientaccounts';
 import { getInvoice, getUser, getWorkspace, markInvoiceEmailed } from './db';
 import { renderDocumentoPdf } from './contratopdf';
@@ -87,6 +88,9 @@ async function adjuntoFactura(inv: InvoiceRow): Promise<Adjunto | null> {
     return null;
   }
 }
+
+/** Cuánto se espera al contrato antes de escribir sin él (la web de Legal puede tardar). */
+const ESPERA_CONTRATO_MS = 20_000;
 
 /** Cómo ha ido. Sin enviar, `opciones` es lo que sigue faltando para el intento siguiente. */
 export type ResultadoConfirmacion = { enviada: true } | { enviada: false; error: string; opciones: OpcionesConfirmacion };
@@ -173,7 +177,15 @@ export async function enviarConfirmacionAceptacion(q: QuoteRow, opts: OpcionesCo
   }
 
   const acceso = conAcceso ? { label: 'Acceder al Área de clientes', url: `${area}/clientes/entrar` } : undefined;
-  const res = await sendBrandMail({
+  // El contrato, en este mismo correo: se genera antes de escribirlo, sin hacer esperar más de lo razonable.
+  // Al vuelo: con un `import` arriba, el ciclo con las rutas de documentos impide arrancar.
+  const { copiaDeContratoPendiente, copiaEnviada } = await import('./documentos');
+  const { contratosAutomaticosTick } = await import('./firmaautomatica');
+  await Promise.race([contratosAutomaticosTick(), new Promise<void>((seguir) => setTimeout(seguir, ESPERA_CONTRATO_MS).unref())]);
+  const contrato = await copiaDeContratoPendiente(q.id);
+  const conContrato = 'También te adjuntamos una copia del contrato aceptado con este presupuesto y el justificante de la aceptación. No es necesaria ninguna otra firma.';
+
+  const correo: BrandMail = {
     to: c.email,
     kind: 'quote_accepted',
     workspaceId: q.workspace_id,
@@ -188,7 +200,17 @@ export async function enviarConfirmacionAceptacion(q: QuoteRow, opts: OpcionesCo
     action: url ? (conPago ? { label: 'Realizar el pago', url: `${url}#pago` } : { label: 'Ver el presupuesto aceptado', url }) : undefined,
     footnote: 'Si tienes cualquier duda, responde a este correo y te atenderemos personalmente.',
     attachments: adjuntos.length ? adjuntos : undefined,
-  });
+    // Con esto, una respuesta perdida por SMTP se da por incierta y no se envía otra copia a continuación.
+    antesDeEnviar: () => undefined,
+  };
+  let res = contrato
+    ? await sendBrandMail({ ...correo, paragraphs: [...parrafos, conContrato], attachments: [...adjuntos, ...contrato.adjuntos] })
+    : await sendBrandMail(correo);
+  if (contrato) {
+    if (res.ok) copiaEnviada(contrato.docId, c.email);
+    // Un Mailway anterior admite menos adjuntos: la confirmación sale sin el contrato, que va aparte.
+    else if (!res.incierto) res = await sendBrandMail(correo);
+  }
 
   if (!res.ok) {
     auditSystem('quote_email_failed', `${q.number} (aceptado): ${res.error}`, { type: 'quote', id: q.id });

@@ -98,7 +98,7 @@ import {
   graciaParada,
   llamadoPorOtros,
 } from './estrategia';
-import { effectiveDbVersion, getTemplate, volumePathFor } from '../templates';
+import { comandoDeBase, effectiveDbVersion, getTemplate, volumePathFor } from '../templates';
 import { reconcileOnDeploy } from '../integrations';
 import { adviseEnv, detectNeeds } from '../needs';
 import { availableReferences, resolveServiceEnv, systemVars } from '../variables';
@@ -1649,7 +1649,7 @@ async function deployContainer(
     const cfg = service.config as DatabaseConfig;
     const template = getTemplate(cfg.template)!;
     internalPort = template.port;
-    cmd = template.cmd || null;
+    cmd = comandoDeBase(template, cfg.memoryMb ?? null);
     // La misma versión efectiva decide imagen y ruta de montaje: si divergieran,
     // un Postgres <18 escribiría los datos en un subdirectorio del volumen y ese
     // layout rompería cualquier cambio de versión posterior.

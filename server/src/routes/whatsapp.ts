@@ -30,7 +30,6 @@ import {
   comprobarPin,
   confirmarAccion,
   confirmarCodigo,
-  consultaAdmin,
   conversacionCitada,
   derivar,
   volverAlAsistente,
@@ -38,6 +37,7 @@ import {
   escucharPagosWhatsapp,
   fichaComun,
   getConversacion,
+  ESPERA_PERSONA,
   listarConversaciones,
   marcarSalida,
   salidasSinConfirmar,
@@ -62,7 +62,9 @@ import { documentoDeCuenta, historialDe, serviciosOfrecidos, visitasDeCuenta } f
 import { admiteBuzones } from '../whatsappprivacidad';
 import { portalPublicUrl, supportEmail } from '../brandmail';
 import { MensajeFirmado, Prueba, PruebaError, comprobarPrueba, pruebaSchema } from '../whatsappprueba';
-import { comprobarMeta, prepararMeta, registrarNumero, retirarNumero } from '../whatsappmeta';
+import { BOTON_AVISOS, comprobarMeta, prepararMeta, registrarNumero, retirarNumero } from '../whatsappmeta';
+import { CONSULTAS, CONSULTAS_SIN_PIN, consultaAdmin, idConsulta } from '../whatsappadmin';
+import { enLlano } from '../textocorreo';
 import { WHATSAPP_DIAS, actorWhatsapp, generateWhatsappKey, hashWhatsapp } from '../whatsappauth';
 import {
   WhatsappAjustes,
@@ -77,11 +79,14 @@ import {
   telefonoLegible,
 } from '../whatsappavisos';
 import { cambiarEstado, recuentoBandeja } from '../whatsappbandeja';
+import { resumirParaAviso } from '../whatsappresumen';
+import { esWaId, personaDe } from '../whatsappidentidad';
+import { recibirRemitente } from '../whatsapptraspaso';
 
 const DIA_MS = 86_400_000;
 
-/** `waId` de Meta: E.164 sin «+». */
-const waId = z.string().trim().regex(/^[1-9]\d{6,14}$/, 'El número no es válido.');
+/** Quien escribe: su teléfono (E.164 sin «+») o su identificador de usuario, ya como la persona que se conoce. */
+const waId = z.string().trim().refine(esWaId, 'El número no es válido.').transform(personaDe);
 const wamid = z.string().trim().min(1).max(200);
 
 function error(reply: FastifyReply, status: number, code: string, message: string) {
@@ -301,6 +306,8 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
       const firmado = probar(b);
       const { prueba: _prueba, ...entrada } = b;
       const r = transaction(() => {
+        // Antes que la entrada: si ahora se conoce su teléfono, su conversación es la de ese teléfono.
+        recibirRemitente(firmado.remitente);
         // El pie de una fotografía es un mensaje como los demás: «no me interesa» debajo de una imagen también es una baja.
         const pie = firmado.archivo?.pie.slice(0, 4096);
         const recibida = registrarEntrada({ ...entrada, texto: entrada.texto || pie, textoFirmado: firmado.texto || pie || '' });
@@ -430,7 +437,9 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
     bot.post('/api/whatsapp/bot/derivar', async (req) => {
       const b = parse(z.object({ ...conPrueba, motivo: z.string().trim().min(1).max(500) }).strict(), req.body);
       probar(b, 'derivar');
-      derivar(b.waId, b.motivo);
+      const aviso = derivar(b.waId, b.motivo, Date.now(), true);
+      // El bot no espera: el aviso ya está en la cola y sale con el resumen o sin él.
+      if (aviso) void resumirParaAviso(aviso).catch(() => undefined);
       anotar(req, 'whatsapp_derivar', { type: 'whatsapp_numero', id: b.waId.slice(-4) });
       return { ok: true };
     });
@@ -477,8 +486,11 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
       // Igual que una ruta que no existe: nadie más sabe que esto está aquí.
       if (!esNumeroAdmin(numero)) throw new WhatsappError(404, 'no_encontrado', 'No se ha encontrado.');
     };
-    const conPin = () => {
+    /** El mensaje solo se gasta con el PIN vigente: si falta, se repite con él después de escribirlo. */
+    const probarConPin = (b: Parameters<typeof probar>[0], ambito: string, cumple: (m: MensajeFirmado) => boolean) => {
+      probar(b, undefined, cumple);
       if (!pinVigente()) throw new WhatsappError(403, 'pin_requerido', 'Escribe tu PIN para continuar.');
+      probar(b, ambito, cumple);
     };
 
     bot.post('/api/whatsapp/bot/admin/pin', async (req) => {
@@ -492,15 +504,16 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
     });
 
     bot.post('/api/whatsapp/bot/admin/consulta', async (req) => {
-      const b = parse(
-        z
-          .object({ ...conPrueba, que: z.enum(['pendientes', 'impagadas', 'altas', 'saldo', 'cliente']), codigo: z.string().trim().max(20).optional() })
-          .strict(),
-        req.body,
-      );
+      const b = parse(z.object({ ...conPrueba, que: z.enum(CONSULTAS), codigo: z.string().trim().max(80).optional() }).strict(), req.body);
       soloAdmin(b.waId);
-      probar(b, 'consulta', esTexto);
-      if (b.que !== 'pendientes') conPin();
+      const pedida = (m: MensajeFirmado) => {
+        if (!esTexto(m)) return esBoton(idConsulta(b.que, b.codigo))(m) || (b.que === 'resumen' && esBoton(BOTON_AVISOS)(m));
+        // Una conversación solo se abre desde su lista; de un cliente, lo que se busca es lo escrito.
+        if (b.que === 'conversacion') return false;
+        return !b.codigo || enLlano(m.texto).replace(/[\s-]/g, '').includes(enLlano(b.codigo).replace(/[\s-]/g, ''));
+      };
+      if (CONSULTAS_SIN_PIN.includes(b.que)) probar(b, 'consulta', pedida);
+      else probarConPin(b, 'consulta', pedida);
       return consultaAdmin(b.que, b.codigo);
     });
 
@@ -511,8 +524,7 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
       );
       soloAdmin(b.waId);
       // Lo que llega al cliente es lo que Eduardo escribió de verdad, citando lo que dice que cita.
-      probar(b, 'responder', (m) => esTexto(m) && m.texto.trim() === b.texto && (!b.citaWamid || m.citaWamid === b.citaWamid));
-      conPin();
+      probarConPin(b, 'responder', (m) => esTexto(m) && m.texto.trim() === b.texto && (!b.citaWamid || m.citaWamid === b.citaWamid));
       const destino = b.conversacionId ?? (b.citaWamid ? conversacionCitada(b.citaWamid) : null);
       // Nunca la conversación del propio Eduardo: citar uno de sus mensajes no es responder a un cliente.
       const dest = destino ? getConversacion(destino) : null;
@@ -526,8 +538,7 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
       const b = parse(z.object({ ...conPrueba, conversacionId: z.string().trim().min(1).max(80) }).strict(), req.body);
       soloAdmin(b.waId);
       // El botón «Cerrar» de esa conversación.
-      probar(b, 'cerrar', esBoton(`cerrar:${b.conversacionId}`));
-      conPin();
+      probarConPin(b, 'cerrar', esBoton(`cerrar:${b.conversacionId}`));
       // La de un negocio con propuesta no vuelve al bot: queda cerrada hasta que escriba.
       const conv = cerrarConversacion(b.conversacionId, getConversacion(b.conversacionId)?.negocio_slug ? 'cerrada' : 'bot');
       anotar(req, 'whatsapp_admin_cerrar', { type: 'whatsapp_conversacion', id: conv.id });
@@ -661,7 +672,7 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
     };
     admin.get('/api/whatsapp/conversaciones', dePersona, async (req) => {
       const q = parse(z.object({ estado: z.enum(['bot', 'persona', 'cerrada']).optional(), limite: z.coerce.number().int().min(1).max(200).optional() }), req.query);
-      const pendientes = negocioGet<{ n: number }>("SELECT COUNT(*) AS n FROM whatsapp_conversations WHERE estado = 'persona'")!.n;
+      const pendientes = negocioGet<{ n: number }>(`SELECT COUNT(*) AS n FROM whatsapp_conversations WHERE ${ESPERA_PERSONA}`)!.n;
       const cifras = { pendientes, recuento: recuentoBandeja(), salidasSinConfirmar: salidasSinConfirmar() };
       // El panel de Nubimio solo enseña cifras: a su clave no le llega ningún nombre ni teléfono.
       if (req.gestion) return cifras;

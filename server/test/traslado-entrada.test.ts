@@ -41,7 +41,7 @@ import { renovacionDominioTick } from '../src/billingauto';
 import { setBillingAutomation } from '../src/billingsettings';
 import { getPortalSettings, savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
-import { closeDb, createProduct, createUser, createWorkspaceRow, initDb, listAudit, listProducts, listSubscriptions, negocioAll, negocioGet, negocioRun, setSetting, updateProduct, updateWorkspace } from '../src/db';
+import { closeDb, createProduct, createProject, createService, createUser, createWorkspaceRow, initDb, listAudit, listProducts, listSubscriptions, negocioAll, negocioGet, negocioRun, setSetting, updateProduct, updateWorkspace } from '../src/db';
 import { aceptacionesDe, getDocumentosLegales, guardarDocumentoLegal, registrarAceptacionesLegales } from '../src/legal';
 import { lineaTraslado } from '../src/captacioncircuito';
 import { createQuote, getQuote, getQuoteSettings } from '../src/quotes';
@@ -191,9 +191,13 @@ describe('.es automático', () => {
 
     await trasladosEntradaTick(Date.now(), true);
     expect(filas('panaderia.es')[0].estado).toBe('en_curso');
+    // Su web se acaba de mirar: al llegar el dominio se mira otra vez, sin esperar seis horas.
+    const web = createService(createProject('Web', 'web-panaderia', null, c.ws.id).id, 'Web', 'web', 'image', { image: 'nginx:1.27.0', port: 80, domains: ['panaderia.es'] });
+    negocioRun('INSERT INTO domain_watch (host, service_id, created_at, checked_at) VALUES (?, ?, ?, ?)', 'panaderia.es', web.id, Date.now(), Date.now());
     dd.enCuenta.set('panaderia.es', { status: 'active', tsExpir: fecha(200) });
     await trasladosEntradaTick(Date.now(), true);
     expect(filas('panaderia.es')[0].estado).toBe('hecho');
+    expect(negocioGet("SELECT checked_at FROM domain_watch WHERE host = 'panaderia.es'")).toEqual({ checked_at: null });
     expect(listSubscriptions(c.ws.id)).toMatchObject([{ unit_cents: 1200, interval: 'yearly', started_at: Date.parse(fecha(200)) }]);
     expect(falso.correos.map((m) => m.kind)).toEqual(['domain_transfer_requested', 'domain_transferred_in']);
     expect(JSON.stringify(falso.correos[1])).toMatch(/12,00/);
@@ -1289,7 +1293,7 @@ describe('un dominio autorizado para una cuenta, con el general desactivado', ()
 
   it('se autoriza de uno en uno, a una cuenta con el contrato aceptado, y la actividad dice cuál', async () => {
     const c = cuenta();
-    expect((await autorizar('otro.com', c.ws.id)).status).toBe(400);
+    expect((await autorizar('otro.net', c.ws.id)).status).toBe(400);
     expect((await autorizar('prueba.es', 'ws_no_existe')).status).toBe(404);
     expect((await autorizar('prueba.es', cuenta({ contrato: false }).ws.id)).json.code).toBe('transfer_contract');
     expect((await autorizar('prueba.es', c.ws.id, { authorization: `Bearer ${clave}` })).status).toBe(401);

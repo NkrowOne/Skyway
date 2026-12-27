@@ -326,6 +326,8 @@ describe('activar, renovar y desactivar desde el proyecto', () => {
   it('desactivar revoca la clave al instante, borra el secreto guardado y deja los servicios pendientes de desplegar', async () => {
     const p = proyecto();
     const web = createService(p.id, 'web', 'web', 'image', { image: 'nginx:alpine', port: 80, domains: [] });
+    // Una base de datos no recibe la IA: no puede quedar «sin desplegar» por ella.
+    const base = createService(p.id, 'base', 'base', 'database', { template: 'postgres', version: '16-alpine' });
     const rev0 = getService(web.id)!.config_rev ?? 0;
     const alta = await call('POST', `/api/projects/${p.id}/ai`, owner(), {});
     const keyId: string = alta.json.ai.key.id;
@@ -337,6 +339,7 @@ describe('activar, renovar y desactivar desde el proyecto', () => {
     expect(r.json).toMatchObject({ ok: true, ai: { enabled: false, key: null } });
     expect(getWorkspaceApiKey(keyId)).toMatchObject({ status: 'revoked', secret_enc: null });
     expect(getService(web.id)!.config_rev).toBe(rev0 + 2);
+    expect(getService(base.id)!.config_rev ?? 0).toBe(0);
     expect((await pedir(alta.json.key, 'msg_baja_1')).statusCode).toBe(401);
     vi.unstubAllGlobals();
     expect(applyProjectAiEnv({}, p.id)).toEqual([]);

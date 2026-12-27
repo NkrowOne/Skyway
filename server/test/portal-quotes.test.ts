@@ -242,6 +242,12 @@ describe('solicitudes', () => {
   });
 
   it('datos no válidos: 400 validation con el campo', async () => {
+    // Una solicitud de llamada entra sin correo; un presupuesto, no.
+    const llamada = { ...base, externalId: 'web-0000-0009', kind: 'other', email: '', phone: '600 123 456' };
+    expect((await call('POST', '/api/portal/requests', portal(), llamada)).status).toBe(200);
+    const sinCorreo = await call('POST', '/api/portal/requests', portal(), { ...llamada, externalId: 'web-0000-0010', kind: 'quote' });
+    expect(sinCorreo.status).toBe(400);
+    expect(sinCorreo.json.errors.email).toBeTruthy();
     const r = await call('POST', '/api/portal/requests', portal(), { ...base, externalId: 'corto', email: 'no' });
     expect(r.status).toBe(400);
     expect(r.json.code).toBe('validation');
