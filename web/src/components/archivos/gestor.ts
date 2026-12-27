@@ -339,6 +339,49 @@ export function crearGestor(raizDom: HTMLElement, fuente: Fuente, iniciales: Opc
   );
   raizDom.replaceChildren(caja);
 
+  /* --- el foco, en su sitio --- */
+  /** Cómo encontrar, tras repintar, lo que tiene el foco ahora. */
+  function recordarFoco(): (() => HTMLElement | null | undefined) | null {
+    const a = document.activeElement as HTMLElement | null;
+    if (!a || !caja.contains(a)) return null;
+    const buscarEn = (donde: HTMLElement, selector: string, igual: (e: HTMLElement) => boolean) =>
+      [...donde.querySelectorAll<HTMLElement>(selector)].find(igual);
+    const fila = a.closest<HTMLElement>('.ga-fila');
+    if (fila) {
+      const de = fila.dataset.ruta;
+      const cual = a.matches('.ga-check') ? '.ga-check' : a.matches('.ga-c-mas') ? '.ga-c-mas' : '.ga-nombre';
+      return () => buscarEn(lista, '.ga-fila', (f) => f.dataset.ruta === de)?.querySelector<HTMLElement>(cual);
+    }
+    if (arbol.contains(a)) {
+      const de = a.closest<HTMLElement>('.ga-nodo')?.dataset.destino;
+      const cual = a.matches('.ga-plegar') ? '.ga-plegar' : '.ga-nodo-nombre';
+      return () => buscarEn(arbol, '.ga-nodo', (n) => n.dataset.destino === de)?.querySelector<HTMLElement>(cual);
+    }
+    if (cabecera.contains(a)) {
+      const i = [...cabecera.querySelectorAll('input, button')].indexOf(a);
+      return () => cabecera.querySelectorAll<HTMLElement>('input, button')[i];
+    }
+    if (ruta.contains(a)) {
+      const de = a.dataset.destino;
+      return () => buscarEn(ruta, '.ga-miga', (m) => m.dataset.destino === de);
+    }
+    return () => a;
+  }
+
+  /** Repinta sin perder el foco: si lo que lo tenía ya no está, va a la primera fila o a la lista. */
+  function conFoco(pintado: () => void): void {
+    const volver = recordarFoco();
+    pintado();
+    if (!volver) return;
+    const e = volver();
+    const destino = e?.isConnected && !e.closest('[hidden]') ? e : (lista.querySelector<HTMLElement>('.ga-nombre') ?? lista);
+    if (destino !== document.activeElement) destino.focus({ preventScroll: true });
+  }
+
+  function enfocarFila(de: string): void {
+    [...lista.querySelectorAll<HTMLElement>('.ga-fila')].find((f) => f.dataset.ruta === de)?.querySelector<HTMLElement>('.ga-nombre')?.focus();
+  }
+
   /* --- avisos y diálogos --- */
   let relojAviso = 0;
   function avisar(texto: string, mal = false): void {
@@ -482,7 +525,7 @@ export function crearGestor(raizDom: HTMLElement, fuente: Fuente, iniciales: Opc
     plegar.addEventListener('click', () => {
       if (abierta) abiertas.delete(carpeta);
       else abiertas.add(carpeta);
-      pintarArbol();
+      conFoco(pintarArbol);
     });
     const nombre = el(
       'button',
@@ -588,9 +631,11 @@ export function crearGestor(raizDom: HTMLElement, fuente: Fuente, iniciales: Opc
       fila.setAttribute('aria-selected', si ? 'true' : 'false');
       fila.querySelector<HTMLInputElement>('.ga-check')!.checked = si;
     }
-    pintarCabecera(filasVisibles());
-    barraGeneral.hidden = n > 0;
-    barraSeleccion.hidden = n === 0;
+    conFoco(() => {
+      pintarCabecera(filasVisibles());
+      barraGeneral.hidden = n > 0;
+      barraSeleccion.hidden = n === 0;
+    });
     cuenta.textContent = plural(n, 'seleccionado', 'seleccionados');
     const rutas = [...seleccion];
     const tocable = !soloLectura() && !rutas.some(intocable);
@@ -604,10 +649,12 @@ export function crearGestor(raizDom: HTMLElement, fuente: Fuente, iniciales: Opc
 
   function pintar(): void {
     for (const b of [bSubir, bSubirCarpeta, bNueva]) b.hidden = soloLectura();
-    pintarRuta();
-    pintarArbol();
-    pintarLista();
-    pintarSeleccion();
+    conFoco(() => {
+      pintarRuta();
+      pintarArbol();
+      pintarLista();
+      pintarSeleccion();
+    });
   }
 
   /* --- acciones --- */
@@ -633,6 +680,7 @@ export function crearGestor(raizDom: HTMLElement, fuente: Fuente, iniciales: Opc
     if (!si) return;
     const destino = unir(actual, campo.value.trim());
     await cambiar('Carpeta creada.', () => fuente.crearCarpeta(destino));
+    enfocarFila(destino);
   }
 
   async function renombrar(origen: string): Promise<void> {
@@ -652,7 +700,9 @@ export function crearGestor(raizDom: HTMLElement, fuente: Fuente, iniciales: Opc
     );
     const nuevo = campo.value.trim();
     if (!si || nuevo === viejo) return;
-    await cambiar('Nombre cambiado.', () => fuente.mover([{ from: origen, to: unir(padre(origen), nuevo) }], false));
+    const destino = unir(padre(origen), nuevo);
+    await cambiar('Nombre cambiado.', () => fuente.mover([{ from: origen, to: destino }], false));
+    enfocarFila(destino);
   }
 
   async function eliminar(rutas: string[]): Promise<void> {
@@ -684,7 +734,8 @@ export function crearGestor(raizDom: HTMLElement, fuente: Fuente, iniciales: Opc
       titulo,
       [el('div', { class: 'ga-destinos' }, ...opciones)],
       [CANCELAR, { texto: verbo, valor: 'si', clase: 'ga-principal' }],
-      undefined,
+      // El foco, en la carpeta marcada y no en la primera: las flechas parten de ella.
+      (f) => f.querySelector<HTMLInputElement>('input:checked')?.focus(),
       () => {
         elegido = dialogo.querySelector<HTMLInputElement>('input[name="destino"]:checked')?.value ?? null;
         return elegido === null ? 'Elige una carpeta.' : null;
@@ -735,7 +786,8 @@ export function crearGestor(raizDom: HTMLElement, fuente: Fuente, iniciales: Opc
       sobrescribir = true;
     }
     const que = plural(items.length, 'elemento', 'elementos');
-    await cambiar(copia ? `${que} copiados a ${nombreCarpeta(destino)}.` : `${que} movidos a ${nombreCarpeta(destino)}.`, () =>
+    const hecho = `${copia ? 'copiado' : 'movido'}${items.length === 1 ? '' : 's'}`;
+    await cambiar(`${que} ${hecho} a ${nombreCarpeta(destino)}.`, () =>
       copia ? fuente.copiar(items, sobrescribir) : fuente.mover(items, sobrescribir),
     );
   }
@@ -878,10 +930,16 @@ export function crearGestor(raizDom: HTMLElement, fuente: Fuente, iniciales: Opc
   }
 
   /* --- menú de una fila --- */
+  /** Lo que tenía el foco al abrir el menú: ahí vuelve al cerrarlo. */
+  let origenMenu: HTMLElement | null = null;
   function cerrarMenu(): void {
+    const volver = menu.contains(document.activeElement);
     menu.hidden = true;
+    if (volver) origenMenu?.focus({ preventScroll: true });
   }
   function abrirMenu(x: number, y: number, rutas: string[]): void {
+    const activo = document.activeElement as HTMLElement | null;
+    if (!menu.contains(activo)) origenMenu = activo;
     const una = rutas.length === 1 ? filaDe(rutas[0]) : undefined;
     const tocable = !rutas.some(intocable);
     const opciones: [string, keyof typeof TRAZOS, () => void, boolean?][] = [];
@@ -914,6 +972,15 @@ export function crearGestor(raizDom: HTMLElement, fuente: Fuente, iniciales: Opc
     menu.style.top = `${Math.max(0, y - marco.top - (abajo ? menu.offsetHeight : 0))}px`;
     menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
   }
+  menu.addEventListener('keydown', (e) => {
+    if (e.key === 'Tab') return cerrarMenu(); // El foco vuelve a la fila y el tabulador sigue desde ella.
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+    e.preventDefault();
+    const botones = [...menu.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+    const i = botones.indexOf(document.activeElement as HTMLButtonElement);
+    const paso = e.key === 'Home' ? 0 : e.key === 'End' ? botones.length - 1 : (i + (e.key === 'ArrowDown' ? 1 : -1) + botones.length) % botones.length;
+    botones[paso]?.focus();
+  });
 
   /* --- eventos --- */
   const { signal } = vida;
