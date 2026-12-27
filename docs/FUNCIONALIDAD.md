@@ -5438,7 +5438,11 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
 - **Servicios** (`SERVICIOS_CHAT`): la lista cerrada de lo que se ofrece, por
   el `slug` de sus productos. El precio sale siempre del catálogo; si falta un
   producto o está inactivo, el servicio no se ofrece. Es lo único que se
-  responde a un número sin cuenta: son precios públicos.
+  responde a un número sin cuenta: son precios públicos. Primero van la web y la
+  tienda online, y después los extras (Eduardo, 27-12-2026). Quien no tiene web, sea
+  cliente o no, ve las webs y la tienda; quien ya la tiene, el módulo de tienda y los
+  extras. Tiene web quien paga la cuota de una o tiene alguna publicada. El precio se dice
+  como en la web: la cuota anual que empieza en el segundo año, por meses.
 - **Lo que no pasa por Meta** (Legal, 23-12-2026; `whatsappprivacidad.ts`): su
   norma no admite documentos de identidad, tarjetas ni cuentas completas. Ni el
   PDF de una factura o de un presupuesto ni el IBAN salen por el chat: la

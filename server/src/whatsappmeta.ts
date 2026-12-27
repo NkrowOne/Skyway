@@ -169,6 +169,11 @@ const PIEZAS_ENVIO: Record<string, { de: string; en: string }> = {
   APP: { de: 'de la aplicación', en: 'en la aplicación' },
 };
 
+/** Errores de las llamadas por SIP, que Nubimio no utiliza: Meta los incluye entre los del número aunque no afecten a los mensajes. */
+const ERRORES_DE_LLAMADAS = ['138024', '138025'];
+/** «The Business has not passed business verification»: limita a cuántos se escribe primero, no las respuestas. */
+const SIN_VERIFICAR = '141010';
+
 /**
  * Si Meta deja enviar mensajes. Un número puede constar como conectado y tener la
  * cuenta limitada o bloqueada. El motivo llega en texto libre: aquí se dice qué
@@ -183,8 +188,11 @@ function puntoEnvio(r: Respuesta): Punto {
   if (estado !== 'LIMITED' && estado !== 'BLOCKED') return { ...base, estado: 'aviso', detalle: 'Meta no indica si limita los envíos.' };
   const afectadas = lista(salud.entities).filter((e) => cadena(e.can_send_message) === estado);
   const piezas = afectadas.map((e) => PIEZAS_ENVIO[cadena(e.entity_type)]).filter((x) => x !== undefined);
-  const codigos = [...new Set(afectadas.flatMap((e) => lista(e.errors)).map((e) => cadena(e.error_code)))].filter((x) => /^\d{1,10}$/.test(x));
+  const codigos = [...new Set(afectadas.flatMap((e) => lista(e.errors)).map((e) => cadena(e.error_code)))].filter((x) => /^\d{1,10}$/.test(x) && !ERRORES_DE_LLAMADAS.includes(x));
   const donde = (clave: 'de' | 'en') => `${piezas.length ? ` ${new Intl.ListFormat('es').format(piezas.map((p) => p[clave]))}` : ''}${codigos.length ? ` (${codigos.length > 1 ? 'errores' : 'error'} ${codigos.join(', ')})` : ''}`;
+  if (estado === 'LIMITED' && codigos.length === 1 && codigos[0] === SIN_VERIFICAR) {
+    return { ...base, estado: 'aviso', detalle: `Meta limita los envíos${donde('de')}: falta verificar la empresa. Se puede responder con normalidad a quien escribe.` };
+  }
   return estado === 'BLOCKED'
     ? { ...base, estado: 'falta', detalle: `Meta ha bloqueado los envíos${donde('en')}. El motivo se encuentra en el administrador de WhatsApp.` }
     : { ...base, estado: 'aviso', detalle: `Meta limita los envíos${donde('de')}. El motivo se encuentra en el administrador de WhatsApp.` };
