@@ -374,7 +374,7 @@ async function avisarPlazo(f: FilaDns, hasta: number, ahora: number): Promise<vo
     heading: 'Falta cambiar los servidores DNS',
     paragraphs: [
       `Para trasladar ${f.dominio}, tienes que indicar en ${enEmpresa(f)} los dos servidores DNS que te facilitamos. Puedes utilizarlos hasta el ${fecha}. Después dejarán de estar disponibles.`,
-      'Si no haces el cambio, tu dominio seguirá como ahora. Si necesitas ayuda, responde a este correo.',
+      'Si no haces el cambio, tu dominio seguirá sin cambios. Si necesitas ayuda, responde a este correo.',
     ],
     details: [{ label: 'Dominio', value: f.dominio }],
     action: url ? { label: 'Continuar con el traslado', url } : undefined,
@@ -392,7 +392,7 @@ async function avisarRetirada(f: FilaDns): Promise<void> {
     heading: 'Los servidores DNS ya no están disponibles',
     paragraphs: [
       `Los dos servidores DNS que te facilitamos para trasladar ${f.dominio} ya no están disponibles. **No los indiques en ${enEmpresa(f)}:** tu web y tu correo dejarían de funcionar.`,
-      'Si no hiciste el cambio, tu dominio sigue como antes. Puedes volver a empezar el traslado desde «Dominios», en tu Área de clientes.',
+      'Si no hiciste el cambio, tu dominio no ha cambiado. Puedes volver a empezar el traslado desde «Dominios», en tu Área de clientes.',
     ],
     details: [{ label: 'Dominio', value: f.dominio }, ...nameServers.map((n, k) => ({ label: `Servidor DNS ${k + 1} (retirado)`, value: n }))],
     kind: 'domain_transfer_dns_removed',

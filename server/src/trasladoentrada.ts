@@ -210,7 +210,7 @@ export interface TrasladoPreparado {
  * Uno que ya está aquí o que ha pedido otra cuenta: la misma respuesta que uno bloqueado.
  * Decir por qué revelaría qué dominios tienen los demás.
  */
-export const noAdmitido = () => new TrasladoError(409, 'transfer_not_allowed', 'El dominio no se puede trasladar ahora. Comprueba en tu proveedor que está desbloqueado.');
+export const noAdmitido = () => new TrasladoError(409, 'transfer_not_allowed', 'El dominio no se puede trasladar en este momento. Comprueba en tu proveedor que está desbloqueado.');
 
 export const importe = (cents: number, moneda: string): string => new Intl.NumberFormat('es-ES', { style: 'currency', currency: moneda }).format(cents / 100);
 

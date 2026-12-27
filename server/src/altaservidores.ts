@@ -279,7 +279,7 @@ async function avisarRetirada(a: AltaRow, nameServers: string[]): Promise<void> 
       heading: 'Los servidores DNS ya no están disponibles',
       paragraphs: [
         `Los dos servidores DNS que te facilitamos para conectar ${a.dominio} ya no están disponibles. **No los indiques en tu proveedor:** tu web y tu correo dejarían de funcionar.`,
-        'Si no hiciste el cambio, tu dominio sigue como antes. Para conectarlo, responde a este correo y te facilitaremos otros.',
+        'Si no hiciste el cambio, tu dominio no ha cambiado. Para conectarlo, responde a este correo y te facilitaremos otros.',
       ],
       details: [{ label: 'Dominio', value: a.dominio! }, ...nameServers.map((n, k) => ({ label: `Servidor DNS ${k + 1} (retirado)`, value: n }))],
     },
@@ -313,7 +313,7 @@ async function avisarPlazo(a: AltaRow, hasta: number): Promise<void> {
       heading: 'Falta conectar tu dominio',
       paragraphs: [
         `Te facilitamos dos servidores DNS para conectar ${a.dominio} y todavía no los has indicado en tu proveedor de dominio. Puedes utilizarlos hasta el ${fecha}. Después dejarán de estar disponibles.`,
-        'Si no haces el cambio, tu dominio seguirá como ahora. Si necesitas ayuda, responde a este correo.',
+        'Si no haces el cambio, tu dominio seguirá sin cambios. Si necesitas ayuda, responde a este correo.',
       ],
       details: [{ label: 'Dominio', value: a.dominio! }],
       action: enlace ? { label: 'Gestionar dominio', url: enlace } : undefined,

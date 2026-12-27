@@ -605,7 +605,7 @@ describe('el código y lo que contesta Cloudflare', () => {
     await trasladosEntradaTick(Date.now() + 2 * HORA, true);
     expect((await suyo(c)).com).toEqual({ paso: 'codigo', rechazado: 'traslado' });
     expect(tipos()).toEqual(['domain_transfer_waiting', 'domain_transfer_code_rejected']);
-    expect(JSON.stringify(falso.correos.at(-1))).toContain('No tienes que pagar de nuevo');
+    expect(JSON.stringify(falso.correos.at(-1))).toContain('No es necesario pagar de nuevo');
     expect(falso.avisos).toHaveLength(1);
     expect(JSON.stringify([falso.avisos, falso.correos])).not.toContain(CODIGO);
     // El nuevo no lo confunde el fallo del anterior.

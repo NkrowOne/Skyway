@@ -460,7 +460,7 @@ function TrasladoDeUnDominio({ autorizados }: { autorizados: NonNullable<PortalS
     <div className="flex flex-col gap-2 px-4 py-3">
       <span className="min-w-0">
         <span className="block text-sm">Traslado automático de un solo dominio</span>
-        <span className="block text-xs text-subtle">Vale para una cuenta y una vez. Un .es sale de la lista al solicitarse su traslado; un .com, al terminar.</span>
+        <span className="block text-xs text-subtle">Autorización de un solo uso para una cuenta. Un .es sale de la lista al solicitarse su traslado; un .com, al terminar.</span>
       </span>
       {autorizados.map((t) => (
         <div key={t.dominio} className="flex items-center justify-between gap-3">

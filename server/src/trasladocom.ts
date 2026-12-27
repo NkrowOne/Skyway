@@ -354,11 +354,11 @@ const avisarSolicitado = (f: Fila, ws: WorkspaceRow, ahora: number): Promise<voi
   avisar(f, ws, 'solicitado', ahora, () => ({
     subject: `Hemos solicitado el traslado de ${f.dominio}`,
     preheader: 'El código es válido. El traslado puede tardar hasta 7 días.',
-    heading: 'El traslado está en marcha',
+    heading: 'El traslado está en curso',
     paragraphs: [
       saludoCorreo(ws.contact_name?.trim() || ws.name),
       `El código de ${f.dominio} es válido y ya hemos solicitado el traslado. **Puede tardar hasta 7 días.** ${SIGUE_IGUAL}`,
-      `Es posible que ${enEmpresa(f)} te escriba para confirmarlo. Si lo apruebas, terminará antes. Si no haces nada, continuará igualmente. **No lo rechaces ni lo canceles.**`,
+      `Es posible que ${enEmpresa(f)} te escriba para confirmarlo. Si lo apruebas, terminará antes. Si no respondes, continuará igualmente. **No lo rechaces ni lo canceles.**`,
     ],
     details: [{ label: 'Dominio', value: f.dominio }],
     action: boton(f.dominio, 'Ver el estado del traslado'),
@@ -390,9 +390,9 @@ function avisarOtroCodigo(f: Fila, ws: WorkspaceRow, ahora: number): Promise<voi
     paragraphs: [
       saludoCorreo(ws.contact_name?.trim() || ws.name),
       rechazado
-        ? `El traslado de ${f.dominio} se ha rechazado desde ${enEmpresa(f)}. Si no has sido tú, consúltalo con ellos antes de continuar.`
+        ? `El traslado de ${f.dominio} se ha rechazado desde ${enEmpresa(f)}. Si no lo has hecho tú, consulta con esa empresa antes de continuar.`
         : `El traslado de ${f.dominio} no se ha completado.`,
-      `El dominio permanece en ${enEmpresa(f)}. ${SIGUE_IGUAL} **Para continuar, escribe un código nuevo. No tienes que pagar de nuevo.**`,
+      `El dominio permanece en ${enEmpresa(f)}. ${SIGUE_IGUAL} **Para continuar, escribe un código nuevo. No es necesario pagar de nuevo.**`,
     ],
     pasos: pasosCodigo(f),
     details: [{ label: 'Dominio', value: f.dominio }],
