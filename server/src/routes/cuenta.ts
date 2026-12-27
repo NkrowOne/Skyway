@@ -20,6 +20,7 @@ import { currentUser, requireSession } from '../auth';
 import { getPortalSettings, portalPublicUrl } from '../brandmail';
 import { CuentaError, saltoDeAdministracion, saltoDeCliente } from '../cuentanubimio';
 import { countActiveGestionKeys, getWorkspace } from '../db';
+import { panelDeNubimio } from '../enlacenubimio';
 import { crearTicketGestion } from '../gestionauth';
 import { mailwayConfigured } from '../mailway';
 import { prunePortalTokensSometimes } from '../portalaccess';
@@ -31,15 +32,6 @@ import { mailClientFor } from './portal';
 function cuentaDelTitular(user: UserRow): WorkspaceRow | null {
   if (user.role !== 'owner' || !user.workspace_id) return null;
   return getWorkspace(user.workspace_id) ?? null;
-}
-
-/**
- * Dirección del panel de Nubimio (`<web>/panel`) si ya se puede abrir: hay
- * dirección de la web y al menos una clave de gestión activa. null si falta algo.
- */
-function panelDeNubimio(): string | null {
-  const base = portalPublicUrl();
-  return base && countActiveGestionKeys() > 0 ? `${base}/panel` : null;
 }
 
 /** `state` de la web: lo genera ella, se devuelve tal cual y lo comprueba ella. */

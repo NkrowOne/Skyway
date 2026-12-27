@@ -134,6 +134,14 @@ describe('montones', () => {
     expect(d.envios).toMatchObject([{ tipo: 'respuesta', estado: 'no_enviado' }]);
   });
 
+  it('en la lista se lee lo último que se han dicho, no lo que anota Skyway', () => {
+    const id = escribe('34600000177', 'Quiero cambiar el teléfono de mi web', T0);
+    derivar('34600000177', 'El cliente ha pedido hablar con una persona', T0 + 1000);
+    expect(negocioAll("SELECT id FROM whatsapp_messages WHERE conversation_id = ? AND autor = 'sistema'", id).length).toBeGreaterThan(0);
+    const fila = listaBandeja({ monton: 'por_responder' }, T0 + 2000).conversaciones.find((c) => c.id === id);
+    expect(fila).toMatchObject({ ultimoTexto: 'Quiero cambiar el teléfono de mi web', ultimoAutor: 'cliente' });
+  });
+
   it('ordena por prioridad y por quien más espera, cuenta cada montón y busca en todos', () => {
     cliente('34600000002');
     cliente('34600000003');
@@ -166,6 +174,8 @@ describe('recordatorio y cierre automáticos', () => {
     expect(salen).toHaveLength(1);
     expect(salen[0].texto).toMatch(/^Hola, Ana\. ¿Necesitas ayuda con algo más/);
     expect(salen[0].plantilla).toBeUndefined();
+    // El recordatorio sí es lo último que ha recibido el cliente.
+    expect(vista(id, T0 + 23 * HORA)).toMatchObject({ ultimoAutor: 'sistema', ultimoTexto: expect.stringContaining('¿Necesitas ayuda con algo más') });
     expect(vista(id, T0 + 23 * HORA)).toMatchObject({ monton: 'en_espera', recordatorioEnviado: T0 + 22 * HORA, recordatorioPrevisto: null, cierrePrevisto: T0 + 49 * HORA });
     expect(bandejaTick(T0 + 48 * HORA).cerradas).toBe(0);
     expect(bandejaTick(T0 + 49 * HORA).cerradas).toBe(1);
@@ -411,6 +421,7 @@ describe('escribir primero', () => {
     // Lo que se guarda y se ve en la bandeja es lo que le llega. Nunca su código: basta para vincularse con el teléfono de la ficha.
     expect(m.texto).toBe('Cuenta de Panadería 002 en Nubimio: hemos revisado la consulta que enviaste. Responde a este mensaje y te indicaremos el resultado.');
     expect(JSON.stringify(m)).not.toMatch(/NB-/);
+    expect(vista(id, T0 + 2)).toMatchObject({ ultimoAutor: 'persona' });
     escribe('34600000002', 'Dime', T0 + 30 * HORA);
     expect(vista(id, T0 + 30 * HORA).monton).toBe('por_responder');
   });

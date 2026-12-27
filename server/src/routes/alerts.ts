@@ -1,6 +1,7 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { destinoDeAlerta } from '../alertasdestino';
+import { enNubimio } from '../enlacenubimio';
 import { nombreDeAlerta } from '../alertasnombre';
 import { canAccessProject, currentUser, requireAuth } from '../auth';
 import {
@@ -56,7 +57,10 @@ export async function alertRoutes(app: FastifyInstance): Promise<void> {
       .parse(req.query);
     const visibles = listAlerts({ limit: query.limit, openOnly: query.open === 'true', projectIds });
     return {
-      alerts: (user.role === 'admin' ? visibles : visibles.map(paraElCliente)).map((a) => ({ ...a, nombre: nombreDeAlerta(a.type), enlace: destinoDeAlerta(a) })),
+      alerts: (user.role === 'admin' ? visibles : visibles.map(paraElCliente)).map((a) => {
+        const enlace = destinoDeAlerta(a);
+        return { ...a, nombre: nombreDeAlerta(a.type), enlace, enNubimio: user.role === 'admin' ? enNubimio(a.type, enlace, a.dedupe_key) : null };
+      }),
       unread: countUnreadAlerts(projectIds),
     };
   });

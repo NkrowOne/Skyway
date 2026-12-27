@@ -14,6 +14,7 @@ import {
   ChevronRight,
   CreditCard,
   FileText,
+  FolderKanban,
   Globe,
   Hammer,
   Inbox,
@@ -47,6 +48,8 @@ import {
 import { createPortal } from 'react-dom';
 import { api, listarProyectos } from '../api';
 import { RUTA_SALTO_CORREO, urlDePanel } from '../cuentanubimio';
+import { EnlaceDestino } from './EnlaceDestino';
+import type { Lista } from './whatsapp/datos';
 import { isEditableTarget, useMediaQuery, usePresence } from '../hooks';
 import { Alert, Me, Project, Service, SystemInfo } from '../types';
 import { CMD_K_LABEL, cx, fmtBytes, fmtNum, SEVERITY_LABEL, SEVERITY_TONE, timeAgo } from '../utils';
@@ -67,6 +70,7 @@ const PAGE_LABEL: Record<string, string> = {
   '/users': 'Usuarios',
   '/account': 'Mi perfil',
   '/monitor': 'Monitor',
+  '/projects': 'Proyectos por cliente',
   '/sites': 'Sitios web',
   '/workspaces': 'Cuentas y clientes',
   '/plans': 'Planes',
@@ -205,6 +209,14 @@ function CommandPalette({ open, onClose, unread, isAdmin, isManager }: { open: b
         : []),
       ...(isAdmin
         ? [
+            {
+              key: 'a-projects',
+              group: 'Acciones rápidas' as const,
+              icon: <FolderKanban size={15} className="text-subtle" />,
+              label: 'Proyectos por cliente',
+              keywords: 'proyectos clientes cuentas workspaces espacios servicios',
+              to: '/projects',
+            },
             {
               key: 'a-pendiente',
               group: 'Acciones rápidas' as const,
@@ -587,9 +599,9 @@ function AlertBell() {
               )
             )}
             {alerts.data?.alerts.map((a) => (
-              <Link
+              <EnlaceDestino
                 key={a.id}
-                to={a.enlace ?? '/alerts'}
+                destino={a}
                 onClick={() => setOpen(false)}
                 className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-2 gap-y-1 rounded-lg px-3 py-2 hover:bg-surface2 max-sm:py-2.5"
               >
@@ -603,7 +615,7 @@ function AlertBell() {
                   />
                   <span className="min-w-0 truncate">{a.message}</span>
                 </span>
-              </Link>
+              </EnlaceDestino>
             ))}
           </div>
         </div>
@@ -699,6 +711,16 @@ function useMenu(isAdmin: boolean, isManager: boolean, unread: number) {
     retry: false,
   });
   const nuevas = solicitudes.data?.counts?.new ?? 0;
+  // Clientes que esperan respuesta en WhatsApp. La misma consulta que abre la bandeja.
+  const whatsapp = useQuery({
+    queryKey: ['whatsapp', 'bandeja', 'monton=por_responder'],
+    queryFn: () => api.get<Lista>('/whatsapp/bandeja?monton=por_responder'),
+    enabled: isAdmin,
+    refetchInterval: 60_000,
+    staleTime: 10_000,
+    retry: false,
+  });
+  const porResponder = whatsapp.data?.recuento.por_responder ?? 0;
   // «Pendiente»: lo urgente y lo que requiere atención (la puesta en marcha no
   // cuenta: no es trabajo de hoy). Misma consulta que la página de inicio.
   const pendientes = usePendientes(isAdmin);
@@ -728,13 +750,19 @@ function useMenu(isAdmin: boolean, isManager: boolean, unread: number) {
               <Contador n={porAtender} tone={urgentes > 0 ? 'err' : 'warn'} />
             ) : undefined,
         },
+        { to: '/projects', icon: <FolderKanban size={16} />, label: 'Proyectos por cliente' },
         {
           to: '/approvals',
           icon: <ClipboardCheck size={16} />,
           label: 'Por aprobar',
           meta: porAprobar > 0 ? <Contador n={porAprobar} tone="warn" /> : undefined,
         },
-        { to: '/whatsapp', icon: <MessageCircle size={16} />, label: 'WhatsApp' },
+        {
+          to: '/whatsapp',
+          icon: <MessageCircle size={16} />,
+          label: 'WhatsApp',
+          meta: porResponder > 0 ? <Contador n={porResponder} tone={whatsapp.data?.conversaciones.some((c) => c.prioritaria) ? 'err' : 'warn'} /> : undefined,
+        },
       ],
     });
   groups.push(
@@ -812,9 +840,8 @@ function useMenu(isAdmin: boolean, isManager: boolean, unread: number) {
 
   // Marca también las rutas hijas: dentro de una cuenta (/workspaces/:id) el
   // menú no señalaba «Cuentas y clientes» y parecía que no estabas en ninguna parte.
-  // Los proyectos se abren desde el inicio.
   const activa = (to: string) =>
-    location.pathname === to || (to === '/' ? location.pathname.startsWith('/projects/') : location.pathname.startsWith(`${to}/`));
+    location.pathname === to || (to === '/' ? !isAdmin && location.pathname.startsWith('/projects/') : location.pathname.startsWith(`${to}/`));
 
   return { groups, avisoMenu, urgentes, activa };
 }
@@ -1157,16 +1184,15 @@ export default function Layout() {
   // La topbar gana sombra cuando el contenido pasa por debajo (elevación con propósito).
   const [scrolled, setScrolled] = useState(false);
   const pendingG = useRef<number | null>(null);
-  // WhatsApp necesita todo el ancho: allí el menú empieza recogido.
-  const aLoAncho = location.pathname === '/whatsapp';
   const [plegado, setPlegado] = useState(() => localStorage.getItem(CLAVE_PLEGADO) === '1');
   const [plegadoAqui, setPlegadoAqui] = useState<boolean | null>(null);
   // En un portátil pequeño o una tableta apaisada, el menú entero dejaría sin sitio a las tablas.
   const estrecha = useMediaQuery('(max-width: 1279px)');
-  useEffect(() => setPlegadoAqui(null), [aLoAncho, estrecha]);
-  const menuPlegado = plegadoAqui ?? (aLoAncho || estrecha || plegado);
+  useEffect(() => setPlegadoAqui(null), [estrecha]);
+  // El menú se queda como lo deja cada persona, sea cual sea la página.
+  const menuPlegado = plegadoAqui ?? (estrecha || plegado);
   const plegar = () => {
-    if (aLoAncho || estrecha) return setPlegadoAqui(!menuPlegado);
+    if (estrecha) return setPlegadoAqui(!menuPlegado);
     setPlegado(!menuPlegado);
     localStorage.setItem(CLAVE_PLEGADO, menuPlegado ? '0' : '1');
   };
