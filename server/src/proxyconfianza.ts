@@ -72,6 +72,19 @@ export function esPrivada(address: string): boolean {
   return /^f[cd][0-9a-f]{2}:/.test(ip) || /^fe[89ab][0-9a-f]:/.test(ip);
 }
 
+/**
+ * ¿La petición llega de la pasarela SFTP? Da a Internet, así que desde ella
+ * solo se atiende `/dav` (`app.ts`).
+ */
+export function esPasarelaSftp(address: string): boolean {
+  return ipsSftp.has(normalizarIp(address));
+}
+
+/** Fija las IP de la pasarela a mano: solo para las pruebas. */
+export function establecerIpsSftp(ips: readonly string[]): void {
+  ipsSftp = new Set(ips.map(normalizarIp));
+}
+
 /** Función `trustProxy` de Fastify por defecto: loopback y Traefik, salto a salto. */
 export function confiarEnProxy(address: string, _hop: number): boolean {
   return esLoopback(address) || ipsTraefik.has(normalizarIp(address)) || ipsSftp.has(normalizarIp(address));
@@ -88,25 +101,39 @@ export function establecerIpsTraefik(ips: readonly string[]): void {
   ultimaLectura = Date.now();
 }
 
+/**
+ * Las IP de la pasarela SFTP: dice la de quien conecta (sin ella, el tope de
+ * intentos sería uno solo para todos) y solo puede llamar a `/dav`. Nunca lanza.
+ */
+async function refrescarIpsSftp(): Promise<void> {
+  try {
+    const c = await dockerQuery.getContainer(SFTP_CONTAINER).inspect();
+    const ips = Object.values(c.NetworkSettings?.Networks ?? {}).map((r) => r?.IPAddress ?? '');
+    ipsSftp = new Set(ips.filter(Boolean).map(normalizarIp));
+  } catch (err) {
+    // Como con Traefik: un fallo pasajero conserva lo que ya se sabía.
+    if ((err as { statusCode?: unknown } | null)?.statusCode === 404) ipsSftp = new Set();
+  }
+}
+
+/** Con `TRUST_PROXY` fijado no se vigila Traefik, pero la pasarela SFTP sí. */
+export function vigilarPasarelaSftp(): void {
+  void refrescarIpsSftp();
+  setInterval(() => void refrescarIpsSftp(), REFRESCO_MS).unref();
+}
+
 /** Lee de Docker las IP de Traefik en todas sus redes. Nunca lanza. */
 export function refrescarIpsTraefik(opts: { force?: boolean } = {}): Promise<void> {
   if (enVuelo) return enVuelo;
   if (!opts.force && Date.now() - ultimaLectura < RELECTURA_MINIMA_MS) return Promise.resolve();
   enVuelo = (async () => {
+    await refrescarIpsSftp();
     try {
       const info = await dockerQuery.getContainer(TRAEFIK_CONTAINER).inspect();
       const redes = Object.values(info.NetworkSettings?.Networks ?? {});
       const ips = redes
         .flatMap((r) => [r?.IPAddress, r?.GlobalIPv6Address])
         .filter((ip): ip is string => typeof ip === 'string' && ip.length > 0);
-      // La pasarela SFTP también dice la IP de quien conecta: sin esto, el tope de
-      // intentos sería uno solo para todos.
-      const sftp = await dockerQuery
-        .getContainer(SFTP_CONTAINER)
-        .inspect()
-        .then((c) => Object.values(c.NetworkSettings?.Networks ?? {}).map((r) => r?.IPAddress ?? ''))
-        .catch(() => [] as string[]);
-      ipsSftp = new Set(sftp.filter(Boolean).map(normalizarIp));
       ipsTraefik = new Set(ips.map(normalizarIp));
       if (ips.length > 0) avisadoSinTraefik = false;
     } catch (err) {

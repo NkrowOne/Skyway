@@ -62,6 +62,8 @@ export interface PortalSelfService {
   mail: boolean;
   team: boolean;
   hosting: boolean;
+  /** Ver y cambiar los archivos de sus webs, también con un programa SFTP. Apagado de fábrica. */
+  files: boolean;
   domains: boolean;
   /** Pedir a Dondominio el traslado de un .es sin presupuesto. Apagado: el traslado va con presupuesto. */
   transfers: boolean;
@@ -79,7 +81,7 @@ const DEFAULT_PORTAL: PortalSettings = {
   activity: '',
   loginEnabled: true,
   ssoEnabled: true,
-  selfService: { ai: true, mail: true, team: true, hosting: true, domains: true, transfers: false },
+  selfService: { ai: true, mail: true, team: true, hosting: true, files: false, domains: true, transfers: false },
   transferDomains: [],
 };
 
@@ -96,6 +98,7 @@ function leerAutoservicio(raw: unknown): PortalSelfService {
     mail: typeof v.mail === 'boolean' ? v.mail : def.mail,
     team: typeof v.team === 'boolean' ? v.team : def.team,
     hosting: typeof v.hosting === 'boolean' ? v.hosting : def.hosting,
+    files: typeof v.files === 'boolean' ? v.files : def.files,
     domains: typeof v.domains === 'boolean' ? v.domains : def.domains,
     transfers: typeof v.transfers === 'boolean' ? v.transfers : def.transfers,
   };

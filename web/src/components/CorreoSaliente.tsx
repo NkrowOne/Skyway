@@ -29,6 +29,7 @@ const TIPO_CORREO: Record<string, string> = {
   services_active: 'Servicios activos',
   ai_key: 'Clave de IA',
   invite: 'Invitación',
+  site_access: 'Contraseña de SFTP',
   password: 'Restablecer contraseña',
   brand: 'Aviso',
   admin_notice: 'Aviso interno',

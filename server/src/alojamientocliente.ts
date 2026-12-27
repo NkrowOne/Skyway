@@ -12,6 +12,8 @@
  *   Docker, que nombra el contenedor.
  */
 import type { FastifyRequest } from 'fastify';
+import { enDireccionDeMarca } from './archivosweb';
+import { getPortalSettings } from './brandmail';
 import { TEXTOS_CORTE, corteDeCuenta } from './cortado';
 import { getProject, getService, latestDeploymentsByService, listServicesForProjects, listWorkspaceProjects } from './db';
 import { limpiarParaIA, secretosDelServicio } from './deploy/explicacionia';
@@ -111,7 +113,8 @@ export async function serviciosDeCuenta(workspaceId: string): Promise<ServicioDe
         dominios: [...((s.config as { domains?: string[] }).domains ?? [])],
         ultimaPublicacion: publicacion(d),
         gestionable: clase !== 'database' && !aparte && estado !== 'sin_publicar' && estado !== 'publicando',
-        archivos: !aparte && esWebSubida(s),
+        // Apagada la gestión, o en una dirección de Nubimio, no se ofrece.
+        archivos: !aparte && esWebSubida(s) && getPortalSettings().selfService.files && !enDireccionDeMarca(s),
       };
     });
   });

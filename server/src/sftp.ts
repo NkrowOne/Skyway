@@ -8,10 +8,14 @@
  * Internet, no tiene disco de las webs, ni base de datos, ni secretos, ni Docker.
  *
  * Solo atiende el subsistema «sftp»: ni consola, ni órdenes, ni túneles.
+ * Como da a Internet, todo lo que gasta memoria tiene tope: conexiones (también
+ * las que aún no han entrado), operaciones en cola y el espacio de /tmp, con
+ * una parte por web para que una sola no deje sin sitio a las demás.
  * No importa nada de Skyway a propósito.
  */
 import { randomBytes } from 'crypto';
 import fs from 'fs';
+import net from 'net';
 import os from 'os';
 import path from 'path';
 import { Readable } from 'stream';
@@ -26,11 +30,50 @@ const MAX_POR_IP = 8;
 const MAX_ABIERTOS = 20;
 const INACTIVIDAD_MS = 10 * 60_000;
 const MAX_TEMPORAL = 220 * 1024 * 1024;
+/** Lo que puede ocupar una web en /tmp: un archivo del tamaño máximo y poco más. */
+const MAX_TEMPORAL_WEB = 110 * 1024 * 1024;
+/** Tiempo para identificarse desde que se abre la conexión. */
+const ESPERA_ENTRADA_MS = 20_000;
+/** Operaciones y datos pendientes por sesión: FileZilla y OpenSSH quedan muy por debajo. */
+const MAX_EN_COLA = 512;
+const MAX_BYTES_EN_COLA = 16 * 1024 * 1024;
+/** Entradas de carpeta que se guardan a la vez entre todas las sesiones. */
+const MAX_ENTRADAS = 100_000;
 
 export interface OpcionesSftp {
   /** Dirección interna del panel. */
   panel: string;
   claveServidor: string | Buffer;
+  /** Para las pruebas. */
+  esperaEntradaMs?: number;
+  /** Peticiones sin respuesta que se toleran a una conexión (las pruebas usan un tope bajo). */
+  maxEnCola?: number;
+}
+
+/** El espacio de /tmp de las transferencias en curso, en total y de cada web. */
+export class Temporal {
+  private total = 0;
+  private porWeb = new Map<string, number>();
+  constructor(private maxTotal = MAX_TEMPORAL, private maxWeb = MAX_TEMPORAL_WEB) {}
+
+  reservar(web: string, bytes: number): boolean {
+    const suyo = this.porWeb.get(web) ?? 0;
+    if (this.total + bytes > this.maxTotal || suyo + bytes > this.maxWeb) return false;
+    this.total += bytes;
+    this.porWeb.set(web, suyo + bytes);
+    return true;
+  }
+
+  liberar(web: string, bytes: number): void {
+    this.total -= bytes;
+    const queda = (this.porWeb.get(web) ?? 0) - bytes;
+    if (queda > 0) this.porWeb.set(web, queda);
+    else this.porWeb.delete(web);
+  }
+
+  get usado(): number {
+    return this.total;
+  }
 }
 
 interface Entrada {
@@ -72,7 +115,7 @@ class Web {
   private async pedir(metodo: string, url: string, cabeceras: Record<string, string> = {}, cuerpo?: Readable): Promise<Response> {
     return fetch(url, {
       method: metodo,
-      headers: { authorization: this.autorizacion, 'x-forwarded-for': this.ip, ...cabeceras },
+      headers: { authorization: this.autorizacion, 'x-forwarded-for': this.ip, 'x-skyway-sftp': '1', ...cabeceras },
       body: cuerpo ? (Readable.toWeb(cuerpo) as ReadableStream) : undefined,
       ...(cuerpo ? { duplex: 'half' } : {}),
       signal: AbortSignal.timeout(5 * 60_000),
@@ -120,7 +163,7 @@ class Web {
 }
 
 type Abierto =
-  | { tipo: 'carpeta'; entradas: FileEntry[]; enviado: boolean }
+  | { tipo: 'carpeta'; entradas: FileEntry[]; total: number; enviado: boolean }
   | { tipo: 'archivo'; rel: string; fd: fs.promises.FileHandle; tmp: string; cambiado: boolean; escribir: boolean; alFinal: boolean };
 
 function atributos(e: Entrada): Attributes {
@@ -140,15 +183,27 @@ const linea = (e: Entrada): FileEntry => ({
   attrs: atributos(e),
 });
 
-/** Lo que ocupan en /tmp las transferencias en curso de todas las sesiones. */
-let temporalUsado = 0;
+interface Sesion {
+  web: Web;
+  /** El usuario de la web: su parte de /tmp. */
+  usuario: string;
+  temporal: Temporal;
+  carpetaTmp: string;
+  /** Entradas de carpeta en memoria, de todo el servidor. */
+  listado: { entradas: number };
+  cortar: () => void;
+  maxEnCola: number;
+}
 
-function atender(sftp: SFTPWrapper, web: Web, carpetaTmp: string): () => Promise<void> {
+function atender(sftp: SFTPWrapper, { web, usuario, temporal, carpetaTmp, listado, cortar, maxEnCola }: Sesion): () => Promise<void> {
   const abiertos = new Map<number, Abierto>();
   const tamanos = new Map<number, number>();
   let siguiente = 0;
   // En orden: un WRITE no puede adelantarse a su OPEN ni un CLOSE a sus WRITE.
   let cola: Promise<void> = Promise.resolve();
+  let pendientes = 0;
+  let bytesPendientes = 0;
+  let cortada = false;
 
   const asa = (n: number): Buffer => {
     const b = Buffer.alloc(4);
@@ -163,17 +218,32 @@ function atender(sftp: SFTPWrapper, web: Web, carpetaTmp: string): () => Promise
   };
   const en = <T extends unknown[]>(evento: string, hacer: (id: number, ...a: T) => Promise<void>): void => {
     sftp.on(evento as never, ((id: number, ...a: T) => {
-      cola = cola.then(() =>
-        hacer(id, ...a).catch((err) => {
+      if (cortada) return;
+      const bytes = a.reduce<number>((n, x) => n + (Buffer.isBuffer(x) ? x.length : 0), 0);
+      pendientes += 1;
+      bytesPendientes += bytes;
+      // Quien envía sin esperar respuesta llenaría la memoria: se le desconecta.
+      if (pendientes > maxEnCola || bytesPendientes > MAX_BYTES_EN_COLA) {
+        cortada = true;
+        return cortar();
+      }
+      cola = cola.then(async () => {
+        try {
+          if (!cortada) await hacer(id, ...a);
+        } catch (err) {
           sftp.status(id, err instanceof Fallo ? err.codigo : STATUS_CODE.FAILURE, err instanceof Fallo ? err.message : 'No se ha podido completar');
-        }),
-      );
+        } finally {
+          pendientes -= 1;
+          bytesPendientes -= bytes;
+        }
+      });
     }) as never);
   };
 
   const soltar = async (n: number, a: Abierto): Promise<void> => {
     abiertos.delete(n);
-    temporalUsado -= tamanos.get(n) ?? 0;
+    if (a.tipo === 'carpeta') listado.entradas -= a.total;
+    temporal.liberar(usuario, tamanos.get(n) ?? 0);
     tamanos.delete(n);
     if (a.tipo === 'archivo') {
       await a.fd.close().catch(() => undefined);
@@ -202,8 +272,10 @@ function atender(sftp: SFTPWrapper, web: Web, carpetaTmp: string): () => Promise
     if (abiertos.size >= MAX_ABIERTOS) throw new Fallo(STATUS_CODE.FAILURE, 'Demasiados archivos abiertos');
     const [propia, ...hijos] = await web.mirar(limpiarRuta(p), true);
     if (!propia?.carpeta) throw new Fallo(STATUS_CODE.FAILURE, 'No es una carpeta');
+    if (listado.entradas + hijos.length > MAX_ENTRADAS) throw new Fallo(STATUS_CODE.FAILURE, 'Servidor ocupado: vuelve a intentarlo');
+    listado.entradas += hijos.length;
     const n = ++siguiente;
-    abiertos.set(n, { tipo: 'carpeta', entradas: hijos.map(linea), enviado: false });
+    abiertos.set(n, { tipo: 'carpeta', entradas: hijos.map(linea), total: hijos.length, enviado: false });
     sftp.handle(id, asa(n));
   });
   en<[Buffer]>('READDIR', async (id, h) => {
@@ -228,15 +300,21 @@ function atender(sftp: SFTPWrapper, web: Web, carpetaTmp: string): () => Promise
     if (existe?.carpeta) throw new Fallo(STATUS_CODE.FAILURE, 'Es una carpeta');
     if (existe && modo & OPEN_MODE.EXCL) throw new Fallo(STATUS_CODE.FAILURE, 'Ya existe');
     const conservar = !!existe && !(modo & OPEN_MODE.TRUNC);
-    if (conservar && temporalUsado + existe!.tamano > MAX_TEMPORAL) throw new Fallo(STATUS_CODE.FAILURE, 'Servidor ocupado: vuelve a intentarlo');
+    const reserva = conservar ? existe!.tamano : 0;
+    if (!temporal.reservar(usuario, reserva)) throw new Fallo(STATUS_CODE.FAILURE, 'Servidor ocupado: vuelve a intentarlo');
     const tmp = path.join(carpetaTmp, randomBytes(8).toString('hex'));
     const n = ++siguiente;
-    if (conservar) {
-      temporalUsado += existe!.tamano;
-      tamanos.set(n, existe!.tamano);
-      await web.bajar(rel, tmp);
+    let fd: fs.promises.FileHandle;
+    try {
+      if (conservar) await web.bajar(rel, tmp);
+      fd = await fs.promises.open(tmp, conservar ? 'r+' : 'w+');
+    } catch (err) {
+      // Si no se llega a abrir, el espacio reservado vuelve a estar libre.
+      temporal.liberar(usuario, reserva);
+      await fs.promises.rm(tmp, { force: true });
+      throw err;
     }
-    const fd = await fs.promises.open(tmp, conservar ? 'r+' : 'w+');
+    tamanos.set(n, reserva);
     abiertos.set(n, { tipo: 'archivo', rel, fd, tmp, escribir, cambiado: escribir && !conservar, alFinal: (modo & OPEN_MODE.APPEND) !== 0 });
     sftp.handle(id, asa(n));
   });
@@ -247,6 +325,11 @@ function atender(sftp: SFTPWrapper, web: Web, carpetaTmp: string): () => Promise
     const { bytesRead } = await a.fd.read(buf, 0, buf.length, offset);
     if (bytesRead === 0) return void sftp.status(id, STATUS_CODE.EOF);
     sftp.data(id, buf.subarray(0, bytesRead));
+    // Pedir sin leer las respuestas también las acumula en memoria.
+    if (((sftp as unknown as { _buffer?: unknown[] })._buffer?.length ?? 0) > 256) {
+      cortada = true;
+      cortar();
+    }
   });
   en<[Buffer, number, Buffer]>('WRITE', async (id, h, offset, data) => {
     const [n, a] = de(h);
@@ -256,8 +339,7 @@ function atender(sftp: SFTPWrapper, web: Web, carpetaTmp: string): () => Promise
     const antes = tamanos.get(n) ?? 0;
     if (fin > MAX_BYTES) throw new Fallo(STATUS_CODE.FAILURE, 'El archivo supera los 100 MB');
     if (fin > antes) {
-      if (temporalUsado + fin - antes > MAX_TEMPORAL) throw new Fallo(STATUS_CODE.FAILURE, 'Servidor ocupado: vuelve a intentarlo');
-      temporalUsado += fin - antes;
+      if (!temporal.reservar(usuario, fin - antes)) throw new Fallo(STATUS_CODE.FAILURE, 'Servidor ocupado: vuelve a intentarlo');
       tamanos.set(n, fin);
     }
     await a.fd.write(data, 0, data.length, donde);
@@ -308,34 +390,40 @@ function atender(sftp: SFTPWrapper, web: Web, carpetaTmp: string): () => Promise
   };
 }
 
-export function crearServidorSftp(o: OpcionesSftp): Server {
+/**
+ * El servidor. Las conexiones las recibe un `net.Server` propio, que es quien
+ * puede limitarlas y cerrarlas antes de que nadie se identifique; a ssh2 se le
+ * pasan ya admitidas.
+ */
+export function crearServidorSftp(o: OpcionesSftp): net.Server {
   const carpetaTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sftp-'));
+  const temporal = new Temporal();
+  const listado = { entradas: 0 };
   const porIp = new Map<string, number>();
+  /** Por conexión (`ip:puerto`), lo que anula su plazo al identificarse. */
+  const esperando = new Map<string, () => void>();
   let total = 0;
+  const limpia = (ip: string | undefined): string => (ip ?? '').replace(/^::ffff:/, '');
 
-  return new Server({ hostKeys: [o.claveServidor], ident: 'Skyway' }, (cliente: Connection, info) => {
-    const ip = info.ip.replace(/^::ffff:/, '');
+  // Sin compresión: antes de identificarse no se descomprime nada de nadie.
+  const ssh = new Server({ hostKeys: [o.claveServidor], ident: 'Skyway', algorithms: { compress: ['none'] } }, (cliente: Connection, info) => {
+    const ip = limpia(info.ip);
+    const clave = `${ip}:${info.port}`;
     cliente.on('error', () => undefined);
-    total += 1;
-    porIp.set(ip, (porIp.get(ip) ?? 0) + 1);
     let web: Web | null = null;
+    let usuario = '';
     let intentos = 0;
+    let conSftp = false;
     const cierres: (() => Promise<void>)[] = [];
-    let reloj: NodeJS.Timeout;
+    let reloj: NodeJS.Timeout | undefined;
     const viva = (): void => {
       clearTimeout(reloj);
-      reloj = setTimeout(() => cliente.end(), web ? INACTIVIDAD_MS : 30_000);
+      reloj = setTimeout(() => cliente.end(), INACTIVIDAD_MS);
     };
-    viva();
     cliente.on('close', () => {
       clearTimeout(reloj);
-      total -= 1;
-      const n = (porIp.get(ip) ?? 1) - 1;
-      if (n > 0) porIp.set(ip, n);
-      else porIp.delete(ip);
       for (const c of cierres) void c();
     });
-    if (total > MAX_CONEXIONES || porIp.get(ip)! > MAX_POR_IP) return void cliente.end();
 
     cliente.on('authentication', (ctx: AuthContext) => {
       if (ctx.method !== 'password') return ctx.reject(['password']);
@@ -346,22 +434,48 @@ export function crearServidorSftp(o: OpcionesSftp): Server {
         .then((ok) => {
           if (!ok) return ctx.reject(['password']);
           web = candidata;
+          usuario = ctx.username;
+          esperando.get(clave)?.();
           viva();
           ctx.accept();
         })
         .catch(() => ctx.reject(['password']));
     });
     cliente.on('ready', () => {
-      cliente.on('session', (aceptar) => {
+      cliente.on('session', (aceptar, rechazar) => {
         const sesion = aceptar();
-        sesion.on('sftp', (aceptarSftp) => {
+        sesion.on('sftp', (aceptarSftp, rechazarSftp) => {
+          // Un canal SFTP por conexión: los programas abren otra conexión si quieren más.
+          if (conSftp) return void rechazarSftp?.();
+          conSftp = true;
           const sftp = aceptarSftp();
-          cierres.push(atender(sftp, web!, carpetaTmp));
+          cierres.push(atender(sftp, { web: web!, usuario, temporal, carpetaTmp, listado, cortar: () => cliente.end(), maxEnCola: o.maxEnCola ?? MAX_EN_COLA }));
           for (const e of ['OPEN', 'READ', 'WRITE', 'READDIR', 'STAT', 'LSTAT']) sftp.on(e as never, viva as never);
         });
       });
     });
   });
+
+  const servidor = net.createServer((socket) => {
+    const ip = limpia(socket.remoteAddress);
+    const clave = `${ip}:${socket.remotePort}`;
+    socket.on('error', () => undefined);
+    if (total >= MAX_CONEXIONES || (porIp.get(ip) ?? 0) >= MAX_POR_IP) return void socket.destroy();
+    total += 1;
+    porIp.set(ip, (porIp.get(ip) ?? 0) + 1);
+    const plazo = setTimeout(() => socket.destroy(), o.esperaEntradaMs ?? ESPERA_ENTRADA_MS);
+    esperando.set(clave, () => clearTimeout(plazo));
+    socket.on('close', () => {
+      clearTimeout(plazo);
+      esperando.delete(clave);
+      total -= 1;
+      const n = (porIp.get(ip) ?? 1) - 1;
+      if (n > 0) porIp.set(ip, n);
+      else porIp.delete(ip);
+    });
+    ssh.injectSocket(socket);
+  });
+  return Object.assign(servidor, { temporal });
 }
 
 /** La clave del servidor: se crea la primera vez y se conserva. */

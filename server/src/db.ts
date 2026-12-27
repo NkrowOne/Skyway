@@ -1796,7 +1796,11 @@ export function createUser(
 /** Cambia el workspace al que pertenece un usuario (owner/member). null en admins. */
 export function updateUserWorkspace(userId: string, workspaceId: string | null): void {
   exigirCuentaViva(workspaceId);
-  stmt('UPDATE users SET workspace_id = ? WHERE id = ?').run(workspaceId, userId);
+  transaction(() => {
+    const antes = stmt('SELECT workspace_id FROM users WHERE id = ?').get(userId) as { workspace_id: string | null } | undefined;
+    if (antes && antes.workspace_id !== workspaceId) retirarAccesosWebDe(userId, true);
+    stmt('UPDATE users SET workspace_id = ? WHERE id = ?').run(workspaceId, userId);
+  });
 }
 
 /**
@@ -1835,7 +1839,10 @@ export function updateUserRole(userId: string, role: UserRole): void {
 }
 
 export function deleteUser(userId: string): void {
-  stmt('DELETE FROM users WHERE id = ?').run(userId);
+  transaction(() => {
+    retirarAccesosWebDe(userId, true);
+    stmt('DELETE FROM users WHERE id = ?').run(userId);
+  });
 }
 
 /** La revocación dura lo mismo que la sesión; no se guarda su credencial. */
@@ -1977,10 +1984,14 @@ export function getUser(userId: string): UserRow | undefined {
   return stmt('SELECT * FROM users WHERE id = ?').get(userId) as UserRow | undefined;
 }
 
-/** Actualiza las credenciales de una persona y su ciclo de acceso en una transacción. */
-export function updateUserPassword(userId: string, passwordHash: string): void {
+/**
+ * Actualiza las credenciales de una persona y su ciclo de acceso en una
+ * transacción. Con `primera` (quien estrena su contraseña) no se corta nada más.
+ */
+export function updateUserPassword(userId: string, passwordHash: string, opciones: { primera?: boolean } = {}): void {
   transaction(() => {
     stmt('UPDATE users SET password_hash = ?, session_epoch = session_epoch + 1 WHERE id = ?').run(passwordHash, userId);
+    if (!opciones.primera) retirarAccesosWebDe(userId);
     const t = now();
     // Mantiene las filas a efectos de auditoría y de los topes de emisión existentes.
     stmt('UPDATE portal_login_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL').run(t, userId);
@@ -2046,6 +2057,9 @@ export function countWorkspaceProjects(workspaceId: string): number {
 export function setProjectWorkspace(projectId: string, workspaceId: string | null, clientName: string | null): void {
   exigirCuentaViva(workspaceId);
   db.transaction(() => {
+    const antes = stmt('SELECT workspace_id FROM projects WHERE id = ?').get(projectId) as { workspace_id: string | null } | undefined;
+    // La web pasa a otra cuenta: las contraseñas que tenía la anterior dejan de servir.
+    if (antes?.workspace_id && antes.workspace_id !== workspaceId) retirarAccesosWeb({ projectId });
     stmt('UPDATE projects SET workspace_id = ?, client = ? WHERE id = ?').run(workspaceId, clientName, projectId);
     if (!workspaceId) return;
     // El alta normal crea el proyecto SIN cuenta, despliega los servicios y asigna
@@ -3114,6 +3128,33 @@ export function saveSiteAccess(row: Omit<SiteAccessRow, 'created_at' | 'last_use
 
 export function deleteSiteAccess(serviceId: string): boolean {
   return stmt('DELETE FROM site_access WHERE service_id = ?').run(serviceId).changes > 0;
+}
+
+/**
+ * Corta las contraseñas de las webs (la del cliente y la del equipo) de una
+ * cuenta o de un proyecto. Cuando cambia quién puede entrar, una contraseña
+ * antigua no puede seguir sirviendo. Con `creadoPor`, solo las de esa persona.
+ */
+export function retirarAccesosWeb(donde: { workspaceId: string } | { projectId: string }, creadoPor?: string): void {
+  const webs =
+    'workspaceId' in donde
+      ? 'SELECT s.id FROM services s JOIN projects p ON p.id = s.project_id WHERE p.workspace_id = ?'
+      : 'SELECT id FROM services WHERE project_id = ?';
+  const id = 'workspaceId' in donde ? donde.workspaceId : donde.projectId;
+  for (const tabla of ['site_access', 'site_access_equipo']) {
+    if (creadoPor === undefined) stmt(`DELETE FROM ${tabla} WHERE service_id IN (${webs})`).run(id);
+    else stmt(`DELETE FROM ${tabla} WHERE service_id IN (${webs}) AND created_by = ?`).run(id, creadoPor);
+  }
+}
+
+/**
+ * Lo que una persona deja de poder usar al irse o al cambiar su contraseña. Un
+ * propietario conoce (o pudo compartir) las de toda la cuenta; un miembro, las que creó.
+ */
+function retirarAccesosWebDe(userId: string, todas = false): void {
+  const u = stmt('SELECT email, role, workspace_id FROM users WHERE id = ?').get(userId) as Pick<UserRow, 'email' | 'role' | 'workspace_id'> | undefined;
+  if (!u?.workspace_id || u.role === 'admin') return;
+  retirarAccesosWeb({ workspaceId: u.workspace_id }, todas || u.role === 'owner' ? undefined : u.email);
 }
 
 export function touchSiteAccess(serviceId: string): void {
@@ -4614,6 +4655,7 @@ export function deleteWorkspace(workspaceId: string): void {
   stmt('UPDATE whatsapp_conversations SET historial_desde = ? WHERE workspace_id = ?').run(now(), workspaceId);
   vaciarBandejaWhatsapp({ workspaceId });
   // Los proyectos quedan sin asignar (no se borran): SET NULL manual + limpia el reflejo.
+  retirarAccesosWeb({ workspaceId });
   stmt('UPDATE projects SET workspace_id = NULL, client = NULL WHERE workspace_id = ?').run(workspaceId);
   // Los sub-usuarios del workspace se quedan huérfanos: se borran en cascada lógica desde la ruta.
   stmt('DELETE FROM workspaces WHERE id = ?').run(workspaceId);

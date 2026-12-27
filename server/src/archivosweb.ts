@@ -6,19 +6,27 @@
  * - Antes de cambiar nada se guarda una copia de la web entera. Cambios seguidos
  *   (subir una carpeta por FileZilla son cientos) comparten la misma copia.
  * - En las webs montadas por Nubimio, el aviso legal y lo de las cookies no los
- *   toca el cliente: se publican en su nombre y Legal responde de su texto.
+ *   toca el cliente: se publican en su nombre y Legal responde de su texto. Vale
+ *   por todas las vías: ni un ZIP ni una copia anterior los cambian.
+ * - Todo lo que escribe el cliente, venga de donde venga, pasa por las mismas
+ *   comprobaciones (`motivoSinCambios`, `exigirNoProtegida`, la copia previa).
  * - El equipo entra con una clave propia, que caduca y no pisa la del cliente.
  */
 import fs from 'fs';
 import path from 'path';
+import { createHash } from 'crypto';
+import { Client } from 'ssh2';
 import { hashApiToken } from './auth';
 import { RUTA_AVISO, RUTA_COOKIES } from './avisoweb';
+import { portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { RUTA_PROGRAMA_COOKIES } from './cookiesweb';
 import { config } from './config';
-import { getProject, negocioAll, negocioGet, negocioRun } from './db';
+import { TEXTOS_CORTE, corteDeCuenta } from './cortado';
+import { getProject, listWorkspaceUsers, negocioAll, negocioGet, negocioRun } from './db';
+import { isWorkspaceActive, workspaceOfProject } from './quota';
 import { bytesSitio } from './sitioacceso';
-import { ErrorSitio, exportarZip, importarZip } from './sitios';
-import { ServiceRow } from './types';
+import { ErrorSitio, borrarRuta, carpetaContenido, escribirArchivo, exportarZip, importarZip, infoRuta, leerArchivo, listarCarpeta, resumenSitio, sitiosEnDisco } from './sitios';
+import { ImageConfig, ServiceRow } from './types';
 import { randomAlnum } from './util';
 
 // El texto es de Legal (27-12-2026). Cambiarlo obliga a subir la versión y a aceptarlo de nuevo.
@@ -28,9 +36,53 @@ export const AVISO_TEXTO =
 export const AVISO_CASILLA = 'He leído el aviso y acepto el riesgo';
 
 export const DIAS_ACCESO_EQUIPO = 30;
-const MAX_COPIAS = 10;
+/** Las últimas copias se guardan todas; de las anteriores, una por día. */
+const COPIAS_RECIENTES = 6;
+const DIAS_CON_COPIA = 6;
+/** Tope de lo que ocupan las copias de una web. La más nueva se guarda siempre. */
+export const MAX_BYTES_COPIAS = 1024 * 1024 * 1024;
+/** Espacio que se deja libre en el disco del servidor. */
+const RESERVA_DISCO = 1024 * 1024 * 1024;
 /** Los cambios dentro de este margen comparten la copia hecha antes del primero. */
 const MARGEN_COPIA_MS = 10 * 60_000;
+
+// ---------- cuándo puede cambiar algo el cliente ----------
+
+/** El dominio que se registra (`www.nubimio.com` → `nubimio.com`). */
+function dominioDeMarca(): string {
+  try {
+    return new URL(portalPublicUrl()).hostname.toLowerCase().split('.').slice(-2).join('.');
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * ¿La web se ve en una dirección de Nubimio? Ahí el cliente no sube nada: lo
+ * que publicara saldría con el nombre de Nubimio (una web falsa, por ejemplo).
+ */
+export function enDireccionDeMarca(service: ServiceRow): boolean {
+  const marca = dominioDeMarca();
+  if (!marca) return false;
+  return ((service.config as ImageConfig).domains ?? []).some((d) => {
+    const nombre = d.trim().toLowerCase();
+    return nombre === marca || nombre.endsWith(`.${marca}`);
+  });
+}
+
+export const TEXTO_DIRECCION_DE_MARCA = 'Los archivos de esta web no se pueden cambiar mientras use una dirección de Nubimio. Solicita el cambio desde «Ayuda».';
+
+/** Por qué el cliente no puede cambiar ahora los archivos de esta web, o null. */
+export function motivoSinCambios(service: ServiceRow): { status: number; code: string; message: string } | null {
+  const workspace = workspaceOfProject(service.project_id);
+  if (workspace) {
+    if (!isWorkspaceActive(workspace)) return { status: 403, code: 'account_suspended', message: 'La cuenta está suspendida: la web no admite cambios.' };
+    const corte = corteDeCuenta(workspace.id);
+    if (corte) return { status: 403, code: TEXTOS_CORTE[corte].code, message: TEXTOS_CORTE[corte].error };
+  }
+  if (enDireccionDeMarca(service)) return { status: 403, code: 'brand_address', message: TEXTO_DIRECCION_DE_MARCA };
+  return null;
+}
 
 // ---------- aviso de riesgo ----------
 
@@ -67,6 +119,58 @@ export function exigirNoProtegida(serviceId: string, rel: string): void {
   }
 }
 
+/**
+ * Lo que escribe un cliente, por la vía que sea: se comprueba que puede y qué
+ * toca, se guarda la copia y queda anotado.
+ */
+export async function escribirComoCliente<T>(
+  service: ServiceRow,
+  rutas: string[],
+  hacer: () => Promise<T>,
+  { forzarCopia = false } = {},
+): Promise<T> {
+  const motivo = motivoSinCambios(service);
+  if (motivo) throw new ErrorSitio(motivo.message, motivo.status);
+  for (const ruta of rutas) exigirNoProtegida(service.id, ruta);
+  await copiaAntesDeCambiar(service.id, forzarCopia);
+  try {
+    return await hacer();
+  } finally {
+    anotarCambioDelCliente(service.id);
+  }
+}
+
+/** Los archivos protegidos que tiene la web. */
+export async function protegidosDe(serviceId: string): Promise<string[]> {
+  if (!esWebMontada(serviceId)) return [];
+  const raiz = await listarCarpeta(serviceId, '');
+  return raiz.filter((e) => rutaProtegida(serviceId, e.name)).map((e) => e.name);
+}
+
+/**
+ * Para lo que sustituye muchos archivos a la vez (un ZIP, una copia anterior):
+ * los textos legales quedan como estaban antes, se haya hecho lo que se haya hecho.
+ */
+export async function conservandoProtegidos<T>(serviceId: string, hacer: () => Promise<T>): Promise<T> {
+  if (!esWebMontada(serviceId)) return hacer();
+  const guardados: [string, Buffer | null][] = [];
+  for (const p of PROTEGIDOS) {
+    const info = await infoRuta(serviceId, p);
+    guardados.push([p, info?.type === 'file' ? await leerArchivo(serviceId, p, Number.MAX_SAFE_INTEGER) : null]);
+  }
+  try {
+    return await hacer();
+  } finally {
+    for (const [p, contenido] of guardados) {
+      // También lo que haya llegado con otras mayúsculas o como carpeta.
+      for (const e of await listarCarpeta(serviceId, '')) {
+        if (e.name.toLowerCase() === p.toLowerCase()) await borrarRuta(serviceId, e.name);
+      }
+      if (contenido) await escribirArchivo(serviceId, p, contenido, { bytesSitio: Number.MAX_SAFE_INTEGER });
+    }
+  }
+}
+
 // ---------- copias antes de cambiar ----------
 
 function carpetaCopias(serviceId: string): string {
@@ -95,7 +199,40 @@ export function listarCopias(serviceId: string): CopiaWeb[] {
 
 const enCurso = new Map<string, Promise<void>>();
 
+/** Las copias que sobran: se quedan las últimas y una por cada uno de los días anteriores, sin pasar del tope. */
+export function copiasSobrantes(copias: CopiaWeb[], maxBytes = MAX_BYTES_COPIAS): CopiaWeb[] {
+  const orden = [...copias].sort((a, b) => b.fecha - a.fecha);
+  const dia = (c: CopiaWeb) => Math.floor(c.fecha / 86_400_000);
+  const quedan = orden.slice(0, COPIAS_RECIENTES);
+  const dias = new Set(quedan.map(dia));
+  let otros = 0;
+  for (const c of orden.slice(COPIAS_RECIENTES)) {
+    if (otros >= DIAS_CON_COPIA || dias.has(dia(c))) continue;
+    dias.add(dia(c));
+    quedan.push(c);
+    otros += 1;
+  }
+  let total = 0;
+  const elegidas = new Set<string>();
+  for (const c of quedan) {
+    total += c.bytes;
+    if (elegidas.size === 0 || total <= maxBytes) elegidas.add(c.id);
+  }
+  return orden.filter((c) => !elegidas.has(c.id));
+}
+
+/** Antes de copiar: que quepa la web entera y quede sitio para lo demás del servidor. */
+async function exigirEspacio(serviceId: string): Promise<void> {
+  const reserva = Number(process.env.SKYWAY_COPIAS_RESERVA) || RESERVA_DISCO;
+  const { bytes } = await resumenSitio(serviceId);
+  const disco = await fs.promises.statfs(config.dataDir);
+  if (disco.bavail * disco.bsize < bytes + reserva) {
+    throw new ErrorSitio('Ahora mismo no se puede guardar la copia de la web, y sin ella no se cambia nada. Avísanos desde «Ayuda».', 503);
+  }
+}
+
 async function copiar(serviceId: string, ahora: number): Promise<void> {
+  await exigirEspacio(serviceId);
   const dir = carpetaCopias(serviceId);
   await fs.promises.mkdir(dir, { recursive: true });
   const parcial = path.join(dir, `${ahora}.parcial`);
@@ -114,7 +251,7 @@ async function copiar(serviceId: string, ahora: number): Promise<void> {
     await fs.promises.rm(parcial, { force: true });
     throw err;
   }
-  for (const vieja of listarCopias(serviceId).slice(MAX_COPIAS)) await fs.promises.rm(path.join(dir, `${vieja.id}.zip`), { force: true });
+  for (const vieja of copiasSobrantes(listarCopias(serviceId))) await fs.promises.rm(path.join(dir, `${vieja.id}.zip`), { force: true });
 }
 
 /** Guarda la web como está, si no hay una copia reciente. Sin copia no se cambia nada. */
@@ -137,9 +274,26 @@ export async function restaurarCopia(service: ServiceRow, id: string): Promise<v
   await fs.promises.copyFile(zip, apartada);
   try {
     await copiaAntesDeCambiar(service.id, true);
-    await importarZip(service.id, apartada, { reemplazar: true, bytesSitio: bytesSitio(service) });
+    // Una copia antigua puede llevar textos legales anteriores: se quedan los de ahora.
+    await conservandoProtegidos(service.id, () => importarZip(service.id, apartada, { reemplazar: true, quitarRaiz: false, bytesSitio: bytesSitio(service) }));
   } finally {
     await fs.promises.rm(apartada, { force: true });
+  }
+}
+
+/** Lo que dejó a medias un proceso cortado mientras copiaba o restauraba. Se llama al arrancar. */
+export function limpiarCopiasDeWebsAMedias(): void {
+  for (const id of sitiosEnDisco()) {
+    const dir = path.join(path.dirname(carpetaContenido(id)), 'copias');
+    let nombres: string[] = [];
+    try {
+      nombres = fs.readdirSync(dir);
+    } catch {
+      continue;
+    }
+    for (const n of nombres) {
+      if (n.endsWith('.parcial') || n.endsWith('.restaurando')) fs.rmSync(path.join(dir, n), { force: true });
+    }
   }
 }
 
@@ -233,4 +387,71 @@ export function datosSftp(panelUrl: string): { servidor: string; puerto: number 
     /* sin dirección pública del panel */
   }
   return { servidor, puerto: Number(process.env.SFTP_PORT) || 2222 };
+}
+
+/** Dónde escucha la pasarela SFTP dentro del servidor. */
+function pasarelaInterna(): { host: string; port: number } {
+  const [host, puerto] = (process.env.SKYWAY_SFTP_INTERNO || 'skyway-sftp:2222').split(':');
+  return { host, port: Number(puerto) || 2222 };
+}
+
+let huellaVista: { valor: string; at: number } | null = null;
+
+/**
+ * La huella de la clave del servidor SFTP, para compararla con la que enseña el
+ * programa la primera vez que conecta. Se lee de la propia pasarela; null si no responde.
+ */
+export function huellaSftp(): Promise<string | null> {
+  if (huellaVista && Date.now() - huellaVista.at < 5 * 60_000) return Promise.resolve(huellaVista.valor);
+  return new Promise((resolver) => {
+    const c = new Client();
+    let valor: string | null = null;
+    const fin = () => {
+      if (valor) huellaVista = { valor, at: Date.now() };
+      resolver(valor);
+    };
+    c.on('error', () => undefined);
+    c.on('close', fin);
+    try {
+      c.connect({
+        ...pasarelaInterna(),
+        username: 'huella',
+        readyTimeout: 3000,
+        // Solo se quiere la clave: se rechaza y la conexión termina ahí.
+        hostVerifier: (clave: Buffer) => {
+          valor = `SHA256:${createHash('sha256').update(clave).digest('base64').replace(/=+$/, '')}`;
+          return false;
+        },
+      });
+    } catch {
+      resolver(null);
+    }
+  });
+}
+
+/**
+ * Aviso a los propietarios de la cuenta cuando se crea o se cambia la
+ * contraseña de SFTP de una web: quien no lo haya pedido se entera.
+ */
+export function avisarContrasenaWeb(service: ServiceRow, autor: string, cambiada: boolean): void {
+  const workspace = workspaceOfProject(service.project_id);
+  if (!workspace) return;
+  for (const u of listWorkspaceUsers(workspace.id).filter((x) => x.role === 'owner')) {
+    void sendBrandMail({
+      to: u.email,
+      kind: 'site_access',
+      workspaceId: workspace.id,
+      subject: cambiada ? `Contraseña de SFTP cambiada: ${service.name}` : `Contraseña de SFTP creada: ${service.name}`,
+      heading: cambiada ? 'Se ha cambiado la contraseña de SFTP' : 'Se ha creado una contraseña de SFTP',
+      paragraphs: [
+        saludoCorreo(null),
+        'Con ella se pueden ver y cambiar los archivos de tu web desde un programa como FileZilla.',
+        'Si no la ha pedido nadie de tu equipo, revoca el acceso desde «Archivos de tu web» y avísanos respondiendo a este correo.',
+      ],
+      details: [
+        { label: 'Web', value: service.name },
+        { label: 'Solicitada por', value: autor },
+      ],
+    }).catch(() => undefined);
+  }
 }

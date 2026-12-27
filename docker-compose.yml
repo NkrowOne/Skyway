@@ -113,6 +113,8 @@ services:
     restart: unless-stopped
     logging: *registros
     command: ["node", "--max-old-space-size=192", "server/dist/sftp.js"]
+    # Sin privilegios: da a Internet y solo escribe su clave y /tmp.
+    user: node
     environment:
       SFTP_PORT: "2222"
       SFTP_PANEL_URL: http://skyway:4000

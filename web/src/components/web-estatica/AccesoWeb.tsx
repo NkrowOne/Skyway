@@ -39,8 +39,12 @@ export default function AccesoWeb({
   const [clave, setClave] = useState<string | null>(null);
   const [confirmar, setConfirmar] = useState<'renovar' | 'retirar' | null>(null);
 
+  const [acepto, setAcepto] = useState(false);
+  // Un cliente acepta el aviso de riesgo antes de tener contraseña.
+  const falta = !!site.notice && !site.notice.accepted && !acepto;
+
   const emitir = useMutation({
-    mutationFn: () => api.post<{ username: string; password: string }>(`/services/${serviceId}/site/access`),
+    mutationFn: () => api.post<{ username: string; password: string }>(`/services/${serviceId}/site/access`, acepto ? { acepto: true } : {}),
     onSuccess: (data) => {
       setClave(data.password);
       setConfirmar(null);
@@ -71,8 +75,18 @@ export default function AccesoWeb({
         <p className="text-xs leading-relaxed text-sub">
           Usuario y contraseña para subir archivos a esta web, sin acceso al panel.
         </p>
+        {site.blocked && <p className="text-xs text-err">{site.blocked}</p>}
+        {site.notice && !site.notice.accepted && (
+          <div className="rounded-lg border border-warn/30 bg-warn/[.08] px-3 py-2 text-xs leading-relaxed text-sub">
+            <p>{site.notice.text}</p>
+            <label className="mt-2 flex items-start gap-2 font-medium text-txt">
+              <input type="checkbox" checked={acepto} onChange={(e) => setAcepto(e.target.checked)} className="mt-0.5" />
+              <span>{site.notice.box}</span>
+            </label>
+          </div>
+        )}
         <div>
-          <Button size="sm" variant="secondary" loading={emitir.isPending} onClick={() => emitir.mutate()}>
+          <Button size="sm" variant="secondary" loading={emitir.isPending} disabled={falta || !!site.blocked} onClick={() => emitir.mutate()}>
             <KeyRound size={13} /> Crear credenciales
           </Button>
         </div>
@@ -114,6 +128,11 @@ export default function AccesoWeb({
           Servidor <span className="font-mono">sftp://{site.sftp.servidor}</span>, puerto <span className="font-mono">{site.sftp.puerto}</span>, con este
           usuario y contraseña.
         </p>
+        {site.sftp.huella && (
+          <p className="mt-1">
+            La primera vez, el programa muestra la huella del servidor. Debe ser <span className="break-all font-mono">{site.sftp.huella}</span>.
+          </p>
+        )}
       </div>
 
       <div className="text-xs leading-relaxed text-sub">
@@ -139,7 +158,7 @@ export default function AccesoWeb({
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="secondary" onClick={() => setConfirmar('renovar')}>
+        <Button size="sm" variant="secondary" disabled={!!site.blocked} onClick={() => setConfirmar('renovar')}>
           Cambiar contraseña
         </Button>
         <Button size="sm" variant="ghost" onClick={() => setConfirmar('retirar')}>

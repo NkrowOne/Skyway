@@ -1,8 +1,9 @@
 import { randomUUID } from 'crypto';
 import { Readable } from 'stream';
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { anotarCambioDelCliente, copiaAntesDeCambiar, exigirNoProtegida } from '../archivosweb';
+import { anotarCambioDelCliente, copiaAntesDeCambiar, enDireccionDeMarca, exigirNoProtegida, motivoSinCambios } from '../archivosweb';
 import { audit } from '../audit';
+import { getPortalSettings } from '../brandmail';
 import { isWorkspaceActive, workspaceOfProject } from '../quota';
 import { bytesSitio, programarPublicacion, verificarAcceso } from '../sitioacceso';
 import {
@@ -167,27 +168,36 @@ export async function webdavRoutes(app: FastifyInstance): Promise<void> {
         return reply.code(400).type('text/plain; charset=utf-8').send('Ruta no válida.');
       }
 
-      const escribe = !['GET', 'HEAD', 'PROPFIND'].includes(metodo);
+      const prohibido = (texto: string) => {
+        descartarCuerpo(req);
+        return reply.code(403).type('text/plain; charset=utf-8').send(texto);
+      };
+      // Desde la pasarela SFTP, la contraseña del cliente solo entra con los archivos activados.
+      if (!equipo && req.headers['x-skyway-sftp'] === '1' && (!getPortalSettings().selfService.files || enDireccionDeMarca(service))) {
+        return prohibido('El acceso a los archivos de esta web no está activado.');
+      }
+
+      const escribe = !['GET', 'HEAD', 'PROPFIND', 'UNLOCK'].includes(metodo);
       if (escribe) {
         const ws = workspaceOfProject(project.id);
-        if (ws && !isWorkspaceActive(ws)) {
-          descartarCuerpo(req);
-          return reply.code(403).type('text/plain; charset=utf-8').send('La cuenta está suspendida: la web no admite cambios.');
-        }
+        if (ws && !isWorkspaceActive(ws)) return prohibido('La cuenta está suspendida: la web no admite cambios.');
+        const motivo = equipo ? null : motivoSinCambios(service);
+        if (motivo) return prohibido(motivo.message);
       }
 
       try {
         // Todo lo que cambia la web: primero se comprueba qué toca y se guarda una copia.
-        if (['PUT', 'DELETE', 'MOVE', 'COPY'].includes(metodo)) {
+        const creaCarpeta = metodo === 'MKCOL' || (metodo === 'LOCK' && !(await infoRuta(service.id, rel)));
+        if (['PUT', 'DELETE', 'MOVE', 'COPY'].includes(metodo) || creaCarpeta) {
           if (!equipo) {
-            const tocadas = metodo === 'COPY' ? [] : [rel];
+            const tocadas = [rel];
             if (metodo === 'MOVE' || metodo === 'COPY') {
               const destino = destinoDe(req);
               if (destino !== null) tocadas.push(destino);
             }
             for (const t of tocadas) exigirNoProtegida(service.id, t);
           }
-          await copiaAntesDeCambiar(service.id);
+          if (!creaCarpeta) await copiaAntesDeCambiar(service.id);
           if (!equipo) anotarCambioDelCliente(service.id);
         }
         switch (metodo) {

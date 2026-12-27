@@ -117,7 +117,7 @@ import './tope';
 import './pagorecibido';
 // Después de los presupuestos: quien se apunta antes a un cobro lo ve sin registrar (`pagos.ts`).
 import { aprobacionesRoutes } from './routes/aprobaciones';
-import { revisarProxyNoReconocido } from './proxyconfianza';
+import { esPasarelaSftp, revisarProxyNoReconocido } from './proxyconfianza';
 import { fireAlert } from './alerts';
 import { copiasExternasRoutes } from './routes/copias';
 import { ordenesRoutes } from './routes/ordenes';
@@ -226,6 +226,15 @@ export function buildApp(): FastifyInstance {
   });
 
   app.register(cookie);
+
+  // La pasarela SFTP da a Internet: desde ella solo se atiende WebDAV, aunque
+  // alguien se hiciera con ese contenedor.
+  app.addHook('onRequest', async (req, reply) => {
+    if (!esPasarelaSftp(req.socket.remoteAddress ?? '')) return;
+    const ruta = req.routeOptions?.url;
+    if (ruta === '/dav' || ruta === '/dav/*') return;
+    return reply.code(403).send({ error: 'No permitido.' });
+  });
 
   // Cabeceras de seguridad en todas las respuestas (no rompe la SPA: los
   // assets son del mismo origen). Las respuestas SSE hacen hijack y no pasan

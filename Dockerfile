@@ -81,6 +81,10 @@ COPY server/cookies server/cookies
 # Las imágenes inventadas de la prueba de `cambiosweb.ts`.
 COPY server/pruebas server/pruebas
 
+# La clave del servidor SFTP (`skyway-sftp` corre sin privilegios): el volumen
+# nuevo hereda este propietario.
+RUN mkdir -p /claves && chown node:node /claves
+
 VOLUME /data
 EXPOSE 4000
 CMD ["node", "server/dist/index.js"]

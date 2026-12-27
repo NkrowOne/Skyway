@@ -525,11 +525,18 @@ function raizComun(rutas: string[]): string | null {
  * entero y de una vez (se extrae aparte y se intercambian las carpetas); sin
  * él, los archivos del ZIP se añaden y pisan a los que se llamen igual.
  */
-export async function importarZip(
-  serviceId: string,
-  zipPath: string,
-  opts: { reemplazar: boolean; bytesSitio: number },
-): Promise<ResultadoZip> {
+export interface OpcionesZip {
+  reemplazar: boolean;
+  bytesSitio: number;
+  /** Carpeta de la web en la que se extrae (vacía = la raíz). */
+  destino?: string;
+  /** Con `false`, las rutas del ZIP se respetan tal cual, también si todo cuelga de una carpeta. */
+  quitarRaiz?: boolean;
+  /** Se llama con cada ruta antes de escribir nada: si lanza, no se extrae nada. */
+  validar?: (ruta: string) => void | Promise<void>;
+}
+
+export async function importarZip(serviceId: string, zipPath: string, opts: OpcionesZip): Promise<ResultadoZip> {
   const fh = await fs.promises.open(zipPath, 'r');
   const staging = await temporal(serviceId);
   try {
@@ -555,8 +562,10 @@ export async function importarZip(
       candidatas.push({ entrada, ruta });
     }
     if (candidatas.length === 0) throw new ErrorZip('El ZIP no contiene ningún archivo.');
-    const raiz = raizComun(candidatas.map((c) => c.ruta));
+    const raiz = opts.quitarRaiz === false ? null : raizComun(candidatas.map((c) => c.ruta));
     if (raiz) for (const c of candidatas) c.ruta = c.ruta.slice(raiz.length + 1);
+    if (opts.destino) for (const c of candidatas) c.ruta = normalizarRuta(`${opts.destino}/${c.ruta}`);
+    if (opts.validar) for (const c of candidatas) await opts.validar(c.ruta);
 
     const actual = opts.reemplazar ? { bytes: 0, files: 0 } : await resumenSitio(serviceId);
     const declarado = candidatas.reduce((n, c) => n + c.entrada.tamano, 0);
@@ -641,15 +650,30 @@ export async function guardarTemporal(serviceId: string, origen: Readable, maxBy
   return tmp;
 }
 
-/** Escribe en `salida` un ZIP con todo el contenido de la web. */
-export async function exportarZip(serviceId: string, salida: NodeJS.WritableStream): Promise<void> {
-  const { files } = await listarSitio(serviceId);
+/**
+ * Escribe en `salida` un ZIP con el contenido de la web. Con `seleccion`, solo
+ * esos archivos y carpetas, con los nombres a partir de `base`.
+ */
+export async function exportarZip(
+  serviceId: string,
+  salida: NodeJS.WritableStream,
+  seleccion?: { rutas: string[]; base: string },
+): Promise<void> {
+  let { files } = await listarSitio(serviceId);
+  const base = seleccion?.base ? `${seleccion.base}/` : '';
+  if (seleccion) {
+    const elegidas = new Set(seleccion.rutas);
+    files = files.filter((f) => {
+      const partes = f.path.split('/');
+      return f.path.startsWith(base) && partes.some((_, i) => elegidas.has(partes.slice(0, i + 1).join('/')));
+    });
+  }
   let i = 0;
   await escribirZip(salida, async () => {
     while (i < files.length) {
       const f = files[i++];
       try {
-        return { nombre: f.path, contenido: await fs.promises.readFile(absoluta(serviceId, f.path)), mtimeMs: f.mtime };
+        return { nombre: f.path.slice(base.length), contenido: await fs.promises.readFile(absoluta(serviceId, f.path)), mtimeMs: f.mtime };
       } catch (err) {
         // Borrado mientras se exportaba: se sigue con el resto.
         if (!noExiste(err)) throw err;
