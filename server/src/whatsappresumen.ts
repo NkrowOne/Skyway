@@ -5,7 +5,7 @@
  *
  * Las reglas son las de la IA del bot (Legal, 26-12-2026): solo un número con
  * cuenta, los diez últimos mensajes de las últimas 24 horas, sin números de
- * documentos ni de cuentas y nada si hay algo reservado; y sus mismos topes
+ * documentos ni de cuentas y nada si hay algo reservado o una contraseña; y sus mismos topes
  * (`usarIa`). La respuesta es un texto que se lee y un tema de una lista cerrada:
  * nunca cambia el estado de la conversación ni envía nada.
  */
@@ -17,7 +17,7 @@ import { AvisoEnEspera, CITAR, ConversacionRow, getConversacion, textoDerivada, 
 import { descargarArchivos, purgarArchivos } from './whatsapparchivos';
 import { completarAvisoAdmin } from './whatsappavisos';
 import { TEMAS, bandejaTick, guardarResumen, paraResumirAhora, pendientesDeResumen } from './whatsappbandeja';
-import { retirarDatos, sinAccesos } from './whatsappprivacidad';
+import { nombraClave, retirarDatos, sinAccesos } from './whatsappprivacidad';
 import { historialDe } from './whatsappservicios';
 
 const POR_PASADA = 5;
@@ -50,7 +50,8 @@ async function resumir(c: ConversacionRow, ahora: number): Promise<string | null
     c.id,
     ahora - DIA,
   );
-  const uso = ultimo?.wamid ? usarIa(c.wa_id, { wamid: ultimo.wamid, texto: ultimo.texto }, ahora) : null;
+  const conClave = !!ultimo?.wamid && nombraClave([ultimo.texto, ...historialDe(c.wa_id, ultimo.wamid, ahora, true).map((m) => m.texto)]);
+  const uso = ultimo?.wamid && !conClave ? usarIa(c.wa_id, { wamid: ultimo.wamid, texto: ultimo.texto }, ahora) : null;
   if (!uso?.permitido) {
     guardarResumen(c, null, ahora);
     return null;

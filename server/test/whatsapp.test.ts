@@ -1062,7 +1062,7 @@ describe('lo que no va a Meta ni a la IA', () => {
   it('salud, reclamaciones, derechos o quien no quiere una IA: una persona, sin gastar un uso; también si está en el historial', async () => {
     const usos = () => negocioGet<{ n: number | null }>('SELECT SUM(n) AS n FROM whatsapp_ia_usos')!.n;
     const antes = usos();
-    for (const texto of ['Estoy de baja médica', 'Voy a poner una reclamación', 'No quiero hablar con una IA', 'Quiero suprimir mis datos personales']) {
+    for (const texto of ['Estoy de baja médica', 'Voy a poner una reclamación', 'No quiero hablar con una IA', 'Quiero suprimir mis datos personales', 'Quiero hablar con una persona, estoy de baja médica']) {
       expect((await ia(mensaje(CLIENTE, { texto }))).json, texto).toEqual({ permitido: false, motivo: 'persona' });
     }
     expect((await ia(await escribir('¿Cuándo vence mi factura?'))).json.permitido).toBe(true);

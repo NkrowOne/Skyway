@@ -64,7 +64,7 @@ import { accountCurrency } from './routes/launch';
 import { serviciosDeProyectos } from './routes/portal';
 import { InvoiceRow, WorkspaceRow } from './types';
 import { RETENCION_SIN_CUENTA_MS, TEXTO_HECHA, avisarAlTitular, prepararGestion, registrarGestion } from './whatsappgestiones';
-import { DATO_RETIRADO, admiteBuzones, motivoReservado, retirarDatos, sinAccesos } from './whatsappprivacidad';
+import { DATO_RETIRADO, admiteBuzones, motivoReservado, nombraClave, retirarDatos, sinAccesos } from './whatsappprivacidad';
 import { nombreDeNegocio, pideQueNoSeLeEscriba, quienAtiende, retiraElPermiso } from './whatsappnegocios';
 import { historialDe, servicioOfrecido } from './whatsappservicios';
 import { purgarPruebas } from './whatsappprueba';
@@ -758,7 +758,8 @@ export interface AvisoEnEspera {
 
 /**
  * Lo que recibe quien atiende: quién es, por qué le llega y qué necesita. Sin
- * resumen, lo último que ha escrito; de lo reservado, solo que lo es.
+ * resumen, lo último que ha escrito; de lo reservado o de una contraseña, solo que lo
+ * es. A quien no quiere una IA lo lee una persona: sus mensajes sí van.
  */
 export function textoDerivada(conv: ConversacionRow, motivo: string, resumen: string | null, ahora = Date.now()): string {
   const ws = cuentaDeNumero(conv.wa_id) ?? undefined;
@@ -766,9 +767,12 @@ export function textoDerivada(conv: ConversacionRow, motivo: string, resumen: st
   const partes = [`${quien} espera tu respuesta.`, `Motivo: ${motivo.replace(/[.\s]+$/, '')}.`];
   if (resumen) partes.push(`*Resumen:* ${resumen}`);
   else {
-    const historial = historialDe(conv.wa_id, '', ahora);
-    const escritos = sinAccesos(historial.map((m) => m.texto)).filter((_, i) => historial[i].escrito);
-    if (escritos.some((t) => motivoReservado(t, ws))) partes.push('Consulta reservada, sin resumen. Revísala en la conversación.');
+    const historial = historialDe(conv.wa_id, '', ahora, true);
+    const textos = historial.map((m) => m.texto);
+    const reservado = (t: string, i: number) => historial[i].escrito && ![null, 'ia'].includes(motivoReservado(t, ws));
+    // En una línea y sin los signos del aviso: lo que escribe el cliente no puede parecer nuestro.
+    const escritos = sinAccesos(textos).filter((_, i) => historial[i].escrito).map((t) => enUnaLinea(t.replace(/[*«»]/g, ''))).filter(Boolean);
+    if (conv.prioritaria_at !== null || nombraClave(textos) || textos.some(reservado)) partes.push('Consulta reservada, sin resumen. Revísala en la conversación.');
     else if (escritos.length) partes.push(['*Sus últimos mensajes:*', ...escritos.slice(-ULTIMOS_EN_AVISO).map((t) => `«${t.length > MAX_ULTIMO ? `${t.slice(0, MAX_ULTIMO - 1)}…` : t}»`)].join('\n'));
   }
   return partes.join('\n\n').slice(0, MAX_AVISO_DERIVADA);
@@ -1831,7 +1835,7 @@ export const SIN_CUENTA = 'sin:';
  */
 export function usarIa(waId: string, mensaje: { wamid: string; texto: string }, ahora = Date.now()): UsoIa {
   const ws = cuentaDeNumero(waId) ?? undefined;
-  const delCliente = historialDe(waId, mensaje.wamid, ahora).filter((m) => m.escrito).map((m) => m.texto);
+  const delCliente = historialDe(waId, mensaje.wamid, ahora, true).filter((m) => m.escrito).map((m) => m.texto);
   if ([mensaje.texto, ...delCliente].some((t) => motivoReservado(t, ws))) return { permitido: false, motivo: 'persona' };
   const a = leerAjustesWhatsapp();
   const dia = diaMadrid(ahora);

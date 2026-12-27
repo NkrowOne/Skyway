@@ -618,14 +618,37 @@ describe('resumen con IA', () => {
       expect(ia.preguntas).toHaveLength(0);
     });
 
-    it('ni el resumen ni los mensajes llevan una contraseña, tampoco la que llega suelta', async () => {
-      escribe('34600000001', 'No entro en el correo, la contraseña es girasol', T0 - 2000);
-      const espera = pasa('34600000001', 'Sol2027!')!;
-      expect(avisoDe().texto).toContain('No entro en el correo');
-      expect(avisoDe().texto).not.toMatch(/girasol|Sol2027/);
+    it('si algún mensaje nombra una contraseña, ni se cita ni se resume; un código suelto se oculta', async () => {
+      escribe('34600000001', `${'No entro en el correo. '.repeat(30)}La contraseña es esta`, T0 - 2000);
+      await resumirParaAviso(pasa('34600000001', 'girasol')!, T0 + 5000);
+      expect(avisoDe().texto).toContain('Consulta reservada, sin resumen');
+      expect(avisoDe().texto).not.toMatch(/girasol|No entro/);
+      expect(ia.preguntas).toHaveLength(0);
+      cliente('34600000002');
+      escribe('34600000002', 'El código de verificación no llega', T0 - 2000);
+      await resumirParaAviso(pasa('34600000002', 'Me sale 482913')!, T0 + 5000);
+      expect(JSON.stringify(ia.preguntas)).toContain('no llega');
+      expect(JSON.stringify(ia.preguntas)).not.toContain('482913');
+    });
+
+    it('«hablar con una persona» no es un rechazo de la IA; quien la rechaza sale con sus mensajes y sin resumen', async () => {
+      escribe('34600000001', 'La web no muestra el *horario* de\n«verano»', T0 - 2000);
+      const espera = pasa('34600000001', 'Quiero hablar con una persona')!;
+      expect(avisoDe().texto).toContain('«La web no muestra el horario de · verano»\n«Quiero hablar con una persona»');
       await resumirParaAviso(espera, T0 + 5000);
-      expect(JSON.stringify(ia.preguntas)).toContain('No entro en el correo');
-      expect(JSON.stringify(ia.preguntas)).not.toMatch(/girasol|Sol2027/);
+      expect(avisoDe().texto).toContain('*Resumen:*');
+      cliente('34600000002');
+      escribe('34600000002', 'La web no carga', T0 - 2000);
+      await resumirParaAviso(pasa('34600000002', 'No quiero hablar con un bot, quiero hablar con una persona')!, T0 + 5000);
+      expect(avisoDe().texto).toContain('«La web no carga»');
+      expect(avisoDe().texto).not.toContain('*Resumen:*');
+      expect(ia.preguntas).toHaveLength(1);
+    });
+
+    it('una reclamación sin resolver sigue siendo reservada aunque ya no esté entre los mensajes', () => {
+      escribe('34600000001', 'Voy a poner una reclamación', T0 - 3 * DIA);
+      pasa('34600000001', '¿Hay novedades?');
+      expect(avisoDe().texto).toContain('Consulta reservada, sin resumen');
     });
 
     it('si el número cambia de cuenta mientras se resume, el resumen no sale', async () => {

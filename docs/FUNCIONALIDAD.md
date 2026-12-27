@@ -5458,8 +5458,8 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
   los botones «Ver la conversación» (con su PIN) y «Volver al asistente». El de un cliente entra en la cola retenido 45 segundos
   (`ESPERA_RESUMEN_MS`) mientras la IA interna hace su resumen (`resumirParaAviso`, el mismo que se ve en la
   bandeja y con sus mismas reglas). Si no llega, o es de quien no tiene cuenta, sale con sus tres
-  últimos mensajes; de lo reservado, solo que lo es. Ni el resumen ni los mensajes llevan
-  contraseñas o códigos (`sinAccesos`).
+  últimos mensajes; de lo reservado, solo que lo es, igual que si algún mensaje nombra una
+  contraseña (`nombraClave`). Los códigos y las claves que queden se ocultan (`sinAccesos`).
 - **Conversación con una persona**: cada mensaje del cliente se reenvía al número de la
   administración, que contesta citándolo. Freno por hora: 2 avisos de derivación y 20
   mensajes por conversación, y 40 entre todos los números sin cuenta. De noche solo suena
