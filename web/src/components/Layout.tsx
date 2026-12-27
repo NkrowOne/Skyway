@@ -790,7 +790,8 @@ function useMenu(isAdmin: boolean, isManager: boolean, unread: number) {
   const negocio: MenuItem[] = [];
   // El panel de la web pública, donde se lleva el negocio con esta misma cuenta.
   const panelNubimio = isAdmin ? urlDePanel(cuenta.data?.panel) : null;
-  if (panelNubimio) negocio.push({ to: panelNubimio, icon: <LayoutDashboard size={16} />, label: 'Panel de Nubimio', externo: true });
+  const panel: MenuItem | null = panelNubimio ? { to: panelNubimio, icon: <LayoutDashboard size={16} />, label: 'Panel de Nubimio', externo: true } : null;
+  if (panel) negocio.push(panel);
   if (isManager) negocio.push({ to: '/workspaces', icon: <Building2 size={16} />, label: isAdmin ? 'Cuentas y clientes' : 'Tu cuenta' });
   // Las secciones que también están en el panel de Nubimio.
   const compartidas: MenuItem[] = isAdmin
@@ -843,7 +844,7 @@ function useMenu(isAdmin: boolean, isManager: boolean, unread: number) {
   const activa = (to: string) =>
     location.pathname === to || (to === '/' ? !isAdmin && location.pathname.startsWith('/projects/') : location.pathname.startsWith(`${to}/`));
 
-  return { groups, avisoMenu, urgentes, activa };
+  return { groups, avisoMenu, urgentes, activa, panel };
 }
 
 /**
@@ -1010,10 +1011,15 @@ function MainMenu({
 /** El menú recogido a iconos: lo elige la persona y se recuerda en este navegador. */
 const CLAVE_PLEGADO = 'skyway-menu-plegado';
 
+/*
+ * Las medidas del menú (ancho, cabecera, filas, letra y pie) son las mismas en Skyway, Mailway y el panel de
+ * Nubimio: docs/DISENO.md de Nubimio, «El menú lateral». Si cambia una, cambia en los tres.
+ */
+
 /** Un destino del menú lateral. Recogido, solo el icono, con su nombre al pasar por encima. */
 function FilaLateral({ item, active, plegado }: { item: MenuItem; active: boolean; plegado: boolean }) {
   const clase = cx(
-    'group relative flex h-9 items-center gap-2.5 rounded-lg text-sm transition-colors duration-[--dur-1] focus-visible:outline-offset-[-2px]',
+    'group relative flex h-8 items-center gap-2.5 rounded-lg text-base transition-colors duration-[--dur-1] focus-visible:outline-offset-[-2px]',
     plegado ? 'w-10 justify-center' : 'w-full px-2.5',
     active ? 'bg-surface2 font-semibold text-txt' : 'font-medium text-sub hover:bg-surface hover:text-txt',
   );
@@ -1029,7 +1035,7 @@ function FilaLateral({ item, active, plegado }: { item: MenuItem; active: boolea
         <>
           <span className="flex min-w-0 flex-1 items-end gap-0.5">
             <span className="truncate">{item.label}</span>
-            {active && <span aria-hidden className="mb-[0.1875rem] h-[0.1875rem] w-[0.5625rem] shrink-0 bg-cursor" />}
+            {active && <span aria-hidden className="mb-[0.25rem] h-[0.1875rem] w-[0.5625rem] shrink-0 bg-cursor" />}
           </span>
           {item.meta}
           {item.externo && <ArrowUpRight size={14} aria-hidden className="text-subtle" />}
@@ -1078,11 +1084,11 @@ function MenuLateral({
   onBuscar: () => void;
   onLogout: () => void;
 }) {
-  const { groups, activa } = useMenu(isAdmin, isManager, unread);
+  const { groups, activa, panel } = useMenu(isAdmin, isManager, unread);
   const [abiertos, setAbiertos] = useState<Record<string, boolean>>({});
   const [tema, setTema] = useTema();
   const Plegar = plegado ? PanelLeftOpen : PanelLeftClose;
-  const boton = 'press flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-subtle hover:bg-surface hover:text-txt';
+  const boton = 'press flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-subtle hover:bg-surface hover:text-txt';
   const oscuro = tema === 'noche';
 
   return (
@@ -1105,20 +1111,22 @@ function MenuLateral({
           <button
             type="button"
             onClick={onBuscar}
-            className="flex h-9 w-full items-center gap-2 rounded-lg border border-line bg-surface pl-2.5 pr-2 text-sm text-subtle transition-colors duration-[--dur-1] hover:border-line2 hover:text-sub"
+            className="flex h-campo w-full items-center gap-2.5 rounded-lg border border-line bg-surface px-2.5 text-campo text-subtle transition-colors duration-[--dur-1] hover:border-line2 hover:text-sub"
           >
-            <Search size={14} className="shrink-0" />
+            <Search size={16} className="shrink-0" />
             <span className="flex-1 text-left">Buscar</span>
-            <Kbd>{CMD_K_LABEL}</Kbd>
+            <Kbd className="!font-sans">{CMD_K_LABEL}</Kbd>
           </button>
         )}
       </div>
 
-      <nav aria-label="Principal" className={cx('min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4 [scrollbar-width:none]', plegado ? 'px-3' : 'px-3')}>
-        {groups.map((g, i) => {
+      <nav aria-label="Principal" className="menu-lateral min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-1">
+        {groups.map((grupo, i) => {
+          // El otro panel va en el pie, como en los de Mailway y Nubimio.
+          const g = panel ? { ...grupo, items: grupo.items.filter((it) => it.to !== panel.to) } : grupo;
           const abierto = !g.plegado || (abiertos[g.label] ?? g.items.some((it) => activa(it.to)));
           return (
-            <div key={g.label || 'inicio'} className={cx(i > 0 && (plegado ? 'mt-2 border-t border-line pt-2' : 'mt-4'))}>
+            <div key={g.label || 'inicio'} className={cx(i > 0 && (plegado ? 'mt-2 border-t border-line pt-2' : 'mt-3'))}>
               {!plegado && g.label && !g.plegado && <p className="px-2.5 pb-1 text-xs font-medium text-subtle">{g.label}</p>}
               {!plegado && g.plegado && (
                 <button
@@ -1137,9 +1145,10 @@ function MenuLateral({
         })}
       </nav>
 
-      <div className={cx('shrink-0 border-t border-line', plegado ? 'flex flex-col items-center gap-1 py-3' : 'p-3')}>
+      <div className={cx('shrink-0 border-t border-line', plegado ? 'flex flex-col items-center gap-1 py-2' : 'px-3 py-2')}>
+        {panel && <FilaLateral item={panel} active={false} plegado={plegado} />}
         {isAdmin && sys && !plegado && (
-          <Link to="/monitor" className="mb-2 flex items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-xs text-subtle hover:bg-surface hover:text-sub" title="Carga y memoria libre del servidor">
+          <Link to="/monitor" className="flex h-8 items-center justify-between gap-3 rounded-lg px-2.5 text-xs text-subtle hover:bg-surface hover:text-sub" title="Carga y memoria libre del servidor">
             <span>
               CPU <span className="tnum font-medium text-sub">{fmtNum(sys.host.load[0], 1)}</span> de {sys.host.cpus}
             </span>
@@ -1148,10 +1157,10 @@ function MenuLateral({
             </span>
           </Link>
         )}
-        <div className={cx('flex items-center gap-1', plegado && 'flex-col')}>
+        <div className={cx('flex items-center gap-1', plegado ? 'flex-col' : (panel || isAdmin) && 'mt-1')}>
           {!plegado && user && (
             <Link to="/account" className="flex min-w-0 flex-1 flex-col rounded-lg px-2.5 py-1 hover:bg-surface" title="Mi perfil">
-              <span className="truncate text-sm font-medium text-txt">{user.email}</span>
+              <span className="truncate text-base font-medium text-txt">{user.email}</span>
               <span className="truncate text-xs text-subtle">{ROLE_LABEL[user.role] ?? user.role}</span>
             </Link>
           )}

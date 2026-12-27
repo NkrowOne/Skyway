@@ -131,14 +131,16 @@ export function IconoSkyway({ size = 32, suelto, className }: { size?: number; s
   );
 }
 
-/** Icono, nombre del producto en grande y, debajo, de quién es. */
+/** Icono, nombre del producto en grande y, debajo, de quién es: en el menú, con el logotipo de Nubimio (Eduardo, 27-12-2026). */
 export function MarcaSkyway({ enMenu, grande, className }: { enMenu?: boolean; grande?: boolean; className?: string }) {
   return (
     <span role="img" aria-label="Skyway, de Nubimio" translate="no" className={cx('inline-flex shrink-0 items-center whitespace-nowrap leading-none', grande ? 'gap-3.5' : 'gap-3', className)}>
       {enMenu ? <IconoSkyway size={24} suelto /> : <IconoSkyway size={grande ? 56 : 36} />}
       <span aria-hidden className="flex flex-col">
         <span className={cx('font-bold tracking-tight text-txt', grande ? 'text-[1.75rem] leading-8' : 'text-[1.1875rem] leading-[1.375rem]')}>Skyway</span>
-        <span className={cx('font-medium text-subtle', grande ? 'text-sm' : 'text-micro')}>de Nubimio</span>
+        <span className={cx('font-medium text-subtle', grande ? 'text-sm' : enMenu ? 'text-micro' : 'text-xs')}>
+          de {enMenu ? <Marca producto="" alto={9} className="text-sub" /> : 'Nubimio'}
+        </span>
       </span>
     </span>
   );
