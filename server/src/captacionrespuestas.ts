@@ -260,6 +260,8 @@ export interface Correo {
   enRespuestaA: string[];
   /** A quién va dirigido («Para» y «Cc»). */
   para: string[];
+  /** A quién pide que se le conteste («Responder a»). */
+  responderA: string[];
   /** Sin recortar, para reconocer los avisos de Skyway. */
   crudo: CorreoCrudo;
 }
@@ -269,6 +271,7 @@ const PROPIEDADES = [
   'from',
   'to',
   'cc',
+  'replyTo',
   'subject',
   'receivedAt',
   'messageId',
@@ -357,6 +360,7 @@ function correoDeJmap(e: any, sessionUrl: string): Correo {
     references: ids(e.references).slice(-20),
     enRespuestaA: ids(e.inReplyTo).slice(-5),
     crudo: crudoDeJmap(e),
+    responderA: (Array.isArray(e.replyTo) ? e.replyTo : []).flatMap((d: any) => (typeof d?.email === 'string' ? [d.email.trim().toLowerCase()] : [])),
     para: [e.to, e.cc].flatMap((l) => (Array.isArray(l) ? l : [])).flatMap((d) => (typeof d?.email === 'string' ? [d.email.trim().toLowerCase()] : [])),
   };
 }
@@ -910,32 +914,35 @@ function deCasa(c: Correo): boolean {
 }
 
 /** ¿Es de uno de nuestros dominios (los de los buzones que se leen) o de un subdominio suyo? Cualquier dirección. */
-function deNuestroDominio(c: Correo): boolean {
-  const dominio = dominioDe(c.de);
+function deNuestroDominio(direccion: string): boolean {
+  const dominio = dominioDe(direccion);
   return USOS_BUZON.some((u) => {
     const nuestro = dominioDe(ajuste(u)?.buzon.toLowerCase() ?? '');
     return nuestro !== '' && (dominio === nuestro || dominio.endsWith(`.${nuestro}`));
   });
 }
 
-/** Un reenvío trae el texto de otra persona: por el asunto o por la cabecera del mensaje original dentro del texto. */
+/**
+ * ¿Trae el texto de otra persona? Un reenvío (por el asunto o por la cabecera del original dentro del texto) o
+ * la copia de un formulario, que pide contestar a una dirección que no es nuestra.
+ */
 const REENVIO_ASUNTO = /^\s*(rv|fwd?)\s*:/i;
 const REENVIO_TEXTO = /^\s*-{2,}\s*(mensaje (reenviado|original)|forwarded message|original message)\b|^\s*(begin forwarded message|inicio del mensaje reenviado)\b/im;
-const esReenvio = (c: Correo): boolean => REENVIO_ASUNTO.test(c.asunto) || REENVIO_TEXTO.test(c.texto);
+const conTextoAjeno = (c: Correo): boolean =>
+  REENVIO_ASUNTO.test(c.asunto) || REENVIO_TEXTO.test(c.texto) || c.responderA.some((d) => !deNuestroDominio(d));
 
 /**
  * Un correo nuestro de verdad: de una dirección o un dominio nuestros y, además, comprobado por nuestro servidor
  * (DMARC) o nacido en él. El «De» se puede falsificar, así que no basta. No lo lee la IA, no queda pendiente y no
- * abre ningún plazo (Eduardo, 27-12-2026). Lo que llega por el formulario de la web no depende de su copia por
- * correo: está en «Solicitudes», con su propio plazo. Lo que reenviamos nosotros con una petición de datos o
- * una reclamación de otra persona sigue pendiente (Legal, art. 12.3 RGPD): no consta en ningún otro sitio.
+ * abre ningún plazo (Eduardo, 27-12-2026). Si trae el texto de otra persona con una petición de datos o una
+ * reclamación, sigue pendiente (Legal, art. 12.3 RGPD), aunque lo envíe una dirección nuestra.
  */
 const correoDeLaCasa = (c: Correo): boolean =>
   c.remitente !== 'fallido' &&
-  (deCasa(c) || deNuestroDominio(c)) &&
+  (deCasa(c) || deNuestroDominio(c.de)) &&
   (c.dominioComprobado || c.remitente === 'sin_resultado') &&
   !c.para.some((d) => BUZON_RESERVADO.test(d)) &&
-  !(esReenvio(c) && motivoReservado(c) !== null);
+  !(conTextoAjeno(c) && motivoReservado(c) !== null);
 
 /** ¿Ya es cliente? Lo que pida sobre su servicio lo lleva una persona, aunque suene a una baja. */
 export function esCliente(slug: string | null, de: string): boolean {
