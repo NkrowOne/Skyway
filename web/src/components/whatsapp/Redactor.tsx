@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { Lock, Send, Timer, TriangleAlert, Zap } from 'lucide-react';
-import { api } from '../../api';
+import { ApiError, api } from '../../api';
 import { CMD_ENTER_LABEL, cx, fmtNum } from '../../utils';
 import { Button, Kbd, Menu, useToast } from '../ui';
 import { MAX_PLANTILLA, MAX_RESPUESTA, plazoDeRespuesta, rapidasPara, type AjustesBandeja, type Fila, type RespuestaRapida } from './datos';
@@ -35,11 +35,19 @@ export function Redactor({ conversacion: c, ahora, onHecho }: { conversacion: Fi
   const enviar = useMutation({
     mutationFn: (b: { modo: Modo; texto: string }) =>
       b.modo === 'nota' ? api.post(`/whatsapp/bandeja/${encodeURIComponent(c.id)}/notas`, { texto: b.texto }) : api.post(`/whatsapp/conversaciones/${encodeURIComponent(c.id)}/responder`, { texto: b.texto }),
-    onSuccess: async () => {
-      poner({ modo: 'responder', texto: '' });
+    // Sin conexión falla en el momento: en cola, saldría al volver la red y otra vez al repetirla.
+    networkMode: 'always',
+    // Sigue en el mismo modo: si tras una nota volviera a «Responder», la siguiente saldría al cliente.
+    onSuccess: async (_, b) => {
+      poner({ modo: b.modo, texto: '' });
       await onHecho();
     },
-    onError: (err: Error) => toast(err.message, 'err'),
+    onError: (err: Error, b) => {
+      // Sin respuesta no se sabe si llegó a salir: se vuelve a leer la conversación para que se vea antes de repetirlo.
+      const enDuda = b.modo === 'responder' && !(err instanceof ApiError);
+      toast(enDuda ? 'Se ha perdido la conexión. Comprueba si el mensaje aparece en la conversación antes de repetirlo.' : err.message, 'err');
+      if (enDuda) void onHecho();
+    },
   });
 
   // Crece con el texto, hasta su máximo.
@@ -69,7 +77,7 @@ export function Redactor({ conversacion: c, ahora, onHecho }: { conversacion: Fi
 
   return (
     <form
-      className="relative mx-2 mb-2 shrink-0 rounded-xl border border-ficha bg-surface shadow-lvl1 transition-colors focus-within:border-foco sm:mx-4 sm:mb-4"
+      className={cx('relative mx-2 mb-2 shrink-0 rounded-xl border shadow-lvl1 transition-colors sm:mx-4 sm:mb-4', nota ? 'border-warn bg-warn-fondo' : 'border-ficha bg-surface focus-within:border-foco')}
       onSubmit={(e) => {
         e.preventDefault();
         mandar();
@@ -103,8 +111,10 @@ export function Redactor({ conversacion: c, ahora, onHecho }: { conversacion: Fi
                 poner({ modo: m, texto });
                 campo.current?.focus();
               }}
-              className={cx('press min-h-8 rounded-md px-2.5 text-sm max-sm:min-h-10', modo === m ? 'bg-surface2 font-semibold text-txt' : 'font-medium text-sub hover:text-txt')}
+              disabled={enviar.isPending}
+              className={cx('press inline-flex min-h-8 items-center gap-1.5 rounded-md px-2.5 text-sm max-sm:min-h-10', modo === m ? (nota ? 'bg-surface font-semibold text-warn' : 'bg-surface2 font-semibold text-txt') : 'font-medium text-sub hover:text-txt')}
             >
+              {m === 'nota' && nota && <Lock size={13} aria-hidden />}
               {m === 'nota' ? 'Nota interna' : 'Responder'}
             </button>
           ))}
@@ -132,6 +142,7 @@ export function Redactor({ conversacion: c, ahora, onHecho }: { conversacion: Fi
       <textarea
         ref={campo}
         value={texto}
+        readOnly={enviar.isPending}
         rows={2}
         aria-label={nota ? 'Nota interna' : 'Respuesta'}
         placeholder={nota ? 'Solo la ve el equipo' : 'Escribe una respuesta o «/» para las respuestas rápidas'}

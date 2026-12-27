@@ -2,9 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Bot, Check, ChevronDown, ChevronUp, Clock, Lock, LockOpen, Mail, MoreVertical, RotateCcw, Sparkles, UserRound } from 'lucide-react';
 import { api } from '../../api';
-import { isEditableTarget, useMediaQuery } from '../../hooks';
+import { useMediaQuery } from '../../hooks';
 import { cx } from '../../utils';
-import { Button, ConfirmModal, ErrorState, Kbd, Menu, MenuItem, Modal, Skeleton, useToast } from '../ui';
+import { Button, ConfirmModal, ErrorState, Menu, MenuItem, Modal, Skeleton, useToast } from '../ui';
 import { Avatar, useAhora } from './Bandeja';
 import { Ficha } from './Ficha';
 import { Hilo } from './Hilo';
@@ -95,19 +95,6 @@ export function ConversacionWhatsApp({
     else cambiarEstado.mutate(estado);
   };
 
-  // «E» resuelve, salvo si se está escribiendo o hay algo abierto encima.
-  const atajo = useRef<() => void>(() => undefined);
-  atajo.current = () => {
-    if (c?.estado === 'persona' && !cambiarEstado.isPending && !document.querySelector('[role="dialog"],[role="menu"]')) pedir('resuelta');
-  };
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() === 'e' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && !isEditableTarget(e)) atajo.current();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
-
   const volver = (
     <button type="button" onClick={onVolver} className="press inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-sub hover:bg-surface2 hover:text-txt lg:hidden" aria-label="Volver a la bandeja">
       <ArrowLeft size={18} />
@@ -163,8 +150,8 @@ export function ConversacionWhatsApp({
               <ChevronDown size={17} />
             </button>
             {c.estado === 'persona' && (
-              <Button variant="secondary" onClick={() => pedir('resuelta')} loading={cambiarEstado.isPending} className="max-sm:px-3" title="Marcar como resuelta (E)">
-                <Check size={15} /> Resolver <Kbd className="hidden xl:inline">E</Kbd>
+              <Button variant="secondary" onClick={() => pedir('resuelta')} loading={cambiarEstado.isPending} className="max-sm:px-3">
+                <Check size={15} /> Resolver
               </Button>
             )}
             {c.estado === 'bot' && (

@@ -46,6 +46,8 @@ export function MensajeNuevo({ open, onClose, onEnviado }: { open: boolean; onCl
 
   const enviar = useMutation({
     mutationFn: () => api.postUnaVez<{ sale: number }>('/whatsapp/mensajes-nuevos', { conversacionId: destino!.id, plantilla: mensaje!.clave }, envio),
+    // Sin conexión falla en el momento: no se queda en cola para salir después.
+    networkMode: 'always',
     onSuccess: (r) => {
       toast(r.sale > Date.now() + 60_000 ? `Envío previsto: ${cuando(r.sale, Date.now())}` : 'Mensaje en cola de envío', 'ok');
       void qc.invalidateQueries({ queryKey: ['whatsapp'] });

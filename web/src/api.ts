@@ -45,6 +45,10 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     credentials: 'same-origin',
     headers: options.body ? { 'Content-Type': 'application/json' } : undefined,
     ...options,
+  }).catch((err: unknown) => {
+    // El navegador lo dice en inglés («Failed to fetch»). Una petición cancelada sigue siendo eso.
+    if (err instanceof TypeError) throw new Error('No se ha podido conectar con Skyway. Comprueba la conexión.');
+    throw err;
   });
   let body: any = null;
   const text = await res.text();
