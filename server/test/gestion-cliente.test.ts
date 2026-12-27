@@ -255,12 +255,12 @@ beforeEach(() => {
 describe('autoservicio en los ajustes', () => {
   it('por defecto activo (salvo traslados y archivos); se cambia por partes y sale en ping', async () => {
     const g = await call('GET', '/api/portal-admin/settings', adminS());
-    expect(g.json.selfService).toEqual({ ai: true, mail: true, team: true, hosting: true, domains: true, transfers: false, files: false });
+    expect(g.json.selfService).toEqual({ ai: true, mail: true, team: true, hosting: true, domains: true, transfers: false, transfersCom: false, files: false });
     const p = await ajustes({ team: false });
     expect(p.status, p.raw).toBe(200);
-    expect(p.json.selfService).toEqual({ ai: true, mail: true, team: false, hosting: true, domains: true, transfers: false, files: false });
+    expect(p.json.selfService).toEqual({ ai: true, mail: true, team: false, hosting: true, domains: true, transfers: false, transfersCom: false, files: false });
     const ping = await call('GET', '/api/portal/ping', { authorization: `Bearer ${portalKey}` });
-    expect(ping.json.features.selfService).toEqual({ ai: true, mail: true, team: false, hosting: true, domains: true, transfers: false, files: false });
+    expect(ping.json.features.selfService).toEqual({ ai: true, mail: true, team: false, hosting: true, domains: true, transfers: false, transfersCom: false, files: false });
     expect(ping.json.features).toHaveProperty('login');
     await ajustes({ team: true });
   });

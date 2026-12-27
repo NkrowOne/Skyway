@@ -1319,6 +1319,7 @@ export function initDb(): void {
   // La cuota a la que se le factura el año que el registrador renovó al trasladarlo (`cuotadominio.ts`).
   ensureColumn('traslados_entrada', 'anio_sub_id', 'TEXT');
   ensureColumn('traslados_entrada', 'aviso_intento_at', 'INTEGER');
+  ensureColumn('traslados_entrada', 'via', 'TEXT');
   // Hasta ahora lo llevaban el correo de espera y el de aceptar el traslado: a quien no recibió ninguno, le falta.
   if (ensureColumn('traslados_entrada', 'aceptado_at', 'INTEGER')) {
     db.exec("UPDATE traslados_entrada SET aceptado_at = updated_at WHERE quote_id IS NULL AND (estado <> 'en_curso' OR avisado IN ('espera', 'aceptar'))");
@@ -7303,6 +7304,8 @@ function ensureStripeCuadreSchema(): void {
     CREATE INDEX IF NOT EXISTS idx_stripe_cobros_paid ON stripe_cobros(paid_at);
     CREATE INDEX IF NOT EXISTS idx_stripe_cobros_payout ON stripe_cobros(payout_id);
   `);
+  // El dinero ha vuelto al cliente, o su banco lo reclama, y la factura sigue como pagada: lo dicen los avisos de Stripe.
+  ensureColumn('stripe_cobros', 'retirado', "TEXT CHECK (retirado IN ('devolucion', 'reclamacion', 'perdida'))");
 }
 
 export interface StripeCobroRow {
@@ -7321,6 +7324,8 @@ export interface StripeCobroRow {
   payout_id: string | null;
   payout_arrival_at: number | null;
   payout_status: string | null;
+  /** `reclamacion`: abierta y sin resolver. Ganada, vuelve a null. */
+  retirado: 'devolucion' | 'reclamacion' | 'perdida' | null;
   intentos: number;
   ultimo_error: string | null;
   paid_at: number;

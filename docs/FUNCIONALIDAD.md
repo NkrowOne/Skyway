@@ -5091,8 +5091,9 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     `server/test/ciclo-anual.test.ts`.
 
 - **Dominio trasladado a Nubimio** (`dominiotrasladado.ts`): el que ya tenía el
-  cliente paga la misma cuota anual. El traslado se hace a mano en el registrador
-  y después `POST /workspaces/:id/dominios-trasladados` lo añade: lee la caducidad
+  cliente paga la misma cuota anual. Un traslado que solicita el cliente es automático cuando se puede
+  (`docs/AREA-CLIENTES.md`, «Traer un dominio» y «Traer un .com»); los demás se hacen a mano en el registrador
+  y después `POST /workspaces/:id/dominios-trasladados` los añade: lee la caducidad
   real (Dondominio, `domain/getinfo`; Cloudflare, `GET …/registrations/:dominio`),
   lo guarda en `registros_dominio` y crea la cuota del producto `.es` o `.com` con
   inicio en esa fecha. No compra, traslada ni renueva. Exige el contrato y las
