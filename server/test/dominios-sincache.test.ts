@@ -16,6 +16,7 @@ import { buildApp } from '../src/app';
 import { closeDb, initDb, setSetting } from '../src/db';
 import { olvidarConsultasDirectas } from '../src/domains';
 import { ESPERA_SIN_CACHE_MS } from '../src/routes/domains';
+import { dnsConfirmado, leerDns } from '../src/vigiladominios';
 import { dnsFalso, reiniciarDns } from './dnsfake';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
@@ -189,5 +190,28 @@ describe('espera de un minuto entre comprobaciones sin caché', () => {
     expect((await comprobar('uno.example', true)).status).toBe(200);
     expect((await comprobar('dos.example', true)).status).toBe(200);
     expect((await comprobar('uno.example', true)).status).toBe(429);
+  });
+});
+
+describe('la vigilancia de dominios confirma sin caché antes de avisar', () => {
+  it('no da por malo un dominio que sí apunta aquí, aunque la caché guarde la zona del proveedor anterior', async () => {
+    // Lo que pasó con nbmio.es (27-12-2026): esa zona daba otra dirección y no tenía «www».
+    recienCambiado('nbmio.example', 'nbmio.example');
+    dnsFalso.autoritativo.a.set('www.nbmio.example', [IP]);
+    expect(leerDns(await dnsConfirmado('nbmio.example')).estado).toBe('ok');
+    expect(leerDns(await dnsConfirmado('www.nbmio.example')).estado).toBe('ok');
+  });
+
+  it('uno que de verdad apunta a otro sitio, o que se ha quedado sin registro, sigue avisando', async () => {
+    recienCambiado('mudado.example', 'mudado.example');
+    dnsFalso.autoritativo.a.set('mudado.example', [IP_ANTERIOR]);
+    expect(leerDns(await dnsConfirmado('mudado.example'))).toMatchObject({ estado: 'mal', detalle: `El dominio apunta a ${IP_ANTERIOR} en lugar de ${IP}.` });
+    expect(leerDns(await dnsConfirmado('www.mudado.example'))).toMatchObject({ estado: 'mal', detalle: 'El dominio aún no tiene un registro DNS.' });
+  });
+
+  it('uno que está bien no gasta la segunda consulta', async () => {
+    dnsFalso.a.set('bien.example', [IP]);
+    expect(leerDns(await dnsConfirmado('bien.example')).estado).toBe('ok');
+    expect(dnsFalso.servidores).toEqual([]);
   });
 });
