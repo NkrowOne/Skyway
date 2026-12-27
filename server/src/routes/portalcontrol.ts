@@ -30,6 +30,7 @@ import { dominioConDns } from '../altaservidores';
 import { DominioDeCuenta } from '../dnssec';
 import { EMPRESAS_DOMINIO } from '../empresadominio';
 import { portalAudit, portalAuth, portalError, requirePortalOwner, portalClient } from '../portalauth';
+import { enTraslado } from '../trasladodns';
 import { TrasladoError, cambiarCodigo, olvidarPreparado, pedirTraslado, prepararServidores, prepararTraslado, trasladosDeCuenta } from '../trasladoentrada';
 import { dentroDelLimite, rateLimit } from '../ratelimit';
 import { skywayPublicUrl } from '../sso';
@@ -68,6 +69,9 @@ const limiteServidores = rateLimit({ max: 30, windowMs: HORA_MS, key: (req) => `
 
 const dominioSchema = z.string().trim().min(4).max(253);
 const prepararSchema = z.object({ dominio: dominioSchema, empresa: z.enum([...EMPRESAS_DOMINIO, 'otra']).optional() }).strict();
+
+/** Además de comprobarlo: un nombre que falta en la copia de sus registros, o que está completa. */
+const servidoresSchema = z.object({ dominio: dominioSchema, nombre: z.string().trim().min(1).max(253).optional(), revisada: z.literal(true).optional() }).strict();
 
 const codigoSchema = z.object({ dominio: dominioSchema, codigo: z.string().trim().max(200) }).strict();
 
@@ -235,7 +239,7 @@ export async function portalControlRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/portal/accounts/:ws/dominios/:id/dns', async (req, reply) => {
     const d = dominioDe(reply, req.portalWorkspace!.id, req.params);
     if (!d || !(await dentroDelLimite(req, reply, limiteDns))) return reply;
-    return { dominio: d.dominio, gestion: getPortalSettings().selfService.domains, ...(await dnsDeDominio(d.dominio)) };
+    return { dominio: d.dominio, gestion: getPortalSettings().selfService.domains, ...(await dnsDeDominio(d.dominio, enTraslado(req.portalWorkspace!.id, d.id))) };
   });
 
   app.post('/api/portal/accounts/:ws/dominios/:id/dns', async (req, reply) => {
@@ -256,7 +260,7 @@ export async function portalControlRoutes(app: FastifyInstance): Promise<void> {
     const ws = req.portalWorkspace!;
     const d = dominioDe(reply, ws.id, req.params);
     if (!d || !(await dentroDelLimite(req, reply, limiteDns))) return reply;
-    const quitado = await eliminarRegistroCliente(d.dominio, (req.params as { registro: string }).registro);
+    const quitado = await eliminarRegistroCliente(d.dominio, (req.params as { registro: string }).registro, enTraslado(ws.id, d.id));
     if (!quitado) return portalError(reply, 404, 'dns_record_not_found', 'El registro ya no existe.');
     portalAudit(req, 'portal_dns_deleted', { type: 'workspace', id: ws.id, detail: `${d.dominio}: ${quitado.tipo} ${quitado.nombre}` });
     return { ok: true };
@@ -276,9 +280,9 @@ export async function portalControlRoutes(app: FastifyInstance): Promise<void> {
   // El segundo, solo en un .com: prepara sus servidores DNS y comprueba si ya los ha cambiado.
   app.post('/api/portal/accounts/:ws/traslados/servidores', async (req, reply) => {
     if (!autoservicio(reply, 'domains')) return reply;
-    const body = parseBody(z.object({ dominio: dominioSchema }).strict(), req.body, reply);
+    const body = parseBody(servidoresSchema, req.body, reply);
     if (!body || !(await dentroDelLimite(req, reply, limiteServidores))) return reply;
-    return { preparado: await prepararServidores(req.portalWorkspace!, body.dominio, req.portalUser!.email) };
+    return { preparado: await prepararServidores(req.portalWorkspace!, body.dominio, req.portalUser!.email, { nombre: body.nombre, revisada: body.revisada }) };
   });
 
   app.delete('/api/portal/accounts/:ws/traslados/preparar', async (req, reply) => {

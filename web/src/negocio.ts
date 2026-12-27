@@ -319,6 +319,27 @@ export interface PortalSettings {
   transferDomains?: { dominio: string; cuenta: string; nombre: string }[];
 }
 
+/** Un .com que una cuenta está preparando o trasladando. */
+export interface TrasladoCom {
+  dominio: string;
+  cuenta: string;
+  nombre: string;
+  situacion: keyof typeof TRASLADO_COM_LABEL;
+  desde: number;
+}
+
+export const TRASLADO_COM_LABEL = {
+  preparando: 'En preparación',
+  otra_cuenta: 'Consta en otra cuenta',
+  por_aceptar: 'Presupuesto por aceptar',
+  por_pagar: 'Por pagar',
+  por_autorizar: 'Por autorizar',
+  codigo: 'Falta el código del cliente',
+  devuelto: 'Pago devuelto',
+  en_duda: 'Pago devuelto en parte o reclamado',
+  solicitado: 'Solicitado a Cloudflare',
+} as const;
+
 export interface PortalSelfService {
   ai: boolean;
   mail: boolean;

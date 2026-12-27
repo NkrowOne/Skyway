@@ -7234,6 +7234,8 @@ function ensureStripeCuadreSchema(): void {
     CREATE INDEX IF NOT EXISTS idx_stripe_cobros_paid ON stripe_cobros(paid_at);
     CREATE INDEX IF NOT EXISTS idx_stripe_cobros_payout ON stripe_cobros(payout_id);
   `);
+  // El dinero ha vuelto al cliente, o su banco lo reclama, y la factura sigue como pagada: lo dicen los avisos de Stripe.
+  ensureColumn('stripe_cobros', 'retirado', "TEXT CHECK (retirado IN ('devolucion', 'reclamacion', 'perdida'))");
 }
 
 export interface StripeCobroRow {
@@ -7252,6 +7254,8 @@ export interface StripeCobroRow {
   payout_id: string | null;
   payout_arrival_at: number | null;
   payout_status: string | null;
+  /** `reclamacion`: abierta y sin resolver. Ganada, vuelve a null. */
+  retirado: 'devolucion' | 'reclamacion' | 'perdida' | null;
   intentos: number;
   ultimo_error: string | null;
   paid_at: number;

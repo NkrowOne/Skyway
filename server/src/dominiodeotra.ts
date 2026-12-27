@@ -13,13 +13,25 @@ export const REGISTRADO_POR_OTRA =
 
 export const registradoPorOtra = (altaId: string): boolean => !!negocioGet(`SELECT 1 FROM altas_web WHERE id = ? AND ${REGISTRADO_POR_OTRA}`, altaId);
 
-/** Otra cuenta lo tiene registrado, lo utiliza en un servicio o lo ha pedido en un alta o en un traslado. */
+/** Un traslado que sigue adelante. Uno cuyo presupuesto se ha rechazado, anulado o caducado ya no dice de quién es el dominio. */
+export const TRASLADO_VIVO =
+  "traslados_entrada.estado IN ('presupuesto', 'en_curso') AND (traslados_entrada.estado = 'en_curso' OR EXISTS (SELECT 1 FROM quotes q WHERE q.id = traslados_entrada.quote_id AND q.status NOT IN ('rejected', 'expired', 'cancelled')))";
+
+/**
+ * Otra cuenta lo tiene registrado, lo utiliza en un servicio o lo ha pedido en un alta o en un traslado.
+ *
+ * La zona que prepara un traslado cuenta aunque nadie haya demostrado todavía que el dominio es suyo, a propósito: los
+ * dos servidores DNS son los mismos para todas las cuentas, así que cuando el dominio los usa no se sabe quién los ha
+ * puesto. Si otra cuenta pudiera quedarse la preparación, le bastaría con esperar a que el titular los cambiara para
+ * administrar su DNS. A cambio, no lo retiene: quien no los pone la pierde en 30 días (`retirarSinUsar`), y una persona,
+ * que recibe el aviso en el momento, la cierra antes desde el panel (`cerrarTrasladoCom`).
+ */
 export function constaEnOtraCuenta(dominio: string, workspaceId: string): boolean {
   const pedido = negocioGet(
     `SELECT 1 FROM registros_dominio WHERE dominio = ? AND workspace_id IS NOT ? AND estado <> 'fallido' AND trasladado_at IS NULL
      UNION ALL SELECT 1 FROM altas_web WHERE lower(dominio) = ? AND workspace_id IS NOT ? AND estado <> 'cancelada'
      UNION ALL SELECT 1 FROM traslados_dns WHERE dominio = ? AND workspace_id IS NOT ? AND zona_id IS NOT NULL
-     UNION ALL SELECT 1 FROM traslados_entrada WHERE dominio = ? AND workspace_id IS NOT ? AND estado IN ('presupuesto', 'en_curso') LIMIT 1`,
+     UNION ALL SELECT 1 FROM traslados_entrada WHERE dominio = ? AND workspace_id IS NOT ? AND ${TRASLADO_VIVO} LIMIT 1`,
     dominio, workspaceId, dominio, workspaceId, dominio, workspaceId, dominio, workspaceId,
   );
   if (pedido) return true;

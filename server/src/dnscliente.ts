@@ -91,8 +91,19 @@ const completo = (nombre: string, dominio: string): string => (nombre === '@' ? 
 const sinComillas = (texto: string): string => (/^".*"$/s.test(texto) ? texto.slice(1, -1).replace(/"\s+"/g, '') : texto);
 const esPropio = (r: CfRegistro): boolean => r.comment === COMENTARIO_CLIENTE;
 
-function vista(r: CfRegistro, dominio: string): RegistroDeCliente {
-  return { id: r.id, tipo: r.type, nombre: relativo(r.name, dominio), valor: r.type === 'TXT' ? sinComillas(r.content) : r.content, prioridad: r.priority, propio: esPropio(r) };
+const esSpf = (texto: string): boolean => /^v=spf1(\s|$)/i.test(texto);
+
+/**
+ * Los copiados de su proveedor también son suyos, y de algunos depende su web o su correo. Uno que después no podría
+ * volver a crear no se elimina mientras se traslada el dominio.
+ */
+function irrecuperable(r: CfRegistro, dominio: string): boolean {
+  const nombre = relativo(r.name, dominio);
+  return RESERVADOS.has(nombre) || !(TIPOS_DNS as readonly string[]).includes(r.type) || (nombre === '@' && (r.type !== 'TXT' || esSpf(sinComillas(r.content))));
+}
+
+function vista(r: CfRegistro, dominio: string, enTraslado = false): RegistroDeCliente {
+  return { id: r.id, tipo: r.type, nombre: relativo(r.name, dominio), valor: r.type === 'TXT' ? sinComillas(r.content) : r.content, prioridad: r.priority, propio: esPropio(r) && !(enTraslado && irrecuperable(r, dominio)) };
 }
 
 /** El valor tal como se guarda, o el motivo por el que no vale. */
@@ -141,11 +152,11 @@ async function traducir<T>(f: () => Promise<T>): Promise<T> {
 const enUso = () => error(409, 'dns_name_in_use', 'Ese nombre ya tiene un registro que no puede convivir con el nuevo.');
 const sinZona = () => error(409, 'dns_not_available', 'El DNS de este dominio no está en Nubimio: se gestiona en el proveedor que tiene ahora.');
 
-export async function dnsDeDominio(dominio: string): Promise<DnsDeDominio> {
+export async function dnsDeDominio(dominio: string, enTraslado = false): Promise<DnsDeDominio> {
   return traducir(async () => {
     const z = await zonaDe(dominio);
     if (!z) return { disponible: false, registros: [] };
-    const registros = (await z.cf.listRecords(z.zonaId)).map((r) => vista(r, dominio));
+    const registros = (await z.cf.listRecords(z.zonaId)).map((r) => vista(r, dominio, enTraslado));
     // Primero los suyos, que son los que puede cambiar.
     registros.sort((a, b) => Number(b.propio) - Number(a.propio) || a.nombre.localeCompare(b.nombre) || a.tipo.localeCompare(b.tipo));
     return { disponible: true, registros };
@@ -160,7 +171,7 @@ export async function crearRegistroCliente(dominio: string, i: z.infer<typeof re
   if (RESERVADOS.has(nombre)) throw error(409, 'dns_reserved', `El nombre «${nombre}» está reservado para la web y el correo que gestiona Nubimio.`);
   if (nombre === '@' && i.tipo !== 'TXT') throw error(409, 'dns_reserved', 'La dirección principal del dominio la gestiona Nubimio. Ahí solo puedes añadir registros TXT.');
   const valor = valorValido(i.tipo, i.valor, host);
-  if (i.tipo === 'TXT' && nombre === '@' && /^v=spf1(\s|$)/i.test(valor)) {
+  if (i.tipo === 'TXT' && nombre === '@' && esSpf(valor)) {
     throw error(409, 'dns_reserved', 'Un dominio solo puede tener un registro SPF y el tuyo lo gestiona Nubimio. Escríbenos desde «Ayuda» y añadimos tu servicio.');
   }
   // Una web publicada en la plataforma, aunque su registro todavía no exista.
@@ -196,7 +207,7 @@ export async function crearRegistroCliente(dominio: string, i: z.infer<typeof re
 }
 
 /** null = no existe en ese dominio. Uno que no añadió el cliente se rechaza aunque exista. */
-export async function eliminarRegistroCliente(dominio: string, registroId: string): Promise<RegistroDeCliente | null> {
+export async function eliminarRegistroCliente(dominio: string, registroId: string, enTraslado = false): Promise<RegistroDeCliente | null> {
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(registroId)) return null;
   return deUnoEnUno(dominio, () =>
     traducir(async () => {
@@ -205,6 +216,7 @@ export async function eliminarRegistroCliente(dominio: string, registroId: strin
       const r = await zona.cf.getRecord(zona.zonaId, registroId);
       if (!r) return null;
       if (!esPropio(r)) throw error(409, 'dns_reserved', 'Ese registro lo gestiona Nubimio y mantiene en marcha la web o el correo.');
+      if (enTraslado && irrecuperable(r, dominio)) throw error(409, 'dns_reserved', 'Tu web o tu correo dependen de ese registro mientras se traslada el dominio. Escríbenos desde «Ayuda» para cambiarlo.');
       await zona.cf.deleteRecord(zona.zonaId, r.id);
       return vista(r, dominio);
     }),

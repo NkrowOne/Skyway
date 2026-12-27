@@ -28,15 +28,17 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { type BrandMail, type PasoCorreo, saludoCorreo, brandName, getPortalSettings, notifyAdmin, savePortalSettings, sendBrandMail } from './brandmail';
 import { lineaTraslado } from './captacioncircuito';
+import { type EstadoCobro, estadoDelCobro } from './cobroretirado';
 import { auditSystem } from './audit';
 import { workspaceOverdueCents } from './billingauto';
-import { listProducts, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, transaction, getWorkspace, yaAvisado } from './db';
+import { getInvoice, listProducts, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, transaction, getWorkspace, yaAvisado } from './db';
 import { direccionDeAviso, direccionesDelCliente, esDelDominio } from './direccionaviso';
 import { MARGEN_TRASLADO_DIAS } from './condicionescorreo';
 import { ALTO_DIBUJO_PASO, ANCHO_DIBUJO_PASO, DIBUJOS_TRASLADO } from './dibujostraslado';
 import { DnsPropioError } from './dnspropio';
+import { TRASLADO_VIVO } from './dominiodeotra';
 import { DominioIncorporado, DominioTrasladadoError, incorporarDominio } from './dominiotrasladado';
-import { type PreparadoCom, olvidarDns, prepararDns, preparadoCom, reintentarDns, trasladosDnsTick } from './trasladodns';
+import { type PreparadoCom, type RevisionDns, dnssecRetirado, olvidarDns, prepararDns, preparadoCom, reintentarDns, trasladosDnsTick } from './trasladodns';
 import { type TrasladoCom, VIA_COM, avisarPorAutorizar, cerrarCom, enviarCodigoCom, exigirEnCloudflare, exigirPreparado, hayTrasladoCom, revisarCom, vistaTrasladoCom } from './trasladocom';
 import { DatosDominio, EMPRESAS_DOMINIO, EmpresaDominio, NOMBRE_EMPRESA, SinRegistrarError, datosDelDominio } from './empresadominio';
 import { diaMadrid, diaYHoraMadrid, fechaLargaMadrid, inicioDiaMadrid } from './fechamadrid';
@@ -270,15 +272,20 @@ export function titularPara(ws: WorkspaceRow, dominio: string, quien: string): T
   }
 }
 
-/** Aceptado y sin nada por pagar. */
-export function pagado(quoteId: string): boolean {
-  const q = negocioGet<{ status: string; paid_at: number | null; inv: string | null; lines: string }>(
-    'SELECT q.status, q.paid_at, q.lines, i.status AS inv FROM quotes q LEFT JOIN workspace_invoices i ON i.id = q.deposit_invoice_id WHERE q.id = ?',
-    quoteId,
-  );
-  if (!q || q.status !== 'accepted') return false;
-  return q.paid_at !== null || q.inv === 'paid' || (JSON.parse(q.lines) as { unitCents: number }[]).every((l) => l.unitCents === 0);
+/** Qué ha sido del pago de un traslado. Se mira cada vez: puede haberse devuelto después de pagarlo. */
+export function cobroDelTraslado(quoteId: string): EstadoCobro {
+  const q = getQuote(quoteId);
+  if (!q || q.status !== 'accepted') return 'sin_cobrar';
+  const factura = q.deposit_invoice_id ? getInvoice(q.deposit_invoice_id) : undefined;
+  if (factura && factura.status !== 'draft') return estadoDelCobro(factura);
+  return q.paid_at !== null || (JSON.parse(q.lines) as { unitCents: number }[]).every((l) => l.unitCents === 0) ? 'firme' : 'sin_cobrar';
 }
+
+/** Aceptado y sin nada por pagar ni devuelto. */
+export const pagado = (quoteId: string): boolean => cobroDelTraslado(quoteId) === 'firme';
+
+/** Espera a que el cliente escriba el código, el primero u otro: es cuando se vuelve a mirar el pago. Con el traslado ya solicitado, no. */
+export const esperaCodigo = (f: Fila): boolean => f.estado === 'presupuesto' || (f.estado === 'en_curso' && f.quote_id !== null && f.codigo_estado === 'no_valido');
 
 interface FilaPreparado {
   dominio: string;
@@ -330,11 +337,14 @@ function vista(f: Fila, ws: WorkspaceRow): TrasladoDeCuenta {
     com: null,
   };
   const com = vistaTrasladoCom(f, ws);
-  if (f.estado !== 'presupuesto') return { ...base, estado: f.estado, com };
+  if (!esperaCodigo(f)) return { ...base, estado: f.estado as 'en_curso' | 'hecho' | 'fallido', com };
   const q = f.quote_id ? getQuote(f.quote_id) : undefined;
   if (!q || ['rejected', 'expired', 'cancelled'].includes(q.status)) return { ...base, estado: 'cancelado' };
   if (q.status !== 'accepted') return { ...base, estado: 'por_aceptar', com };
-  return { ...base, estado: pagado(q.id) ? 'en_curso' : 'por_pagar', com };
+  const cobro = cobroDelTraslado(q.id);
+  // Con el dinero devuelto ya no hay traslado: puede solicitar otro.
+  if (cobro === 'devuelto') return { ...base, estado: 'cancelado' };
+  return { ...base, estado: cobro === 'sin_cobrar' ? 'por_pagar' : 'en_curso', com };
 }
 
 const ABIERTO = ['por_aceptar', 'por_pagar', 'en_curso'];
@@ -434,6 +444,7 @@ export async function prepararTraslado(ws: WorkspaceRow, escrito: string, correo
   const datos = await leerDelRegistro(ws, dominio);
   exigirTrasladable(dominio, datos, ahora);
   reintentarDns(ws.id, dominio);
+  if (guardado) mirarSiYaNoTieneDnssec(ws, guardado, datos, ahora);
   // Lo que ha elegido el cliente no lo cambia otra comprobación. Con el DNS ya en Nubimio, sus servidores no dicen de qué marca es.
   const suya = elegida !== undefined ? elegida : guardado?.elegida || (ext === 'com' && guardado && datos.empresa === null) ? empresaDe(guardado) : undefined;
   transaction(() => {
@@ -450,15 +461,25 @@ export async function prepararTraslado(ws: WorkspaceRow, escrito: string, correo
   return vistaPreparado(ws, preparadoDe(ws.id, dominio)!, correo);
 }
 
+/** La última vez que se miró constaba y ahora no: desde aquí se cuenta lo que tarda en olvidarse. */
+function mirarSiYaNoTieneDnssec(ws: WorkspaceRow, antes: FilaPreparado, datos: DatosDominio, ahora: number): void {
+  if (!datos.com?.dnssec && safeParse<Partial<DatosDominio>>(antes.datos, {}).com?.dnssec) dnssecRetirado(ws.id, antes.dominio, ahora);
+}
+
 /** Vuelve a leer el registro de uno que el cliente está preparando. No cuenta como que lo ha mirado él. */
-export async function releerPreparado(ws: WorkspaceRow, dominio: string): Promise<DatosDominio> {
+export async function releerPreparado(ws: WorkspaceRow, dominio: string, ahora = Date.now()): Promise<DatosDominio> {
   const datos = await leerDelRegistro(ws, dominio);
+  const antes = preparadoDe(ws.id, dominio);
+  if (antes) mirarSiYaNoTieneDnssec(ws, antes, datos, ahora);
   negocioRun('UPDATE traslados_preparados SET datos = ? WHERE workspace_id = ? AND dominio = ?', JSON.stringify(datos), ws.id, dominio);
   return datos;
 }
 
-/** El segundo paso de un .com: prepara sus servidores DNS y comprueba lo que falta. Se repite hasta que está todo. */
-export async function prepararServidores(ws: WorkspaceRow, escrito: string, correo: string): Promise<TrasladoPreparado> {
+/**
+ * El segundo paso de un .com: prepara sus servidores DNS y comprueba lo que falta. Se repite hasta que está todo. Con
+ * `revision`, además, el cliente da por buena la copia de sus registros o añade un nombre que falta.
+ */
+export async function prepararServidores(ws: WorkspaceRow, escrito: string, correo: string, revision: RevisionDns = {}): Promise<TrasladoPreparado> {
   const { dominio, ext } = leerDominio(escrito);
   exigirCuenta(ws, ext);
   const guardado = preparadoDe(ws.id, dominio);
@@ -467,7 +488,7 @@ export async function prepararServidores(ws: WorkspaceRow, escrito: string, corr
   negocioRun('UPDATE traslados_preparados SET updated_at = ? WHERE workspace_id = ? AND dominio = ?', Date.now(), ws.id, dominio);
   const datos = await releerPreparado(ws, dominio);
   exigirTrasladable(dominio, datos);
-  await prepararDns(ws, dominio, datos);
+  await prepararDns(ws, dominio, datos, revision);
   return vistaPreparado(ws, preparadoDe(ws.id, dominio) ?? guardado, correo);
 }
 
@@ -1053,7 +1074,7 @@ export async function pedirTraslado(ws: WorkspaceRow, p: PeticionTrasladoEntrada
   if (constaEnLaCuenta(ws, dominio)) throw yaEstaAqui();
   if (negocioGet("SELECT 1 FROM registros_dominio WHERE dominio = ? AND estado <> 'fallido' AND trasladado_at IS NULL", dominio)) throw noAdmitido();
   // Las que su presupuesto ya no puede cumplir no impiden pedirlo otra vez.
-  for (const f of negocioAll<Fila>("SELECT * FROM traslados_entrada WHERE workspace_id = ? AND dominio = ? AND estado = 'presupuesto'", ws.id, dominio)) {
+  for (const f of negocioAll<Fila>("SELECT * FROM traslados_entrada WHERE workspace_id = ? AND dominio = ? AND estado IN ('presupuesto', 'en_curso')", ws.id, dominio)) {
     if (vista(f, ws).estado === 'cancelado') marcar(f.id, 'fallido');
   }
   // Uno que ya está en nuestras cuentas sin constar aquí (el de Nubimio, por ejemplo) no se le da a quien lo pida.
@@ -1147,7 +1168,7 @@ async function noHaLlegado(f: Fila, ws: WorkspaceRow): Promise<void> {
 /** ¿Ha pedido otra cuenta ese dominio, por aquí o con el alta de su web? Entonces no se sabe quién lo ha traído. */
 export const loPideOtraCuenta = (f: Fila): boolean =>
   !!negocioGet(
-    `SELECT 1 FROM traslados_entrada WHERE dominio = ? AND workspace_id <> ? AND estado IN ('presupuesto', 'en_curso')
+    `SELECT 1 FROM traslados_entrada WHERE dominio = ? AND workspace_id <> ? AND ${TRASLADO_VIVO}
      UNION ALL SELECT 1 FROM altas_web WHERE lower(dominio) = ? AND workspace_id <> ? AND estado NOT IN ('hecho', 'cancelada') LIMIT 1`,
     f.dominio, f.workspace_id, f.dominio, f.workspace_id,
   );
@@ -1157,7 +1178,7 @@ async function revisar(f: Fila, ahora: number): Promise<void> {
   if (!ws) return;
   // Puede haberlo añadido una persona desde la ficha del cliente.
   if (negocioGet("SELECT 1 FROM registros_dominio WHERE dominio = ? AND workspace_id = ? AND estado = 'hecho' AND trasladado_at IS NULL", f.dominio, ws.id)) {
-    if (f.via) cerrarCom(f);
+    if (f.dominio.endsWith('.com')) cerrarCom(f);
     return marcar(f.id, 'hecho');
   }
   // Lo añadió una persona a otra cuenta.

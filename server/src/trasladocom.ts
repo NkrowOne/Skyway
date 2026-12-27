@@ -15,16 +15,17 @@
  */
 import { auditSystem } from './audit';
 import { type PasoCorreo, brandName, getPortalSettings, notifyAdmin, saludoCorreo, sendBrandMail } from './brandmail';
-import { negocioGet, negocioRun, resolveAlertsByDedupe, yaAvisado } from './db';
+import { getWorkspace, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, yaAvisado } from './db';
 import { direccionDeAviso } from './direccionaviso';
 import type { DatosDominio } from './empresadominio';
 import { DominioTrasladadoError, incorporarDominio } from './dominiotrasladado';
 import { finDeContrato, cuentaConContrato } from './legal';
 import { isWorkspaceActive } from './quota';
+import { getQuote } from './quotes';
 import { RegistradorError, comprobarTrasladoACloudflare, desactivarRenovacionAutomatica, topeDominioCents, trasladarACloudflare, trasladoEnCloudflare } from './registrador';
 import { accountCurrency } from './routes/launch';
-import { conDnssec, dnsAlLlegar, exigirDnsListo, pasarAPersona, sinServidores } from './trasladodns';
-import { type Fila, TrasladoError, autorizado, avisar, desautorizarTraslado, enEmpresa, enlaceGuia, exigirTrasladable, importe, loPideOtraCuenta, marcar, noAdmitido, pagado, titularPara } from './trasladoentrada';
+import { conDnssec, dnsAlLlegar, dnsEnPreparacion, exigirDnsListo, pasarAPersona, retirarDns, sinServidores } from './trasladodns';
+import { type Fila, TrasladoError, autorizado, avisar, cobroDelTraslado, desautorizarTraslado, enEmpresa, enlaceGuia, esperaCodigo, exigirTrasladable, importe, loPideOtraCuenta, marcar, noAdmitido, pagado, titularPara } from './trasladoentrada';
 import type { WorkspaceRow } from './types';
 import { volverAMirarDominio } from './vigiladominios';
 
@@ -53,22 +54,29 @@ const RECHAZADO = 'transfer_rejected';
 export function vistaTrasladoCom(f: Fila, ws: WorkspaceRow): TrasladoCom | null {
   if (f.via !== VIA_COM || (f.estado !== 'presupuesto' && f.estado !== 'en_curso')) return null;
   const rechazado = f.estado === 'presupuesto' || f.codigo_estado !== 'no_valido' ? null : f.registrador_estado?.includes(RECHAZADO) ? 'traslado' : 'codigo';
-  if (f.estado === 'presupuesto' && !pagado(f.quote_id!)) return { paso: 'presupuesto', rechazado };
-  if (f.estado === 'presupuesto' || rechazado) return { paso: autorizadoCom(ws, f.dominio) ? 'codigo' : 'revision', rechazado };
-  return { paso: f.registrador_estado?.startsWith('action_required') ? 'aceptar' : 'solicitado', rechazado };
+  if (!esperaCodigo(f)) return { paso: f.registrador_estado?.startsWith('action_required') ? 'aceptar' : 'solicitado', rechazado };
+  const cobro = cobroDelTraslado(f.quote_id!);
+  if (cobro === 'sin_cobrar') return { paso: 'presupuesto', rechazado };
+  return { paso: cobro === 'firme' && autorizadoCom(ws, f.dominio) ? 'codigo' : 'revision', rechazado };
 }
 
-/** Pagados y sin autorizar: es lo único de un .com automático que espera a una persona (`pendientes.ts`). */
-export function esperaAutorizacion(quoteId: string, ws: WorkspaceRow | undefined): { dominio: string; espera: boolean } | null {
-  const f = negocioGet<Fila>('SELECT * FROM traslados_entrada WHERE quote_id = ? AND via = ?', quoteId, VIA_COM);
+/**
+ * Lo que un .com automático espera de una persona (`pendientes.ts`): que lo autorice, ya pagado, o que lo cierre si el
+ * pago se ha devuelto o se ha reclamado. `null`: no es automático, o se cerró y lo hace una persona.
+ */
+export function esperaPersona(quoteId: string, ws: WorkspaceRow | undefined): { dominio: string; espera: 'autorizar' | 'cobro' | null } | null {
+  const f = negocioGet<Fila>("SELECT * FROM traslados_entrada WHERE quote_id = ? AND via = ? AND estado <> 'fallido'", quoteId, VIA_COM);
   if (!f) return null;
-  return { dominio: f.dominio, espera: !!ws && vistaTrasladoCom(f, ws)?.paso === 'revision' };
+  if (!ws || !esperaCodigo(f)) return { dominio: f.dominio, espera: null };
+  const cobro = cobroDelTraslado(quoteId);
+  return { dominio: f.dominio, espera: cobro === 'devuelto' || cobro === 'en_duda' ? 'cobro' : cobro === 'firme' && !autorizadoCom(ws, f.dominio) ? 'autorizar' : null };
 }
 
 const conBloqueo = () => new TrasladoError(409, 'transfer_locked', 'El dominio está bloqueado contra traslados. Desbloquéalo en tu proveedor y vuelve a intentarlo: el cambio puede tardar unas horas en verse.');
 const codigoMalo = () => new TrasladoError(409, 'transfer_code_invalid', 'El código no es válido. Compruébalo o solicita uno nuevo en tu proveedor.');
 const sinRespuesta = () => new TrasladoError(502, 'transfer_unavailable', 'El registrador no responde. Vuelve a intentarlo en unos minutos.');
 const noDisponible = () => new TrasladoError(409, 'transfer_not_available', 'En este momento no se puede solicitar el traslado en línea.');
+const sinPagar = () => new TrasladoError(409, 'transfer_unpaid', 'Antes de escribir el código, acepta y paga el presupuesto.');
 const enRevision = () => new TrasladoError(409, 'transfer_review', 'Estamos revisando el traslado. Te escribiremos cuando puedas continuar.');
 
 /**
@@ -157,6 +165,13 @@ async function avisarFallo(ws: WorkspaceRow, dominio: string, paso: string, moti
   });
 }
 
+/** Se mira antes de cada envío: el pago puede haberse devuelto o reclamado después, y el traslado lo paga Nubimio. */
+function exigirPagado(f: Fila): void {
+  const cobro = cobroDelTraslado(f.quote_id!);
+  if (cobro === 'en_duda') throw enRevision();
+  if (cobro !== 'firme') throw sinPagar();
+}
+
 const abiertoDe = (ws: WorkspaceRow, dominio: string): Fila | undefined =>
   negocioGet<Fila>("SELECT * FROM traslados_entrada WHERE workspace_id = ? AND dominio = ? AND via = ? AND estado IN ('presupuesto', 'en_curso')", ws.id, dominio, VIA_COM);
 export const hayTrasladoCom = (ws: WorkspaceRow, dominio: string): boolean => !!abiertoDe(ws, dominio);
@@ -171,7 +186,7 @@ export async function enviarCodigoCom(ws: WorkspaceRow, dominio: string, codigo:
   // Sin mirar si debe algo: este traslado ya está pagado.
   if (!isWorkspaceActive(ws)) throw new TrasladoError(409, 'account_suspended', 'La cuenta está suspendida.');
   if (finDeContrato(ws.id) !== null) throw new TrasladoError(409, 'contract_ended', 'El contrato de la cuenta ha terminado.');
-  if (f.estado === 'presupuesto' && !pagado(f.quote_id!)) throw new TrasladoError(409, 'transfer_unpaid', 'Antes de escribir el código, acepta y paga el presupuesto.');
+  if (esperaCodigo(f)) exigirPagado(f);
   if (!autorizadoCom(ws, dominio)) throw enRevision();
   if (!cuentaConContrato(ws.id)) throw new TrasladoError(409, 'transfer_contract', 'Acepta el contrato y las condiciones de dominios en tu Área de clientes.');
   const titular = titularPara(ws, dominio, correo);
@@ -206,6 +221,8 @@ export async function enviarCodigoCom(ws: WorkspaceRow, dominio: string, codigo:
       await avisarFallo(ws, dominio, 'precio', `El traslado cuesta ahora ${importe(costeCents, 'EUR')} y el máximo autorizado por dominio es ${importe(topeDominioCents(), 'EUR')}. El cliente ya lo ha pagado.`);
       throw enRevision();
     }
+    // Mientras contestaban, ha podido devolverse.
+    exigirPagado(f);
     await trasladarACloudflare({ dominio, codigo, titular });
   } catch (e) {
     // Sin respuesta puede haberle llegado: no se repite, se pregunta en cada pasada.
@@ -240,8 +257,9 @@ async function enMarcha(dominio: string): Promise<boolean> {
 
 /** Una pasada por un .com automático: solicita el código cuando está pagado y, después, sigue el traslado. */
 export async function revisarCom(f: Fila, ws: WorkspaceRow, ahora: number): Promise<void> {
-  if (f.estado === 'en_curso') return f.codigo_estado === 'no_valido' ? avisarOtroCodigo(f, ws, ahora) : seguirCom(f, ws, ahora);
+  if (!esperaCodigo(f)) return seguirCom(f, ws, ahora);
   if (!pagado(f.quote_id!)) return;
+  if (f.estado === 'en_curso') return avisarOtroCodigo(f, ws, ahora);
   if (!autorizadoCom(ws, f.dominio)) return avisarPorAutorizar(f, ws, true);
   await avisarEscribir(f, ws, ahora);
 }
@@ -322,6 +340,52 @@ async function llegar(f: Fila, ws: WorkspaceRow, ahora: number): Promise<void> {
 export function cerrarCom(f: Pick<Fila, 'workspace_id' | 'dominio'>): void {
   dnsAlLlegar(f.workspace_id, f.dominio);
   if (getPortalSettings().transferDomains.some((t) => t.dominio === f.dominio && t.cuenta === f.workspace_id)) desautorizarTraslado(f.dominio);
+}
+
+// ---------- lo que decide una persona ----------
+
+export type SituacionCom = 'preparando' | 'otra_cuenta' | 'por_aceptar' | 'por_pagar' | 'por_autorizar' | 'codigo' | 'devuelto' | 'en_duda' | 'solicitado';
+
+function situacion(f: Fila, ws: WorkspaceRow): SituacionCom {
+  if (!esperaCodigo(f)) return 'solicitado';
+  if (getQuote(f.quote_id!)?.status !== 'accepted') return 'por_aceptar';
+  const cobro = cobroDelTraslado(f.quote_id!);
+  if (cobro !== 'firme') return cobro === 'sin_cobrar' ? 'por_pagar' : cobro;
+  return autorizadoCom(ws, f.dominio) ? 'codigo' : 'por_autorizar';
+}
+
+/** Los .com que se están preparando o trasladando en cualquier cuenta, para la administración. */
+export function trasladosComAbiertos(): { dominio: string; cuenta: string; nombre: string; situacion: SituacionCom; desde: number }[] {
+  const filas = negocioAll<Fila>("SELECT * FROM traslados_entrada WHERE via = ? AND estado IN ('presupuesto', 'en_curso')", VIA_COM);
+  const pedidos = new Set(filas.map((f) => `${f.workspace_id} ${f.dominio}`));
+  const preparados = dnsEnPreparacion().filter((p) => !pedidos.has(`${p.cuenta} ${p.dominio}`));
+  return [
+    ...filas.flatMap((f) => {
+      const ws = getWorkspace(f.workspace_id);
+      return ws ? [{ dominio: f.dominio, cuenta: ws.id, nombre: ws.name, situacion: situacion(f, ws), desde: f.created_at }] : [];
+    }),
+    ...preparados.map(({ motivo, ...p }) => ({ ...p, nombre: getWorkspace(p.cuenta)?.name ?? '', situacion: motivo === 'otra_cuenta' ? ('otra_cuenta' as const) : ('preparando' as const) })),
+  ].sort((a, b) => b.desde - a.desde);
+}
+
+/**
+ * Una persona da por terminado un traslado que no va a seguir: el pago se ha devuelto, o el dominio no es de quien lo
+ * ha empezado. Nunca con Cloudflare tramitándolo: llegaría igual, sin cuenta ni cuota. Devuelve si había algo que cerrar.
+ */
+export async function cerrarTrasladoCom(ws: WorkspaceRow, dominio: string): Promise<boolean> {
+  const f = abiertoDe(ws, dominio);
+  if (f?.estado === 'en_curso') {
+    const reciente = !esperaCodigo(f) && Date.now() - (f.codigo_at ?? f.created_at) < DE_CAMINO_MS;
+    if (reciente || (await enMarcha(dominio))) throw new TrasladoError(409, 'transfer_in_progress', 'Cloudflare está tramitando el traslado. Cancélalo antes allí y vuelve a intentarlo en unos minutos.');
+  }
+  // Mientras Cloudflare contestaba, el cliente ha podido escribir otro código.
+  if (f && negocioRun("UPDATE traslados_entrada SET estado = 'fallido', updated_at = ? WHERE id = ? AND estado = ? AND codigo_at IS ?", Date.now(), f.id, f.estado, f.codigo_at) === 0) {
+    throw new TrasladoError(409, 'transfer_in_progress', 'El traslado ha cambiado mientras se cerraba. Vuelve a intentarlo.');
+  }
+  if (autorizado(ws, dominio)) desautorizarTraslado(dominio);
+  const habia = await retirarDns(ws.id, dominio);
+  negocioRun('DELETE FROM traslados_preparados WHERE workspace_id = ? AND dominio = ?', ws.id, dominio);
+  return !!f || habia;
 }
 
 // ---------- los correos ----------

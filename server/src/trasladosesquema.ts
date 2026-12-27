@@ -59,6 +59,8 @@ export function crearEsquemaTraslados(db: Database.Database): void {
       activa_at INTEGER,
       -- activo: publicado en el registro. quitando: retirado, y todavía en la memoria de los demás servidores.
       dnssec TEXT,
+      -- Desde cuándo no consta en el registro: los demás servidores DNS lo recuerdan hasta un día.
+      dnssec_fuera_at INTEGER,
       -- Por qué no se puede preparar automáticamente (solo para la administración): lo hace una persona.
       motivo TEXT,
       -- El último aviso que se le ha enviado: listo, plazo.

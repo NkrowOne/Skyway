@@ -29,6 +29,7 @@ import { getPortalKey, getWorkspace, insertPortalKey, listPortalKeys, revokePort
 import { exigirSesionDeSkyway } from '../gestionauth';
 import { generatePortalKey } from '../portalauth';
 import { normalizePublicBase, saveSkywayUrlSetting, skywayPublicUrl, skywayUrlFromEnv } from '../sso';
+import { cerrarTrasladoCom, trasladosComAbiertos } from '../trasladocom';
 import { autorizarTraslado, desautorizarTraslado, TrasladoError } from '../trasladoentrada';
 
 const MAX_CLAVES_VIVAS = 20;
@@ -94,6 +95,11 @@ export async function portalAdminRoutes(app: FastifyInstance): Promise<void> {
         return exigirSesionDeSkyway(reply, 'La dirección de la web y la del panel se cambian en Skyway, con la sesión iniciada.');
       }
     }
+    // Los traslados automáticos gastan sin que nadie lo apruebe: activarlos es de una persona. Desactivarlos, no.
+    const { selfService } = getPortalSettings();
+    if (req.authMethod !== 'cookie' && (['transfers', 'transfersCom'] as const).some((k) => rest.selfService?.[k] === true && !selfService[k])) {
+      return exigirSesionDeSkyway(reply, 'El traslado automático de dominios se activa en Skyway, con la sesión iniciada.');
+    }
     const webAntes = getPortalSettings().publicUrl;
     const webAhora = savePortalSettings(rest).publicUrl;
     // Guardar otra cosa no la vuelve a deducir: los dominios sí los puede mover un token.
@@ -109,7 +115,8 @@ export async function portalAdminRoutes(app: FastifyInstance): Promise<void> {
 
   // Traslado automático de un dominio concreto para una cuenta concreta, con el general desactivado. De uno en uno y no
   // con el resto de ajustes, para que la actividad diga cuál y una pantalla antigua no devuelva uno ya usado.
-  app.put('/api/portal-admin/transfer-domains', { preHandler: requireAdminSinGestion }, async (req, reply) => {
+  // Permite un gasto: con la sesión de una persona. Retirarlo lo puede hacer también un token.
+  app.put('/api/portal-admin/transfer-domains', { preHandler: requireSession }, async (req, reply) => {
     const parsed = z.object({ dominio: z.string().trim().toLowerCase().regex(DOMINIO_TRASLADABLE_RE, 'Escribe un dominio .es o .com, sin «www».'), cuenta: z.string().min(1).max(80) }).strict().safeParse(req.body ?? {});
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues.map((i) => i.message).join('; '), code: 'validation' });
     const ws = getWorkspace(parsed.data.cuenta);
@@ -130,6 +137,25 @@ export async function portalAdminRoutes(app: FastifyInstance): Promise<void> {
     if (!cuenta || !desautorizarTraslado(dominio)) return reply.code(404).send({ error: 'Ese dominio no está autorizado.', code: 'not_found' });
     audit(req, 'transfer_domain_revoked', { type: 'workspace', id: cuenta, detail: dominio });
     return settingsView();
+  });
+
+  // Los .com que se están preparando o trasladando, y cerrar uno que no va a seguir (pago devuelto, dominio de otra cuenta).
+  app.get('/api/portal-admin/transfers', { preHandler: requireSession }, async () => ({ transfers: trasladosComAbiertos() }));
+
+  app.post('/api/portal-admin/transfers/close', { preHandler: requireSession }, async (req, reply) => {
+    const parsed = z.object({ dominio: z.string().trim().toLowerCase().regex(DOMINIO_TRASLADABLE_RE, 'Indica el dominio.'), cuenta: z.string().min(1).max(80) }).strict().safeParse(req.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues.map((i) => i.message).join('; '), code: 'validation' });
+    const { dominio, cuenta } = parsed.data;
+    const ws = getWorkspace(cuenta);
+    if (!ws) return reply.code(404).send({ error: 'La cuenta no existe.', code: 'not_found' });
+    try {
+      if (!(await cerrarTrasladoCom(ws, dominio))) return reply.code(404).send({ error: 'Esa cuenta no tiene ningún traslado de ese dominio.', code: 'not_found' });
+    } catch (e) {
+      if (e instanceof TrasladoError) return reply.code(e.status).send({ error: e.message, code: e.code });
+      throw e;
+    }
+    audit(req, 'domain_transfer_closed', { type: 'workspace', id: ws.id, detail: dominio });
+    return { transfers: trasladosComAbiertos() };
   });
 
   // Logotipo de los correos de marca. Va en la cabecera en tinta: tiene que ser

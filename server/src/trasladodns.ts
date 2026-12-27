@@ -24,6 +24,7 @@ import type { WorkspaceRow } from './types';
 import { id as newId, safeParse } from './util';
 
 const DIA = 86_400_000;
+const NOMBRE_DNS_RE = /^(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)*[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$/;
 /** Las que no dejan cambiar los servidores DNS (Wix, Shopify) y la que ya es el registrador de destino. */
 const SIN_SERVIDORES_PROPIOS: EmpresaDominio[] = ['wix', 'shopify', 'cloudflare'];
 /** Zonas sin activar a la vez por cuenta: Cloudflare no admite más si hay más pendientes que activas. */
@@ -35,6 +36,10 @@ const ZONA_AVISO_DIAS = 7;
 const ACTIVACION_CADA_MS = 3_600_000;
 /** Mientras el cliente está con ello, se mira en cada pasada; después, cada media hora. */
 const RECIENTE_MS = 2 * 3_600_000;
+/** Lo que los demás servidores DNS recuerdan el DNSSEC de un .com después de retirarlo: un día (el TTL de su registro DS). */
+const OLVIDO_DNSSEC_MS = DIA;
+/** Nombres que puede añadir el cliente a los que se buscan. */
+const MAX_NOMBRES = 20;
 /** Si lo ha dejado a medias hace este tiempo, se le escribe cuando ya puede continuar. */
 const AUSENTE_MS = 15 * 60_000;
 
@@ -48,6 +53,16 @@ interface Servidores {
   comprobadaAt?: number;
   /** Han salido después de esperar a DNSSEC, y el cliente no lo sabe: se le escribe si no vuelve antes. */
   porDecir?: boolean;
+  /** Los que ha añadido el cliente: el DNS no da la lista entera y solo se encuentran los que se preguntan. */
+  nombres?: string[];
+  /** Cuándo ha dado por buena la copia. Hasta entonces no se le enseñan los servidores. */
+  revisadaAt?: number;
+}
+
+/** Lo que dice el cliente de la copia de sus registros: que falta un nombre, o que está completa. */
+export interface RevisionDns {
+  nombre?: string;
+  revisada?: boolean;
 }
 
 interface FilaDns {
@@ -60,6 +75,7 @@ interface FilaDns {
   servidores: string | null;
   activa_at: number | null;
   dnssec: 'activo' | 'quitando' | null;
+  dnssec_fuera_at: number | null;
   motivo: string | null;
   avisado: 'listo' | 'plazo' | null;
   avisado_at: number | null;
@@ -69,11 +85,15 @@ interface FilaDns {
 
 /** Lo que ve el cliente de la preparación de un .com. */
 export interface PreparadoCom {
-  /** `activo`: lo desactiva él en su empresa. `quitando`: ya lo ha hecho y falta que deje de verse (hasta 24 horas). */
+  /** `activo`: lo desactiva él en su empresa. `quitando`: ya lo ha hecho y falta un día para que lo olviden los demás servidores. */
   dnssec: 'activo' | 'quitando' | null;
+  /** Con `quitando`, cuándo podrá continuar. */
+  dnssecHasta: string | null;
   /** Los dos servidores que tiene que poner. Vacío mientras tenga DNSSEC. */
   nameServers: string[];
   copiados: Servidores['copiados'];
+  /** Ha comprobado que en `copiados` están todos. */
+  revisada: boolean;
   /** `visto`: ya los ha cambiado y Cloudflare lo está comprobando. */
   cambio: 'pendiente' | 'visto' | 'activo';
 }
@@ -99,8 +119,10 @@ export function preparadoCom(workspaceId: string, dominio: string, empresa: Empr
   const s = f && servidoresDe(f);
   return {
     dnssec: f ? f.dnssec : datos.com?.dnssec ? 'activo' : null,
+    dnssecHasta: f?.dnssec === 'quitando' && f.dnssec_fuera_at !== null ? new Date(f.dnssec_fuera_at + OLVIDO_DNSSEC_MS).toISOString() : null,
     nameServers: s?.nameServers ?? [],
     copiados: s?.copiados ?? [],
+    revisada: s?.revisadaAt !== undefined,
     cambio: f?.activa_at ? 'activo' : s?.vistoAt ? 'visto' : 'pendiente',
   };
 }
@@ -112,9 +134,17 @@ const clienteCf = (): CloudflareClient => {
 };
 
 /** El cliente vuelve a escribir el dominio: lo que lo impedía puede haber cambiado. */
-export const reintentarDns = (workspaceId: string, dominio: string): void => {
+export function reintentarDns(workspaceId: string, dominio: string): void {
   negocioRun('DELETE FROM traslados_dns WHERE workspace_id = ? AND dominio = ? AND motivo IS NOT NULL AND zona_id IS NULL', workspaceId, dominio);
-};
+  // Con la zona ya preparada continúa por donde iba, salvo que otra cuenta siga teniéndolo.
+  if (!constaEnOtraCuenta(dominio, workspaceId)) negocioRun('UPDATE traslados_dns SET motivo = NULL WHERE workspace_id = ? AND dominio = ? AND motivo IS NOT NULL', workspaceId, dominio);
+}
+
+/** Constaba en el registro la última vez que se miró y ya no: se apunta aunque todavía no se le esté preparando nada. */
+export function dnssecRetirado(workspaceId: string, dominio: string, ahora: number): void {
+  const f = asegurarFila(workspaceId, dominio);
+  if (f.dnssec_fuera_at === null) cambiar(f, { dnssec: 'quitando', dnssec_fuera_at: ahora });
+}
 
 /** A partir de aquí lo hace una persona. Si puede hacer algo antes de que el cliente lo solicite, se la avisa. */
 export async function pasarAPersona(ws: WorkspaceRow, dominio: string, motivo: string, aviso?: string): Promise<void> {
@@ -141,11 +171,14 @@ function asegurarFila(workspaceId: string, dominio: string): FilaDns {
 const enMarcha = new Map<string, Promise<void>>();
 
 /** El cliente quiere saber cómo va: prepara la zona si falta y mira si ya ha cambiado los servidores. */
-export async function prepararDns(ws: WorkspaceRow, dominio: string, datos: DatosDominio): Promise<void> {
-  const f = cambiar(asegurarFila(ws.id, dominio), { updated_at: Date.now() });
+export async function prepararDns(ws: WorkspaceRow, dominio: string, datos: DatosDominio, revision: RevisionDns = {}): Promise<void> {
+  const ahora = Date.now();
+  const f = cambiar(asegurarFila(ws.id, dominio), { updated_at: ahora });
   if (f.motivo) return;
   try {
-    await mirar(ws, f, datos);
+    await mirar(ws, f, datos, ahora);
+    if (revision.nombre) await buscarNombre(ws.id, dominio, revision.nombre);
+    if (revision.revisada) revisarCopia(ws.id, dominio, ahora);
     const hoy = dnsDe(ws.id, dominio);
     const s = hoy && servidoresDe(hoy);
     if (hoy && s?.porDecir) guardar(hoy, { ...s, porDecir: undefined });
@@ -157,21 +190,34 @@ export async function prepararDns(ws: WorkspaceRow, dominio: string, datos: Dato
 }
 
 /** Dos pulsaciones, o una con la pasada periódica, no crean dos zonas ni copian dos veces. */
-function mirar(ws: WorkspaceRow, f: FilaDns, datos: DatosDominio): Promise<void> {
+function mirar(ws: WorkspaceRow, f: FilaDns, datos: DatosDominio, ahora: number): Promise<void> {
   const ya = enMarcha.get(f.id);
   if (ya) return ya;
-  const p = avanzar(ws, f, datos).finally(() => enMarcha.delete(f.id));
+  const p = avanzar(ws, f, datos, ahora).finally(() => enMarcha.delete(f.id));
   enMarcha.set(f.id, p);
   return p;
 }
 
-async function avanzar(ws: WorkspaceRow, leida: FilaDns, datos: DatosDominio): Promise<void> {
+/**
+ * Que un servidor DNS ya no lo vea no dice nada de los demás: cada uno lo recuerda un día desde que lo leyó, y durante
+ * ese tiempo rechazaría los servidores nuevos. Se cuenta desde que deja de constar en el registro.
+ */
+async function dnssecDe(f: FilaDns, publicado: boolean, ahora: number): Promise<Pick<FilaDns, 'dnssec' | 'dnssec_fuera_at'>> {
+  if (publicado) return { dnssec: 'activo', dnssec_fuera_at: null };
+  const seRecuerda = await tieneDnssec(f.dominio);
+  const fuera = f.dnssec_fuera_at ?? (f.dnssec || seRecuerda ? ahora : null);
+  if (fuera === null || (!seRecuerda && ahora - fuera >= OLVIDO_DNSSEC_MS)) return { dnssec: null, dnssec_fuera_at: null };
+  return { dnssec: 'quitando', dnssec_fuera_at: fuera };
+}
+
+async function avanzar(ws: WorkspaceRow, leida: FilaDns, datos: DatosDominio, ahora: number): Promise<void> {
   const { dominio } = leida;
-  const dnssec = datos.com?.dnssec ? 'activo' : (await tieneDnssec(dominio)) ? 'quitando' : null;
-  let f = cambiar(dnsDe(ws.id, dominio) ?? leida, { dnssec });
-  // El alta ha soltado su zona (otro dominio, o retirada por no usarse): esta empieza de nuevo.
+  const { dnssec, dnssec_fuera_at } = await dnssecDe(leida, datos.com?.dnssec === true, ahora);
+  let f = cambiar(dnsDe(ws.id, dominio) ?? leida, { dnssec, dnssec_fuera_at });
+  // El alta ha soltado su zona (otro dominio, o retirada por no usarse). Si el dominio ya la usa, sigue siendo la de este traslado.
   if (f.alta_id && !negocioGet('SELECT 1 FROM altas_web WHERE id = ? AND zona_id = ? AND lower(dominio) = ?', f.alta_id, f.zona_id, dominio)) {
-    f = cambiar(f, { alta_id: null, zona_id: null, zona_pedida: 0, servidores: null, activa_at: null });
+    const enUso = f.zona_id !== null && !zonaDeOtro(f.zona_id, ws.id) && (await zonaClienteActiva(dominio, f.zona_id));
+    f = cambiar(f, enUso ? { alta_id: null, activa_at: f.activa_at ?? ahora } : { alta_id: null, zona_id: null, zona_pedida: 0, servidores: null, activa_at: null });
   }
   if (f.activa_at !== null) return;
   if (!servidoresDe(f)) {
@@ -183,6 +229,32 @@ async function avanzar(ws: WorkspaceRow, leida: FilaDns, datos: DatosDominio): P
   }
   await comprobarCambio(f);
 }
+
+/** El cliente dice que falta un nombre: se busca con los demás y se añade a la zona, y desde aquí también en los repasos. */
+async function buscarNombre(workspaceId: string, dominio: string, escrito: string): Promise<void> {
+  const nombre = escrito.trim().toLowerCase().replace(/\.$/, '').replace(new RegExp(`(^|\\.)${dominio.replaceAll('.', '\\.')}$`), '');
+  if (!NOMBRE_DNS_RE.test(nombre) || nombre.length + dominio.length > 250) throw new TrasladoError(400, 'transfer_dns_name', 'Escribe solo el nombre, sin el dominio: por ejemplo, «tienda».');
+  const f = dnsDe(workspaceId, dominio);
+  const s = f && servidoresDe(f);
+  if (!f?.zona_id || !s || f.motivo || f.alta_id || s.vistoAt || f.activa_at !== null) throw new TrasladoError(409, 'transfer_dns_closed', 'Los servidores DNS ya se han cambiado. Añade el registro desde «Dominios».');
+  const nombres = [...new Set([...(s.nombres ?? []), nombre])];
+  if (nombres.length > MAX_NOMBRES) throw new TrasladoError(409, 'transfer_dns_limit', 'Has añadido muchos nombres. Escríbenos desde «Ayuda» y copiamos el resto.');
+  const registros = await leerRegistros(dominio, nombres);
+  if (!registros.some((r) => r.nombre === `${nombre}.${dominio}`)) throw new TrasladoError(409, 'transfer_dns_name_empty', `No hay ningún registro propio para «${nombre}». Comprueba cómo aparece en tu proveedor.`);
+  await copiarEnZona(clienteCf(), f.zona_id, registros);
+  const hoy = dnsDe(workspaceId, dominio);
+  const deHoy = hoy?.id === f.id ? servidoresDe(hoy) : null;
+  if (hoy && deHoy) guardar(hoy, { ...deHoy, nombres, copiados: resumen(registros), copiadoAt: Date.now() });
+}
+
+function revisarCopia(workspaceId: string, dominio: string, ahora: number): void {
+  const f = dnsDe(workspaceId, dominio);
+  const s = f && servidoresDe(f);
+  if (f && s && s.revisadaAt === undefined) guardar(f, { ...s, revisadaAt: ahora });
+}
+
+/** Zonas que cada cuenta tiene creándose: dos dominios a la vez no pasan los dos del máximo. */
+const creando = new Map<string, number>();
 
 async function prepararZona(ws: WorkspaceRow, f: FilaDns): Promise<FilaDns | null> {
   const { dominio } = f;
@@ -208,9 +280,22 @@ async function prepararZona(ws: WorkspaceRow, f: FilaDns): Promise<FilaDns | nul
     await pasarAPersona(ws, dominio, 'dns_en_cloudflare');
     return null;
   }
-  if (!f.zona_id && negocioGet<{ n: number }>('SELECT COUNT(*) AS n FROM traslados_dns WHERE workspace_id = ? AND zona_id IS NOT NULL AND activa_at IS NULL', ws.id)!.n >= MAX_ZONAS) {
+  const enCamino = creando.get(ws.id) ?? 0;
+  if (!f.zona_id && enCamino + negocioGet<{ n: number }>('SELECT COUNT(*) AS n FROM traslados_dns WHERE workspace_id = ? AND zona_id IS NOT NULL AND activa_at IS NULL', ws.id)!.n >= MAX_ZONAS) {
     throw new TrasladoError(409, 'transfer_too_many', 'Tienes varios dominios a medio preparar. Termina o descarta uno antes de empezar otro.');
   }
+  creando.set(ws.id, enCamino + 1);
+  try {
+    return await crearZona(ws, f);
+  } finally {
+    const quedan = (creando.get(ws.id) ?? 1) - 1;
+    if (quedan > 0) creando.set(ws.id, quedan);
+    else creando.delete(ws.id);
+  }
+}
+
+async function crearZona(ws: WorkspaceRow, f: FilaDns): Promise<FilaDns | null> {
+  const { dominio } = f;
   const registros = await leerRegistros(dominio);
   let zona: { id: string; nameServers: string[] } | null;
   try {
@@ -269,7 +354,7 @@ async function comprobarCambio(f: FilaDns): Promise<void> {
     return;
   }
   if (f.alta_id || s.vistoAt || ahora - s.copiadoAt < DIA) return;
-  const registros = await leerRegistros(dominio);
+  const registros = await leerRegistros(dominio, s.nombres);
   await copiarEnZona(clienteCf(), zonaId, registros);
   guardar(f, { ...s, copiados: resumen(registros), copiadoAt: ahora });
 }
@@ -291,6 +376,29 @@ export function olvidarDns(workspaceId: string, dominio: string): void {
   negocioRun('DELETE FROM traslados_dns WHERE id = ?', f.id);
   void quitarZona(f).catch((e) => console.error('[traslados] No se ha podido eliminar una zona sin usar:', (e as Error).message));
 }
+
+/**
+ * Una persona cierra la preparación. Con el dominio ya en estos servidores no se toca: se quedaría sin web y sin correo,
+ * y su cuenta sigue administrando los registros. Devuelve si había algo.
+ */
+export async function retirarDns(workspaceId: string, dominio: string): Promise<boolean> {
+  const f = dnsDe(workspaceId, dominio);
+  if (!f) return false;
+  if (f.activa_at !== null || servidoresDe(f)?.vistoAt) return true;
+  try {
+    if (!(await quitarZona(f))) return true;
+  } catch (e) {
+    if (e instanceof RegistradorError || e instanceof CloudflareError) throw new TrasladoError(502, 'transfer_unavailable', 'Cloudflare no responde. Vuelve a intentarlo en unos minutos.');
+    throw e;
+  }
+  negocioRun('DELETE FROM traslados_dns WHERE id = ?', f.id);
+  if (servidoresDe(f) && !f.alta_id) await avisarRetirada(f);
+  return true;
+}
+
+/** Los que tienen una zona sin terminar y los que otra cuenta también quiere, para la administración. */
+export const dnsEnPreparacion = (): { dominio: string; cuenta: string; motivo: string | null; desde: number }[] =>
+  negocioAll("SELECT dominio, workspace_id AS cuenta, motivo, created_at AS desde FROM traslados_dns WHERE (zona_id IS NOT NULL AND activa_at IS NULL) OR motivo = 'otra_cuenta' ORDER BY created_at DESC LIMIT 200");
 
 /** La cuenta se suprime: se van también las zonas que nadie llegó a usar. */
 export function olvidarDnsDeCuenta(workspaceId: string): void {
@@ -321,6 +429,8 @@ export const cederZona = (workspaceId: string, dominio: string, altaId: string):
 /** Los que ya tienen aquí su DNS y todavía no han llegado: el cliente administra sus registros mientras tanto. */
 export const dominiosDelTraslado = (workspaceId: string): { id: string; dominio: string }[] =>
   negocioAll('SELECT id, dominio FROM traslados_dns WHERE workspace_id = ? AND activa_at IS NOT NULL', workspaceId);
+
+export const enTraslado = (workspaceId: string, id: string): boolean => dominiosDelTraslado(workspaceId).some((t) => t.id === id);
 
 // ---------- la pasada periódica ----------
 
@@ -356,7 +466,7 @@ async function avisarServidores(f: FilaDns, s: Servidores): Promise<void> {
     heading: 'Cambia los servidores DNS',
     paragraphs: [
       `DNSSEC ya no aparece en ${f.dominio}. **El siguiente paso para trasladarlo es cambiar sus servidores DNS en ${enEmpresa(f)}.** En tu Área de clientes tienes los dos que debes utilizar y cómo hacerlo.`,
-      'Tu web y tu correo siguen funcionando igual.',
+      'Antes, revisa allí la copia de sus registros: es lo que mantiene en marcha tu web y tu correo.',
     ],
     details: [{ label: 'Dominio', value: f.dominio }],
     action: url ? { label: 'Continuar con el traslado', url } : undefined,
@@ -413,10 +523,28 @@ async function retirarSinUsar(f: FilaDns, ahora: number): Promise<boolean> {
 }
 
 /**
+ * Los que esperan a una persona. Si ninguna otra cuenta tiene ya el dominio, el cliente puede continuar; y la zona que
+ * nadie usa se retira igual que las demás, para que no lo retenga.
+ */
+async function repasarApartados(ahora: number): Promise<void> {
+  for (const f of negocioAll<FilaDns>('SELECT * FROM traslados_dns WHERE motivo IS NOT NULL ORDER BY RANDOM() LIMIT 40')) {
+    try {
+      const ws = getWorkspace(f.workspace_id);
+      if (!ws || trasladoAbierto(ws, f.dominio)) continue;
+      if (f.motivo === 'otra_cuenta' && !constaEnOtraCuenta(f.dominio, ws.id)) reintentarDns(ws.id, f.dominio);
+      else if (f.zona_id && f.activa_at === null) await retirarSinUsar(f, ahora);
+    } catch (e) {
+      console.error('[traslados] No se ha podido repasar el DNS de un dominio:', (e as Error).message);
+    }
+  }
+}
+
+/**
  * Mira los que están a medio preparar. `completa`: todos; si no, solo los que el cliente ha mirado hace poco.
  * Con el traslado ya solicitado no hay nada que preparar.
  */
 export async function trasladosDnsTick(ahora: number, completa: boolean): Promise<void> {
+  if (completa) await repasarApartados(ahora);
   const filas = negocioAll<FilaDns>(
     `SELECT * FROM traslados_dns WHERE motivo IS NULL AND avisado IS NOT 'listo' ${completa ? '' : 'AND updated_at > ?'} ORDER BY RANDOM() LIMIT 40`,
     ...(completa ? [] : [ahora - RECIENTE_MS]),
@@ -434,8 +562,8 @@ export async function trasladosDnsTick(ahora: number, completa: boolean): Promis
         if (actuales && actuales.length > 0 && !actuales.some((n) => nuestros.includes(n))) negocioRun('DELETE FROM traslados_dns WHERE id = ?', f.id);
         continue;
       }
-      const datos = await releerPreparado(ws, f.dominio);
-      await mirar(ws, f, datos);
+      const datos = await releerPreparado(ws, f.dominio, ahora);
+      await mirar(ws, dnsDe(ws.id, f.dominio) ?? f, datos, ahora);
       const hoy = dnsDe(ws.id, f.dominio);
       if (!hoy || hoy.dnssec || hoy.motivo || ahora - hoy.updated_at <= AUSENTE_MS) continue;
       const s = servidoresDe(hoy);

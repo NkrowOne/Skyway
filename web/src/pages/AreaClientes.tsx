@@ -12,7 +12,7 @@ import { ListaRobinson } from '../components/cuenta/ListaRobinson';
 import { VerificacionMovil } from '../components/cuenta/VerificacionMovil';
 import { FirmaAutomatica } from '../components/cuenta/FirmaAutomatica';
 import { Button, Chip, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Modal, Segmented, Skeleton, StatusBadge, Toggle, useFlash, useToast } from '../components/ui';
-import { PortalKey, PortalSelfService, PortalSettings, fecha } from '../negocio';
+import { PortalKey, PortalSelfService, PortalSettings, TRASLADO_COM_LABEL, TrasladoCom, fecha } from '../negocio';
 import { AjustesPresupuestos } from '../components/negocio/AjustesPresupuestos';
 import { AjustesRecomendaciones } from '../components/negocio/Recomendaciones';
 import { useAncla } from '../components/useAncla';
@@ -425,6 +425,7 @@ function Autoservicio({ q }: { q: UseQueryResult<PortalSettings> }) {
             </label>
           ))}
           {!(actual.transfers && actual.transfersCom) && q.data?.transferDomains && <TrasladoDeUnDominio autorizados={q.data.transferDomains} />}
+          <TrasladosCom />
         </div>
       )}
     </section>
@@ -493,6 +494,58 @@ function TrasladoDeUnDominio({ autorizados }: { autorizados: NonNullable<PortalS
           Autorizar
         </Button>
       </form>
+    </div>
+  );
+}
+
+/** Los .com que prepara o traslada cada cuenta, para cerrar el que no va a seguir. Sin ninguno, no ocupa sitio. */
+function TrasladosCom() {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const [cerrando, setCerrando] = useState<TrasladoCom | null>(null);
+  const q = useQuery({ queryKey: ['traslados-com'], queryFn: () => api.get<{ transfers: TrasladoCom[] }>('/portal-admin/transfers') });
+  const cerrar = useMutation({
+    mutationFn: (t: TrasladoCom) => api.post<{ transfers: TrasladoCom[] }>('/portal-admin/transfers/close', { dominio: t.dominio, cuenta: t.cuenta }),
+    onSuccess: (r) => {
+      queryClient.setQueryData(['traslados-com'], r);
+      // Cerrarlo le retira la autorización.
+      queryClient.invalidateQueries({ queryKey: ['portal-settings'] });
+      toast('Traslado cerrado', 'ok');
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+    onSettled: () => setCerrando(null),
+  });
+  if (q.isError) return <ErrorState compact title="No se han podido cargar los traslados" error={q.error} onRetry={() => q.refetch()} retrying={q.isFetching} />;
+  if (!q.data?.transfers.length) return null;
+  return (
+    <div className="flex flex-col gap-2 px-4 py-3">
+      <span className="min-w-0">
+        <span className="block text-sm">Traslados de dominios .com</span>
+        <span className="block text-xs text-subtle">Cierra el que no vaya a continuar: el cliente no podrá solicitarlo con ese presupuesto.</span>
+      </span>
+      {q.data.transfers.map((t) => (
+        <div key={`${t.cuenta} ${t.dominio}`} className="flex items-center justify-between gap-3">
+          <span className="min-w-0">
+            <span className="block truncate text-sm" translate="no">{t.dominio}</span>
+            <span className="block text-xs text-subtle">
+              <span className="block truncate">{t.nombre}</span>
+              {TRASLADO_COM_LABEL[t.situacion]} · {fecha(t.desde)}
+            </span>
+          </span>
+          <Button variant="ghost" size="sm" disabled={cerrar.isPending} onClick={() => setCerrando(t)} aria-label={`Cerrar el traslado de ${t.dominio}`}>
+            Cerrar
+          </Button>
+        </div>
+      ))}
+      <ConfirmModal
+        open={!!cerrando}
+        onClose={() => setCerrando(null)}
+        onConfirm={() => cerrando && cerrar.mutate(cerrando)}
+        title="Cerrar traslado"
+        message={`El traslado de ${cerrando?.dominio ?? ''} de la cuenta «${cerrando?.nombre ?? ''}» no continuará. Si el dominio ya usa los servidores DNS de Nubimio, sus registros se conservan. No se devuelve ningún pago.`}
+        confirmLabel="Cerrar traslado"
+        loading={cerrar.isPending}
+      />
     </div>
   );
 }

@@ -9,7 +9,7 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app';
-import { apuntarStripeCobro, closeDb, createInvoice, createWorkspaceRow, getInvoice, initDb, listAlerts, listWorkspaceAlerts, negocioRun, setSetting } from '../src/db';
+import { apuntarStripeCobro, closeDb, createInvoice, createWorkspaceRow, getInvoice, initDb, listAlerts, listWorkspaceAlerts, negocioGet, negocioRun, setSetting } from '../src/db';
 import { STRIPE_API_VERSION, createStripeCheckout, ensureStripeCustomer } from '../src/stripe';
 import { hmacSha256 } from '../src/util';
 
@@ -142,9 +142,32 @@ describe('avisos del webhook de Stripe', () => {
     });
     apuntarStripeCobro({ invoice_id: inv.id, workspace_id: ws.id, session_id: `cs_${n}`, paid_at: Date.now() });
     negocioRun('UPDATE stripe_cobros SET charge_id = ?, payment_intent_id = ? WHERE session_id = ?', `ch_${n}`, `pi_${n}`, `cs_${n}`);
-    return { ws, inv, disputa: { id: `dp_${n}`, charge: `ch_${n}`, payment_intent: `pi_${n}`, amount: 3630, currency: 'eur', reason: 'fraudulent' } };
+    const retirado = () => negocioGet<{ retirado: string | null }>('SELECT retirado FROM stripe_cobros WHERE session_id = ?', `cs_${n}`)!.retirado;
+    return { ws, inv, retirado, disputa: { id: `dp_${n}`, charge: `ch_${n}`, payment_intent: `pi_${n}`, amount: 3630, currency: 'eur', reason: 'fraudulent' } };
   }
   const deDisputa = (texto: string) => avisos('stripe_disputa').filter((a) => a.message.includes(texto));
+
+  it('una devolución deja anotado que ese dinero se ha ido, y la de un cobro duplicado no', async () => {
+    const { inv, retirado } = pagada('DEV-2');
+    // Con la sesión que pagó la factura se sabe cuál de los dos cobros es.
+    negocioRun("UPDATE workspace_invoices SET stripe_session_id = 'cs_DEV-2' WHERE id = ?", inv.id);
+    const cargo = { amount: 3630, amount_refunded: 3630, currency: 'eur', metadata: { invoiceId: inv.id } };
+    await webhook('evt_dev_2', 'charge.refunded', { ...cargo, id: 'ch_otro', payment_intent: 'pi_otro' });
+    expect(retirado()).toBeNull();
+    await webhook('evt_dev_3', 'charge.refunded', { ...cargo, id: 'ch_DEV-2', payment_intent: 'pi_DEV-2' });
+    expect(retirado()).toBe('devolucion');
+  });
+
+  it('una reclamación deja el pago en duda, y ganarla lo devuelve', async () => {
+    const { disputa, retirado } = pagada('DIS-6');
+    await webhook('evt_a_6', 'charge.dispute.created', { ...disputa, status: 'needs_response' });
+    expect(retirado()).toBe('reclamacion');
+    await webhook('evt_c_6', 'charge.dispute.closed', { ...disputa, status: 'won' });
+    expect(retirado()).toBeNull();
+    await webhook('evt_a_7', 'charge.dispute.created', { ...disputa, id: 'dp_7', status: 'needs_response' });
+    await webhook('evt_c_7', 'charge.dispute.closed', { ...disputa, id: 'dp_7', status: 'lost' });
+    expect(retirado()).toBe('perdida');
+  });
 
   it('una reclamación dice de qué factura y cuenta es, el motivo y hasta cuándo se responde', async () => {
     const { ws, disputa } = pagada('DIS-1');

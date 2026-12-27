@@ -451,6 +451,7 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   domain_dns_disconnected: { cat: 'billing', admin: 'El dominio ha pasado a otra cuenta: esta deja de administrar su DNS' },
   domain_transfer_code_sent: { cat: 'billing', admin: 'Código de traslado entregado al registrador' },
   domain_transfer_status: { cat: 'billing', admin: 'Estado del traslado de un dominio en el registrador' },
+  domain_transfer_closed: { cat: 'billing', admin: 'Traslado de un dominio cerrado por una persona' },
   domain_transfer_undone: { cat: 'billing', admin: 'El dominio sigue en el registrador: continúan los avisos' },
   domain_nameservers_fixed: { cat: 'billing', admin: 'Servidores de nombres del dominio corregidos en el registrador' },
   invoice_draft_replaced: { cat: 'billing', admin: 'Borrador de factura sustituido' },

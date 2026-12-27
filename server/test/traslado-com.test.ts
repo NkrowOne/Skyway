@@ -12,7 +12,7 @@ const CODIGO = 'Codigo-Muy$ecreto-1';
 const NUESTROS = ['ada.ns.cloudflare.com', 'bob.ns.cloudflare.com'];
 const SUYOS = ['ns1.dinahosting.com', 'ns2.dinahosting.com'];
 
-const falso = vi.hoisted(() => ({ correos: [] as any[], avisos: [] as any[], sinCorreo: false, ns: [] as string[] | null, nsDe: {} as Record<string, string[]>, dnssecEnMemoria: false, registros: [] as any[], ilegible: false, lecturas: 0 }));
+const falso = vi.hoisted(() => ({ correos: [] as any[], avisos: [] as any[], sinCorreo: false, ns: [] as string[] | null, nsDe: {} as Record<string, string[]>, dnssecEnMemoria: false, registros: [] as any[], ocultos: {} as Record<string, any[]>, ilegible: false, lecturas: 0 }));
 vi.mock('../src/dnspropio', async (o) => {
   const real = await o<typeof import('../src/dnspropio')>();
   return {
@@ -20,10 +20,11 @@ vi.mock('../src/dnspropio', async (o) => {
     leerServidores: async (d: string) => falso.nsDe[d] ?? falso.ns,
     servidoresActuales: async (d: string) => falso.nsDe[d] ?? falso.ns ?? [],
     tieneDnssec: async () => falso.dnssecEnMemoria,
-    leerRegistros: async () => {
+    // Los `ocultos` solo se encuentran si se pregunta por su nombre.
+    leerRegistros: async (_d: string, otros: string[] = []) => {
       falso.lecturas += 1;
       if (falso.ilegible) throw new real.DnsPropioError('no contesta');
-      return falso.registros;
+      return [...falso.registros, ...otros.flatMap((n) => falso.ocultos[n] ?? [])];
     },
   };
 });
@@ -38,10 +39,12 @@ vi.mock('../src/brandmail', async (o) => ({
 import { buildApp } from '../src/app';
 import { getPortalSettings, savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
-import { closeDb, createProduct, createUser, createWorkspaceRow, initDb, listAudit, listSubscriptions, negocioAll, negocioGet, negocioRun, updateProduct, updateWorkspace } from '../src/db';
+import { registrarCobroRetirado } from '../src/cobroretirado';
+import { apuntarStripeCobro, closeDb, createInvoice, createProduct, createUser, createWorkspaceRow, initDb, listAudit, listSubscriptions, negocioAll, negocioGet, negocioRun, updateInvoice, updateProduct, updateWorkspace } from '../src/db';
 import { getDocumentosLegales, guardarDocumentoLegal, registrarAceptacionesLegales } from '../src/legal';
 import { listarPendientes } from '../src/pendientes';
 import { guardarAjustesRegistrador } from '../src/registrador';
+import { avisoDeStripe } from '../src/stripeavisos';
 import { trasladosEntradaTick } from '../src/trasladoentrada';
 import type { UserRow, WorkspaceRow } from '../src/types';
 import { hashPassword } from '../src/util';
@@ -63,6 +66,7 @@ const cf = {
   fallo: '' as '' | 'red' | 'rechaza' | 'red-y-llega',
   caida: false,
   zonaRechazada: false,
+  alComprobar: null as (() => void) | null,
 };
 let rdap: Record<string, unknown> = {};
 const registro = (o: { alta?: number; caduca?: number; estados?: string[]; dnssec?: boolean; registrador?: string } = {}) => ({
@@ -100,12 +104,19 @@ async function fetchDoble(entrada: any, init: RequestInit = {}): Promise<Respons
       z.registros.push(...posts);
       return bien({ posts });
     }
+    const registroDe = /^\/dns_records\/([^/]+)$/.exec(zona[2] ?? '');
+    if (registroDe) {
+      const uno = z.registros.find((r) => r.id === registroDe[1]);
+      if (m === 'DELETE') z.registros = z.registros.filter((r) => r !== uno);
+      return bien(uno);
+    }
     if (m === 'DELETE') cf.zonas.delete(z.id);
     return bien(z);
   }
   if (ruta.endsWith('/registrar/domain-transfer-check')) {
     const [d] = cuerpo.domains;
     cf.comprobaciones.push(d);
+    cf.alComprobar?.();
     const codigo = d.auth_code === undefined ? null : Buffer.from(d.auth_code, 'base64').toString('utf8');
     const motivos = [...cf.motivos, ...(codigo !== null && !cf.buenos.includes(codigo) ? ['invalid_auth_code'] : [])];
     return bien({ domains: { [d.domain_name]: { name: d.domain_name, transferable: motivos.length === 0, reasons: motivos.map((code) => ({ code, message: `No: ${codigo}` })), ...(motivos.length === 0 && cf.precio ? { pricing: { currency: 'USD', transfer_cost: cf.precio, renewal_cost: '8.57' } } : {}) } } });
@@ -141,7 +152,7 @@ async function llamar(c: Cuenta, method: 'GET' | 'POST' | 'DELETE', ruta: string
   return { status: r.statusCode, json: r.json() as any, raw: r.body };
 }
 const preparar = (c: Cuenta, dominio: string) => llamar(c, 'POST', 'traslados/preparar', { dominio });
-const servidores = (c: Cuenta, dominio: string) => llamar(c, 'POST', 'traslados/servidores', { dominio });
+const servidores = (c: Cuenta, dominio: string, o: object = {}) => llamar(c, 'POST', 'traslados/servidores', { dominio, ...o });
 const solicitar = (c: Cuenta, dominio: string, o: object = {}) => llamar(c, 'POST', 'traslados', { dominio, cuotaCents: 2000, titular: true, guiado: true, ...o });
 const escribir = (c: Cuenta, dominio: string, codigo = CODIGO) => llamar(c, 'POST', 'traslados/codigo', { dominio, codigo });
 const suyo = async (c: Cuenta) => (await llamar(c, 'GET', 'traslados')).json.traslados[0];
@@ -191,8 +202,8 @@ afterAll(async () => {
 });
 beforeEach(() => {
   for (const t of ['traslados_dns', 'traslados_preparados', 'traslados_entrada']) negocioRun(`DELETE FROM ${t}`);
-  Object.assign(falso, { correos: [], avisos: [], sinCorreo: false, ns: SUYOS, nsDe: {}, dnssecEnMemoria: false, ilegible: false, lecturas: 0, registros: [{ tipo: 'A', nombre: 'x.com', valor: '192.0.2.10' }, { tipo: 'MX', nombre: 'x.com', valor: 'mx.dinahosting.com', prioridad: 10 }] });
-  Object.assign(cf, { zonas: new Map(), comprobaciones: [], solicitudes: [], motivos: [], buenos: [CODIGO], precio: '8.57', estado: null, registrado: null, fallo: '', caida: false, zonaRechazada: false });
+  Object.assign(falso, { correos: [], avisos: [], sinCorreo: false, ns: SUYOS, nsDe: {}, dnssecEnMemoria: false, ilegible: false, lecturas: 0, ocultos: {}, registros: [{ tipo: 'A', nombre: 'x.com', valor: '192.0.2.10' }, { tipo: 'MX', nombre: 'x.com', valor: 'mx.dinahosting.com', prioridad: 10 }] });
+  Object.assign(cf, { zonas: new Map(), comprobaciones: [], solicitudes: [], motivos: [], buenos: [CODIGO], precio: '8.57', estado: null, registrado: null, fallo: '', caida: false, zonaRechazada: false, alComprobar: null });
   rdap = registro();
   savePortalSettings({ publicUrl: 'https://nubimio.test', selfService: { domains: true, transfers: false, transfersCom: false }, transferDomains: [] });
 });
@@ -341,7 +352,29 @@ describe('antes de cobrar', () => {
     expect((await servidores(c, 'firmado.com')).json.preparado.com).toMatchObject({ dnssec: 'quitando', nameServers: [] });
     expect(cf.zonas.size).toBe(0);
     falso.dnssecEnMemoria = false;
-    expect((await servidores(c, 'firmado.com')).json.preparado.com).toMatchObject({ dnssec: null, nameServers: NUESTROS });
+    // El servidor al que se pregunta ya lo ha olvidado; los demás lo recuerdan un día.
+    const p = (await servidores(c, 'firmado.com')).json.preparado.com;
+    expect(p).toMatchObject({ dnssec: 'quitando', nameServers: [] });
+    expect(Date.parse(p.dnssecHasta) - Date.now()).toBeGreaterThan(23 * HORA);
+    // Si lo vuelve a activar, se empieza a contar otra vez.
+    negocioRun('UPDATE traslados_dns SET dnssec_fuera_at = ?', Date.now() - 23 * HORA);
+    rdap = registro({ dnssec: true });
+    await servidores(c, 'firmado.com');
+    rdap = registro();
+    expect(Date.parse((await servidores(c, 'firmado.com')).json.preparado.com.dnssecHasta) - Date.now()).toBeGreaterThan(23 * HORA);
+    expect(cf.zonas.size).toBe(0);
+    negocioRun('UPDATE traslados_dns SET dnssec_fuera_at = ?', Date.now() - DAY);
+    expect((await servidores(c, 'firmado.com')).json.preparado.com).toMatchObject({ dnssec: null, dnssecHasta: null, nameServers: NUESTROS });
+  });
+
+  it.each([['al volver a escribir el dominio', true], ['al seguir por donde iba', false]])('si lo retira sin haber empezado, también se espera un día: %s', async (_n, escribe) => {
+    const c = cuenta();
+    rdap = registro({ dnssec: true });
+    await preparar(c, 'antesde.com');
+    rdap = registro();
+    if (escribe) expect((await preparar(c, 'antesde.com')).json.preparado.com.dnssec).toBe('quitando');
+    expect((await servidores(c, 'antesde.com')).json.preparado.com).toMatchObject({ dnssec: 'quitando', nameServers: [] });
+    expect(cf.zonas.size).toBe(0);
   });
 
   it('cuando DNSSEC deja de verse y él ya no está, se le escribe para que siga, una vez', async () => {
@@ -351,12 +384,14 @@ describe('antes de cobrar', () => {
     await servidores(c, 'espera.com');
     rdap = registro();
     await trasladosEntradaTick(Date.now(), true);
-    expect([tipos(), JSON.parse(dns('espera.com').servidores).nameServers]).toEqual([[], NUESTROS]);
+    await trasladosEntradaTick(Date.now() + 23 * HORA, true);
+    expect([tipos(), dns('espera.com').servidores]).toEqual([[], null]);
     falso.sinCorreo = true;
-    await trasladosEntradaTick(Date.now() + HORA, true);
+    await trasladosEntradaTick(Date.now() + 25 * HORA, true);
+    expect(JSON.parse(dns('espera.com').servidores).nameServers).toEqual(NUESTROS);
     falso.sinCorreo = false;
-    await trasladosEntradaTick(Date.now() + 2 * HORA, true);
-    await trasladosEntradaTick(Date.now() + 3 * HORA, true);
+    await trasladosEntradaTick(Date.now() + 26 * HORA, true);
+    await trasladosEntradaTick(Date.now() + 27 * HORA, true);
     expect(tipos()).toEqual(['domain_transfer_ready']);
     expect(falso.correos.at(-1).subject).toBe('Ya puedes cambiar los servidores DNS de espera.com');
   });
@@ -511,6 +546,151 @@ describe('sus servidores DNS', () => {
   });
 });
 
+describe('la copia de sus registros', () => {
+  const empezado = async (d: string) => {
+    const c = cuenta();
+    await preparar(c, d);
+    await servidores(c, d);
+    return c;
+  };
+
+  it('hasta que la da por completa, la web no le enseña los servidores', async () => {
+    const c = await empezado('copia.com');
+    const com = async () => (await llamar(c, 'GET', 'traslados')).json.preparados[0].com;
+    expect(await com()).toMatchObject({ revisada: false, copiados: [{ tipo: 'A' }, { tipo: 'MX' }] });
+    expect((await servidores(c, 'copia.com', { revisada: true })).json.preparado.com.revisada).toBe(true);
+    expect((await com()).revisada).toBe(true);
+    // Volver a comprobar no lo deshace.
+    expect((await servidores(c, 'copia.com')).json.preparado.com.revisada).toBe(true);
+  });
+
+  it('un nombre que falta se busca, se copia y ya no se pierde en los repasos', async () => {
+    const c = await empezado('falta.com');
+    falso.ocultos = { 'pedidos-2026': [{ tipo: 'A', nombre: 'pedidos-2026.falta.com', valor: '192.0.2.77' }] };
+    const zona = () => cf.zonas.get('zona-falta.com')!.registros.map((r) => r.name);
+    expect(zona()).not.toContain('pedidos-2026.falta.com');
+    for (const nombre of ['mal nombre', '-x', 'x;rm']) expect((await servidores(c, 'falta.com', { nombre })).json.code).toBe('transfer_dns_name');
+    expect((await servidores(c, 'falta.com', { nombre: 'otro' })).json.code).toBe('transfer_dns_name_empty');
+    const r = await servidores(c, 'falta.com', { nombre: 'Pedidos-2026.falta.com' });
+    expect(r.status, r.raw).toBe(200);
+    expect(r.json.preparado.com.copiados.map((x: any) => x.nombre)).toContain('pedidos-2026.falta.com');
+    expect(zona()).toContain('pedidos-2026.falta.com');
+    // La copia de cada día lo vuelve a preguntar.
+    const s = JSON.parse(dns('falta.com').servidores);
+    negocioRun('UPDATE traslados_dns SET servidores = ?', JSON.stringify({ ...s, copiadoAt: Date.now() - 2 * DAY }));
+    await servidores(c, 'falta.com');
+    expect(JSON.parse(dns('falta.com').servidores).copiados.map((x: any) => x.nombre)).toContain('pedidos-2026.falta.com');
+    falso.ns = NUESTROS;
+    await servidores(c, 'falta.com');
+    expect((await servidores(c, 'falta.com', { nombre: 'pedidos-2026' })).json.code).toBe('transfer_dns_closed');
+  });
+
+  it('mientras se traslada no puede eliminar lo que no podría volver a crear', async () => {
+    falso.registros = [{ tipo: 'A', nombre: 'guarda.com', valor: '192.0.2.10' }, { tipo: 'MX', nombre: 'guarda.com', valor: 'mx.dinahosting.com', prioridad: 10 }, { tipo: 'A', nombre: 'tienda.guarda.com', valor: '192.0.2.11' }];
+    const c = await empezado('guarda.com');
+    activar('guarda.com');
+    await servidores(c, 'guarda.com');
+    const { id } = (await llamar(c, 'GET', 'dominios')).json.dominios[0];
+    const { registros } = (await llamar(c, 'GET', `dominios/${id}/dns`)).json;
+    expect(registros.map((r: any) => [r.nombre, r.tipo, r.propio])).toEqual([['tienda', 'A', true], ['@', 'A', false], ['@', 'MX', false]]);
+    for (const r of registros) {
+      const q = await llamar(c, 'DELETE', `dominios/${id}/dns/${r.id}`);
+      expect([r.nombre, q.status]).toEqual([r.nombre, r.nombre === 'tienda' ? 200 : 409]);
+    }
+    expect(cf.zonas.get('zona-guarda.com')!.registros).toHaveLength(2);
+  });
+});
+
+describe('un dominio que quieren dos cuentas', () => {
+  const transferencias = async () => (await app.inject({ url: '/api/portal-admin/transfers', headers: admin })).json().transfers as any[];
+  const cerrar = (c: Cuenta, dominio: string, headers = admin) => app.inject({ method: 'POST', url: '/api/portal-admin/transfers/close', headers, payload: { dominio, cuenta: c.ws.id } });
+
+  it('la preparación ajena no lo bloquea: una persona la cierra y la otra cuenta continúa', async () => {
+    const [ajena, titular] = [cuenta(), cuenta()];
+    await preparar(ajena, 'disputado.com');
+    await servidores(ajena, 'disputado.com');
+    await preparar(titular, 'disputado.com');
+    expect((await servidores(titular, 'disputado.com')).json.preparado.com).toBeNull();
+    expect(falso.avisos).toHaveLength(1);
+    expect((await transferencias()).map((t) => [t.cuenta, t.situacion]).sort()).toEqual([[ajena.ws.id, 'preparando'], [titular.ws.id, 'otra_cuenta']].sort());
+
+    expect((await cerrar(ajena, 'disputado.com')).statusCode).toBe(200);
+    expect([cf.zonas.size, dns('disputado.com').workspace_id]).toEqual([0, titular.ws.id]);
+    // Los servidores que se le dieron ya no contestan: se le dice.
+    expect(tipos()).toEqual(['domain_transfer_dns_removed']);
+    expect((await preparar(titular, 'disputado.com')).json.preparado.com).not.toBeNull();
+    expect((await servidores(titular, 'disputado.com')).json.preparado.com.nameServers).toEqual(NUESTROS);
+    expect((await cerrar(ajena, 'disputado.com')).statusCode).toBe(404);
+  });
+
+  it('la marca se quita cuando la otra cuenta lo deja, también con la zona ya preparada', async () => {
+    const [a, b] = [cuenta(), cuenta()];
+    await preparar(a, 'marca.com');
+    await servidores(a, 'marca.com');
+    // La otra lo solicita con un presupuesto, sin prepararlo.
+    await preparar(b, 'marca.com');
+    const q = (await solicitar(b, 'marca.com', { guiado: undefined })).json.traslado.presupuesto;
+    expect((await servidores(a, 'marca.com')).json.preparado.com).toBeNull();
+    expect(dns('marca.com')).toMatchObject({ motivo: 'otra_cuenta', zona_id: 'zona-marca.com' });
+    await trasladosEntradaTick(Date.now(), true);
+    expect(dns('marca.com').motivo).toBe('otra_cuenta');
+    negocioRun("UPDATE quotes SET status = 'expired' WHERE id = ?", q);
+    await trasladosEntradaTick(Date.now(), true);
+    expect(dns('marca.com').motivo).toBeNull();
+    expect((await servidores(a, 'marca.com')).json.preparado.com.nameServers).toEqual(NUESTROS);
+  });
+
+  it('una zona apartada que nadie usa también se retira a los 30 días, con aviso', async () => {
+    const [a, b] = [cuenta(), cuenta()];
+    await preparar(a, 'apartada.com');
+    await servidores(a, 'apartada.com');
+    await preparar(b, 'apartada.com');
+    await solicitar(b, 'apartada.com', { guiado: undefined });
+    await servidores(a, 'apartada.com');
+    await trasladosEntradaTick(Date.now() + 24 * DAY, true);
+    expect([tipos(), cf.zonas.size]).toEqual([['domain_transfer_dns_deadline'], 1]);
+    await trasladosEntradaTick(Date.now() + 32 * DAY, true);
+    expect([cf.zonas.size, dns('apartada.com')]).toEqual([0, undefined]);
+  });
+
+  it('cerrarlo es de una persona con su sesión, y nunca deja sin servicio un dominio que ya usa la zona', async () => {
+    const c = cuenta();
+    await preparar(c, 'usado.com');
+    await servidores(c, 'usado.com');
+    activar('usado.com');
+    await servidores(c, 'usado.com');
+    const token = ((await app.inject({ method: 'POST', url: '/api/tokens', headers: admin, payload: { name: 'agente' } })).json() as any).token;
+    for (const [method, url, payload] of [['GET', 'transfers', undefined], ['POST', 'transfers/close', { dominio: 'usado.com', cuenta: c.ws.id }], ['PUT', 'transfer-domains', { dominio: 'usado.com', cuenta: c.ws.id }]] as const) {
+      expect((await app.inject({ method, url: `/api/portal-admin/${url}`, headers: { authorization: `Bearer ${token}` }, payload })).statusCode, url).toBe(403);
+    }
+    expect((await cerrar(c, 'usado.com')).statusCode).toBe(200);
+    expect([cf.zonas.size, dns('usado.com').activa_at !== null, tipos()]).toEqual([1, true, []]);
+  });
+
+  it('varios dominios a la vez no pasan del máximo de zonas', async () => {
+    const c = cuenta();
+    const ds = Array.from({ length: 8 }, (_, i) => `lote${i}.com`);
+    for (const d of ds) await preparar(c, d);
+    const r = await Promise.all(ds.map((d) => servidores(c, d)));
+    expect([cf.zonas.size, r.filter((x) => x.json.code === 'transfer_too_many').length]).toEqual([5, 3]);
+    // El hueco que deja uno se puede volver a usar.
+    await llamar(c, 'DELETE', 'traslados/preparar', { dominio: ds.find((d) => cf.zonas.has(`zona-${d}`))! });
+    await vi.waitFor(() => expect(cf.zonas.size).toBe(4));
+    expect((await servidores(c, ds.find((d) => !cf.zonas.has(`zona-${d}`) && dns(d))!)).status).toBe(200);
+  });
+
+  it('si un alta suelta la zona que el dominio ya usa, sigue siendo la del traslado', async () => {
+    const c = cuenta();
+    await preparar(c, 'suelta.com');
+    await servidores(c, 'suelta.com');
+    activar('suelta.com');
+    await servidores(c, 'suelta.com');
+    negocioRun("UPDATE traslados_dns SET alta_id = 'alt_que_ya_no'");
+    expect((await servidores(c, 'suelta.com')).json.preparado.com.cambio).toBe('activo');
+    expect(dns('suelta.com')).toMatchObject({ alta_id: null, zona_id: 'zona-suelta.com' });
+  });
+});
+
 describe('el código y lo que contesta Cloudflare', () => {
   const conPago = async (d: string) => {
     const c = cuenta();
@@ -634,5 +814,106 @@ describe('el código y lo que contesta Cloudflare', () => {
     await trasladosEntradaTick(Date.now(), true);
     expect([fila('mano.com').estado, dns('mano.com'), listSubscriptions(c.ws.id).length]).toEqual(['hecho', undefined, 1]);
     expect(negocioGet('SELECT zona_id FROM registros_dominio WHERE dominio = ?', 'mano.com')).toEqual({ zona_id: 'zona-mano.com' });
+  });
+});
+
+describe('el pago, antes de cada envío del código', () => {
+  const TOTAL = 2420;
+  let numero = 0;
+  /** Pagado con su factura, como en producción. `otro`: Cloudflare ya ha rechazado un primer código. */
+  const conFactura = async (d: string, otro: boolean) => {
+    const c = cuenta();
+    const t = await pagado(c, d);
+    await autorizar(c, d);
+    numero += 1;
+    const base = { workspace_id: c.ws.id, period_start: 0, period_end: 1, currency: 'EUR', tax_rate: 21, lines: '[]' };
+    const inv = createInvoice({ ...base, status: 'paid', number: `T-${numero}`, subtotal_cents: 2000, tax_cents: 420, total_cents: TOTAL, issued_at: Date.now(), paid_at: Date.now(), payment_method: 'stripe', stripe_session_id: `cs_${numero}` });
+    apuntarStripeCobro({ invoice_id: inv.id, workspace_id: c.ws.id, session_id: `cs_${numero}`, paid_at: Date.now() });
+    negocioRun('UPDATE stripe_cobros SET charge_id = ?, payment_intent_id = ? WHERE session_id = ?', `ch_${numero}`, `pi_${numero}`, `cs_${numero}`);
+    negocioRun('UPDATE quotes SET deposit_invoice_id = ? WHERE id = ?', inv.id, t.presupuesto);
+    if (otro) negocioRun("UPDATE traslados_entrada SET estado = 'en_curso', codigo_estado = 'no_valido', registrador_estado = 'failed:transfer_rejected' WHERE dominio = ?", d);
+    const n = numero;
+    const abono = (cents: number) => createInvoice({ ...base, invoice_type: 'rectificativa', rectifies_invoice_id: inv.id, status: 'issued', number: `R-${n}`, subtotal_cents: cents, tax_cents: 0, total_cents: cents, issued_at: Date.now() });
+    const stripe = (type: string, object: object) => avisoDeStripe({ id: `evt_${n}_${type}`, type, data: { object: { charge: `ch_${n}`, payment_intent: `pi_${n}`, currency: 'eur', amount: TOTAL, ...object } } });
+    return { c, d, t, inv, abono, stripe };
+  };
+  type Caso = Awaited<ReturnType<typeof conFactura>>;
+  const devolucion = (x: Caso, cents: number) => x.stripe('charge.refunded', { id: 'ch', amount_refunded: cents, metadata: { invoiceId: x.inv.id } });
+  const disputa = (x: Caso, estado?: string) => x.stripe(estado ? 'charge.dispute.closed' : 'charge.dispute.created', { id: `dp_${x.inv.id}`, status: estado ?? 'needs_response', reason: 'fraudulent' });
+
+  const casos: [string, (x: Caso) => unknown, string, string, string | undefined][] = [
+    ['devuelto entero', (x) => x.abono(-TOTAL), 'transfer_unpaid', 'cancelado', undefined],
+    ['anulado', (x) => updateInvoice(x.inv.id, { status: 'void' }), 'transfer_unpaid', 'cancelado', undefined],
+    ['devuelto en parte', (x) => x.abono(-500), 'transfer_review', 'en_curso', 'revision'],
+    ['devuelto en Stripe, sin rectificar la factura', (x) => devolucion(x, TOTAL), 'transfer_review', 'en_curso', 'revision'],
+    ['reclamado al banco', (x) => disputa(x), 'transfer_review', 'en_curso', 'revision'],
+    ['reclamado y perdido', (x) => (disputa(x), disputa(x, 'lost')), 'transfer_review', 'en_curso', 'revision'],
+    ['retirado por el banco: la factura vuelve a deberse', (x) => registrarCobroRetirado(x.inv.id, { motivo: 'reclamacion', importeCents: TOTAL, dia: new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Madrid' }) }, String), 'transfer_unpaid', 'por_pagar', 'presupuesto'],
+    ['sin cobrar', (x) => updateInvoice(x.inv.id, { status: 'issued', paid_at: null }), 'transfer_unpaid', 'por_pagar', 'presupuesto'],
+  ];
+  it.each(casos.flatMap(([n, pasa, code, estado, paso]) => [false, true].map((otro) => [n, otro ? 'con otro código' : 'con el primer código', pasa, code, estado, paso, otro] as const)))('%s, %s: no se solicita', async (_n, _m, pasa, code, estado, paso, otro) => {
+    const x = await conFactura('dinero.com', otro);
+    pasa(x);
+    falso.correos.length = 0;
+    await trasladosEntradaTick(Date.now(), true);
+    expect(tipos()).toEqual([]);
+    const r = await escribir(x.c, x.d);
+    expect([r.status, r.json.code]).toEqual([409, code]);
+    expect(cf.solicitudes).toEqual([]);
+    const v = await suyo(x.c);
+    expect([v.estado, v.com?.paso]).toEqual([estado, paso]);
+    expect((await porHacer(x.c)).map((p) => p.split(':')[0])).toEqual(code === 'transfer_review' || estado === 'cancelado' ? ['Traslado con el pago devuelto o reclamado'] : []);
+  });
+
+  it.each([['con el primer código', false], ['con otro código', true]])('pagado, o con la reclamación ganada, se solicita: %s', async (_n, otro) => {
+    const x = await conFactura('ganada.com', otro);
+    disputa(x);
+    expect((await escribir(x.c, x.d)).json.code).toBe('transfer_review');
+    disputa(x, 'won');
+    expect((await escribir(x.c, x.d)).status).toBe(200);
+    expect(cf.solicitudes).toHaveLength(1);
+  });
+
+  it('la devolución de un cobro duplicado no lo detiene: no es el que pagó la factura', async () => {
+    const x = await conFactura('duplicado.com', false);
+    x.stripe('charge.refunded', { id: 'ch_otro', payment_intent: 'pi_otro', amount_refunded: TOTAL, metadata: { invoiceId: x.inv.id } });
+    expect((await escribir(x.c, x.d)).status).toBe(200);
+  });
+
+  it('si se devuelve mientras se comprueba el código, tampoco se envía', async () => {
+    const x = await conFactura('mientras.com', false);
+    cf.alComprobar = () => void x.abono(-TOTAL);
+    expect((await escribir(x.c, x.d)).json.code).toBe('transfer_unpaid');
+    expect([cf.solicitudes, fila(x.d).estado]).toEqual([[], 'presupuesto']);
+  });
+
+  it('devuelto, el cliente puede solicitarlo otra vez con otro presupuesto', async () => {
+    const x = await conFactura('repite.com', true);
+    x.abono(-TOTAL);
+    negocioRun('UPDATE workspace_invoices SET due_at = NULL');
+    await preparar(x.c, x.d);
+    const r = await solicitar(x.c, x.d);
+    expect(r.status, r.raw).toBe(201);
+    expect(r.json.traslado.presupuesto).not.toBe(x.t.presupuesto);
+    expect(negocioAll('SELECT estado FROM traslados_entrada ORDER BY created_at, rowid')).toEqual([{ estado: 'fallido' }, { estado: 'presupuesto' }]);
+  });
+
+  it('una persona cierra el traslado devuelto, y nunca uno que Cloudflare está tramitando', async () => {
+    const x = await conFactura('cierra.com', false);
+    const cerrar = () => app.inject({ method: 'POST', url: '/api/portal-admin/transfers/close', headers: admin, payload: { dominio: x.d, cuenta: x.c.ws.id } });
+    await escribir(x.c, x.d);
+    x.abono(-TOTAL);
+    expect((await cerrar()).json()).toMatchObject({ code: 'transfer_in_progress' });
+    negocioRun('UPDATE traslados_entrada SET codigo_at = ?', Date.now() - HORA);
+    expect((await cerrar()).json()).toMatchObject({ code: 'transfer_in_progress' });
+    cf.estado = { state: 'failed', completed: true, error: { code: 'transfer_rejected' } };
+    await trasladosEntradaTick(Date.now(), true);
+    expect(fila(x.d).codigo_estado).toBe('no_valido');
+    const r = await cerrar();
+    expect([r.statusCode, r.json()]).toEqual([200, { transfers: [] }]);
+    expect([fila(x.d).estado, getPortalSettings().transferDomains, await porHacer(x.c)]).toEqual(['fallido', [], []]);
+    expect((await escribir(x.c, x.d)).json.code).toBe('transfer_not_found');
+    // El dominio ya usa los servidores DNS de Nubimio: sus registros se quedan y los sigue administrando.
+    expect([cf.zonas.size, dns(x.d).activa_at !== null]).toEqual([1, true]);
   });
 });
