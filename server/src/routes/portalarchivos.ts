@@ -26,6 +26,7 @@ import {
 import { getPortalSettings } from '../brandmail';
 import { getSiteAccess } from '../db';
 import { enOtroServidor } from '../enotroservidor';
+import { panelBaseUrl } from '../paneldomain';
 import { portalAudit, portalAuth, portalClient, portalError, requirePortalOwner } from '../portalauth';
 import { isWorkspaceActive } from '../quota';
 import { accesoPublico, bytesSitio, emitirAcceso, programarPublicacion, publicacionProgramada, retirarAcceso } from '../sitioacceso';
@@ -111,7 +112,7 @@ export async function portalArchivosRoutes(app: FastifyInstance): Promise<void> 
       publicando: publicacionProgramada(web.id),
       copias: listarCopias(web.id),
       acceso: accesoPublico(getSiteAccess(web.id)),
-      sftp: datosSftp(skywayPublicUrl()),
+      sftp: datosSftp(skywayPublicUrl() || panelBaseUrl(req)),
     };
   });
 
