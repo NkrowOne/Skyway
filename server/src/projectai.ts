@@ -400,7 +400,7 @@ function emitirClave(
     ...campos,
   });
   // La clave llega a los servicios en el despliegue: quedan con cambios sin aplicar.
-  bumpProjectConfigRev(project.id);
+  bumpProjectConfigRev(project.id, { sinBases: true });
   return { secret, row };
 }
 
@@ -525,7 +525,7 @@ export function setProjectAiIncluded(project: ProjectRow, included: boolean, bud
  */
 export function disableProjectAi(projectId: string): boolean {
   const revoked = revokeProjectAiKeys(projectId);
-  if (revoked > 0) bumpProjectConfigRev(projectId);
+  if (revoked > 0) bumpProjectConfigRev(projectId, { sinBases: true });
   return revoked > 0;
 }
 
