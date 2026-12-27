@@ -11,7 +11,7 @@ import { Plegado } from '../ajustes/Seccion';
 import { Button, ErrorState, Field, Skeleton, StatusBadge, Toggle, useToast } from '../ui';
 
 /*
- * Recomendaciones entre clientes: los ajustes del programa (Área de clientes →
+ * Invitaciones entre clientes: los ajustes del programa (Área de clientes →
  * Presupuestos) y el código de un presupuesto. Está apagado hasta que se activa aquí.
  */
 
@@ -23,6 +23,8 @@ interface Recomendacion {
   motivo: string | null;
   recomendador: { id: string; nombre: string };
   presupuesto: { id: string; numero: string; cliente: string } | null;
+  descuentoCents: number;
+  gastadoCents: number;
   creadaEn: number;
   concedidaEn: number | null;
 }
@@ -32,6 +34,8 @@ interface Ajustes {
   productosWeb: string[];
   productoRenovacion: string | null;
   descuentoCents: number;
+  premios: Record<string, number>;
+  invitadoCents: number;
   condiciones: string;
   desde: number | null;
 }
@@ -44,8 +48,8 @@ interface Respuesta {
 
 const ESTADO: Record<Estado, { label: string; tone: 'ok' | 'info' | 'warn' | 'neutral' }> = {
   indicada: { label: 'Pendiente del pago', tone: 'info' },
-  concedida: { label: 'Descuento sin utilizar', tone: 'ok' },
-  utilizada: { label: 'Descuento utilizado', tone: 'neutral' },
+  concedida: { label: 'Saldo sin gastar', tone: 'ok' },
+  utilizada: { label: 'Saldo gastado', tone: 'neutral' },
   descartada: { label: 'Sin descuento', tone: 'neutral' },
   anulada: { label: 'Anulada', tone: 'neutral' },
 };
@@ -94,81 +98,82 @@ export function AjustesRecomendaciones() {
   const lista = q.data?.recomendaciones ?? [];
   // Con lo guardado y no con lo marcado: una casilla no cambia de sitio al pulsarla.
   const { webs, extras } = websDelCatalogo(q.data?.productos ?? [], guardados?.productosWeb ?? []);
+  // Un importe por servicio: el mismo para todos sus precios.
+  const importeDe = (ids: string[]) => (form!.premios[ids.find((id) => id in form!.premios) ?? ''] ?? form!.descuentoCents) / 100;
+  const ponerImporte = (ids: string[], euros: string) =>
+    setForm({ ...form!, premios: { ...form!.premios, ...Object.fromEntries(ids.map((id) => [id, Math.round(Number(euros) * 100)])) } });
   const casillas = (servicios: ServicioWeb[]) => (
-    <div className="mt-2 grid gap-2 sm:grid-cols-2">
+    <ul className="mt-1 divide-y divide-line">
       {servicios.map(({ servicio, ids }) => {
         const demas = form!.productosWeb.filter((id) => !ids.includes(id));
+        const marcado = demas.length < form!.productosWeb.length;
         return (
-          <label key={servicio} className="flex min-w-0 items-center gap-2 text-sm text-sub">
-            <input
-              type="checkbox"
-              checked={demas.length < form!.productosWeb.length}
-              onChange={(e) => setForm({ ...form!, productosWeb: e.target.checked ? [...demas, ...ids] : demas })}
-            />
-            <span className="min-w-0 break-words">{servicio}</span>
-          </label>
+          <li key={servicio} className="flex min-h-11 items-center justify-between gap-3">
+            <label className="flex min-w-0 items-center gap-2 text-sm text-sub">
+              <input type="checkbox" checked={marcado} onChange={(e) => setForm({ ...form!, productosWeb: e.target.checked ? [...demas, ...ids] : demas })} />
+              <span className="min-w-0 break-words">{servicio}</span>
+            </label>
+            {marcado && (
+              <span className="flex shrink-0 items-center gap-2">
+                <input
+                  className="input tnum w-20 text-right"
+                  type="number"
+                  min={1}
+                  max={1000}
+                  step="0.01"
+                  aria-label={`Importe para quien invita con ${servicio}, en euros sin IVA`}
+                  value={importeDe(ids)}
+                  onChange={(e) => ponerImporte(ids, e.target.value)}
+                />
+                <span className="w-8 text-xs text-subtle">€</span>
+              </span>
+            )}
+          </li>
         );
       })}
-    </div>
+    </ul>
   );
   return (
     <section id="recomendaciones" className="card scroll-mt-20">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
         <div className="min-w-0">
-          <h2 className="text-base font-semibold">Recomendaciones de clientes</h2>
+          <h2 className="text-base font-semibold">Invitaciones de clientes</h2>
           <p className="mt-0.5 text-xs text-subtle">
-            Quien recomienda obtiene un descuento en su próxima renovación anual o contratación, sin el dominio. Uno por año.
+            Quien invita acumula saldo según la web que contrate el invitado. Se descuenta en sus cuotas y presupuestos, nunca en el dominio.
           </p>
         </div>
         {q.data && <StatusBadge tone={q.data.enMarcha ? 'ok' : 'neutral'} label={q.data.enMarcha ? 'Activo' : 'Desactivado'} />}
       </div>
       {q.isError ? (
-        <ErrorState compact title="No se han podido cargar las recomendaciones" error={q.error} onRetry={() => q.refetch()} retrying={q.isFetching} />
+        <ErrorState compact title="No se han podido cargar las invitaciones" error={q.error} onRetry={() => q.refetch()} retrying={q.isFetching} />
       ) : !form || !q.data ? (
         <div className="p-4" aria-busy>
           <Skeleton className="h-32 w-full" />
         </div>
       ) : (
         <div className="divide-y divide-line">
-          <Fila titulo="Programa activo" ayuda="Publica las condiciones en la web y muestra el enlace a los clientes que pueden participar. Al desactivarlo, los descuentos concedidos se conservan.">
-            <Toggle checked={form.activo} onChange={(activo) => setForm({ ...form, activo })} label="Programa de recomendaciones activo" />
+          <Fila titulo="Programa activo" ayuda="Publica las condiciones en la web y muestra el enlace a los clientes que pueden participar. Al desactivarlo, el saldo concedido se conserva.">
+            <Toggle checked={form.activo} onChange={(activo) => setForm({ ...form, activo })} label="Programa de invitaciones activo" />
           </Fila>
-          <Fila titulo="Descuento" ayuda={form.desde ? 'En euros, sin IVA. Cambiarlo exige una versión nueva de las condiciones.' : 'En euros, sin IVA.'}>
+          <Fila titulo="Descuento para el invitado" ayuda={form.desde ? 'En su primer pago, sin IVA. Cambiarlo exige una versión nueva de las condiciones.' : 'En su primer pago, sin IVA. Con 0 no hay descuento.'}>
             <input
               className="input tnum w-20 text-right"
               type="number"
-              min={1}
+              min={0}
               max={1000}
               step="0.01"
-              aria-label="Descuento en euros, sin IVA"
-              value={form.descuentoCents / 100}
-              onChange={(e) => setForm({ ...form, descuentoCents: Math.round(Number(e.target.value) * 100) })}
+              aria-label="Descuento del negocio invitado, en euros sin IVA"
+              value={form.invitadoCents / 100}
+              onChange={(e) => setForm({ ...form, invitadoCents: Math.round(Number(e.target.value) * 100) })}
             />
             <span className="w-8 text-xs text-subtle">€</span>
-          </Fila>
-          <Fila apilada titulo="Renovación de los clientes que participan">
-            <select
-              className="input w-full min-w-0 sm:w-[26rem]"
-              aria-label="Renovación de los clientes que participan"
-              value={form.productoRenovacion ?? ''}
-              onChange={(e) => setForm({ ...form, productoRenovacion: e.target.value || null })}
-            >
-              <option value="">Sin elegir</option>
-              {q.data.productos
-                .filter((p) => p.anual)
-                .map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.nombre} · {fmtMoney(p.centimos)}
-                  </option>
-                ))}
-            </select>
           </Fila>
           <Fila titulo="Versión de las condiciones" ayuda={form.desde ? `Vigentes desde el ${fecha(form.desde)}.` : 'La fecha es la de la primera activación.'}>
             <input className="input w-20 text-right" aria-label="Versión de las condiciones" value={form.condiciones} onChange={(e) => setForm({ ...form, condiciones: e.target.value })} />
             <span className="w-8" />
           </Fila>
           <fieldset className="px-4 py-3">
-            <legend className="float-left w-full text-sm">Webs que cuentan al contratarlas</legend>
+            <legend className="float-left w-full text-sm">Webs que cuentan y lo que gana quien invita con cada una</legend>
             <div className="clear-both pt-1">
               {webs.length > 0 ? casillas(webs) : <p className="mt-2 text-xs text-subtle">No hay ninguna web en el catálogo.</p>}
               {extras.length > 0 && (
@@ -192,7 +197,7 @@ export function AjustesRecomendaciones() {
                   {r.presupuesto && (
                     <>
                       {' '}
-                      recomendó a{' '}
+                      invitó a{' '}
                       <Link to={`/quotes/${r.presupuesto.id}`} className="text-acc-soft hover:underline">
                         {r.presupuesto.cliente}
                       </Link>
@@ -200,7 +205,8 @@ export function AjustesRecomendaciones() {
                   )}
                 </p>
                 <p className="text-xs text-subtle">
-                  {fecha(r.creadaEn)}
+                  {fecha(r.creadaEn)} · {fmtMoney(r.descuentoCents)}
+                  {r.gastadoCents > 0 && r.estado === 'concedida' ? `, gastados ${fmtMoney(r.gastadoCents)}` : ''}
                   {r.motivo ? ` · ${r.motivo}` : ''}
                 </p>
               </div>
@@ -213,7 +219,7 @@ export function AjustesRecomendaciones() {
   );
 }
 
-/** Código de recomendación de un presupuesto. No aparece con el programa apagado y sin código. */
+/** Código de invitación de un presupuesto. No aparece con el programa apagado y sin código. */
 export function RecomendacionPresupuesto({ quoteId, aceptado }: { quoteId: string; aceptado: boolean }) {
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -234,7 +240,7 @@ export function RecomendacionPresupuesto({ quoteId, aceptado }: { quoteId: strin
   return (
     <section className="card p-4">
       <h2 className="flex items-center gap-2 text-base font-semibold">
-        <Gift size={15} className="text-acc-soft" aria-hidden /> Recomendación
+        <Gift size={15} className="text-acc-soft" aria-hidden /> Invitación
       </h2>
       {r ? (
         <div className="mt-3 flex flex-col gap-2 text-sm">
@@ -262,7 +268,7 @@ export function RecomendacionPresupuesto({ quoteId, aceptado }: { quoteId: strin
             guardar.mutate(codigo);
           }}
         >
-          <Field label="Código de quien lo recomienda" hint="Solo antes de aceptar el presupuesto.">
+          <Field label="Código de quien le invita" hint="Solo antes de aceptar el presupuesto.">
             <input className="input font-mono" value={codigo} maxLength={12} autoComplete="off" onChange={(e) => setCodigo(e.target.value)} />
           </Field>
           <Button size="sm" type="submit" className="self-start" disabled={!codigo.trim()} loading={guardar.isPending}>

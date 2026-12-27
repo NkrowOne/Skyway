@@ -361,7 +361,7 @@ export const ACCIONES: Readonly<Record<string, Accion>> = {
     },
   ),
 
-  recomendaciones: accion('cambiar el programa de recomendaciones', recomendacionesSchema, (d) => {
+  recomendaciones: accion('cambiar el programa de invitaciones', recomendacionesSchema, (d) => {
     const antes = ajustesRecomendaciones();
     const ahora = { ...antes, ...d };
     const nombres = (ids: string[]): string => ids.map((p) => getProduct(p)?.name ?? p).join(', ') || 'Ninguno';

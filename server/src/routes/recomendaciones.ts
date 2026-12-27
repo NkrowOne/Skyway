@@ -128,7 +128,7 @@ export async function recomendacionesRoutes(app: FastifyInstance): Promise<void>
     if (q.status === 'accepted') throw new ErrorRecomendacion(409, 'aceptado', 'El código se indica antes de aceptar el presupuesto.');
     desvincularRecomendacion(q.id);
     if (codigo && !vincularRecomendacion(q.id, codigo)) {
-      throw new ErrorRecomendacion(400, 'codigo', programaActivo() ? 'El código no existe o su cliente no participa en el programa.' : 'El programa de recomendaciones no está activo.');
+      throw new ErrorRecomendacion(400, 'codigo', programaActivo() ? 'El código no existe o su cliente no participa en el programa.' : 'El programa de invitaciones no está activo.');
     }
     audit(req, 'recomendacion_codigo', { type: 'quote', id: q.id, detail: codigo ? 'código indicado' : 'código retirado' });
     const r = recomendacionDePresupuesto(q.id);

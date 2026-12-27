@@ -108,6 +108,7 @@ mensaje>` en `400 validation`). Importes en céntimos; fechas en milisegundos.
 | `GET /api/portal/quotes/by-token/:token` | `{ quote }` (marca «visto») |
 | `GET /api/portal/quotes/by-token/:token/pdf` | PDF |
 | `POST /api/portal/quotes/by-token/:token/accept` | `QuoteAcceptInput` (con `acceptLegal: true` y `legalVersions: { uso, encargo, dominios }`, las versiones de `quote.legalDocuments` que ha visto el cliente (`uso` solo si la web ya lo publica; sin `dominios` en un presupuesto solo de correo), y `legalHashes: { uso, encargo, dominios }`, cada uno con `{ texto, partes }`, obligatorio si la web publica sus huellas; y `legalText`, opcional, el texto de la casilla tal como se enseña: sin él, el contrato no se genera al aceptar; opcional, `offersNotice`, la versión de la nota sobre recomendaciones que se ha mostrado, ver [PRESUPUESTOS.md](PRESUPUESTOS.md)) → `{ quote, account: { created, accessEmailSent } }`; `409 legal_not_configured` sin versiones en el panel, `409 legal_changed` si se publicó otra (ver «Contrato de encargo») |
+| `POST /api/portal/quotes/by-token/:token/codigo` | `{ codigo }` → `{ quote, aplicado }`: el código de quien invitó, antes de aceptar («Invitaciones») |
 | `POST /api/portal/quotes/by-token/:token/reject` | `{ reason?, version? }` → `{ quote }`. Con `version`, 409 `quote_changed` si ya no es la vigente |
 | `POST /api/portal/quotes/by-token/:token/comment` | `{ message }` (10-2000) → `{ quote }` |
 | `POST /api/portal/quotes/by-token/:token/transfer-notice` | `{ ok: true, transferNotifiedAt }` |
@@ -131,7 +132,7 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 | `PUT /api/portal/accounts/:ws/offers` | `{ receive }` → `{ offers: { receive } }`: el cliente activa o desactiva las recomendaciones por correo (desactivadas de partida). Queda la fecha en la cuenta y, en la auditoría, quién y desde qué IP |
 | `GET /api/portal/accounts/:ws/quotes/:id` | `{ quote }` |
 | `GET /api/portal/accounts/:ws/quotes/:id/pdf` | PDF |
-| `POST /api/portal/accounts/:ws/quotes/:id/accept` · `reject` · `comment` · `transfer-notice` · `stripe-link` | Igual que por enlace |
+| `POST /api/portal/accounts/:ws/quotes/:id/accept` · `codigo` · `reject` · `comment` · `transfer-notice` · `stripe-link` | Igual que por enlace |
 | `GET /api/portal/accounts/:ws/legal` | `{ documentos: [{ documento, titulo, version, url, aceptada: { version, at } \| null, pendiente, aplica }] }`; con el contrato terminado, `pendiente` es siempre falso; `aplica` es falso en las condiciones de dominios si Nubimio no registra ni renueva ninguno de la cuenta (también en `overview.legal`) |
 | `POST /api/portal/accounts/:ws/legal/accept` | `{ name, accept: true, versions, hashes }` (`versions`, solo de los documentos que acepta: `uso`, `encargo`, `dominios` o varios; `hashes`, como `legalHashes`). Con el contrato terminado, 409 `contract_ended`: un documento suelto no reanuda el contrato. Con el contrato enviado a firmar, `encargo` da 409 `contract_pending_signature` → `{ documentos }`; pone en marcha lo que esperaba al contrato |
 | `GET /api/portal/accounts/:ws/documentos` | `{ documentos: [{ id, referencia, tipo, tipoTitulo, titulo, version, estado, creado, enviado, firmado }] }`; nunca los borradores |
@@ -910,18 +911,28 @@ contrato. Al eliminar la cuenta se anota el fin en `contratos_fin` y se borran 5
 años después. Si no hay fin anotado y la cuenta ya no existe, los 5 años cuentan
 desde su última aceptación.
 
-### Recomendaciones
+### Invitaciones
 
-Desde la 0.64. `features.recomendaciones` de `GET /api/portal/ping` es `null` si el
-programa no se ha activado nunca. Desde la primera activación es
-`{ activo, condiciones, desde, descuentoCents }`: con `activo: false` la web deja de
+Desde la 0.64; saldo acumulado y descuento del invitado, desde #607.
+`features.recomendaciones` de `GET /api/portal/ping` es `null` si el programa no se ha
+activado nunca. Desde la primera activación es `{ activo, condiciones, desde,
+descuentoCents, invitadoCents, premios: [{ servicio, cents }] }`, sin IVA y con
+`descuentoCents` como el mayor de los premios. Con `activo: false` la web deja de
 admitir códigos, pero mantiene las condiciones y las frases de privacidad.
 
-`GET /api/portal/accounts/:ws/recomendaciones` → `{ disponible, codigo,
-condiciones, desde, descuentoCents, pendiente: { obtenidoEn, descuentoCents } | null,
-utilizados: [{ obtenidoEn }] }`. `disponible` es `false` si la cuenta no puede
-recomendar; `pendiente` puede venir igualmente, porque un descuento concedido se
-conserva. Nunca lleva el nombre, el correo ni el presupuesto del recomendado.
+`GET /api/portal/accounts/:ws/recomendaciones` → `{ disponible, codigo, condiciones,
+desde, descuentoCents, invitadoCents, premios, saldoCents, gastadoCents, visitas,
+enCurso, conseguidas, historial: [{ obtenidoEn, descuentoCents, gastadoCents }],
+pendiente, utilizados }`. `disponible` es `false` si la cuenta no puede invitar; el
+saldo puede venir igualmente, porque lo concedido se conserva. `pendiente` y
+`utilizados` son para una web anterior. Nunca lleva el nombre, el correo ni el
+presupuesto del invitado.
+
+`POST /api/portal/quotes/by-token/:token/codigo` y el de la cuenta, `{ codigo }` →
+`{ quote, aplicado }`. La `quote` de cualquier lectura lleva `invitacion: { admite,
+ofertaCents, descuentoCents }`: `admite`, se puede escribir un código ahora.
+`POST /api/portal/recomendaciones/visita`, `{ codigo }` → `{ ok: true }`, una visita a
+`/recomendado/<código>`: la web descarta antes los robots y las vistas previas.
 Reglas en [RECOMENDACIONES.md](RECOMENDACIONES.md).
 
 ## 3. Administración (sesión o token `sky_` de administrador)
