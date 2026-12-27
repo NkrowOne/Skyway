@@ -78,7 +78,7 @@ import { alCobrarFactura, alEmitirFactura, presupuestoCobrado } from './pagos';
 import { pendienteDeFactura } from './saldofacturas';
 import {
   ETIQUETA_BIENVENIDA, MINIMO_TRAS_DESCUENTO_CENTS, ajustesRecomendaciones, bienvenidaDe, copiarRecomendacion, desvincularRecomendacion, huecoParaSaldo, lineasDeSaldo, mismoTitular, premioAnulado, premioVigente,
-  premiosVigentes, programaActivo, recomendacionDePresupuesto, saldos, vincularDesdeSolicitud, vincularRecomendacion, yaEraCliente,
+  nif, premiosVigentes, programaActivo, recomendacionDePresupuesto, saldos, vincularDesdeSolicitud, vincularRecomendacion, yaEraCliente,
 } from './recomendaciones';
 import { skywayPublicUrl } from './sso';
 import { planNoCabe, suscribirExcesoDelPlan } from './tope';
@@ -1408,16 +1408,24 @@ export function indicarCodigoInvitacion(q: QuoteRow, codigo: unknown, actor: Quo
   });
 }
 
+/** ¿Ha aceptado ya este NIF otro presupuesto con el descuento de bienvenida? Se da una sola vez, aún sin cobrar. */
+function bienvenidaYaAceptada(q: QuoteRow, taxId: string): boolean {
+  const suyo = nif(taxId);
+  return suyo !== '' && negocioAll<QuoteRow>("SELECT q.* FROM quotes q JOIN recomendaciones r ON r.quote_id = q.id WHERE q.id <> ? AND q.status = 'accepted'", q.id)
+    .some((o) => nif(acceptanceOf(o)?.taxId) === suyo && acceptedContent(o).lines.some((l) => l.invitacionId));
+}
+
 /**
- * Al aceptar se conoce el NIF: si resulta ser de quien invita o de quien ya era
- * cliente, el descuento de bienvenida se quita y se pide revisar la versión nueva.
+ * Al aceptar se conoce el NIF: si resulta ser de quien invita, de quien ya era
+ * cliente o de quien ya tiene ese descuento en otro presupuesto, se quita y se
+ * pide revisar la versión nueva.
  */
 function retirarBienvenidaSiNoToca(q: QuoteRow, versionVista: number | undefined, taxId: string): void {
   const fuera = transaction(() => {
     const actual = getQuote(q.id);
     if (!actual || !abierto(actual) || actual.version !== versionVista || !sentContent(actual).lines.some((l) => l.invitacionId)) return false;
     const r = recomendacionDePresupuesto(actual.id);
-    if (!r || (!mismoTitular(actual, r.workspace_id, taxId) && !yaEraCliente(actual, taxId))) return false;
+    if (!r || (!mismoTitular(actual, r.workspace_id, taxId) && !yaEraCliente(actual, taxId) && !bienvenidaYaAceptada(actual, taxId))) return false;
     desvincularRecomendacion(actual.id);
     versionarDescuentos(actual, 'sistema', 'Descuento de invitación retirado: el negocio no es nuevo');
     return true;

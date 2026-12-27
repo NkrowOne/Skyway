@@ -173,7 +173,7 @@ export function anotarVisita(crudo: unknown): void {
 // El negocio invitado
 // ---------------------------------------------------------------------------
 
-const nif = (v: string | null | undefined): string => (v ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^ES(?=.{9}$)/, '');
+export const nif = (v: string | null | undefined): string => (v ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^ES(?=.{9}$)/, '');
 const correo = (v: string | null | undefined): string => (v ?? '').trim().toLowerCase();
 
 type Invitado = Pick<QuoteRow, 'workspace_id' | 'tax_id' | 'email' | 'acceptance' | 'deposit_invoice_id' | 'balance_invoice_id' | 'paid_at'>;

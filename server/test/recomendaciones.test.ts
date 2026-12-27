@@ -649,6 +649,21 @@ describe('importe según la web y descuento de invitación', () => {
     expect(factura(q.id).subtotal_cents).toBe(12000);
   });
 
+  it('un negocio con dos presupuestos abiertos recibe el descuento una sola vez', async () => {
+    const r = recomendador();
+    const codigo = codigoDeCuenta(r.ws.id);
+    const uno = await presupuesto({ codigo });
+    const otro = await presupuesto({ codigo });
+    await sendQuote(uno, { sendEmail: false }, 'pruebas');
+    await sendQuote(otro, { sendEmail: false }, 'pruebas');
+    aceptar(uno.id, dni(20_004));
+    expect(() => aceptar(otro.id, dni(20_004), 1)).toThrow(/negocios nuevos/);
+    expect(conceptos(otro)).toEqual([['Web', 12000]]);
+    aceptar(otro.id, dni(20_004), 2);
+    expect(factura(otro.id).subtotal_cents).toBe(12000);
+    expect(factura(uno.id).subtotal_cents).toBe(10500);
+  });
+
   it('el código se puede escribir en el propio presupuesto, antes de aceptar', async () => {
     const r = recomendador();
     const q = await presupuesto({});
