@@ -82,6 +82,9 @@ import { cambiarEstado, recuentoBandeja } from '../whatsappbandeja';
 import { resumirParaAviso } from '../whatsappresumen';
 import { esWaId, personaDe } from '../whatsappidentidad';
 import { recibirRemitente } from '../whatsapptraspaso';
+import { corteDeCuenta } from '../cortado';
+import { finParaCliente } from '../fincontrato';
+import { sinOfertasDesde } from '../ofertas';
 import { esqForma } from '../whatsappforma';
 
 const DIA_MS = 86_400_000;
@@ -361,7 +364,10 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
       const ficha = await fichaComun(ws.id);
       if (!ficha) throw new WhatsappError(404, 'no_verificado', 'El número no está vinculado a ninguna cuenta.');
       // Los buzones son datos de los empleados del cliente: por aquí, solo con el contrato que lo recoge.
-      const delNumero = { ...ficha, avisosWhatsapp: avisosDelNumero(b.waId), gestion: gestionDeCuenta(ws) };
+      // Para que el bot mencione extras, como Nubi en el Área: nada con la cuenta suspendida o cortada, la baja
+      // pedida, un pago vencido o si se ha opuesto a la publicidad (RGPD, art. 21.3).
+      const admiteExtras = ws.status === 'active' && !corteDeCuenta(ws.id) && !finParaCliente(ws.id) && !ficha.facturas.some((f) => f.vencida) && sinOfertasDesde(ws) === null;
+      const delNumero = { ...ficha, admiteExtras, avisosWhatsapp: avisosDelNumero(b.waId), gestion: gestionDeCuenta(ws) };
       return admiteBuzones(ws.id) ? delNumero : { ...delNumero, correo: null, correoEnArea: true };
     });
 

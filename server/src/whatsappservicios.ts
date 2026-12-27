@@ -41,6 +41,8 @@ interface ServicioChat {
   desdeSegundoAno?: boolean;
   /** Con dominio, que se paga aparte. */
   dominioAparte?: boolean;
+  /** Se vende suelto: a quien no tiene web se le dice que no la necesita. */
+  sinWeb?: boolean;
   /** Con alguno de estos ya contratado (por su `slug`), no tiene sentido ofrecerlo. */
   salvoCon?: readonly string[];
   /** A quién se ofrece: a quien ya tiene una web en Nubimio, a quien no la tiene (sea cliente o no), o a todos. */
@@ -63,7 +65,7 @@ export const SERVICIOS_CHAT: readonly ServicioChat[] = [
   { clave: 'modulo-tienda', titulo: 'Módulo de tienda', descripcion: 'Catálogo, cesta y pedidos en tu página web', alta: 'modulo-de-tienda-alta', cuota: 'modulo-de-tienda-cuota', salvoCon: CUOTAS_TIENDA, para: 'con_web' },
   { clave: 'web-esencial', titulo: 'Web Esencial', descripcion: 'Página web con cuota mensual o anual', alta: 'web-esencial-alta', cuota: 'web-esencial-cuota', alternativa: 'web-esencial-cuota-anual', para: 'sin_web' },
   { clave: 'web-profesional', titulo: 'Web Profesional', descripcion: 'Página web más completa, con cuota mensual o anual', alta: 'web-profesional-alta', cuota: 'web-profesional-cuota', alternativa: 'web-profesional-cuota-anual', para: 'todos' },
-  { clave: 'correo', titulo: 'Correo profesional', descripcion: 'Direcciones de correo con el dominio de tu negocio', alta: 'solo-correo-alta', cuota: 'solo-correo-buzon-al-ano', dominioAparte: true, para: 'todos' },
+  { clave: 'correo', titulo: 'Correo profesional', descripcion: 'Direcciones de correo con el dominio de tu negocio', alta: 'solo-correo-alta', cuota: 'solo-correo-buzon-al-ano', dominioAparte: true, sinWeb: true, para: 'todos' },
   { clave: 'asistente', titulo: 'Asistente con IA', descripcion: 'Atiende en tu web las preguntas de tus clientes', alta: 'asistente-con-ia-alta', cuota: 'asistente-con-ia-cuota', para: 'todos' },
   { clave: 'reservas', titulo: 'Reserva de citas', descripcion: 'Tus clientes reservan desde la página web', alta: 'reserva-de-citas-alta', cuota: 'reserva-de-citas-cuota', para: 'todos' },
   { clave: 'idiomas', titulo: 'Web en dos idiomas', descripcion: 'Tu página web, también en otro idioma', alta: 'dos-idiomas-alta', cuota: 'dos-idiomas-cuota', para: 'con_web' },
@@ -141,7 +143,7 @@ function serviciosPara(ws: WorkspaceRow | null): ServicioConProductos[] {
       clave: s.clave,
       titulo: s.titulo,
       descripcion: s.descripcion,
-      precio: textoPrecio(alta, cuota, alternativa, s),
+      precio: `${textoPrecio(alta, cuota, alternativa, s)}${s.sinWeb && !conWeb ? '. No es necesario tener una web' : ''}`,
       productos: [alta, cuota].filter((p): p is ProductRow => !!p),
     });
   }
