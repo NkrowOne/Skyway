@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { AlertTriangle, Bot, FileText, Image as Imagen, Lock, Mic, Sticker, Trash2, UserRound, Video } from 'lucide-react';
 import { cx } from '../../utils';
-import { Button, ConfirmModal, IconoEstado, Modal } from '../ui';
+import { ConfirmModal, IconoEstado } from '../ui';
+import { VisorImagenes } from '../VisorImagenes';
 import { cuando, explicacionDeArchivo, hiloDe, hora, nombreDeClase, nombreDelDia, sinFirma, type Archivo, type Detalle, type Envio, type Mensaje, type Nota } from './datos';
 
 const ICONO: Record<Archivo['clase'], typeof Imagen> = { imagen: Imagen, sticker: Sticker, audio: Mic, video: Video, documento: FileText };
@@ -79,6 +80,7 @@ function ArchivoRecibido({ a, conversacionId, onEliminar }: { a: Archivo; conver
   const [eliminar, setEliminar] = useState(false);
   const [borrando, setBorrando] = useState(false);
   const [falla, setFalla] = useState(false);
+  const mini = useRef<HTMLButtonElement>(null);
   const Icono = ICONO[a.clase];
   const url = `/api/whatsapp/bandeja/${encodeURIComponent(conversacionId)}/archivos/${encodeURIComponent(a.id)}`;
   const nombre = nombreDeClase(a);
@@ -90,14 +92,15 @@ function ArchivoRecibido({ a, conversacionId, onEliminar }: { a: Archivo; conver
       message="Se elimina de Skyway y no es posible recuperarlo. El cliente lo conserva en su teléfono."
       confirmLabel="Eliminar"
       loading={borrando}
-      onClose={() => setEliminar(false)}
+      onClose={() => {
+        setEliminar(false);
+        // Al cancelar, se vuelve a la imagen que se estaba viendo (el audio no tiene visor).
+        if (a.clase !== 'audio') setGrande(true);
+      }}
       onConfirm={() => {
         setBorrando(true);
         onEliminar(a.id)
-          .then(() => {
-            setEliminar(false);
-            setGrande(false);
-          })
+          .then(() => setEliminar(false))
           // El aviso ya lo da quien elimina.
           .catch(() => undefined)
           .finally(() => setBorrando(false));
@@ -137,7 +140,7 @@ function ArchivoRecibido({ a, conversacionId, onEliminar }: { a: Archivo; conver
       <span className="mb-1 flex items-center gap-1.5 px-1 text-xs font-medium text-sub">
         <Icono size={13} aria-hidden /> {nombre}
       </span>
-      <button type="button" onClick={() => setGrande(true)} className="press block overflow-hidden rounded-xl" aria-label={`Ampliar: ${nombre}`}>
+      <button ref={mini} type="button" onClick={() => setGrande(true)} className="press block overflow-hidden rounded-xl" aria-label={`Ampliar: ${nombre}`}>
         <img
           src={url}
           alt={`${nombre} del cliente`}
@@ -146,14 +149,24 @@ function ArchivoRecibido({ a, conversacionId, onEliminar }: { a: Archivo; conver
           className={a.clase === 'sticker' ? 'size-32 object-contain' : 'max-h-72 min-h-16 w-auto max-w-[min(20rem,70vw)] border border-line bg-surface2 object-cover'}
         />
       </button>
-      <Modal open={grande} onClose={() => setGrande(false)} title={nombre} wide>
-        <img src={url} alt={`${nombre} del cliente`} className="mx-auto max-h-[65dvh] w-auto max-w-full rounded-lg object-contain" />
-        <div className="mt-4 flex justify-end">
-          <Button variant="danger" onClick={() => setEliminar(true)}>
-            <Trash2 size={14} /> Eliminar
-          </Button>
-        </div>
-      </Modal>
+      {grande && (
+        <VisorImagenes
+          imagenes={[{ nombre, url, bytes: a.bytes }]}
+          indice={0}
+          onIndice={() => undefined}
+          // Tras cancelar el borrado, el visor no sabe desde dónde se abrió: el foco vuelve a la miniatura.
+          onClose={() => {
+            setGrande(false);
+            mini.current?.focus();
+          }}
+          sinDescarga
+          // El visor ocupa la capa superior: se cierra antes de pedir la confirmación.
+          onEliminar={() => {
+            setGrande(false);
+            setEliminar(true);
+          }}
+        />
+      )}
       {confirmar}
     </div>
   );
