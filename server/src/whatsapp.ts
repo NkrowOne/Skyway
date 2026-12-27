@@ -1187,7 +1187,7 @@ async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record
     case 'aviso_transferencia': {
       const inv = facturaPagable(ws, String(params.facturaId));
       if (inv.transfer_notified_at) throw new WhatsappError(409, 'ya_avisada', 'Ya nos has avisado de esta transferencia. Registraremos el pago al recibir el ingreso.');
-      return mensaje('*Comunicar una transferencia*', datosDeFactura(inv), '¿Quieres que comunique al equipo que ya la has pagado por transferencia? Registraremos el pago al recibir el ingreso.');
+      return mensaje('*Comunicar una transferencia*', datosDeFactura(inv), '¿Quieres que comunique al equipo el pago de esta factura por transferencia? Registraremos el pago al recibir el ingreso.');
     }
     case 'soporte':
     case 'cambio_tienda':
@@ -1270,7 +1270,7 @@ export async function proponerAccion(waId: string, tipo: TipoAccion, params: unk
   const tope = leerAjustesWhatsapp().topeAccionesDiario;
   const hoy = negocioGet<{ n: number }>('SELECT COUNT(*) AS n FROM whatsapp_acciones WHERE created_at >= ?', ahora - DIA)!.n;
   if (hoy >= tope) {
-    avisarAdminWhatsapp({ clave: `tope_acciones:${Math.floor(ahora / DIA)}`, texto: `⚠️ *Tope diario de acciones alcanzado*\n\nHoy se han realizado las ${tope} acciones que admite el WhatsApp.` });
+    avisarAdminWhatsapp({ clave: `tope_acciones:${Math.floor(ahora / DIA)}`, texto: `⚠️ *Tope diario de acciones alcanzado*\n\nHoy se han realizado las ${tope} acciones que admite WhatsApp.` });
     throw new WhatsappError(429, 'tope_acciones', 'Se ha alcanzado el máximo de acciones de hoy.');
   }
   const datos: Record<string, unknown> = { ...parsed.data };
@@ -1363,7 +1363,7 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
       } catch (err) {
         const url = enlaceAlta(a, String(p.dominio));
         if (!(err instanceof AltaError) || err.code !== 'faltan_datos_titular' || !url) throw err;
-        return { resultado: 'no_disponible', texto: '*Faltan algunos datos*\n\nLos necesitamos para registrar el dominio a tu nombre. Puedes completarlos y confirmar tu elección en esta página:', url, boton: 'Completar datos' };
+        return { resultado: 'no_disponible', texto: '*Faltan algunos datos*\n\nSon necesarios para registrar el dominio a tu nombre. Puedes completarlos y confirmar tu elección en esta página:', url, boton: 'Completar datos' };
       }
       return r.presupuestoUrl
         ? { resultado: 'hecho', texto: mensaje('✅ *Dominio elegido*', [['Dominio', String(p.dominio)]], 'Para continuar, acepta y paga el presupuesto del coste adicional:'), url: r.presupuestoUrl, boton: 'Ver presupuesto' }
@@ -1448,7 +1448,7 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
       const base = portalPublicUrl();
       const ayuda = correoDeCambios();
       const fotografias = ayuda
-        ? `\n\n*Fotografías*\nSi el cambio lleva fotografías, envíalas en JPG o PNG a ${ayuda} desde ${correoEnmascarado(correo)}, con este código en el asunto: *${getRequest(r.id)!.referencia}*\n\nNo envíes documentos de identidad, datos de salud ni fotos de clientes o pacientes sin su permiso por escrito para publicarlas.`
+        ? `\n\n*Fotografías*\nSi el cambio incluye fotografías, envíalas en JPG o PNG a ${ayuda} desde ${correoEnmascarado(correo)}, con este código en el asunto: *${getRequest(r.id)!.referencia}*\n\nNo envíes documentos de identidad, datos de salud ni fotos de clientes o pacientes sin su permiso por escrito para publicarlas.`
         : '';
       return {
         resultado: 'hecho',
