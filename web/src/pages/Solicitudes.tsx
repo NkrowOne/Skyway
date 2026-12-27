@@ -358,7 +358,7 @@ function Detalle({ id, fila, onVolver, mostrarVolver }: { id: string; fila: Requ
           <div className="min-w-0">
             <dt className="text-xs text-subtle">Correo electrónico</dt>
             <dd className="mt-0.5 break-all text-sm">
-              {r.email}
+              {r.email || '—'}
             </dd>
           </div>
           <div className="min-w-0">

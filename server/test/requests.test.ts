@@ -58,6 +58,20 @@ afterAll(async () => {
 });
 
 describe('createRequest', () => {
+  it('sin correo solo entra una solicitud de llamada de la web, con un teléfono al que llamar', async () => {
+    const llamada = { ...base, kind: 'other' as const, email: '', phone: '600 123 456', subject: 'Solicitud de llamada', message: 'Sin mensaje.', meta: { respuesta: 'Llamada' } };
+    const { id } = createRequest(llamada);
+    expect(getRequest(id)).toMatchObject({ email: '', phone: '600 123 456', kind: 'other' });
+    // Sin teléfono (o con uno al que no se puede llamar), con otro tipo o de otro origen, el correo hace falta.
+    for (const cambio of [{ phone: '' }, { phone: '12' }, { phone: 'llámame' }, { kind: 'quote' as const }, { source: 'admin' as const }]) {
+      expect(codigo(() => createRequest({ ...llamada, ...cambio })).errors).toHaveProperty('email');
+    }
+    // Convertirla en presupuesto deja el correo por rellenar: se exige al enviarlo.
+    const q = await call('POST', `/api/requests/${id}/quote`, {});
+    expect(q.status).toBe(201);
+    expect(q.json.quote.email).toBe('');
+  });
+
   it('es idempotente por externalId', () => {
     const a = createRequest({ ...base, externalId: 'form-0001-abc' });
     const b = createRequest({ ...base, externalId: 'form-0001-abc', message: 'Otro texto distinto' });

@@ -284,6 +284,9 @@ function previaDe(externalId: string, workspaceId: string | null): string | null
   return previa.id;
 }
 
+/** Un teléfono al que se puede llamar: de 8 a 15 cifras, con espacios, guiones, paréntesis o prefijo. */
+const esTelefonoContacto = (phone: string): boolean => /^\+?[\d\s().-]+$/.test(phone) && /^\d{8,15}$/.test(phone.replace(/\D/g, ''));
+
 /**
  * Crea una solicitud. Idempotente por `externalId`: la segunda vez devuelve la
  * misma con `created: false` y no avisa a nadie (solo dentro de la misma cuenta:
@@ -327,7 +330,9 @@ export function createRequest(input: {
   const message = texto(input.message);
   if (!name || name.length > L.name) errors.name = `Indica un nombre de hasta ${L.name} caracteres.`;
   if (company.length > L.company) errors.company = `La empresa admite hasta ${L.company} caracteres.`;
-  if (!EMAIL_RE.test(email) || email.length > L.email) errors.email = 'Indica un correo electrónico válido.';
+  // Quien solicita una llamada en la web (/contacto) deja solo su teléfono: es el único caso sin correo.
+  const soloTelefono = email === '' && input.kind === 'other' && input.source === 'web_form' && !input.workspaceId && esTelefonoContacto(phone);
+  if (!soloTelefono && (!EMAIL_RE.test(email) || email.length > L.email)) errors.email = 'Indica un correo electrónico válido.';
   if (phone.length > L.phone) errors.phone = `El teléfono admite hasta ${L.phone} caracteres.`;
   if (subject.length > L.subject) errors.subject = `El asunto admite hasta ${L.subject} caracteres.`;
   if (!message || message.length > L.message) errors.message = `Escribe un mensaje de hasta ${L.message} caracteres.`;
@@ -419,7 +424,7 @@ export function createRequest(input: {
     throw err;
   }
   avisarSolicitudNueva(id);
-  if (input.source === 'web_form') pedirAcuse(id);
+  if (input.source === 'web_form' && email) pedirAcuse(id);
   return { id, created: true, numero };
 }
 
@@ -588,7 +593,7 @@ function enviarCorreo(filas: RequestRow[], ahora: number): Promise<boolean> {
       ? [
           { label: 'Nombre', value: una.name },
           ...(una.company ? [{ label: 'Empresa', value: una.company }] : []),
-          { label: 'Correo electrónico', value: una.email },
+          ...(una.email ? [{ label: 'Correo electrónico', value: una.email }] : []),
           ...(una.phone ? [{ label: 'Teléfono', value: una.phone }] : []),
           ...(una.subject ? [{ label: 'Asunto', value: una.subject }] : []),
           ...Object.entries(una.meta)
@@ -598,8 +603,8 @@ function enviarCorreo(filas: RequestRow[], ahora: number): Promise<boolean> {
             .map(([k, v]) => ({ label: k, value: Array.isArray(v) ? v.join(', ') : v })),
         ]
       : undefined,
-    footnote: una ? 'Responde desde el panel, con el botón «Responder por correo». Así, el mensaje lleva la plantilla de Nubimio.' : undefined,
-    replyTo: una?.email,
+    footnote: una?.email ? 'Responde desde el panel, con el botón «Responder por correo». Así, el mensaje lleva la plantilla de Nubimio.' : undefined,
+    replyTo: una?.email || undefined,
   };
   return avisarSeguro({
     familia: 'solicitudes',
