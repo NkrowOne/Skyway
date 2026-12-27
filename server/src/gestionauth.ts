@@ -306,11 +306,8 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'GET /api/alerts',
   'POST /api/alerts/read-all',
   'POST /api/alerts/:id/resolve',
-  // WhatsApp: la bandeja (leer, responder y cerrar). Sin ajustes, PIN ni la clave del bot.
+  // WhatsApp: solo cuántas conversaciones hay. Los mensajes se leen y se contestan en la bandeja de Skyway.
   'GET /api/whatsapp/conversaciones',
-  'GET /api/whatsapp/conversaciones/:id',
-  'POST /api/whatsapp/conversaciones/:id/responder',
-  'POST /api/whatsapp/conversaciones/:id/cerrar',
   // Estado de las conexiones: nombres y si funcionan, nunca una clave. Cambiarlas exige la sesión de Skyway.
   'GET /api/conexiones',
   'GET /api/pendientes',

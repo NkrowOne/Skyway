@@ -57,6 +57,7 @@ import {
   getWorkspace,
   initDb,
   insertApiToken,
+  insertGestionKey,
   listAudit,
   listWorkspaces,
   negocioAll,
@@ -66,7 +67,7 @@ import {
   setSetting,
   updateWorkspace,
 } from '../src/db';
-import { RUTAS_GESTION } from '../src/gestionauth';
+import { RUTAS_GESTION, crearSesionGestion, hashGestion } from '../src/gestionauth';
 import { MAILWAY_SETTING, resetMailwayCaches, workspaceExternalRef } from '../src/mailway';
 import { createQuote, getQuote, sendQuote } from '../src/quotes';
 import type { UserRow, WorkspaceRow } from '../src/types';
@@ -716,14 +717,20 @@ describe('panel, Área de clientes y gestión', () => {
     expect(c.json.conversacion.estado).toBe('cerrada');
   });
 
-  it('gestión abre la bandeja y nada más del WhatsApp', () => {
-    const del = [...RUTAS_GESTION].filter((r) => r.includes('/whatsapp'));
-    expect(del.sort()).toEqual([
-      'GET /api/whatsapp/conversaciones',
-      'GET /api/whatsapp/conversaciones/:id',
-      'POST /api/whatsapp/conversaciones/:id/cerrar',
-      'POST /api/whatsapp/conversaciones/:id/responder',
-    ]);
+  it('gestión recibe el recuento y nada más del WhatsApp', async () => {
+    expect([...RUTAS_GESTION].filter((r) => r.includes('/whatsapp'))).toEqual(['GET /api/whatsapp/conversaciones']);
+    const secreto = `skg_${randomToken(24)}`;
+    const clave = insertGestionKey({ name: 'Panel', key_hash: hashGestion(secreto), prefix: secreto.slice(0, 8), created_by: admin.id });
+    const cabeceras = { authorization: `Bearer ${secreto}`, 'x-gestion-user': admin.id, 'x-gestion-session': crearSesionGestion(clave, admin).session };
+    const { conversaciones, ...cifras } = (await call('GET', '/api/whatsapp/conversaciones', sesion())).json;
+    expect(conversaciones.length).toBeGreaterThan(0);
+    const r = await call('GET', '/api/whatsapp/conversaciones', cabeceras);
+    expect(r.status, r.raw).toBe(200);
+    expect(r.json).toEqual(cifras);
+    const una = `/api/whatsapp/conversaciones/${conversaciones[0].id}`;
+    for (const [metodo, ruta, cuerpo] of [['GET', una, undefined], ['POST', `${una}/responder`, { texto: 'Hola.' }], ['POST', `${una}/cerrar`, {}]] as const) {
+      expect((await call(metodo, ruta, cabeceras, cuerpo)).json.code, ruta).toBe('gestion_route_forbidden');
+    }
   });
 
   it('ficha del cliente en el panel: código y números (quitar)', async () => {

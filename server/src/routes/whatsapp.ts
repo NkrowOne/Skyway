@@ -7,8 +7,8 @@
  * - `/api/whatsapp/ajustes`, `/pin` y `/clave`: administración; cambiar algo
  *   exige la sesión del navegador (hay secretos y se emite una credencial).
  * - `/api/whatsapp/meta`: comprobar la conexión con Meta y prepararla.
- * - `/api/whatsapp/conversaciones*`: la bandeja (también desde el panel de
- *   Nubimio, con `RUTAS_GESTION`: leer, responder y cerrar, sin secretos).
+ * - `/api/whatsapp/conversaciones*`: la bandeja, con la sesión de una persona.
+ *   El panel de Nubimio (`RUTAS_GESTION`) solo recibe el recuento.
  * - `/api/workspaces/:id/whatsapp*`: código y números de una cuenta.
  */
 import { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -652,7 +652,7 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
       return { ok: true, revocadas: n };
     });
 
-    // Bandeja. Con la sesión de una persona, aquí o en el panel de Nubimio: ningún
+    // Bandeja. Solo con la sesión de una persona: ningún
     // agente lee ni contesta mensajes de clientes (Ciberseguridad, 26-12-2026).
     const dePersona = {
       preHandler: async (req: FastifyRequest, reply: FastifyReply) => {
@@ -662,7 +662,10 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
     admin.get('/api/whatsapp/conversaciones', dePersona, async (req) => {
       const q = parse(z.object({ estado: z.enum(['bot', 'persona', 'cerrada']).optional(), limite: z.coerce.number().int().min(1).max(200).optional() }), req.query);
       const pendientes = negocioGet<{ n: number }>("SELECT COUNT(*) AS n FROM whatsapp_conversations WHERE estado = 'persona'")!.n;
-      return { conversaciones: listarConversaciones(q), pendientes, recuento: recuentoBandeja(), salidasSinConfirmar: salidasSinConfirmar() };
+      const cifras = { pendientes, recuento: recuentoBandeja(), salidasSinConfirmar: salidasSinConfirmar() };
+      // El panel de Nubimio solo enseña cifras: a su clave no le llega ningún nombre ni teléfono.
+      if (req.gestion) return cifras;
+      return { conversaciones: listarConversaciones(q), ...cifras };
     });
 
     admin.get('/api/whatsapp/conversaciones/:id', dePersona, async (req) => {
