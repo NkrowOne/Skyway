@@ -793,7 +793,7 @@ export interface AvisoEnEspera {
  */
 export function textoDerivada(conv: ConversacionRow, motivo: string, resumen: string | null, ahora = Date.now()): string {
   const ws = cuentaDeNumero(conv.wa_id) ?? undefined;
-  const partes = [tituloDe(conv, '🔔'), `Espera tu respuesta.\n*Motivo:* ${motivo.replace(/[.\s]+$/, '')}.`];
+  const partes = [tituloDe(conv, '🔔'), `Espera tu respuesta.\n\n*Motivo:* ${motivo.replace(/[.\s]+$/, '')}.`];
   if (resumen) partes.push(`*Resumen:* ${resumen}`);
   else {
     const historial = historialDe(conv.wa_id, '', ahora, true);

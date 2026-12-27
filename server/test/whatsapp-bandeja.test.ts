@@ -590,7 +590,7 @@ describe('resumen con IA', () => {
       await resumirParaAviso(espera, T0 + 5000);
       expect(avisoDe().no_antes_de).toBe(T0 + 1);
       vi.useRealTimers();
-      expect(avisoDe().texto).toBe(`🔔 *${ws.name}* (${ws.client_code})\n\nEspera tu respuesta.\n*Motivo:* El asistente no ha podido resolver su consulta.\n\n*Resumen:* Pide cambiar el horario de su web.`);
+      expect(avisoDe().texto).toBe(`🔔 *${ws.name}* (${ws.client_code})\n\nEspera tu respuesta.\n\n*Motivo:* El asistente no ha podido resolver su consulta.\n\n*Resumen:* Pide cambiar el horario de su web.`);
       expect(avisoDe().pie).toBe('Responde citando este mensaje.');
       expect(JSON.parse(avisoDe().botones).map((b: { titulo: string }) => b.titulo)).toEqual(['Ver la conversación', 'Finalizar chat']);
       await bandejaWhatsappTick(T0 + 5 * 60_000);
