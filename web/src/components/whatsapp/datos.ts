@@ -1,4 +1,5 @@
 import { fmtBytes, type Tone } from '../../utils';
+import { sinFormato, type Forma } from './formato';
 
 /*
  * Lo que devuelve la bandeja del WhatsApp (`server/src/whatsappbandeja.ts`) y cómo se
@@ -71,6 +72,8 @@ export interface Mensaje {
   autor: string;
   tipo: string;
   texto: string;
+  /** Sus botones, su lista o sus tarjetas; null, solo texto. */
+  forma?: Forma | null;
   fecha: number;
   archivo?: Archivo | null;
 }
@@ -217,7 +220,7 @@ export function explicacionDeArchivo(a: Archivo): string {
 /** Lo que se lee de la última línea en la lista. Un mensaje sin texto es un archivo. */
 export function resumenDeFila(f: Fila): string {
   const autor = { persona: 'Equipo: ', bot: 'Asistente: ', sistema: 'Automático: ' }[f.ultimoAutor] ?? '';
-  return autor + (sinFirma(f.ultimoTexto).trim() || 'Archivo');
+  return autor + (sinFormato(sinFirma(f.ultimoTexto)).trim() || 'Archivo');
 }
 
 export type Entrada =

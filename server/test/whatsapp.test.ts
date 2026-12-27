@@ -72,7 +72,7 @@ import { MAILWAY_SETTING, resetMailwayCaches, workspaceExternalRef } from '../sr
 import { createQuote, getQuote, sendQuote } from '../src/quotes';
 import type { UserRow, WorkspaceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
-import { confirmarAccion, marcarSalida, normalizarCodigoCliente, purgarWhatsapp, RETENCION_MENSAJES_MS, tomarSalida } from '../src/whatsapp';
+import { confirmarAccion, marcarSalida, mensajesDe, normalizarCodigoCliente, purgarWhatsapp, RETENCION_MENSAJES_MS, tomarSalida } from '../src/whatsapp';
 import { RUTAS_WHATSAPP, hashWhatsapp, reiniciarLimiteWhatsapp } from '../src/whatsappauth';
 import { DATO_RETIRADO, motivoReservado, retirarDatos } from '../src/whatsappprivacidad';
 import { SERVICIOS_CHAT, historialDe } from '../src/whatsappservicios';
@@ -1345,6 +1345,25 @@ describe('servicios, documentos y solicitudes', () => {
       { autor: 'cliente', texto: '¿Tengo facturas pendientes?' },
       { autor: 'bot', texto: 'Tienes una.' },
     ]);
+  });
+
+  it('guarda los botones, la lista y las tarjetas de lo que envía el bot, sin datos ni direcciones', async () => {
+    const wa = '34622000078';
+    const registrar = (tipo: string, texto: string, forma?: unknown) => call('POST', '/api/whatsapp/bot/salida-registro', bot(), { waId: wa, autor: 'bot', tipo, texto, ...(forma === undefined ? {} : { forma }) });
+    const tarjetas = { cuerpo: 'Servicios', tarjetas: [{ imagen: 'web', texto: '*Web*\n199 €', botones: ['Más información'] }] };
+    expect((await registrar('texto', 'Un bot anterior no la envía')).status).toBe(200);
+    expect((await registrar('tarjetas', 'Servicios', tarjetas)).status).toBe(200);
+    await registrar('lista', 'Elige', { titulo: 'Factura 1', cuerpo: 'Cuenta ES91 2100 0418 4502 0005 1332', lista: { boton: 'Ver', secciones: [{ filas: [{ titulo: 'Pagar', descripcion: '12345678Z' }] }] } });
+    // Lo que no se entiende no deja el mensaje sin registrar; una dirección no se guarda.
+    expect((await registrar('botones', 'Con demasiados', { botones: ['1', '2', '3', '4'] })).status).toBe(200);
+    expect((await registrar('enlace', 'Con dirección', { imagen: 'https://otro.test/a.png', enlace: 'Pagar' })).status).toBe(200);
+    expect((await registrar('enlace', 'Sobra', { enlace: 'Pagar', url: 'https://pago.test/secreto' })).status).toBe(200);
+    const conv = negocioGet<{ id: string }>('SELECT id FROM whatsapp_conversations WHERE wa_id = ?', wa)!.id;
+    const formas = mensajesDe(conv).map((m) => m.forma);
+    expect(formas.slice(0, 2)).toEqual([null, tarjetas]);
+    expect(formas[2]).toEqual({ titulo: 'Factura 1', cuerpo: `Cuenta ${DATO_RETIRADO}`, lista: { boton: 'Ver', secciones: [{ filas: [{ titulo: 'Pagar', descripcion: DATO_RETIRADO }] }] } });
+    expect(formas.slice(3)).toEqual([null, null, { enlace: 'Pagar' }]);
+    expect(JSON.stringify(negocioAll('SELECT * FROM whatsapp_messages'))).not.toMatch(/pago\.test|otro\.test/);
   });
 
   it('visitas: solo con el número vinculado, y dice si se está midiendo', async () => {

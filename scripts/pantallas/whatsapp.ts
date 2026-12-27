@@ -5,6 +5,7 @@ import { initDb, negocioAll, negocioRun } from '../../server/src/db';
 import { cerrarConversacion, derivar, marcarSalida, registrarEntrada, registrarSalidaDelBot, responderACliente, tomarSalida } from '../../server/src/whatsapp';
 import { anotarArchivo, descargarArchivos } from '../../server/src/whatsapparchivos';
 import { guardarAjustesWhatsapp, guardarSecretoWhatsapp, leerAjustesWhatsapp } from '../../server/src/whatsappavisos';
+import type { Forma } from '../../server/src/whatsappforma';
 import { crearNota, guardarEtiquetas, guardarResumen } from '../../server/src/whatsappbandeja';
 import { guardarRespuestasRapidas } from '../../server/src/whatsappbandejaajustes';
 
@@ -75,6 +76,22 @@ async function sembrar(): Promise<string[]> {
   responderACliente(datos, 'Lo revisamos y te contestamos por aquí.', ahora - 9 * HORA);
   for (const h of [8, 7, 6, 5]) enviar(ahora - h * HORA, true);
   rutas.push(`/whatsapp?id=${datos}`);
+
+  // Todo lo que puede enviar el asistente, con sus rótulos más largos, y las tarjetas que se guardaron solo como texto.
+  const formas = escribe('34611222777', '¿Qué servicios ofrecéis?', ahora - 50 * MIN, 'Chen');
+  const bot = (tipo: string, texto: string, min: number, forma?: Forma) => registrarSalidaDelBot({ waId: '34611222777', tipo, texto, forma }, ahora - min * MIN);
+  const planes = ['*Web de una página*\n199 € y 94,80 € al año a partir del segundo año, más IVA. El dominio se paga aparte.', '*Web Esencial*\n449 € de alta y 19,90 € al mes (o 199 € al año), más IVA.', '*Web Profesional*\n899 € de alta y 39,90 € al mes (o 399 € al año), más IVA.', '*Correo profesional*\n49 € de alta y 15 € al año por buzón, más IVA.'];
+  const intro = 'Estos son nuestros servicios, con sus precios. Desliza las tarjetas para verlos todos.';
+  bot('botones', 'Hola', 49, { imagen: 'bienvenida', cuerpo: 'Hola. Soy el *asistente de Nubimio*. ¿En qué puedo ayudarte?', pie: 'Asistente con inteligencia artificial', botones: ['Ver los servicios', 'Solicitar propuesta'] });
+  bot('tarjetas', [intro, ...planes].join('\n\n'), 48);
+  bot('tarjetas', [intro, ...planes].join('\n\n'), 47, { cuerpo: intro, tarjetas: planes.map((texto, i) => ({ imagen: ['web-una-pagina', 'web', 'web-profesional', 'correo'][i], texto, botones: ['Pedir presupuesto', 'Más información'] })) });
+  bot('lista', 'Factura', 46, {
+    titulo: 'Factura FAC-2027-0012',
+    cuerpo: 'Pendiente de pago: *145,20 €*, con vencimiento el 15 de enero.\n\n¿Qué deseas hacer?',
+    lista: { boton: 'Ver opciones', secciones: [{ titulo: 'Pagar', filas: [{ titulo: 'Pagar con tarjeta', descripcion: 'Se abre la página de pago, con la factura y el importe ya preparados' }] }, { titulo: 'Documento', filas: [{ titulo: 'Ver la factura' }, { titulo: 'Enviarla a mi correo' }] }] },
+  });
+  bot('enlace', 'floristeria-azahar.test: 312 visitas', 45, { imagen: 'visitas', cuerpo: '*floristeria-azahar.test*\n*312 visitas* en los últimos 30 días.\nPáginas más vistas:\n- Inicio: 201\n- Contacto: 58', enlace: 'Ver el detalle' });
+  rutas.push(`/whatsapp?monton=asistente&id=${formas}`);
 
   // Espera al cliente, con su cierre previsto; una la lleva el asistente y otra está resuelta.
   const espera = escribe('34611222444', '¿Cuánto cuesta una web?', ahora - 6 * HORA, 'Marta');

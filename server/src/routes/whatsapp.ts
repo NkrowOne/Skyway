@@ -82,12 +82,15 @@ import { cambiarEstado, recuentoBandeja } from '../whatsappbandeja';
 import { resumirParaAviso } from '../whatsappresumen';
 import { esWaId, personaDe } from '../whatsappidentidad';
 import { recibirRemitente } from '../whatsapptraspaso';
+import { esqForma } from '../whatsappforma';
 
 const DIA_MS = 86_400_000;
 
 /** Quien escribe: su teléfono (E.164 sin «+») o su identificador de usuario, ya como la persona que se conoce. */
 const waId = z.string().trim().refine(esWaId, 'El número no es válido.').transform(personaDe);
 const wamid = z.string().trim().min(1).max(200);
+/** Una forma que no se entiende no deja el mensaje sin registrar: consta solo su texto. */
+const formaDelBot = esqForma.optional().catch(undefined);
 
 function error(reply: FastifyReply, status: number, code: string, message: string) {
   return reply.code(status).send({ error: message, code });
@@ -325,7 +328,7 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
     });
 
     bot.post('/api/whatsapp/bot/salida-registro', async (req) => {
-      const b = parse(z.object({ waId, wamid: wamid.optional(), autor: z.literal('bot'), tipo: z.string().trim().min(1).max(40), texto: z.string().max(4096) }).strict(), req.body);
+      const b = parse(z.object({ waId, wamid: wamid.optional(), autor: z.literal('bot'), tipo: z.string().trim().min(1).max(40), texto: z.string().max(4096), forma: formaDelBot }).strict(), req.body);
       registrarSalidaDelBot(b);
       anotar(req, 'whatsapp_salida_registro', { type: 'whatsapp_numero', id: b.waId.slice(-4), detail: b.tipo });
       return { ok: true };

@@ -50,6 +50,7 @@ import { GitConfig, ImageConfig, ProjectRow, ServiceRow, WorkspaceRow } from './
 import { esWebDeRepositorio, esWebSubida } from './webestatica';
 import { ParteDeCuenta, mensajesDeParte, partesDeCuenta } from './whatsapptramos';
 import { usuarioDe } from './whatsappidentidad';
+import { leerForma, textosDeForma, type Forma } from './whatsappforma';
 import { ArchivoParaZip, escribirZip } from './zip';
 import { id as newId, safeParse } from './util';
 import { WhatsappError } from './whatsapp';
@@ -301,6 +302,12 @@ export function mensajeSinCodigos(texto: string): string {
   return /^\s*(?:\d\s*){6}$/.test(texto) || /^\s*pin\b[\s:]*[\d\s]{4,}$/i.test(texto) ? CODIGO_OMITIDO : texto;
 }
 
+/** Los botones, la lista o las tarjetas que acompañaban al mensaje, si los tenía. */
+function partesDeMensaje(guardada: string | null): { forma?: Forma } {
+  const forma = leerForma(guardada);
+  return forma ? { forma: textosDeForma(forma, mensajeSinCodigos) } : {};
+}
+
 /**
  * Una copia nueva de una base, leída a memoria. El fichero temporal se borra
  * siempre, también si es demasiado grande o falla la lectura, y antes de
@@ -445,7 +452,7 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
     nombrePerfil: p.nombrePerfil,
     inicio: p.inicio,
     ...(p.hasta ? { hasta: p.hasta } : {}),
-    mensajes: mensajesDeParte(p).map(({ id, ...m }) => ({ ...m, texto: mensajeSinCodigos(m.texto), ...(archivos.has(id) ? { archivo: `whatsapp/${archivos.get(id)}` } : {}) })),
+    mensajes: mensajesDeParte(p).map(({ id, forma, ...m }) => ({ ...m, texto: mensajeSinCodigos(m.texto), ...partesDeMensaje(forma), ...(archivos.has(id) ? { archivo: `whatsapp/${archivos.get(id)}` } : {}) })),
     ...deLaBandeja(p, ws.id),
   }));
   yield json('whatsapp.json', {

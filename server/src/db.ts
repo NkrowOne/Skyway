@@ -7594,6 +7594,8 @@ function ensureWhatsappSchema(): void {
   ensureColumn('whatsapp_conversations', 'historial_desde', 'INTEGER');
   // Volvió al asistente sin que nadie respondiera (1): sigue pendiente para una persona.
   ensureColumn('whatsapp_conversations', 'sin_atender', 'INTEGER');
+  // Los botones, la lista o las tarjetas del mensaje, en JSON (`whatsappforma.ts`); null, solo texto.
+  ensureColumn('whatsapp_messages', 'forma', 'TEXT');
   crearTramosWhatsapp();
   // Todas las cuentas que ya existían reciben su código (idempotente: solo las que no lo tienen).
   const sinCodigo = stmt('SELECT id FROM workspaces WHERE client_code IS NULL').all() as { id: string }[];
