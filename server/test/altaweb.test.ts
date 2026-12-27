@@ -2423,6 +2423,13 @@ describe('recordatorios y respuestas por correo', () => {
     expect(getAlta(uno.id)!.primeros_pasos).toBe('enviado');
     expect((await call('POST', `/api/altas-web/${uno.id}/primeros-pasos`, admin, { enviar: false })).json.code).toBe('primeros_pasos_cerrado');
 
+    // Con todos los buzones configurados no queda nada que contar: no se envía.
+    const lista = await terminada('Primeros Lista');
+    for (const b of lista.buzones) b.configuredAt = 1;
+    await altasTick(lista.t0 + 7 * DIA + 1000);
+    expect(lista.recibidos()).toHaveLength(0);
+    expect(getAlta(lista.id)!.primeros_pasos).toBe('omitido');
+
     // El cliente no lo quiere.
     const no = await terminada('Primeros No');
     expect((await call('POST', `/api/altas-web/${no.id}/primeros-pasos`, admin, { enviar: false })).json.alta.primerosPasos).toBe('no_enviar');

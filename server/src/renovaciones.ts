@@ -297,7 +297,7 @@ export function textoRecordatorioRenovacion(
       ...(dominio?.expiraMs ? [{ label: 'Caducidad del dominio', value: fechaCorreo(dominio.expiraMs) }] : []),
       ...resumen,
     ],
-    footnote: 'Este recordatorio se envía 30 y 7 días antes de cada renovación anual.',
+    footnote: r.cargo ? 'Este recordatorio se envía antes de cada renovación anual.' : 'Este recordatorio se envía 30 y 7 días antes de cada renovación anual.',
   };
 }
 
@@ -432,7 +432,8 @@ async function recordatoriosRenovacionPasada(nowMs: number): Promise<void> {
       if (!ws || ws.status !== 'active' || (ws.dunning_stage ?? 0) >= 3 || ws.billing_exempt) continue;
       const faltan = r.venceMs - nowMs;
       const dias = faltan <= 7 * DAY ? 7 : faltan <= 30 * DAY ? 30 : null;
-      if (dias === null) continue;
+      // Con la tarjeta guardada ya se le ha avisado del cargo 30 días antes y no tiene que hacer nada.
+      if (dias === null || (dias === 7 && r.cargo)) continue;
       const ahora = Date.now();
       // La reserva va antes del envío: la clave única impide un segundo correo.
       const nueva = negocioRun(

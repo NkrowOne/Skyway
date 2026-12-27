@@ -64,7 +64,7 @@ import {
   closeDb, createInvoice, createPendingCharge, createProduct, createSubscription, createUser, createWorkspaceRow, getInvoice, getWorkspace, initDb, insertApiToken, insertPortalKey, listAudit, negocioAll, negocioGet, negocioRun, reviveDunningSubscriptions, setSetting, setWorkspaceSubscriptionsStatus,
   updateInvoice, updateProduct, updateWorkspace,
 } from '../src/db';
-import { proximasRenovaciones } from '../src/renovaciones';
+import { proximasRenovaciones, recordatoriosRenovacionTick } from '../src/renovaciones';
 import { enlaceStripeFactura, sendInvoiceEmail } from '../src/routes/billing';
 import { generatePortalKey } from '../src/portalauth';
 import { acceptQuote, createQuote, getQuote, getQuoteSettings, quotePublicUrl, saveQuoteSettings, sendQuote } from '../src/quotes';
@@ -674,6 +674,18 @@ describe('lo que frena un cobro', () => {
     suspender(c);
     expect(await proximo()).toBeNull();
     expect(proximasRenovaciones(Date.now(), c.ws).find((r) => r.workspaceId === c.ws)?.cargo).toBeUndefined();
+  });
+
+  it('con la tarjeta guardada no hay recordatorio de la última semana: el cargo ya está avisado', async () => {
+    const c = cliente({ dias: 60, dominio: 60 });
+    await guardar(c);
+    setBillingAutomation({ emailOnRenewal: true });
+    vi.setSystemTime(c.vence - 25 * DAY);
+    await avisosRenovacionTick();
+    expect(proximasRenovaciones(Date.now(), c.ws).find((r) => r.workspaceId === c.ws)?.cargo).toBeDefined();
+    vi.setSystemTime(c.vence - 5 * DAY);
+    await recordatoriosRenovacionTick(Date.now());
+    expect(negocioAll('SELECT 1 FROM recordatorios_renovacion WHERE workspace_id = ? AND dias = 7', c.ws)).toEqual([]);
   });
 
   /** Con la factura emitida y el cobro esperando a los 30 días del aviso. */

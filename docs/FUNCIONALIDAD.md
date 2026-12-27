@@ -3661,7 +3661,7 @@ la prueba de Ajustes) pasa por `deliverMail`. Nunca lanza y deja una fila en
 - **Idempotencia**: cada envío lleva `Idempotency-Key`. Los que pueden repetirse
   traen una clave determinista (la factura, `invoice:<id>:<número>`, no se duplica
   en Mailway en 24 h; un reenvío manual usa otra) y el resto, una aleatoria.
-- **Límites de Mailway**: hasta 5 adjuntos, 10 MB en total y tipos admitidos
+- **Límites de Mailway**: hasta 8 adjuntos, 10 MB en total y tipos admitidos
   (PDF, calendario, texto, CSV, JSON, PNG, JPEG, GIF y WebP); fuera de eso,
   Mailway no se usa y se pasa al SMTP si procede.
 - **Tipos de correo** (`mail_log.kind`): `quote`, `quote_accepted`,
@@ -4863,7 +4863,8 @@ seguir: repetir no duplica nada.
   no cambian nada; llegan enteras a la administración, también las que envía otra
   dirección, con ese aviso.
 - **Correo de primeros pasos** (`correobienvenida.ts`): uno por cuenta, a los 7 días de
-  terminar el alta. Solo nombra los buzones sin configurar (`configuredAt` de Mailway).
+  terminar el alta, y solo si queda algún buzón sin configurar (`configuredAt` de
+  Mailway): con todos configurados no se envía. Nombra los que faltan.
   Con la cuenta suspendida o Mailway sin responder se repite cada 6 horas durante 3
   días; después, o con el contrato terminado, no se envía. Si el cliente no lo quiere:
   `POST /api/altas-web/:id/primeros-pasos` `{ enviar: false }` (`primeros_pasos`).

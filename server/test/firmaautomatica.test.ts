@@ -9,11 +9,14 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 type Correo = { to: string; subject: string; paragraphs: string[]; attachments?: { filename: string; content: Buffer }[] };
+/** Como un Mailway que admite pocos adjuntos. */
+const transporte = vi.hoisted(() => ({ maxAdjuntos: Infinity }));
 const correo = vi.hoisted(() => ({ enviados: [] as unknown[], avisos: [] as { heading: string; paragraphs: string[]; dedupeKey: string }[] }));
 vi.mock('../src/brandmail', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/brandmail')>()),
   canSendMail: () => true,
-  sendBrandMail: async (m: unknown) => {
+  sendBrandMail: async (m: { attachments?: unknown[] }) => {
+    if ((m.attachments?.length ?? 0) > transporte.maxAdjuntos) return { ok: false as const, error: 'Demasiados adjuntos.' };
     correo.enviados.push(m);
     return { ok: true as const };
   },
@@ -27,7 +30,7 @@ import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
 import { closeDb, createUser, initDb, insertApiToken, insertPortalKey, negocioAll, negocioGet, negocioRun } from '../src/db';
-import { DocumentoRow, borrarFirmaTitular, eventosDe, firmasDe, guardarCasos, guardarFirmaTitular, leerFichero, registroIntegro } from '../src/documentos';
+import { DocumentoRow, borrarFirmaTitular, documentosTick, eventosDe, firmasDe, guardarCasos, guardarFirmaTitular, leerFichero, registroIntegro } from '../src/documentos';
 import { crearEsquemaDocumentos } from '../src/documentosesquema';
 import { TOPE_DIARIO, contratosAutomaticosTick } from '../src/firmaautomatica';
 import { activarLegalWeb, sincronizarLegalWeb } from '../src/legalweb';
@@ -204,11 +207,30 @@ describe('al aceptar el presupuesto', () => {
     expect(registroIntegro(d.id)).toBe(true);
     // La firma va dentro del PDF.
     expect((await leerFichero(d.id, 'original')).toString('latin1')).toContain('/XObject << /Firma');
-    const copia = (correo.enviados as Correo[]).filter((c) => c.subject === 'Tu contrato con Nubimio');
-    expect(copia).toHaveLength(1);
-    expect(copia[0].to).toBe(`cliente${n}@negocio.test`);
-    expect(copia[0].paragraphs.join(' ')).toContain(`has aceptado con el presupuesto ${numero}. No tienes que firmar nada más.`);
-    expect(copia[0].attachments!.map((x) => x.filename)).toHaveLength(2);
+    // Un solo correo: el contrato va dentro de la confirmación de la aceptación.
+    const enviados = correo.enviados as Correo[];
+    expect(enviados.filter((c) => c.subject === 'Tu contrato con Nubimio')).toHaveLength(0);
+    const [confirmacion, ...otras] = enviados.filter((c) => c.to === `cliente${n}@negocio.test`);
+    expect(otras).toHaveLength(0);
+    expect(confirmacion.subject).toBe(`Presupuesto ${numero} aceptado · Nubimio`);
+    expect(confirmacion.paragraphs.join(' ')).toContain('una copia del contrato que has aceptado con este presupuesto');
+    const nombres = confirmacion.attachments!.map((x) => x.filename);
+    expect(nombres.filter((f) => f.startsWith(d.referencia))).toHaveLength(2);
+  });
+
+  it('si la confirmación no admite tantos adjuntos, sale sin el contrato y la copia va aparte', async () => {
+    transporte.maxAdjuntos = 2;
+    try {
+      const { ws, numero } = await aceptar();
+      await vi.waitFor(() => expect((correo.enviados as Correo[]).map((c) => c.subject)).toContain(`Presupuesto ${numero} aceptado · Nubimio`));
+      await vi.waitFor(() => expect(negocioGet('SELECT 1 FROM aceptaciones_por_confirmar')).toBeUndefined());
+      expect(contratos(ws)[0]).toMatchObject({ estado: 'firmado', copia_pendiente: 1 });
+      await documentosTick();
+      expect(contratos(ws)[0]).toMatchObject({ copia_pendiente: 0 });
+      expect((correo.enviados as Correo[]).filter((c) => c.subject === 'Tu contrato con Nubimio')).toHaveLength(1);
+    } finally {
+      transporte.maxAdjuntos = Infinity;
+    }
   });
 
   it('una empresa, solo si la casilla declara que puede representarla', async () => {
