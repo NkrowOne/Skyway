@@ -77,6 +77,7 @@ import { DATO_RETIRADO, motivoReservado, retirarDatos } from '../src/whatsapppri
 import { SERVICIOS_CHAT, historialDe } from '../src/whatsappservicios';
 import { encolarSalida, finDelSilencio, guardarAjustesWhatsapp, leerAjustesWhatsapp, lineaWhatsapp, normalizarTelefono, telefonoEnmascarado } from '../src/whatsappavisos';
 import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
+import { plantillasAprobadas } from './plantillaswhatsapp';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
 type Json = any;
@@ -209,6 +210,8 @@ function firmar(cuerpo: string, secreto = SECRETO_APP): string {
 interface MsgPrueba {
   texto?: string;
   boton?: string;
+  /** El botón de una plantilla. */
+  dePlantilla?: boolean;
   lista?: boolean;
   cita?: string;
   /** Milisegundos (por defecto, ahora). */
@@ -221,7 +224,10 @@ interface MsgPrueba {
 function mensaje(waId: string, m: MsgPrueba = {}, wamidDado?: string, secreto = SECRETO_APP) {
   const id = wamidDado ?? `wamid.p${++nWamid}`;
   const raw: Record<string, unknown> = { from: waId, id, timestamp: String(Math.floor((m.ts ?? Date.now()) / 1000)) };
-  if (m.boton) {
+  if (m.boton && m.dePlantilla) {
+    raw.type = 'button';
+    raw.button = { text: m.boton, payload: m.boton };
+  } else if (m.boton) {
     raw.type = 'interactive';
     raw.interactive = m.lista ? { type: 'list_reply', list_reply: { id: m.boton, title: 'Opción' } } : { type: 'button_reply', button_reply: { id: m.boton, title: 'Botón' } };
   } else {
@@ -606,11 +612,21 @@ describe('derivación, cola de salida y PIN', () => {
     expect(r.json).toEqual({ ok: true });
     const conv = negocioGet<{ estado: string }>("SELECT estado FROM whatsapp_conversations WHERE wa_id = '34600112233'")!;
     expect(conv.estado).toBe('persona');
-    const s = await call('GET', '/api/whatsapp/bot/salida?limite=20', bot());
-    const aviso = s.json.mensajes.find((m: Json) => m.texto.includes('Quiere cambiar el diseño'));
-    expect(aviso.waId).toBe(ADMIN_WA);
-    // Eduardo no ha escrito en 24 h: va como plantilla, sin los saltos de línea que Meta rechaza.
-    expect(aviso.plantilla).toEqual({ nombre: 'aviso_nubimio', idioma: 'es', variables: [aviso.texto.replace(/\n+/g, ' · ')] });
+    // Eduardo no ha escrito en 24 h. Sin una plantilla de servicio, el aviso espera y no detiene a los demás.
+    const salida = async () => (await call('GET', '/api/whatsapp/bot/salida?limite=20', bot())).json.mensajes as Json[];
+    const paraEduardo = async () => (await salida()).filter((m) => m.waId === ADMIN_WA);
+    plantillasAprobadas([]);
+    expect(await paraEduardo()).toEqual([]);
+    // Con ella, una sola llamada para todos los avisos, sin su contenido.
+    plantillasAprobadas();
+    const llamada = await paraEduardo();
+    expect(llamada.map((m) => m.plantilla)).toEqual([{ nombre: 'nubimio_avisos', idioma: 'es', variables: [] }]);
+    await call('POST', `/api/whatsapp/bot/salida/${llamada[0].id}`, bot(), { estado: 'enviado', wamid: 'wamid.llamada' });
+    expect(await paraEduardo()).toEqual([]);
+    // Al pulsar el botón se abre el chat y los avisos salen como mensajes normales.
+    await call('POST', '/api/whatsapp/bot/entrada', bot(), { ...mensaje(ADMIN_WA, { boton: 'Ver los avisos', dePlantilla: true }, 'wamid.abre'), tipo: 'boton', texto: 'Ver los avisos', botonId: 'Ver los avisos' });
+    const aviso = (await paraEduardo()).find((m) => m.texto.includes('Quiere cambiar el diseño'))!;
+    expect(aviso.plantilla).toBeUndefined();
     avisoId = aviso.id;
     // Reservado: una segunda lectura no lo vuelve a dar.
     const s2 = await call('GET', '/api/whatsapp/bot/salida', bot());
@@ -620,6 +636,9 @@ describe('derivación, cola de salida y PIN', () => {
     const b = await call('GET', '/api/whatsapp/conversaciones', sesion());
     expect(b.json.conversaciones[0].estado).toBe('persona');
     expect(b.json.pendientes).toBe(1);
+    // Lo mismo que cuenta la bandeja, que no incluye el número de la administración.
+    expect(b.json.recuento).toEqual((await call('GET', '/api/whatsapp/bandeja', sesion())).json.recuento);
+    expect(b.json.recuento.por_responder).toBe(1);
   });
 
   it('el PIN: solo el número de Eduardo, y la consulta lo exige salvo «pendientes»', async () => {
@@ -650,6 +669,90 @@ describe('derivación, cola de salida y PIN', () => {
     const conv = negocioGet<{ id: string }>("SELECT id FROM whatsapp_conversations WHERE wa_id = '34600112233'")!;
     expect((await call('POST', '/api/whatsapp/bot/admin/cerrar', bot(), { ...mensaje(ADMIN_WA, { boton: `cerrar:${conv.id}` }), conversacionId: conv.id })).status).toBe(200);
     expect(negocioGet<{ estado: string }>('SELECT estado FROM whatsapp_conversations WHERE id = ?', conv.id)!.estado).toBe('bot');
+  });
+
+  describe('menú de la administración', () => {
+    const consulta = (que: string, m: MsgPrueba, codigo?: string) => call('POST', '/api/whatsapp/bot/admin/consulta', bot(), { ...mensaje(ADMIN_WA, m), que, ...(codigo ? { codigo } : {}) });
+    const cerrarPin = () => negocioRun("DELETE FROM whatsapp_bloqueos WHERE tipo = 'pin_vigente'");
+    const pin = () => call('POST', '/api/whatsapp/bot/admin/pin', bot(), { ...mensaje(ADMIN_WA, { texto: '246810' }), pin: '246810' });
+
+    it('el resumen son recuentos y no pide el PIN; lo demás, sí, con el mismo mensaje después de escribirlo', async () => {
+      cerrarPin();
+      const r = await consulta('resumen', { texto: 'Hola' });
+      expect(r.status, r.raw).toBe(200);
+      expect(r.json.texto).toMatch(/por cobrar/);
+      expect(r.raw).not.toMatch(/€|Ruiz|Gómez/);
+      // El botón de la plantilla que le avisa también lo abre.
+      expect((await consulta('resumen', { boton: 'Ver los avisos', dePlantilla: true })).status).toBe(200);
+      const pedida = { ...mensaje(ADMIN_WA, { boton: 'admin:impagadas', lista: true }), que: 'impagadas' };
+      expect((await call('POST', '/api/whatsapp/bot/admin/consulta', bot(), pedida)).json.code).toBe('pin_requerido');
+      expect((await pin()).json.resultado).toBe('ok');
+      const f = await call('POST', '/api/whatsapp/bot/admin/consulta', bot(), pedida);
+      expect(f.status, f.raw).toBe(200);
+      expect(f.json.filas[0]).toMatchObject({ id: `admin:cliente:${wsA.client_code}`, titulo: 'Panadería Ruiz' });
+      // Una vez cada mensaje.
+      expect((await call('POST', '/api/whatsapp/bot/admin/consulta', bot(), pedida)).status).toBe(409);
+    });
+
+    it('solo hace lo que dice el mensaje firmado, y solo el número de la administración', async () => {
+      for (const [que, m, codigo] of [
+        ['saldo', { boton: 'admin:altas' }, undefined],
+        ['cliente', { boton: `admin:cliente:${wsA.client_code}` }, wsB.client_code],
+        ['cliente', { texto: 'Hola' }, wsB.client_code],
+        ['buscar', { texto: 'panadería' }, 'taller'],
+        ['conversacion', { texto: 'conversación' }, 'wac_x'],
+        ['conversacion', { boton: 'admin:conversacion:otra' }, 'wac_x'],
+      ] as const) {
+        expect((await consulta(que, m, codigo ?? undefined)).json.code, `${que} ${codigo}`).toBe('prueba_no_corresponde');
+      }
+      expect((await call('POST', '/api/whatsapp/bot/admin/consulta', bot(), { ...mensaje('34600112233', { texto: 'Hola' }), que: 'resumen' })).status).toBe(404);
+    });
+
+    it('busca por nombre, correo o código, sin tildes; uno solo abre su ficha con el enlace al panel', async () => {
+      savePortalSettings({ publicUrl: 'https://nubimio.test' });
+      for (const t of ['panaderia', 'MARIA@ruiz.test', String(wsA.client_code)]) {
+        const r = await consulta('buscar', { texto: `busca ${t}` }, t);
+        expect(r.json.texto, r.raw).toContain('*Panadería Ruiz*');
+        expect(r.json.enlace).toEqual({ titulo: 'Abrir su ficha', url: `https://nubimio.test/panel/clientes/${wsA.id}` });
+      }
+      const varios = await consulta('buscar', { texto: 'test' }, 'test');
+      expect(varios.json.filas.map((f: Json) => f.id)).toEqual(expect.arrayContaining([`admin:cliente:${wsA.client_code}`, `admin:cliente:${wsB.client_code}`]));
+      expect((await consulta('buscar', { texto: 'zzz' }, 'zzz')).json.texto).toContain('No hay ningún cliente');
+    });
+
+    it('todas las opciones contestan, dentro de lo que admite WhatsApp', async () => {
+      for (const que of ['pendientes', 'presupuestos', 'solicitudes', 'altas', 'saldo']) {
+        const r = await consulta(que, { boton: `admin:${que}`, lista: true });
+        expect(r.status, r.raw).toBe(200);
+        expect(r.json.texto.length).toBeLessThan(1024);
+        expect((r.json.filas ?? []).length).toBeLessThan(10);
+        if (r.json.enlace) expect(r.json.enlace.titulo.length).toBeLessThanOrEqual(20);
+      }
+    });
+
+    it('una conversación se abre desde la lista, sale por la cola y se contesta citándola', async () => {
+      const wa = '34600112233';
+      await call('POST', '/api/whatsapp/bot/entrada', bot(), { ...mensaje(wa, { texto: 'Quiero cambiar el horario' }), tipo: 'texto', texto: 'Quiero cambiar el horario' });
+      await call('POST', '/api/whatsapp/bot/derivar', bot(), { ...mensaje(wa), motivo: 'Pide una persona' });
+      const fila = (await consulta('pendientes', { texto: 'pendientes' })).json.filas.find((f: Json) => f.titulo === 'Panadería Ruiz');
+      expect(fila).toMatchObject({ descripcion: 'Pide una persona' });
+      cerrarPin();
+      const id = fila.id.slice('admin:conversacion:'.length);
+      expect((await consulta('conversacion', { boton: fila.id, lista: true }, id)).json.code).toBe('pin_requerido');
+      await pin();
+      const r = await consulta('conversacion', { boton: fila.id, lista: true }, id);
+      expect(r.json, r.raw).toMatchObject({ encolado: true });
+      const cola = (await call('GET', '/api/whatsapp/bot/salida?limite=50', bot())).json.mensajes as Json[];
+      const m = cola.find((x) => x.waId === ADMIN_WA && x.texto.includes('Cliente: Quiero cambiar el horario'))!;
+      expect(m.plantilla).toBeUndefined();
+      expect(m.texto.length).toBeLessThan(1024);
+      expect(m.botones).toEqual([{ id: `cerrar:${id}`, titulo: 'Volver al asistente' }]);
+      await call('POST', `/api/whatsapp/bot/salida/${m.id}`, bot(), { estado: 'enviado', wamid: 'wamid.abierta' });
+      const resp = await call('POST', '/api/whatsapp/bot/admin/responder', bot(), { ...mensaje(ADMIN_WA, { texto: 'Ya está cambiado.', cita: 'wamid.abierta' }), citaWamid: 'wamid.abierta', texto: 'Ya está cambiado.' });
+      expect(resp.status, resp.raw).toBe(200);
+      expect(salidaPara(wa).at(-1)?.texto).toBe('Equipo de Nubimio: Ya está cambiado.');
+      expect((await call('POST', '/api/whatsapp/bot/admin/cerrar', bot(), { ...mensaje(ADMIN_WA, { boton: `cerrar:${id}` }), conversacionId: id })).status).toBe(200);
+    });
   });
 
   it('responder con la conversación del propio Eduardo no envía nada', async () => {
@@ -991,6 +1094,11 @@ describe('PIN de la administración nunca en claro', () => {
     expect(r.status, r.raw).toBe(200);
     const guardado = negocioGet<{ texto: string }>('SELECT texto FROM whatsapp_messages WHERE wamid = ?', m.wamid)!;
     expect(guardado.texto).toBe('pin ······');
+    for (const texto of ['pin246810', 'mi pin:246810']) {
+      const junto = mensaje(ADMIN_WA, { texto });
+      await call('POST', '/api/whatsapp/bot/entrada', bot(), { ...junto, tipo: 'texto', texto });
+      expect(negocioGet<{ texto: string }>('SELECT texto FROM whatsapp_messages WHERE wamid = ?', junto.wamid)!.texto).toBe('pin ······');
+    }
     const soloCifras = mensaje(ADMIN_WA, { texto: '246810' });
     await call('POST', '/api/whatsapp/bot/entrada', bot(), { ...soloCifras, tipo: 'texto', texto: '246810' });
     expect(negocioGet<{ texto: string }>('SELECT texto FROM whatsapp_messages WHERE wamid = ?', soloCifras.wamid)!.texto).toBe('pin ······');
@@ -1361,6 +1469,9 @@ describe('consentimiento por número y destino de la cola', () => {
     const respuesta = encolar(uno, 'respuesta');
     const nuevoAdmin = '34677710110';
     const nuevo = encolar(nuevoAdmin, 'aviso_admin');
+    // Han escrito hace poco: sus avisos salen sin plantilla.
+    for (const w of [dos, nuevoAdmin]) await entrada(w, 'Hola');
+    plantillasAprobadas();
     try {
       guardarAjustesWhatsapp({ ...ajustes, activo: false });
       expect(tomarSalida(50)).toEqual([]);
@@ -1390,6 +1501,8 @@ describe('confirmación durable de las reservas de salida v2', () => {
     expect(m?.envioId).toBeTruthy();
     return m!.envioId!;
   };
+
+  beforeAll(() => plantillasAprobadas());
 
   it('tras reinicio y vencimiento, una salida sin confirmación no se reenvía; solo su reserva admite el ACK tardío', async () => {
     const id = generar();

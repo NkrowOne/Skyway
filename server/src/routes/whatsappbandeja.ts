@@ -14,7 +14,6 @@ import { currentUser, requireAdmin, requireSession } from '../auth';
 import { WhatsappError, mensajesDe } from '../whatsapp';
 import { borrarArchivo, conArchivos, leerArchivo } from '../whatsapparchivos';
 import {
-  CLAVES_PLANTILLA,
   MONTONES,
   borrarNota,
   cambiarEstado,
@@ -29,6 +28,7 @@ import {
   mantenerAbierta,
   marcarLeida,
 } from '../whatsappbandeja';
+import { CLAVES_PLANTILLA } from '../whatsappplantillas';
 import { ajustesBandejaSchema, guardarAjustesBandeja, guardarRespuestasRapidas, leerAjustesBandeja, respuestasRapidas, respuestasRapidasSchema } from '../whatsappbandejaajustes';
 
 function parse<S extends z.ZodTypeAny>(schema: S, valor: unknown): z.infer<S> {

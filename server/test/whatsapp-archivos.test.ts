@@ -137,7 +137,7 @@ describe('descarga', () => {
     vi.stubGlobal('fetch', async (u: string, o: RequestInit) => (await espera, normal(u, o)));
     const wamid = `wamid.b${++n}`;
     const r = await call('POST', '/api/whatsapp/bot/entrada', { authorization: `Bearer ${claveBot}` }, {
-      waId: WA, wamid, tipo: 'otro', prueba: prueba(wamid, { type: 'image', image: { id: '777', mime_type: 'image/svg+xml', caption: 'El horario nuevo' } }),
+      waId: WA, wamid, tipo: 'otro', prueba: prueba(wamid, { type: 'image', image: { id: '90919293949596979', mime_type: 'image/svg+xml', caption: 'El horario nuevo' } }),
     });
     expect(r.status).toBe(200);
     const conv = r.json().conversacion.id;
@@ -145,10 +145,10 @@ describe('descarga', () => {
     expect(pendiente).toMatchObject({ texto: 'El horario nuevo', archivo: { clase: 'imagen', estado: 'pendiente', tipo: null } });
     soltar();
     await vi.waitFor(async () => expect((await call('GET', `/api/whatsapp/bandeja/${conv}`)).json().mensajes[0].archivo).toMatchObject({ estado: 'guardado', tipo: 'image/jpeg' }));
-    expect(pedidas.map((p) => p.url)).toEqual([expect.stringMatching(/^https:\/\/graph\.facebook\.com\/v[\d.]+\/777\?phone_number_id=555$/), LOOKASIDE]);
+    expect(pedidas.map((p) => p.url)).toEqual([expect.stringMatching(/^https:\/\/graph\.facebook\.com\/v[\d.]+\/90919293949596979\?phone_number_id=555$/), LOOKASIDE]);
     expect(pedidas.every((p) => p.autorizacion === `Bearer ${TOKEN}` && p.redirect === 'error')).toBe(true);
     const cuerpo = JSON.stringify((await call('GET', `/api/whatsapp/bandeja/${conv}`)).json());
-    for (const secreto of [TOKEN, '777', 'lookaside', 'sha256']) expect(cuerpo).not.toContain(secreto);
+    for (const secreto of [TOKEN, '90919293949596979', 'lookaside', 'sha256']) expect(cuerpo).not.toContain(secreto);
   });
 
   it('un «no» debajo de una imagen registra la baja de un negocio con propuesta', async () => {

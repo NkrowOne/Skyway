@@ -65,13 +65,20 @@ espera 'los demás siguen entrando' 200 "$(codigo 2001:db8:1::2 "$SERVIDOR6/")"
 
 echo 'El tope de visitas, por /64'
 seq 1500 | sed "s#.*#url = \"$SERVIDOR6/\"\noutput = /dev/null#" > "$tmp/rafaga"
-ip netns exec visitante curl -gsk --noproxy '*' -m 30 --interface 2001:db8:1::2 --parallel --parallel-max 50 -K "$tmp/rafaga" -w '%{http_code}\n' > "$tmp/codigos" 2>/dev/null &
+# La ráfaga se repite mientras consultan los otros dos: en una máquina rápida, una sola dura décimas de
+# segundo y el vecino podía llegar cuando el cupo ya se había repuesto.
+( while [[ ! -e "$tmp/basta" ]]; do
+    ip netns exec visitante curl -gsk --noproxy '*' -m 30 --interface 2001:db8:1::2 --parallel --parallel-max 50 -K "$tmp/rafaga" -w '%{http_code}\n' 2>/dev/null || true
+  done ) > "$tmp/codigos" &
 rafaga=$!
-vecino=''; otro=''
-while kill -0 "$rafaga" 2>/dev/null; do
+vecino=''; otro=''; consultas=0; fin=$((SECONDS + 20))
+until (( SECONDS >= fin )) || { [[ -n "$vecino" ]] && (( consultas >= 5 )); }; do
   if [[ "$(codigo 2001:db8:1::3 "$SERVIDOR6/")" == 429 ]]; then vecino=si; fi
   if [[ "$(codigo 2001:db8:2::2 "$SERVIDOR6/")" == 429 ]]; then otro=si; fi
+  consultas=$((consultas + 1))
 done
+touch "$tmp/basta"
+wait "$rafaga"
 if grep -q 429 "$tmp/codigos"; then bien "una inundación se frena ($(sort "$tmp/codigos" | uniq -c | xargs))"; else mal 'el tope no actúa'; fi
 if [[ -n "$vecino" ]]; then bien 'cambiar de dirección dentro de la misma conexión no lo evita'; else mal 'otra dirección del mismo /64 se salta el tope'; fi
 if [[ -z "$otro" ]]; then bien 'a otro visitante no le afecta'; else mal 'el tope alcanza a otro visitante'; fi

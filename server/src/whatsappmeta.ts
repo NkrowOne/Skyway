@@ -15,25 +15,45 @@
  * se repite el código, no su mensaje, que puede llevar parte de la petición.
  */
 import { asegurarVerifyToken, leerAjustesWhatsapp, secretosWhatsapp } from './whatsappavisos';
+import { PLANTILLAS_MENSAJE, estadoPlantillas, guardarEstadoPlantillas } from './whatsappplantillas';
 
 const GRAPH = 'https://graph.facebook.com';
 const PLAZO_MS = 15_000;
-export const PLANTILLA_AVISO = 'aviso_nubimio';
 /** Lo que contesta una persona pasadas 24 horas: también a quien no tiene cuenta, así que no habla de «tu servicio». */
 export const PLANTILLA_RESPUESTA = 'respuesta_nubimio';
-const PLANTILLAS = [
-  { nombre: PLANTILLA_AVISO, texto: 'Tienes un aviso de Nubimio sobre tu servicio:\n\n{{1}}\n\nSi necesitas algo, responde a este mensaje.', ejemplo: 'La factura F-2027-0012 vence el 15 de enero.' },
+/** A la administración: abre el chat, y los avisos salen después como mensajes normales. */
+export const PLANTILLA_ADMINISTRACION = 'nubimio_avisos';
+export const BOTON_AVISOS = 'Ver los avisos';
+
+interface PlantillaMeta {
+  nombre: string;
+  texto: string;
+  ejemplo?: string;
+  boton?: string;
+}
+/**
+ * Las de la administración y el equipo; las de los clientes, en `PLANTILLAS_MENSAJE`
+ * (`whatsappplantillas.ts`). Meta trata como publicidad un texto que no dice de qué
+ * es, y la cobra más cara: el texto va cerrado y solo cambia el código de la cuenta.
+ */
+const PLANTILLAS: readonly PlantillaMeta[] = [
   { nombre: PLANTILLA_RESPUESTA, texto: 'El equipo de Nubimio ha respondido a tu consulta:\n\n{{1}}\n\nPuedes responder en este chat.', ejemplo: 'El cambio de horario ya se ha publicado en tu web.' },
-] as const;
+  { nombre: PLANTILLA_ADMINISTRACION, texto: `Administración de Nubimio: hay avisos de tu cuenta pendientes de revisar. Pulsa «${BOTON_AVISOS}» para leerlos en este chat.`, boton: BOTON_AVISOS },
+  ...Object.values(PLANTILLAS_MENSAJE).map((p) => ({ nombre: p.nombre, texto: p.texto, ejemplo: 'Panadería Sol' })),
+];
 /** Lo que el bot necesita del token. */
 const PERMISOS = ['whatsapp_business_messaging', 'whatsapp_business_management'];
 const DIA_MS = 86_400_000;
 /** Alemania: donde Meta guarda los mensajes en la Unión Europea. */
 const REGION = 'DE';
+/** Error de Meta al registrar con un PIN que no es el del número. */
+const PIN_DISTINTO = 133005;
+/** Estado de un número retirado. Su `platform_type` puede seguir en CLOUD_API: no dice si está en marcha. */
+const RETIRADO = 'DISCONNECTED';
 
 export type EstadoPunto = 'bien' | 'falta' | 'aviso';
 export interface Punto {
-  id: 'datos' | 'token' | 'secreto' | 'numero' | 'almacenamiento' | 'webhook' | 'suscripcion' | 'plantilla';
+  id: 'datos' | 'token' | 'secreto' | 'numero' | 'nombre' | 'almacenamiento' | 'webhook' | 'suscripcion' | 'plantilla';
   titulo: string;
   estado: EstadoPunto;
   detalle: string;
@@ -133,10 +153,23 @@ async function enAlemania(c: Contexto): Promise<{ si: boolean } | { si: null; co
   return { si: cadena(s.status).toUpperCase() === 'IN_COUNTRY_STORAGE_ENABLED' && cadena(s.data_localization_region) === REGION };
 }
 
+/** Hasta que Meta aprueba el nombre, en la lista de chats de los clientes sale el teléfono. */
+function puntoNombre(estado: string, limite: string): Punto {
+  const base = { id: 'nombre', titulo: 'Nombre en los chats' } as const;
+  const clientes = /^TIER_(\d+K?|UNLIMITED)$/.exec(limite)?.[1];
+  const tope = clientes ? ` Límite actual: ${clientes === 'UNLIMITED' ? 'sin límite de' : clientes.replace('K', '.000')} clientes nuevos al día.` : '';
+  if (estado === 'APPROVED') return { ...base, estado: 'bien', detalle: `Aprobado por Meta.${tope}` };
+  if (estado === 'DECLINED' || estado === 'REJECTED') return { ...base, estado: 'falta', detalle: `Meta lo ha rechazado. Revísalo en el administrador de WhatsApp.${tope}` };
+  return { ...base, estado: 'aviso', detalle: `Meta todavía no lo ha aprobado (estado: ${/^[A-Z_]{1,40}$/.test(estado) ? estado : 'desconocido'}). Mientras tanto, se muestra el teléfono.${tope}` };
+}
+
 async function mirarNumero(c: Contexto): Promise<Punto[]> {
   const titulo = 'Número';
-  const [n, enCuenta, guardado] = await Promise.all([
+  const [n, nombre, limite, enCuenta, guardado] = await Promise.all([
     graph(c.version, `${c.phoneNumberId}?fields=status,platform_type`, c.token),
+    // Aparte: si Meta cambia uno de estos campos, el resto se sigue comprobando.
+    graph(c.version, `${c.phoneNumberId}?fields=name_status`, c.token),
+    graph(c.version, `${c.phoneNumberId}?fields=whatsapp_business_manager_messaging_limit`, c.token),
     graph(c.version, `${c.wabaId}/phone_numbers?fields=id&limit=100`, c.token),
     enAlemania(c),
   ]);
@@ -147,6 +180,7 @@ async function mirarNumero(c: Contexto): Promise<Punto[]> {
     puntos.push({ id: 'numero', titulo, estado: 'falta', detalle: 'El número no pertenece a la cuenta indicada. Revisa los dos identificadores.' });
   } else if (estado === 'CONNECTED') {
     puntos.push({ id: 'numero', titulo, estado: 'bien', detalle: 'Registrado y listo para enviar y recibir.' });
+    puntos.push(puntoNombre(nombre.ok ? cadena(nombre.datos.name_status) : '', limite.ok ? cadena(limite.datos.whatsapp_business_manager_messaging_limit) : ''));
   } else {
     puntos.push({ id: 'numero', titulo, estado: 'aviso', detalle: `Todavía no está preparado para su uso (estado de Meta: ${/^[A-Z_]{1,40}$/.test(estado) ? estado : 'desconocido'}).` });
   }
@@ -178,11 +212,51 @@ async function mirarSuscripcion(c: Contexto): Promise<Punto> {
   return unida ? { ...base, estado: 'bien', detalle: 'La aplicación recibe los avisos de esta cuenta.' } : { ...base, estado: 'falta', detalle: 'La aplicación no recibe los avisos de esta cuenta.' };
 }
 
-/** Las dos plantillas, o el fallo al leerlas. */
-async function leerPlantillas(c: Contexto): Promise<{ ok: true; plantillas: (Json | undefined)[] } | { ok: false; codigo: number | null }> {
+type Cuenta = Pick<Contexto, 'version' | 'token' | 'wabaId'>;
+
+/** Las plantillas, o el fallo al leerlas. Anota cuáles se pueden utilizar. */
+async function leerPlantillas(c: Cuenta): Promise<{ ok: true; plantillas: (Json | undefined)[] } | { ok: false; codigo: number | null }> {
   const r = await graph(c.version, `${c.wabaId}/message_templates?name=nubimio&fields=name,status,language,category&limit=50`, c.token);
+  if (!r.ok) return r;
   // El filtro de Meta busca por parte del nombre: se compara entero.
-  return r.ok ? { ok: true, plantillas: PLANTILLAS.map((p) => lista(r.datos.data).find((x) => x.name === p.nombre && x.language === 'es')) } : r;
+  const plantillas = PLANTILLAS.map((p) => lista(r.datos.data).find((x) => x.name === p.nombre && x.language === 'es'));
+  guardarEstadoPlantillas({ ...estadoPlantillas(), revisado: Date.now(), utiles: PLANTILLAS.filter((_, i) => plantillas[i]?.status === 'APPROVED' && plantillas[i]?.category === 'UTILITY').map((p) => p.nombre) });
+  return { ok: true, plantillas };
+}
+
+const crearPlantilla = (c: Cuenta, p: PlantillaMeta): Promise<Respuesta> =>
+  graph(c.version, `${c.wabaId}/message_templates`, c.token, {
+    name: p.nombre,
+    language: 'es',
+    category: 'UTILITY',
+    components: [
+      { type: 'BODY', text: p.texto, ...(p.ejemplo ? { example: { body_text: [[p.ejemplo]] } } : {}) },
+      ...(p.boton ? [{ type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: p.boton }] }] : []),
+    ],
+  });
+
+const CADA_HORA_MS = 3_600_000;
+
+/**
+ * Cada hora: qué plantillas admite Meta como de servicio, porque puede cambiarlas
+ * de categoría, y de precio, sin preguntar. Crea las que faltan, cada una una sola
+ * vez: si Meta no la admite, la revisa una persona.
+ */
+export async function vigilarPlantillas(ahora = Date.now()): Promise<void> {
+  const a = leerAjustesWhatsapp();
+  const { token } = secretosWhatsapp();
+  if (!a.activo || !token || !a.wabaId || ahora - estadoPlantillas().revisado < CADA_HORA_MS) return;
+  const c: Cuenta = { version: a.graphVersion, token, wabaId: a.wabaId };
+  const r = await leerPlantillas(c);
+  if (!r.ok) return;
+  for (const [i, p] of PLANTILLAS.entries()) {
+    const marca = `${a.wabaId}:${p.nombre}`;
+    const e = estadoPlantillas();
+    if (r.plantillas[i] || e.creadas.includes(marca)) continue;
+    // Antes de enviarla: una respuesta perdida no la crea dos veces.
+    guardarEstadoPlantillas({ ...e, creadas: [...e.creadas, marca] });
+    await crearPlantilla(c, p);
+  }
 }
 
 async function mirarPlantilla(c: Contexto): Promise<Punto> {
@@ -193,10 +267,10 @@ async function mirarPlantilla(c: Contexto): Promise<Punto> {
   if (plantillas.some((p) => p && p.status !== 'APPROVED' && p.status !== 'PENDING')) return { ...base, estado: 'falta', detalle: 'Meta no ha aprobado alguna. Revísala en el administrador de WhatsApp.' };
   const faltan = plantillas.filter((p) => !p).length;
   if (faltan) return { ...base, estado: 'falta', detalle: faltan === plantillas.length ? 'No están creadas.' : 'Falta crear una.' };
+  const publicidad = PLANTILLAS.filter((_, k) => plantillas[k]?.category !== 'UTILITY').map((p) => p.nombre);
+  if (publicidad.length) return { ...base, estado: 'aviso', detalle: `Meta considera publicidad ${publicidad.join(', ')}. Skyway no la envía.` };
   if (plantillas.some((p) => p?.status === 'PENDING')) return { ...base, estado: 'aviso', detalle: 'En revisión por Meta.' };
-  return plantillas.every((p) => p?.category === 'UTILITY')
-    ? { ...base, estado: 'bien', detalle: 'Aprobadas por Meta.' }
-    : { ...base, estado: 'aviso', detalle: 'Aprobadas, pero Meta no las considera de servicio: pueden tener otro precio.' };
+  return { ...base, estado: 'bien', detalle: 'Aprobadas por Meta.' };
 }
 
 async function mirarTodo(puntos: Punto[], ctx: Contexto): Promise<Punto[]> {
@@ -238,16 +312,7 @@ export async function prepararMeta(webhookUrl: string | null): Promise<{ puntos:
   if (creadas.ok) {
     for (const [i, p] of PLANTILLAS.entries()) {
       if (creadas.plantillas[i]) continue;
-      await hacer(
-        'plantilla',
-        'No se ha podido crear una plantilla.',
-        graph(ctx.version, `${ctx.wabaId}/message_templates`, ctx.token, {
-          name: p.nombre,
-          language: 'es',
-          category: 'UTILITY',
-          components: [{ type: 'BODY', text: p.texto, example: { body_text: [[p.ejemplo]] } }],
-        }),
-      );
+      await hacer('plantilla', 'No se ha podido crear una plantilla.', crearPlantilla(ctx, p));
     }
   }
   return { puntos: await mirarTodo(puntos, ctx), hechos, errores };
@@ -265,8 +330,11 @@ export async function registrarNumero(pin: string, webhookUrl: string | null): P
   const n = await graph(ctx.version, `${ctx.phoneNumberId}?fields=status,code_verification_status,platform_type`, ctx.token);
   if (!n.ok) return fin(false, `No se puede leer el número. ${fallo(n)}`);
   // Solo un número que todavía no está en ninguna API: registrar otra vez uno en marcha lo interrumpe.
-  if (n.datos.platform_type !== 'NOT_APPLICABLE' || n.datos.status === 'CONNECTED') return fin(false, 'El número ya está registrado. No se ha cambiado nada.');
-  if (n.datos.code_verification_status !== 'VERIFIED') return fin(false, 'Verifica antes el número en Meta con el código que recibe por SMS o por llamada.');
+  const retirado = n.datos.status === RETIRADO;
+  const libre = retirado || (n.datos.platform_type === 'NOT_APPLICABLE' && n.datos.status !== 'CONNECTED');
+  if (!libre) return fin(false, 'El número ya está registrado. No se ha cambiado nada.');
+  // Uno retirado ya se verificó en su día y Meta no lo pide otra vez; si lo pidiera, lo dice al registrarlo.
+  if (!retirado && n.datos.code_verification_status !== 'VERIFIED') return fin(false, 'Verifica antes el número en Meta con el código que recibe por SMS o por llamada.');
   let alemania = await enAlemania(ctx);
   if (alemania.si === false) {
     const r = await graph(ctx.version, `${ctx.phoneNumberId}/settings`, ctx.token, {
@@ -276,7 +344,10 @@ export async function registrarNumero(pin: string, webhookUrl: string | null): P
     alemania = await enAlemania(ctx);
   }
   if (alemania.si !== true) return fin(false, 'Meta no confirma el almacenamiento en Alemania y el número no se ha registrado.');
-  const r = await graph(ctx.version, `${ctx.phoneNumberId}/register`, ctx.token, { messaging_product: 'whatsapp', pin });
+  const registrar = () => graph(ctx.version, `${ctx.phoneNumberId}/register`, ctx.token, { messaging_product: 'whatsapp', pin });
+  let r = await registrar();
+  // El número ya tenía otro PIN, por ejemplo el del asistente de Meta: se fija el que acaba de escribir la persona.
+  if (!r.ok && r.codigo === PIN_DISTINTO && (await graph(ctx.version, ctx.phoneNumberId, ctx.token, { pin })).ok) r = await registrar();
   return r.ok ? fin(true, null) : fin(false, `El almacenamiento está en Alemania, pero no se ha podido registrar el número. ${fallo(r)}`);
 }
 
@@ -290,7 +361,7 @@ export async function retirarNumero(webhookUrl: string | null): Promise<{ puntos
   if (!ctx) return fin(false, 'Completa antes los datos de Meta.');
   const n = await graph(ctx.version, `${ctx.phoneNumberId}?fields=status,platform_type`, ctx.token);
   if (!n.ok) return fin(false, `No se puede leer el número. ${fallo(n)}`);
-  if (n.datos.platform_type !== 'CLOUD_API') return fin(false, 'El número no está registrado. No se ha cambiado nada.');
+  if (n.datos.platform_type !== 'CLOUD_API' || n.datos.status === RETIRADO) return fin(false, 'El número no está registrado. No se ha cambiado nada.');
   const r = await graph(ctx.version, `${ctx.phoneNumberId}/deregister`, ctx.token, {});
   return r.ok ? fin(true, null) : fin(false, `No se ha podido retirar el número. ${fallo(r)}`);
 }
