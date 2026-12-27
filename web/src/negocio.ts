@@ -324,21 +324,22 @@ export interface TrasladoCom {
   dominio: string;
   cuenta: string;
   nombre: string;
-  situacion: keyof typeof TRASLADO_COM_LABEL;
+  situacion: keyof typeof TRASLADO_COM;
   desde: number;
 }
 
-export const TRASLADO_COM_LABEL = {
-  preparando: 'En preparación',
-  otra_cuenta: 'Consta en otra cuenta',
-  por_aceptar: 'Presupuesto por aceptar',
-  por_pagar: 'Por pagar',
-  por_autorizar: 'Por autorizar',
-  codigo: 'Falta el código del cliente',
-  devuelto: 'Pago devuelto',
-  en_duda: 'Pago devuelto en parte o reclamado',
-  solicitado: 'Solicitado a Cloudflare',
-} as const;
+/** En ámbar, lo que espera a la administración. */
+export const TRASLADO_COM = {
+  preparando: { label: 'En preparación', tone: 'info' },
+  otra_cuenta: { label: 'Consta en otra cuenta', tone: 'warn' },
+  por_aceptar: { label: 'Presupuesto por aceptar', tone: 'info' },
+  por_pagar: { label: 'Por pagar', tone: 'info' },
+  por_autorizar: { label: 'Por autorizar', tone: 'warn' },
+  codigo: { label: 'Falta el código del cliente', tone: 'info' },
+  devuelto: { label: 'Pago devuelto', tone: 'warn' },
+  en_duda: { label: 'Pago devuelto en parte o reclamado', tone: 'warn' },
+  solicitado: { label: 'Solicitado a Cloudflare', tone: 'info' },
+} satisfies Record<string, { label: string; tone: Tone }>;
 
 export interface PortalSelfService {
   ai: boolean;

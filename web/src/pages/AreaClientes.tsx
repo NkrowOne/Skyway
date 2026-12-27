@@ -12,7 +12,7 @@ import { ListaRobinson } from '../components/cuenta/ListaRobinson';
 import { VerificacionMovil } from '../components/cuenta/VerificacionMovil';
 import { FirmaAutomatica } from '../components/cuenta/FirmaAutomatica';
 import { Button, Chip, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Modal, Segmented, Skeleton, StatusBadge, Toggle, useFlash, useToast } from '../components/ui';
-import { PortalKey, PortalSelfService, PortalSettings, TRASLADO_COM_LABEL, TrasladoCom, fecha } from '../negocio';
+import { PortalKey, PortalSelfService, PortalSettings, TRASLADO_COM, TrasladoCom, fecha } from '../negocio';
 import { AjustesPresupuestos } from '../components/negocio/AjustesPresupuestos';
 import { AjustesRecomendaciones } from '../components/negocio/Recomendaciones';
 import { useAncla } from '../components/useAncla';
@@ -518,7 +518,7 @@ function TrasladosCom() {
   if (q.isError) return <ErrorState compact title="No se han podido cargar los traslados" error={q.error} onRetry={() => q.refetch()} retrying={q.isFetching} />;
   if (!q.data?.transfers.length) return null;
   return (
-    <div className="flex flex-col gap-2 px-4 py-3">
+    <div className="flex flex-col gap-3 px-4 py-3">
       <span className="min-w-0">
         <span className="block text-sm">Traslados de dominios .com</span>
         <span className="block text-xs text-subtle">Cierra los traslados que no vayan a continuar: el cliente no podrá solicitarlos con ese presupuesto.</span>
@@ -527,10 +527,10 @@ function TrasladosCom() {
         <div key={`${t.cuenta} ${t.dominio}`} className="flex items-center justify-between gap-3">
           <span className="min-w-0">
             <span className="block truncate text-sm" translate="no">{t.dominio}</span>
-            <span className="block text-xs text-subtle">
-              <span className="block truncate">{t.nombre}</span>
-              {TRASLADO_COM_LABEL[t.situacion]} · {fecha(t.desde)}
+            <span className="block truncate text-xs text-subtle">
+              {t.nombre} · {fecha(t.desde)}
             </span>
+            <StatusBadge size="sm" className="mt-1" {...TRASLADO_COM[t.situacion]} />
           </span>
           <Button variant="ghost" size="sm" disabled={cerrar.isPending} onClick={() => setCerrando(t)} aria-label={`Cerrar el traslado de ${t.dominio}`}>
             Cerrar
