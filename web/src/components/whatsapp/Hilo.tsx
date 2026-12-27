@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { AlertTriangle, Bot, FileText, Image as Imagen, Lock, Mic, Sticker, Trash2, UserRound, Video } from 'lucide-react';
 import { cx } from '../../utils';
 import { ConfirmModal, IconoEstado } from '../ui';
@@ -80,6 +80,7 @@ function ArchivoRecibido({ a, conversacionId, onEliminar }: { a: Archivo; conver
   const [eliminar, setEliminar] = useState(false);
   const [borrando, setBorrando] = useState(false);
   const [falla, setFalla] = useState(false);
+  const mini = useRef<HTMLButtonElement>(null);
   const Icono = ICONO[a.clase];
   const url = `/api/whatsapp/bandeja/${encodeURIComponent(conversacionId)}/archivos/${encodeURIComponent(a.id)}`;
   const nombre = nombreDeClase(a);
@@ -139,7 +140,7 @@ function ArchivoRecibido({ a, conversacionId, onEliminar }: { a: Archivo; conver
       <span className="mb-1 flex items-center gap-1.5 px-1 text-xs font-medium text-sub">
         <Icono size={13} aria-hidden /> {nombre}
       </span>
-      <button type="button" onClick={() => setGrande(true)} className="press block overflow-hidden rounded-xl" aria-label={`Ampliar: ${nombre}`}>
+      <button ref={mini} type="button" onClick={() => setGrande(true)} className="press block overflow-hidden rounded-xl" aria-label={`Ampliar: ${nombre}`}>
         <img
           src={url}
           alt={`${nombre} del cliente`}
@@ -153,7 +154,11 @@ function ArchivoRecibido({ a, conversacionId, onEliminar }: { a: Archivo; conver
           imagenes={[{ nombre, url, bytes: a.bytes }]}
           indice={0}
           onIndice={() => undefined}
-          onClose={() => setGrande(false)}
+          // Tras cancelar el borrado, el visor no sabe desde dónde se abrió: el foco vuelve a la miniatura.
+          onClose={() => {
+            setGrande(false);
+            mini.current?.focus();
+          }}
           sinDescarga
           // El visor ocupa la capa superior: se cierra antes de pedir la confirmación.
           onEliminar={() => {
