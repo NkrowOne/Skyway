@@ -24,6 +24,7 @@ import { mailwayProject } from './mailway';
 import { isWorkspaceActive } from './quota';
 import { accionManual } from './routes/services';
 import { claseDeServicio } from './servicioclase';
+import { esWebSubida } from './webestatica';
 import type { DeploymentRow, ProjectRow, ServiceRow, ServiceRuntime, WorkspaceRow } from './types';
 
 /** Antigüedad admitida de la foto de Docker: la misma que las listas del panel. */
@@ -47,6 +48,8 @@ export interface ServicioDeCuenta {
   ultimaPublicacion: { estado: 'correcta' | 'fallida' | 'en_curso'; at: number } | null;
   /** Se puede reiniciar ahora y leer su registro. */
   gestionable: boolean;
+  /** Se pueden ver y cambiar sus archivos (`routes/portalarchivos.ts`). */
+  archivos: boolean;
 }
 
 /** El correo (Mailway) es de la plataforma aunque su proyecto cuelgue de una cuenta. */
@@ -108,6 +111,7 @@ export async function serviciosDeCuenta(workspaceId: string): Promise<ServicioDe
         dominios: [...((s.config as { domains?: string[] }).domains ?? [])],
         ultimaPublicacion: publicacion(d),
         gestionable: clase !== 'database' && !aparte && estado !== 'sin_publicar' && estado !== 'publicando',
+        archivos: !aparte && esWebSubida(s),
       };
     });
   });

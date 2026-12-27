@@ -29,7 +29,11 @@ const RELECTURA_MINIMA_MS = 15_000;
 /** Un aviso por dirección no reconocida y hora en el registro. */
 const AVISO_CADA_MS = 60 * 60_000;
 
+/** Contenedor de la pasarela SFTP (`sftp.ts`). */
+const SFTP_CONTAINER = 'skyway-sftp';
+
 let ipsTraefik = new Set<string>();
+let ipsSftp = new Set<string>();
 let ultimaLectura = 0;
 let enVuelo: Promise<void> | null = null;
 let avisadoSinTraefik = false;
@@ -70,7 +74,7 @@ export function esPrivada(address: string): boolean {
 
 /** Función `trustProxy` de Fastify por defecto: loopback y Traefik, salto a salto. */
 export function confiarEnProxy(address: string, _hop: number): boolean {
-  return esLoopback(address) || ipsTraefik.has(normalizarIp(address));
+  return esLoopback(address) || ipsTraefik.has(normalizarIp(address)) || ipsSftp.has(normalizarIp(address));
 }
 
 /** IP de Traefik conocidas (para las pruebas y el diagnóstico). */
@@ -95,6 +99,14 @@ export function refrescarIpsTraefik(opts: { force?: boolean } = {}): Promise<voi
       const ips = redes
         .flatMap((r) => [r?.IPAddress, r?.GlobalIPv6Address])
         .filter((ip): ip is string => typeof ip === 'string' && ip.length > 0);
+      // La pasarela SFTP también dice la IP de quien conecta: sin esto, el tope de
+      // intentos sería uno solo para todos.
+      const sftp = await dockerQuery
+        .getContainer(SFTP_CONTAINER)
+        .inspect()
+        .then((c) => Object.values(c.NetworkSettings?.Networks ?? {}).map((r) => r?.IPAddress ?? ''))
+        .catch(() => [] as string[]);
+      ipsSftp = new Set(sftp.filter(Boolean).map(normalizarIp));
       ipsTraefik = new Set(ips.map(normalizarIp));
       if (ips.length > 0) avisadoSinTraefik = false;
     } catch (err) {

@@ -64,6 +64,7 @@ import { webdavRoutes } from './routes/webdav';
 // Área de clientes: API del portal (claves skp_), sus ajustes y el salto (SSO) al panel.
 import { portalRoutes } from './routes/portal';
 import { portalAdminRoutes } from './routes/portaladmin';
+import { portalArchivosRoutes } from './routes/portalarchivos';
 import { portalControlRoutes } from './routes/portalcontrol';
 import { portalGestionRoutes } from './routes/portalgestion';
 import { cuentaRoutes } from './routes/cuenta';
@@ -493,6 +494,7 @@ export function buildApp(): FastifyInstance {
   app.register(portalGestionRoutes);
   // Su alojamiento, sus dominios y sus claves de alojamiento.
   app.register(portalControlRoutes);
+  app.register(portalArchivosRoutes);
   app.register(cuentaCorreoRoutes);
   app.register(skywaySsoRoutes);
   // Cuenta Nubimio: el salto al correo con la sesión del panel.

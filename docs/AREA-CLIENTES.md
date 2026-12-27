@@ -1121,3 +1121,32 @@ El remitente es un número, obligatorio para activarla; los envíos se borran a 
 Verificar el móvil no abre ni recupera nada (un SMS se puede desviar duplicando la SIM) y
 no retiene el código de traslado de un dominio. Antes de activarla tiene que estar publicada la
 privacidad que nombra a LabsMobile como encargado (Nubimio #531).
+
+## Archivos de la web (panel y SFTP)
+
+Solo webs estáticas subidas a Skyway (las que monta el alta). Las webs de un repositorio y las tiendas no: su código
+sale del repositorio o de la imagen, y un cambio a mano se perdería.
+
+| Método y ruta (`/api/portal/accounts/:ws/webs/:id/…`) | Qué hace |
+|---|---|
+| `GET archivos?path=` | Entradas, aviso de riesgo, copias, acceso y datos de SFTP |
+| `GET archivo?path=` | Descarga |
+| `POST aceptar` `{acepto:true}` | Aceptación del aviso (quién, cuándo, versión, texto e IP) |
+| `PUT archivo?path=` | Sube (cuerpo sin analizar) |
+| `POST carpeta` · `mover` · `eliminar` · `restaurar` | Cambios |
+| `POST acceso` · `DELETE acceso` | Contraseña de SFTP (se enseña una vez) y revocarla |
+
+- Sin aceptar el aviso no se cambia nada ni se crea contraseña (`409 risk_not_accepted`). El texto es de Legal.
+- Antes de cambiar se guarda una copia de la web (10 como máximo, una cada 10 minutos como mucho).
+- En las webs del alta, el aviso legal y privacidad y las cookies no los cambia el cliente.
+- `servicios` marca con `archivos: true` las webs que admiten esta pantalla.
+
+### SFTP
+
+El servicio `sftp` del `docker-compose.yml` (puerto `SFTP_PORT`, 2222) traduce SFTP al WebDAV del panel
+(`server/src/sftp.ts`): sin Docker, sin `/data`, sin secretos y en una red aparte. Solo sirve archivos: ni consola ni
+túneles. El puerto tiene que estar abierto en el cortafuegos del proveedor.
+
+La administración ve y corta todos los accesos en «Sitios web» (`GET /api/sitios/accesos`,
+`DELETE /api/sitios/accesos/:id?tipo=`, también en `RUTAS_GESTION`) y crea la clave del equipo, que caduca a los 30 días,
+en la pestaña de la web (solo con la sesión del navegador).

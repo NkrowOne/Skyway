@@ -953,6 +953,10 @@ export interface SiteState {
   limits: { siteBytes: number; fileBytes: number; zipBytes: number; files: number };
   /** Credenciales propias de la web, si las tiene (la contraseña no se puede consultar). */
   access: { username: string; createdAt: number; lastUsedAt: number | null } | null;
+  /** Dónde conecta FileZilla, la clave temporal del equipo y el último cambio del cliente. */
+  sftp: { servidor: string; puerto: number };
+  teamAccess: { username: string; expiresAt: number; lastUsedAt: number | null } | null;
+  clientChangedAt: number | null;
   endpoints: { dav: string; deploy: string };
 }
 

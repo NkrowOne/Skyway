@@ -2,7 +2,15 @@ import fs from 'fs';
 import { Readable } from 'stream';
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { assertProjectAccess, currentUser, requireAuth } from '../auth';
+import {
+  accesoEquipo,
+  accesosAbiertos,
+  cambioDelCliente,
+  datosSftp,
+  emitirAccesoEquipo,
+  retirarAccesoEquipo,
+} from '../archivosweb';
+import { assertProjectAccess, currentUser, requireAdmin, requireAuth, requireSession } from '../auth';
 import { esWebDePrueba, pideAprobacion } from '../borradosintoken';
 import { audit } from '../audit';
 import { getProject, getService, getSiteAccess, lastSuccessfulBuildKey, lastSuccessfulImage } from '../db';
@@ -91,6 +99,11 @@ export function enviarErrorSitio(reply: FastifyReply, err: unknown): FastifyRepl
   throw err;
 }
 
+function accesoEquipoPublico(serviceId: string): { username: string; expiresAt: number; lastUsedAt: number | null } | null {
+  const a = accesoEquipo(serviceId);
+  return a && a.expires_at > Date.now() ? { username: a.username, expiresAt: a.expires_at, lastUsedAt: a.last_used_at } : null;
+}
+
 /** Página que se sirve en la raíz: index.html o, si no hay, la única página de la raíz. */
 function paginaDeInicio(rutas: string[]): string | null {
   const raiz = rutas.filter((r) => !r.includes('/'));
@@ -154,6 +167,10 @@ export async function sitioRoutes(app: FastifyInstance): Promise<void> {
           files: MAX_ARCHIVOS_SITIO,
         },
         access: accesoPublico(getSiteAccess(service.id)),
+        // Acceso por programa (FileZilla): dónde conectar, la clave del equipo y si el cliente ha tocado la web.
+        sftp: datosSftp(base),
+        teamAccess: accesoEquipoPublico(service.id),
+        clientChangedAt: cambioDelCliente(service.id),
         endpoints: { dav: `${base}/dav/`, deploy: `${base}/api/hosting/deploy` },
       };
     });
@@ -287,6 +304,35 @@ export async function sitioRoutes(app: FastifyInstance): Promise<void> {
         audit(req, 'site_access_revoked', { type: 'service', id: found.service.id, detail: found.service.name });
       }
       return { ok: true };
+    });
+  });
+
+  // ---------- accesos por programa: administración ----------
+  app.register(async (admin) => {
+    admin.addHook('preHandler', requireAdmin);
+
+    /** Todas las claves abiertas, de clientes y del equipo, para tenerlas controladas. */
+    admin.get('/api/sitios/accesos', async (req) => ({ sftp: datosSftp(panelBaseUrl(req)), accesos: accesosAbiertos() }));
+
+    admin.delete('/api/sitios/accesos/:id', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      const { tipo } = z.object({ tipo: z.enum(['cliente', 'equipo']) }).parse(req.query);
+      const service = getService(id);
+      if (!service) return reply.code(404).send({ error: 'Servicio no encontrado' });
+      if (tipo === 'cliente' ? retirarAcceso(id) : retirarAccesoEquipo(id)) {
+        audit(req, 'site_access_revoked', { type: 'service', id, detail: `${service.name} (${tipo === 'equipo' ? 'equipo' : 'cliente'})` });
+      }
+      return { ok: true };
+    });
+
+    /** La clave del equipo: aparte de la del cliente, caduca y solo la crea una persona. */
+    admin.post('/api/services/:id/site/access-equipo', { preHandler: requireSession }, async (req, reply) => {
+      const found = cargar(req, reply);
+      if (!found) return reply;
+      const cred = emitirAccesoEquipo(found.service, currentUser(req)?.email ?? null);
+      audit(req, 'site_access_created', { type: 'service', id: found.service.id, detail: `${found.service.name} (${cred.username}, equipo)` });
+      reply.header('Cache-Control', 'no-store');
+      return cred;
     });
   });
 

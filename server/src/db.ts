@@ -1000,6 +1000,34 @@ export function initDb(): void {
       last_used_at INTEGER
     );
   `);
+  // Archivos de la web para el cliente (`archivosweb.ts`): el acceso del equipo de Nubimio
+  // (caduca), quién aceptó el aviso de riesgo y cuándo cambió el cliente su web por última vez.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS site_access_equipo (
+      service_id TEXT PRIMARY KEY REFERENCES services(id) ON DELETE CASCADE,
+      username TEXT NOT NULL UNIQUE,
+      secret_hash TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      created_by TEXT,
+      last_used_at INTEGER,
+      expires_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS site_access_aceptaciones (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      workspace_id TEXT NOT NULL,
+      service_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      email TEXT NOT NULL,
+      version TEXT NOT NULL,
+      texto TEXT NOT NULL,
+      ip TEXT,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS site_cambios_cliente (
+      service_id TEXT PRIMARY KEY REFERENCES services(id) ON DELETE CASCADE,
+      at INTEGER NOT NULL
+    );
+  `);
 
   // --- Área de clientes (portal) ---
   // Claves `skp_` con las que la web pública habla con la API del portal; de

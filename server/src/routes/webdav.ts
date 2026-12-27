@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import { Readable } from 'stream';
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { anotarCambioDelCliente, copiaAntesDeCambiar, exigirNoProtegida } from '../archivosweb';
 import { audit } from '../audit';
 import { isWorkspaceActive, workspaceOfProject } from '../quota';
 import { bytesSitio, programarPublicacion, verificarAcceso } from '../sitioacceso';
@@ -65,6 +66,17 @@ function rutaDe(pathname: string): string | null {
   }
   try {
     return normalizarRuta(decodificada);
+  } catch {
+    return null;
+  }
+}
+
+/** Ruta de la web a la que apunta `Destination` (MOVE y COPY), o null. */
+function destinoDe(req: FastifyRequest): string | null {
+  const destino = req.headers.destination;
+  if (typeof destino !== 'string') return null;
+  try {
+    return rutaDe(new URL(destino, 'http://skyway.invalid').pathname);
   } catch {
     return null;
   }
@@ -148,7 +160,7 @@ export async function webdavRoutes(app: FastifyInstance): Promise<void> {
           .type('text/plain; charset=utf-8')
           .send('Indica el usuario y la contraseña de la web.');
       }
-      const { service, project } = acceso;
+      const { service, project, equipo } = acceso;
       const rel = rutaDe(req.url.split('?')[0]);
       if (rel === null) {
         descartarCuerpo(req);
@@ -165,6 +177,19 @@ export async function webdavRoutes(app: FastifyInstance): Promise<void> {
       }
 
       try {
+        // Todo lo que cambia la web: primero se comprueba qué toca y se guarda una copia.
+        if (['PUT', 'DELETE', 'MOVE', 'COPY'].includes(metodo)) {
+          if (!equipo) {
+            const tocadas = metodo === 'COPY' ? [] : [rel];
+            if (metodo === 'MOVE' || metodo === 'COPY') {
+              const destino = destinoDe(req);
+              if (destino !== null) tocadas.push(destino);
+            }
+            for (const t of tocadas) exigirNoProtegida(service.id, t);
+          }
+          await copiaAntesDeCambiar(service.id);
+          if (!equipo) anotarCambioDelCliente(service.id);
+        }
         switch (metodo) {
           case 'PROPFIND':
             return await propfind(req, reply, service, rel);
@@ -273,14 +298,8 @@ export async function webdavRoutes(app: FastifyInstance): Promise<void> {
       mover: boolean,
     ): Promise<FastifyReply> {
       descartarCuerpo(req);
-      const destino = req.headers.destination;
-      if (typeof destino !== 'string' || rel === '') return reply.code(400).send();
-      let ruta: string | null = null;
-      try {
-        ruta = rutaDe(new URL(destino, 'http://skyway.invalid').pathname);
-      } catch {
-        ruta = null;
-      }
+      if (rel === '') return reply.code(400).send();
+      const ruta = destinoDe(req);
       if (!ruta) return reply.code(400).send();
       const sobrescribir = String(req.headers.overwrite ?? 'T').toUpperCase() !== 'F';
       if (!sobrescribir && (await infoRuta(service.id, ruta))) return reply.code(412).send();
