@@ -119,7 +119,7 @@ export const DB_TEMPLATES: Record<string, DbTemplate> = {
     port: 3306,
     volumePath: '/var/lib/mysql',
     // Con la configuración de serie, `performance_schema` ocupa unos 235 MB: en una
-    // base de 512 MB la deja al límite (BaseTienda, 27-12-2026). Es solo para
+    // base de 512 MB la deja al límite. Es solo para
     // diagnosticar MySQL; las aplicaciones no lo leen.
     cmdConPocaMemoria: ['mysqld', '--performance-schema=OFF'],
     conn: {
