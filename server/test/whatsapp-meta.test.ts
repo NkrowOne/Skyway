@@ -345,6 +345,16 @@ describe('WhatsApp en Meta', () => {
         ],
       }),
     ).toMatchObject({ estado: 'falta', detalle: 'Meta ha bloqueado los envíos en la cuenta de mensajes y en la empresa (error 141006). El motivo se encuentra en el administrador de WhatsApp.' });
+    // Lo que devuelve Meta con el número de Nubimio (27-12-2026): falta verificar la empresa, y un error de las llamadas que no cuenta.
+    expect(
+      await envio({
+        can_send_message: 'LIMITED',
+        entities: [
+          { entity_type: 'PHONE_NUMBER', can_send_message: 'LIMITED', errors: [{ error_code: 138024, error_description: 'Texto de Meta' }] },
+          { entity_type: 'BUSINESS', can_send_message: 'LIMITED', errors: [{ error_code: 141010 }] },
+        ],
+      }),
+    ).toMatchObject({ estado: 'aviso', detalle: 'Meta limita los envíos del número y de la empresa (error 141010): falta verificar la empresa. Se puede responder con normalidad a quien escribe.' });
     // Si Meta retira el campo, no se afirma que todo está bien.
     expect(await envio({})).toMatchObject({ estado: 'aviso', detalle: 'Meta no indica si limita los envíos.' });
   });
