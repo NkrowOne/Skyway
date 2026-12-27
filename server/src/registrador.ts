@@ -770,7 +770,7 @@ export async function registrarDominio(i: {
       avisarAdminWhatsapp({
         clave: `dondominio:compra:${dominio}`,
         urgente: true,
-        texto: `No se ha podido comprar ${dominio}: el saldo de Dondominio (${euros(saldo)}) no llega al precio (${euros(precio)}). Recargue el saldo; la compra se reintentará automáticamente.`,
+        texto: `⚠️ *Compra detenida por falta de saldo*\n\n*Dominio:* ${dominio}\n*Precio:* ${euros(precio)}\n*Saldo de Dondominio:* ${euros(saldo)}\n\nRecarga el saldo: la compra se intenta de nuevo automáticamente.`,
       });
       fallar(`Saldo insuficiente en Dondominio para comprar ${dominio}.`, 'saldo', true);
     }
@@ -1332,7 +1332,7 @@ export async function saldoDondominio(opts: { antesDeComprarCents?: number } = {
     avisarAdminWhatsapp({
       clave: AVISO_SALDO,
       urgente: opts.antesDeComprarCents !== undefined,
-      texto: `El saldo de Dondominio es de ${euros(saldo)}, por debajo del aviso de ${euros(umbral)}. Recárguelo para que las compras de dominios no se detengan.`,
+      texto: `⚠️ *Saldo bajo en Dondominio*\n\n*Saldo:* ${euros(saldo)}\n*Aviso fijado en:* ${euros(umbral)}\n\nRecárgalo para que las compras de dominios no se detengan.`,
     });
   } else {
     resolveAlertsByDedupe(AVISO_SALDO);

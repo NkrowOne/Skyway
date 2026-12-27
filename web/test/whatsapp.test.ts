@@ -40,6 +40,7 @@ describe('bandeja de WhatsApp: lo que se lee en la lista', () => {
 
   it('quita la firma que lleva cada respuesta del equipo, solo al principio', () => {
     expect(sinFirma('Equipo de Nubimio: Ya está cambiado.')).toBe('Ya está cambiado.');
+    expect(sinFirma('*Equipo de Nubimio:*\nYa está cambiado.')).toBe('Ya está cambiado.');
     expect(sinFirma('Escribe al Equipo de Nubimio: hola@ejemplo.test')).toBe('Escribe al Equipo de Nubimio: hola@ejemplo.test');
   });
 

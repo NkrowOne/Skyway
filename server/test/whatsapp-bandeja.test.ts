@@ -575,7 +575,7 @@ describe('resumen con IA', () => {
   });
 
   describe('el aviso a la administración lleva el resumen', () => {
-    const avisoDe = () => negocioGet<{ texto: string; botones: string; no_antes_de: number }>("SELECT texto, botones, no_antes_de FROM whatsapp_salida WHERE tipo = 'aviso_admin' ORDER BY rowid DESC LIMIT 1")!;
+    const avisoDe = () => negocioGet<{ texto: string; pie: string; botones: string; no_antes_de: number }>("SELECT texto, pie, botones, no_antes_de FROM whatsapp_salida WHERE tipo = 'aviso_admin' ORDER BY rowid DESC LIMIT 1")!;
     const pasa = (w: string, texto: string) => {
       escribe(w, texto, T0);
       return derivar(w, 'El asistente no ha podido resolver su consulta', T0 + 1, true);
@@ -590,8 +590,9 @@ describe('resumen con IA', () => {
       await resumirParaAviso(espera, T0 + 5000);
       expect(avisoDe().no_antes_de).toBe(T0 + 1);
       vi.useRealTimers();
-      expect(avisoDe().texto).toBe(`*${ws.name}* (${ws.client_code}) espera tu respuesta.\n\nMotivo: El asistente no ha podido resolver su consulta.\n\n*Resumen:* Pide cambiar el horario de su web.\n\nResponde citando este mensaje.`);
-      expect(JSON.parse(avisoDe().botones).map((b: { titulo: string }) => b.titulo)).toEqual(['Ver la conversación', 'Volver al asistente']);
+      expect(avisoDe().texto).toBe(`🔔 *${ws.name}* (${ws.client_code})\n\nEspera tu respuesta.\n\n*Motivo:* El asistente no ha podido resolver su consulta.\n\n*Resumen:* Pide cambiar el horario de su web.`);
+      expect(avisoDe().pie).toBe('Responde citando este mensaje.');
+      expect(JSON.parse(avisoDe().botones).map((b: { titulo: string }) => b.titulo)).toEqual(['Ver la conversación', 'Finalizar chat']);
       await bandejaWhatsappTick(T0 + 5 * 60_000);
       expect(ia.preguntas).toHaveLength(1);
     });

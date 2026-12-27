@@ -21,6 +21,7 @@ import { ProductRow, WorkspaceRow } from './types';
 import { detalleDeWeb, registroDeVisitasActivo, websQueMiden } from './visitas';
 import { WhatsappError, contarIntentos, correoEnmascarado, cuentaDeNumero, registrarIntento } from './whatsapp';
 import { motivoReservado, retirarDatos } from './whatsappprivacidad';
+import { mensaje } from './whatsappformato';
 
 const DIA = 86_400_000;
 
@@ -69,8 +70,9 @@ export const SERVICIOS_CHAT: readonly ServicioChat[] = [
   { clave: 'asistente', titulo: 'Asistente con IA', descripcion: 'Atiende en tu web las preguntas de tus clientes', alta: 'asistente-con-ia-alta', cuota: 'asistente-con-ia-cuota', para: 'todos' },
   { clave: 'reservas', titulo: 'Reserva de citas', descripcion: 'Tus clientes reservan desde la página web', alta: 'reserva-de-citas-alta', cuota: 'reserva-de-citas-cuota', para: 'todos' },
   { clave: 'idiomas', titulo: 'Web en dos idiomas', descripcion: 'Tu página web, también en otro idioma', alta: 'dos-idiomas-alta', cuota: 'dos-idiomas-cuota', para: 'con_web' },
-  { clave: 'blog', titulo: 'Blog', descripcion: 'Un apartado de artículos en tu página web', alta: 'blog-alta', para: 'con_web' },
-  { clave: 'pagina', titulo: 'Página adicional', descripcion: 'Una página más en tu web', alta: 'pagina-adicional', para: 'con_web' },
+  // Con la Tienda online no se venden: es solo la tienda, sin otras páginas ni blog (Eduardo, 25-12-2026).
+  { clave: 'blog', titulo: 'Blog', descripcion: 'Un apartado de artículos en tu página web', alta: 'blog-alta', salvoCon: ['tienda-online-cuota'], para: 'con_web' },
+  { clave: 'pagina', titulo: 'Página adicional', descripcion: 'Una página más en tu web', alta: 'pagina-adicional', salvoCon: ['tienda-online-cuota'], para: 'con_web' },
 ];
 /** Las cuotas de una web: quien paga una ya la tiene, aunque todavía no esté publicada. */
 const CUOTA_DE_WEB = /^(?:web-|renovacion-pack-arranque|tienda-online)/;
@@ -181,13 +183,13 @@ export async function documentoDeCuenta(ws: WorkspaceRow, tipo: 'factura' | 'pre
   const inv = tipo === 'factura' ? getInvoice(id) : undefined;
   const q = tipo === 'presupuesto' ? getPortalQuoteForWorkspace(ws.id, id) : undefined;
   if (inv ? inv.workspace_id !== ws.id || inv.status === 'draft' : !q) return null;
-  const nombre = inv ? `la factura ${inv.number ?? ''}`.trim() : `el presupuesto ${q!.number}`;
+  const nombre = inv ? `Factura ${inv.number ?? ''}`.trim() : `Presupuesto ${q!.number}`;
   if (como === 'enlace') {
     const base = portalPublicUrl();
     const url = inv ? (base ? `${base}/clientes/facturas` : null) : quotePublicUrl(q!);
     if (!url) throw new WhatsappError(409, 'sin_enlace', 'Disculpa, en este momento no puedo abrir esa página. Vuelve a intentarlo más tarde.');
-    if (inv) return { texto: `Puedes ver ${nombre} en tu Área de clientes, en «Facturas»:`, url, boton: 'Ver factura' };
-    return { texto: q!.status === 'sent' ? `Puedes revisar ${nombre} y aceptarlo aquí:` : `Puedes ver ${nombre} aquí:`, url, boton: 'Ver presupuesto' };
+    if (inv) return { texto: mensaje(`*${nombre}*`, [], 'Puedes verla en tu Área de clientes, en «Facturas»:'), url, boton: 'Ver factura' };
+    return { texto: mensaje(`📄 *${nombre}*`, [], q!.status === 'sent' ? 'Puedes revisarlo y aceptarlo aquí:' : 'Puedes verlo aquí:'), url, boton: 'Ver presupuesto' };
   }
   const destino = (inv ? ws.billing_email : q!.email)?.trim();
   if (!destino) throw new WhatsappError(409, 'sin_correo', 'Tu cuenta no tiene un correo al que enviar el documento. Puedes verlo en tu Área de clientes.');
@@ -197,7 +199,7 @@ export async function documentoDeCuenta(ws: WorkspaceRow, tipo: 'factura' | 'pre
   registrarIntento('documento', ws.id);
   const r = inv ? await sendInvoiceEmail(inv, { manual: true }) : await reenviarPresupuesto(q!);
   if (!r.ok) throw new WhatsappError(409, 'correo_no_enviado', 'Disculpa, no he podido enviarte el correo. Puedes ver el documento en tu Área de clientes.');
-  return { texto: `Te he enviado ${nombre} en PDF a ${correoEnmascarado(destino)}.` };
+  return { texto: mensaje(`📧 *${nombre}*`, [], `Te he enviado el PDF a ${correoEnmascarado(destino)}.`) };
 }
 
 // ---------- visitas ----------

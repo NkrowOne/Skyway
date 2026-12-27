@@ -26,7 +26,7 @@ import {
   WhatsappError,
   cambiarAvisos,
   avisosDelNumero,
-  cerrarConversacion,
+  finalizarDesdeWhatsapp,
   comprobarPin,
   confirmarAccion,
   confirmarCodigo,
@@ -538,20 +538,20 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
       // Nunca la conversación del propio Eduardo: citar uno de sus mensajes no es responder a un cliente.
       const dest = destino ? getConversacion(destino) : null;
       if (!dest || esNumeroAdmin(dest.wa_id)) throw new WhatsappError(404, 'no_encontrado', 'No se ha encontrado la conversación.');
-      const conv = responderACliente(dest.id, b.texto);
+      // Con su mensaje: el bot le pone un ✅ cuando la respuesta sale, y no hace falta que conteste «enviada».
+      const conv = responderACliente(dest.id, b.texto, Date.now(), b.wamid);
       anotar(req, 'whatsapp_admin_responder', { type: 'whatsapp_conversacion', id: conv.id });
-      return { ok: true };
+      return { ok: true, acuse: true };
     });
 
     bot.post('/api/whatsapp/bot/admin/cerrar', async (req) => {
       const b = parse(z.object({ ...conPrueba, conversacionId: z.string().trim().min(1).max(80) }).strict(), req.body);
       soloAdmin(b.waId);
-      // El botón «Cerrar» de esa conversación.
+      // El botón «Finalizar chat» de esa conversación.
       probarConPin(b, 'cerrar', esBoton(`cerrar:${b.conversacionId}`));
-      // La de un negocio con propuesta no vuelve al bot: queda cerrada hasta que escriba.
-      const conv = cerrarConversacion(b.conversacionId, getConversacion(b.conversacionId)?.negocio_slug ? 'cerrada' : 'bot');
-      anotar(req, 'whatsapp_admin_cerrar', { type: 'whatsapp_conversacion', id: conv.id });
-      return { ok: true };
+      const { conv, despedida, motivo } = finalizarDesdeWhatsapp(b.conversacionId);
+      anotar(req, 'whatsapp_admin_cerrar', { type: 'whatsapp_conversacion', id: conv.id, detail: despedida ? 'con despedida' : `sin despedida: ${motivo}` });
+      return { ok: true, despedida, ...(motivo ? { motivo } : {}) };
     });
   });
 

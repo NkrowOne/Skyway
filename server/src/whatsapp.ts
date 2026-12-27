@@ -67,6 +67,7 @@ import { serviciosDeProyectos } from './routes/portal';
 import { InvoiceRow, WorkspaceRow } from './types';
 import { RETENCION_SIN_CUENTA_MS, TEXTO_HECHA, avisarAlTitular, prepararGestion, registrarGestion } from './whatsappgestiones';
 import { DATO_RETIRADO, admiteBuzones, motivoReservado, nombraClave, retirarDatos, sinAccesos } from './whatsappprivacidad';
+import { pideBaja } from './captacionrespuestas';
 import { nombreDeNegocio, pideQueNoSeLeEscriba, quienAtiende, retiraElPermiso } from './whatsappnegocios';
 import { historialDe, servicioOfrecido } from './whatsappservicios';
 import { purgarPruebas } from './whatsappprueba';
@@ -87,6 +88,7 @@ import {
   telefonoEnmascarado,
 } from './whatsappavisos';
 import { leerAjustesBandeja } from './whatsappbandejaajustes';
+import { mensaje, type Dato } from './whatsappformato';
 
 const MIN = 60_000;
 const HORA = 60 * MIN;
@@ -195,7 +197,7 @@ function intentoDeVerificacion(waId: string, ahora = Date.now()): boolean {
     avisarAdminWhatsapp({
       clave: `bloqueo:${waId}:${Math.floor(ahora / DIA)}`,
       urgente: true,
-      texto: `Se ha bloqueado 24 horas el ${numeroOUsuario(waId)} por demasiados intentos de verificación.`,
+      texto: `🔒 *Número bloqueado durante 24 horas*\n\nHa realizado demasiados intentos de verificación: ${numeroOUsuario(waId)}.`,
     });
     return true;
   }
@@ -609,10 +611,33 @@ export function quienEs(conv: ConversacionRow): string {
   return negocio ? `${negocio}, sin cuenta` : `${sinTelefono(conv.wa_id) ?? telefonoEnmascarado(conv.wa_id)}, sin verificar`;
 }
 
+const enNegrita = (t: string): string => `*${recortado(t.replace(/\*/g, '').trim(), 80)}*`;
+
+/** Como `quienEs`, con el nombre delante y resaltado. */
+export function quienEsResaltado(conv: ConversacionRow): string {
+  const ws = cuentaDeNumero(conv.wa_id);
+  if (ws) return `${enNegrita(ws.name)} (${ws.client_code ?? 'sin código'})`;
+  const negocio = nombreDeNegocio(conv.negocio_slug);
+  return `${enNegrita(negocio ?? sinTelefono(conv.wa_id) ?? telefonoEnmascarado(conv.wa_id))}, ${negocio ? 'sin cuenta' : 'sin verificar'}`;
+}
+
+/** «💬 *Panadería Ruiz* (NB-7K4Q)»: el título de un aviso dice quién escribe (Eduardo, 27-12-2026). */
+export const tituloDe = (conv: ConversacionRow, emoji: string): string => `${emoji} ${quienEsResaltado(conv)}`;
+
+/** Va en el pie, que WhatsApp enseña en letra pequeña. */
 export const CITAR = 'Responde citando este mensaje.';
 
-/** Deja de atenderla una persona: a un negocio con propuesta el asistente no le ofrece nada, y se cierra. */
-export const botonVolver = (conv: ConversacionRow): Boton => ({ id: `cerrar:${conv.id}`, titulo: !cuentaDeNumero(conv.wa_id) && conv.negocio_slug ? 'Cerrar' : 'Volver al asistente' });
+/** Deja de atenderla una persona (`finalizarDesdeWhatsapp`). */
+export const botonFinalizar = (conv: ConversacionRow): Boton => ({ id: `cerrar:${conv.id}`, titulo: 'Finalizar chat' });
+
+/** Lo que cabe del mensaje de un cliente en un aviso con botones, que admite 1.024 caracteres con su título y sus notas. */
+const MAX_MENSAJE_EN_AVISO = 700;
+/** Sin su negrita: lo que escribe el cliente no puede parecer una línea nuestra. «∗» se ve igual que el asterisco y no da formato. */
+function mensajeEnAviso(original: string): string {
+  const texto = original.replace(/\*/g, '∗');
+  if (!texto) return SIN_TEXTO;
+  return texto.length > MAX_MENSAJE_EN_AVISO ? `${recortado(texto, MAX_MENSAJE_EN_AVISO)}\n\n_El mensaje completo se encuentra en la bandeja de WhatsApp de Skyway._` : texto;
+}
 
 /**
  * Aviso a la administración sobre una conversación, con freno por hora. De noche
@@ -626,12 +651,12 @@ function avisarConversacion(conv: ConversacionRow, tipo: 'derivada' | 'mensaje',
   if (enviados >= tope || (!cliente && contarIntentos('aviso_sin_cuenta', 'todos', ahora - HORA) >= AVISOS_SIN_CUENTA_HORA)) return null;
   registrarIntento(intento, conv.id, ahora);
   if (!cliente) registrarIntento('aviso_sin_cuenta', 'todos', ahora);
-  const ultimo = tipo === 'mensaje' && enviados + 1 === tope ? 'Durante la próxima hora, sus mensajes solo se mostrarán en la bandeja de Skyway.\n\n' : '';
+  const ultimo = tipo === 'mensaje' && enviados + 1 === tope ? '\n\n_Durante la próxima hora, sus mensajes solo se mostrarán en la bandeja de Skyway._' : '';
   return encolarAvisoAdmin({
     urgente: cliente,
     conversationId: conv.id,
-    texto: `${texto}\n\n${ultimo}${conRespuesta ? CITAR : ''}`.trim(),
-    botones: conRespuesta ? [...(extra.botones ?? []), botonVolver(conv)] : undefined,
+    texto: `${texto}${ultimo}`,
+    ...(conRespuesta ? { pie: CITAR, botones: [...(extra.botones ?? []), botonFinalizar(conv)] } : {}),
     noAntesDe: extra.noAntesDe,
   });
 }
@@ -639,6 +664,8 @@ function avisarConversacion(conv: ConversacionRow, tipo: 'derivada' | 'mensaje',
 const VUELVE_AL_MENU = /^\s*men[uú]\s*$/i;
 /** Un código de cliente o de verificación: lo comprueba el bot, aunque la conversación la lleve una persona. */
 const TRAE_CODIGO = /\bnb[\s-]?[a-hj-np-z2-9]{4}\b|^\D*\d{3}\s?\d{3}\D*$/i;
+
+const textoSinCuenta = (conv: ConversacionRow, motivo: string, texto: string): string => `${tituloDe(conv, '🔔')}\n\n*Motivo:* ${motivo}.\n\n*Mensaje:*\n${mensajeEnAviso(texto)}`;
 
 /** Mensaje de un número sin cuenta. Devuelve si el bot tiene que callar. */
 function atenderSinCuenta(conv: ConversacionRow, e: Entrada, texto: string, primeraVez: boolean, ahora: number): boolean {
@@ -655,7 +682,8 @@ function atenderSinCuenta(conv: ConversacionRow, e: Entrada, texto: string, prim
   if (r.quien === 'nadie') {
     // Quien iba a contestarle tiene que saberlo antes de escribirle.
     if (conv.estado === 'persona') {
-      avisarConversacion(getConversacion(conv.id)!, 'mensaje', `${quienEs(getConversacion(conv.id)!)} ha solicitado que no se le escriba: «${texto.slice(0, 200)}». No le respondas.`, ahora, false);
+      const actual = getConversacion(conv.id)!;
+      avisarConversacion(actual, 'mensaje', `${tituloDe(actual, '🚫')}\n\nHa solicitado que no se le escriba:\n«${recortado(texto, 200)}»\n\n*No le respondas.*`, ahora, false);
     }
     negocioRun("UPDATE whatsapp_conversations SET estado = 'cerrada', persona_fija = 1, motivo = NULL, sin_atender = NULL, updated_at = ? WHERE id = ?", ahora, conv.id);
     return true;
@@ -664,12 +692,12 @@ function atenderSinCuenta(conv: ConversacionRow, e: Entrada, texto: string, prim
     // Ya la lleva una persona: el mensaje se le reenvía como los demás, salvo que tenga que registrar su baja.
     if (!r.faltaBaja) return false;
     anotarSistema(conv, r.motivo, ahora);
-    avisarConversacion(getConversacion(conv.id)!, 'mensaje', `${r.motivo}.\n\n${quienEs(getConversacion(conv.id)!)}: ${texto.slice(0, 1000)}`, ahora);
+    avisarConversacion(getConversacion(conv.id)!, 'mensaje', textoSinCuenta(getConversacion(conv.id)!, r.motivo, texto), ahora);
     return true;
   }
   negocioRun("UPDATE whatsapp_conversations SET estado = 'persona', persona_fija = 1, motivo = ?, derivada_at = ?, updated_at = ? WHERE id = ?", r.motivo, ahora, ahora, conv.id);
   anotarSistema(conv, `Atendida por una persona: ${r.motivo}`, ahora);
-  avisarConversacion(getConversacion(conv.id)!, 'derivada', `${r.motivo}.\n\n${quienEs(getConversacion(conv.id)!)}: ${texto.slice(0, 1000) || SIN_TEXTO}`, ahora);
+  avisarConversacion(getConversacion(conv.id)!, 'derivada', textoSinCuenta(getConversacion(conv.id)!, r.motivo, texto), ahora);
   return true;
 }
 
@@ -694,7 +722,7 @@ function anotarPeticion(conv: ConversacionRow, texto: string, ahora: number): vo
 export const DIAS_AVISO_PETICION = [3, 14, 25];
 export const claveAvisoPeticion = (c: Pick<ConversacionRow, 'id' | 'prioritaria_at'>, dias: number): string => `whatsapp_peticion:${c.id}:${c.prioritaria_at}:${dias}`;
 
-const SIN_TEXTO = 'ha enviado un archivo que no se puede abrir desde aquí. Solicítaselo por correo.';
+const SIN_TEXTO = 'Ha enviado un archivo, que se encuentra en la bandeja de WhatsApp de Skyway. Si no se puede abrir, solicítaselo por correo.';
 
 /** Mensaje recibido por el bot. Idempotente por `wamid`. */
 export function registrarEntrada(e: Entrada, ahora = Date.now()) {
@@ -716,7 +744,7 @@ export function registrarEntrada(e: Entrada, ahora = Date.now()) {
         cerrarConversacion(conv.id, 'bot', ahora);
         if (!atendida) negocioRun('UPDATE whatsapp_conversations SET sin_atender = 1, motivo = ? WHERE id = ?', conv.motivo, conv.id);
         anotarSistema(conv, atendida ? `Vuelve al asistente tras ${plazo / HORA} horas sin mensajes.` : `Conversación devuelta al asistente: ninguna persona ha respondido en ${VUELTA_SIN_ATENDER_MS / HORA} horas.`, ahora);
-        if (!atendida) avisarAdminWhatsapp({ conversationId: conv.id, texto: `La conversación de ${quienEs(conv)} ha vuelto al asistente sin que ninguna persona haya respondido.\n\n${CITAR}` });
+        if (!atendida) avisarAdminWhatsapp({ conversationId: conv.id, texto: `${tituloDe(conv, '🔔')}\n\nHa vuelto al asistente sin que el personal haya respondido.`, pie: CITAR, botones: [botonVer(conv)] });
       }
     }
     if (conv.estado === 'cerrada') negocioRun("UPDATE whatsapp_conversations SET estado = 'bot', motivo = NULL, updated_at = ? WHERE id = ?", ahora, conv.id);
@@ -728,7 +756,7 @@ export function registrarEntrada(e: Entrada, ahora = Date.now()) {
     const tras = getConversacion(conv.id)!;
     // Quien atiende desde su teléfono recibe la conversación entera, no solo el primer mensaje.
     if (!callar && !deAdmin && tras.estado === 'persona' && !esOpcion && !VUELVE_AL_MENU.test(texto)) {
-      avisarConversacion(tras, 'mensaje', `${quienEs(tras)}: ${texto || SIN_TEXTO}`, ahora);
+      avisarConversacion(tras, 'mensaje', `${tituloDe(tras, texto ? '💬' : '📎')}\n\n${mensajeEnAviso(texto)}`, ahora);
     }
   }
   const actual = getConversacion(conv.id)!;
@@ -769,8 +797,7 @@ export interface AvisoEnEspera {
  */
 export function textoDerivada(conv: ConversacionRow, motivo: string, resumen: string | null, ahora = Date.now()): string {
   const ws = cuentaDeNumero(conv.wa_id) ?? undefined;
-  const quien = ws ? `*${ws.name}* (${ws.client_code ?? 'sin código'})` : `*${quienEs(conv)}*`;
-  const partes = [`${quien} espera tu respuesta.`, `Motivo: ${motivo.replace(/[.\s]+$/, '')}.`];
+  const partes = [tituloDe(conv, '🔔'), `Espera tu respuesta.\n\n*Motivo:* ${motivo.replace(/[.\s]+$/, '')}.`];
   if (resumen) partes.push(`*Resumen:* ${resumen}`);
   else {
     const historial = historialDe(conv.wa_id, '', ahora, true);
@@ -1089,10 +1116,13 @@ async function correoDeLaCuenta(ws: WorkspaceRow) {
   return v;
 }
 
-function textoFactura(inv: InvoiceRow): string {
+function datosDeFactura(inv: InvoiceRow): Dato[] {
   const vence = venceDe(inv);
-  return `la factura ${inv.number ?? ''}, de ${euros(pendienteDeFactura(inv))}${vence ? `, con vencimiento el ${fechaLarga(vence)}` : ''}`;
+  return [['Factura', inv.number], ['Importe', euros(pendienteDeFactura(inv))], ['Vencimiento', vence !== null && fechaLarga(vence)]];
 }
+
+/** El título de lo que trata de una factura: con una vencida, sin emoji. */
+const tituloDeFactura = (inv: InvoiceRow, titulo: string, emoji: string): string => `${(venceDe(inv) ?? Infinity) < Date.now() ? '' : `${emoji} `}*${titulo}*`;
 
 /**
  * Valida la acción y comprueba que todo es de la cuenta, sin efecto. El
@@ -1103,21 +1133,23 @@ async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record
   switch (tipo) {
     case 'enlace_pago': {
       const inv = facturaPagable(ws, String(params.facturaId));
-      return `¿Quieres que te envíe el enlace para pagar con tarjeta ${textoFactura(inv)}?`;
+      return mensaje(tituloDeFactura(inv, 'Pagar con tarjeta', '💳'), datosDeFactura(inv), '¿Quieres que te envíe el enlace de pago?');
     }
     case 'elegir_dominio': {
       const a = comoLaVeElCliente(altaDeCuenta(ws, String(params.altaId)));
       const opcion = opcionesDe(a).find((o) => o.dominio === params.dominio);
       // Por WhatsApp, como por correo, solo una de las opciones propuestas: un nombre escrito a mano se elige en la web.
       if (a.estado !== 'esperando_dominio' || a.modo !== 'nuevo' || a.dominio || !opcion) throw noEncontrado();
-      return opcion.sobrecosteCents > 0
-        ? `¿Confirmas ${opcion.dominio} como dominio de tu web y tu correo? Tiene un coste adicional de ${euros(opcion.sobrecosteCents)} y te enviaré antes el presupuesto.`
-        : `¿Confirmas ${opcion.dominio} como dominio de tu web y tu correo? El dominio quedará registrado a tu nombre.`;
+      return mensaje(
+        '🌐 *Elegir el dominio de tu web y tu correo*',
+        [['Dominio', opcion.dominio], ['Coste adicional', opcion.sobrecosteCents > 0 && euros(opcion.sobrecosteCents)]],
+        `${opcion.sobrecosteCents > 0 ? 'Antes te enviaré el presupuesto.' : 'El dominio quedará registrado a tu nombre.'} ¿Lo confirmas?`,
+      );
     }
     case 'dominio_propio': {
       const a = comoLaVeElCliente(altaDeCuenta(ws, String(params.altaId)));
       if (a.estado !== 'esperando_dominio' || a.modo === 'nuevo') throw noEncontrado();
-      return `¿Utilizamos ${String(params.dominio)}, el dominio que ya tienes? Después te explicaremos qué registros DNS debes configurar.`;
+      return mensaje('🌐 *Utilizar tu dominio actual*', [['Dominio', String(params.dominio)]], 'Después te explicaremos qué registros DNS debes configurar. ¿Lo confirmas?');
     }
     case 'crear_buzon': {
       const v = await correoDeLaCuenta(ws);
@@ -1126,7 +1158,7 @@ async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record
       if (v.usage.mailboxes >= v.limits.maxMailboxes) throw new WhatsappError(409, 'limite_plan', sinMasBuzones(ws, v.usage.mailboxes));
       const correo = correoDeCuenta(ws);
       if (!correo) throw new WhatsappError(409, 'sin_correo', 'La cuenta no tiene un correo al que enviar la configuración.');
-      return `¿Confirmas la creación del buzón ${String(params.usuario)}@${d.domain}? Enviaré el enlace de configuración a ${correoEnmascarado(correo)}.`;
+      return mensaje('📧 *Crear un buzón*', [['Buzón', `${String(params.usuario)}@${d.domain}`], ['Enlace de configuración', `se enviará a ${correoEnmascarado(correo)}`]], '¿Lo confirmas?');
     }
     case 'crear_alias': {
       const v = await correoDeLaCuenta(ws);
@@ -1136,7 +1168,7 @@ async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record
       if (v.limits.maxAliases > 0 && v.usage.aliases >= v.limits.maxAliases) {
         throw new WhatsappError(409, 'limite_plan', 'Tu plan de correo no admite más alias.');
       }
-      return `¿Confirmas la creación del alias ${String(params.alias)}@${d.domain}? Sus mensajes llegarán a ${destino.email}.`;
+      return mensaje('📧 *Crear un alias*', [['Alias', `${String(params.alias)}@${d.domain}`], ['Sus mensajes llegarán a', destino.email]], '¿Lo confirmas?');
     }
     case 'reenviar_configuracion': {
       const v = await correoDeLaCuenta(ws);
@@ -1144,13 +1176,13 @@ async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record
       if (!m) throw noEncontrado();
       const correo = correoDeCuenta(ws);
       if (!correo || correo === m.email.toLowerCase()) throw new WhatsappError(409, 'sin_correo', 'La cuenta no tiene otro correo al que enviar el enlace.');
-      return `¿Quieres que envíe a ${correoEnmascarado(correo)} el enlace de configuración de ${m.email}?`;
+      return mensaje('📧 *Enviar el enlace de configuración*', [['Buzón', m.email], ['Se enviará a', correoEnmascarado(correo)]], '¿Lo confirmas?');
     }
     case 'contratar': {
       const s = servicioOfrecido(ws, String(params.servicio));
       if (!s) throw noEncontrado();
       exigirSolicitud(ws);
-      return `¿Quieres que preparemos un presupuesto de «${s.titulo}»? Precio: ${s.precio}. Solo contratas y pagas si después aceptas el presupuesto.`;
+      return mensaje('📄 *Solicitar un presupuesto*', [['Servicio', s.titulo], ['Precio', s.precio]], 'Solo contratas y pagas si después aceptas el presupuesto. ¿Quieres que lo preparemos?');
     }
     case 'cambio_web': {
       exigirSolicitud(ws);
@@ -1159,7 +1191,7 @@ async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record
     case 'aviso_transferencia': {
       const inv = facturaPagable(ws, String(params.facturaId));
       if (inv.transfer_notified_at) throw new WhatsappError(409, 'ya_avisada', 'Ya nos has avisado de esta transferencia. Registraremos el pago al recibir el ingreso.');
-      return `¿Quieres que comunique al equipo que ya has pagado por transferencia ${textoFactura(inv)}? Registraremos el pago al recibir el ingreso.`;
+      return mensaje('*Comunicar una transferencia*', datosDeFactura(inv), '¿Quieres que comunique al equipo el pago de esta factura por transferencia? Registraremos el pago al recibir el ingreso.');
     }
     case 'soporte':
     case 'cambio_tienda':
@@ -1187,13 +1219,13 @@ function resumenConTexto(inicio: string, texto: string, final: string[]): string
     ...(texto.includes(DATO_RETIRADO) ? ['Por seguridad, he retirado del texto un número de cuenta, de tarjeta o de documento de identidad.'] : []),
     ...final,
   ].join('\n\n');
-  const con = (t: string) => `${inicio}: «${t}»\n\n${resto}`;
+  const con = (t: string) => `${inicio}\n\n«${t}»\n\n${resto}`;
   return con(recortado(texto, MAX_MENSAJE_CON_BOTONES - con('').length));
 }
 
 /** El texto es de Legal. El código para las fotografías se da después, a quien ya ha aceptado la declaración. */
 const resumenCambio = (cambio: string): string =>
-  resumenConTexto('Enviaré al equipo de Nubimio esta petición de cambio', cambio, ['Si el cambio tiene un coste adicional, recibirás antes el presupuesto.', DECLARACION_CAMBIO.texto]);
+  resumenConTexto('✏️ *Solicitar un cambio en tu web*\n\nEnviaré esta petición al equipo de Nubimio:', cambio, ['Si el cambio tiene un coste adicional, recibirás antes el presupuesto.', DECLARACION_CAMBIO.texto]);
 
 /** Solicitudes confirmadas por WhatsApp que admite una cuenta al día: cada una llega a una persona. */
 export const SOLICITUDES_POR_CUENTA_Y_DIA = 5;
@@ -1242,7 +1274,7 @@ export async function proponerAccion(waId: string, tipo: TipoAccion, params: unk
   const tope = leerAjustesWhatsapp().topeAccionesDiario;
   const hoy = negocioGet<{ n: number }>('SELECT COUNT(*) AS n FROM whatsapp_acciones WHERE created_at >= ?', ahora - DIA)!.n;
   if (hoy >= tope) {
-    avisarAdminWhatsapp({ clave: `tope_acciones:${Math.floor(ahora / DIA)}`, texto: `Se ha alcanzado el tope diario de ${tope} acciones del WhatsApp.` });
+    avisarAdminWhatsapp({ clave: `tope_acciones:${Math.floor(ahora / DIA)}`, texto: `⚠️ *Tope diario de acciones alcanzado*\n\nHoy se han realizado las ${tope} acciones que admite WhatsApp.` });
     throw new WhatsappError(429, 'tope_acciones', 'Se ha alcanzado el máximo de acciones de hoy.');
   }
   const datos: Record<string, unknown> = { ...parsed.data };
@@ -1321,7 +1353,7 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
       if (!r.ok) return { resultado: 'no_disponible', texto: 'Disculpa, en este momento no puedo generar el enlace de pago. Puedes pagar la factura desde tu Área de clientes.' };
       return {
         resultado: 'hecho',
-        texto: `Este es el enlace para pagar con tarjeta ${textoFactura(inv)}:`,
+        texto: mensaje(tituloDeFactura(inv, 'Tu enlace de pago', '💳'), datosDeFactura(inv), 'Puedes pagar con tarjeta aquí:'),
         url: r.url,
         boton: 'Pagar ahora',
       };
@@ -1335,17 +1367,17 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
       } catch (err) {
         const url = enlaceAlta(a, String(p.dominio));
         if (!(err instanceof AltaError) || err.code !== 'faltan_datos_titular' || !url) throw err;
-        return { resultado: 'no_disponible', texto: 'Para registrar el dominio a tu nombre, necesitamos algunos datos más. Puedes completarlos y confirmar tu elección en esta página:', url, boton: 'Completar datos' };
+        return { resultado: 'no_disponible', texto: '*Faltan algunos datos*\n\nSon necesarios para registrar el dominio a tu nombre. Puedes completarlos y confirmar tu elección en esta página:', url, boton: 'Completar datos' };
       }
       return r.presupuestoUrl
-        ? { resultado: 'hecho', texto: `Has elegido ${String(p.dominio)}. Para continuar, acepta y paga el presupuesto del coste adicional:`, url: r.presupuestoUrl, boton: 'Ver presupuesto' }
-        : { resultado: 'hecho', texto: `Registraremos ${String(p.dominio)} a tu nombre y te avisaremos cuando tu web y tu correo estén preparados.` };
+        ? { resultado: 'hecho', texto: mensaje('✅ *Dominio elegido*', [['Dominio', String(p.dominio)]], 'Para continuar, acepta y paga el presupuesto del coste adicional:'), url: r.presupuestoUrl, boton: 'Ver presupuesto' }
+        : { resultado: 'hecho', texto: mensaje('✅ *Dominio elegido*', [['Dominio', String(p.dominio)]], 'Lo registraremos a tu nombre y te avisaremos cuando tu web y tu correo estén preparados.') };
     }
     case 'dominio_propio': {
       const a = altaDeCuenta(ws, String(p.altaId));
       const alta = await indicarDominioPropio(a, String(p.dominio));
       const url = enlaceAlta(alta);
-      return { resultado: 'hecho', texto: `Hemos registrado tu elección: ${alta.dominio ?? String(p.dominio)}. Sigue en orden los pasos de esta página:`, ...(url ? { url, boton: 'Ver los pasos' } : {}) };
+      return { resultado: 'hecho', texto: mensaje('✅ *Dominio elegido*', [['Dominio', alta.dominio ?? String(p.dominio)]], 'Sigue en orden los pasos de esta página:'), ...(url ? { url, boton: 'Ver los pasos' } : {}) };
     }
     case 'crear_buzon': {
       const v = await correoDeLaCuenta(ws);
@@ -1355,7 +1387,7 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
       // La contraseña que devuelve el alta no sale de aquí: el titular la recibe dentro del enlace.
       const { mailbox } = await crearBuzon(ws, { domainId: d.id, localPart: String(p.usuario), ...(p.nombre ? { displayName: String(p.nombre) } : {}) });
       await enviarConfiguracionBuzon(ws, mailbox.id, { to: correo, includePassword: true });
-      return { resultado: 'hecho', texto: `El buzón ${mailbox.email} se ha creado. Hemos enviado el enlace de configuración a ${correoEnmascarado(correo)}.` };
+      return { resultado: 'hecho', texto: mensaje('✅ *Buzón creado*', [['Buzón', mailbox.email], ['Enlace de configuración', `enviado a ${correoEnmascarado(correo)}`]]) };
     }
     case 'crear_alias': {
       const v = await correoDeLaCuenta(ws);
@@ -1363,7 +1395,7 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
       const destino = v.mailboxes.find((m) => m.email.toLowerCase() === p.destino);
       if (!d || !d.canCreate || !destino) throw noEncontrado();
       const alias = await crearAlias(ws, { domainId: d.id, localPart: String(p.alias), destinations: [destino.email] });
-      return { resultado: 'hecho', texto: `El alias ${alias.address} se ha creado y sus mensajes llegarán a ${destino.email}.` };
+      return { resultado: 'hecho', texto: mensaje('✅ *Alias creado*', [['Alias', alias.address], ['Sus mensajes llegarán a', destino.email]]) };
     }
     case 'reenviar_configuracion': {
       const correo = correoDeCuenta(ws);
@@ -1373,7 +1405,7 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
       if (!correo || !m) throw noEncontrado();
       // Nunca con contraseña: el enlace de configuración, tal cual.
       const r = await enviarConfiguracionBuzon(ws, m.id, { to: correo, includePassword: false });
-      return { resultado: 'hecho', texto: `Hemos enviado a ${correoEnmascarado(correo)} el enlace de configuración de ${r.email}.` };
+      return { resultado: 'hecho', texto: mensaje('✅ *Enlace de configuración enviado*', [['Buzón', r.email], ['Enviado a', correoEnmascarado(correo)]]) };
     }
     case 'contratar': {
       const s = servicioOfrecido(ws, String(p.servicio));
@@ -1395,8 +1427,8 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
       const q = r.quote ? getQuote(r.quote.id) : null;
       const url = q ? quotePublicUrl(q) : null;
       return url
-        ? { resultado: 'hecho', texto: `Tu presupuesto de «${s.titulo}» ya está disponible: es el ${r.quote!.number}. Puedes revisarlo y aceptarlo aquí:`, url, boton: 'Ver presupuesto' }
-        : { resultado: 'hecho', texto: `¡Gracias! Hemos recibido tu solicitud de «${s.titulo}». Prepararemos el presupuesto y lo recibirás en ${correoEnmascarado(correo)}.` };
+        ? { resultado: 'hecho', texto: mensaje('📄 *Tu presupuesto ya está disponible*', [['Servicio', s.titulo], ['Presupuesto', r.quote!.number]], 'Puedes revisarlo y aceptarlo aquí:'), url, boton: 'Ver presupuesto' }
+        : { resultado: 'hecho', texto: mensaje('✅ *Solicitud recibida*', [['Servicio', s.titulo]], `¡Gracias! Prepararemos el presupuesto y lo recibirás en ${correoEnmascarado(correo)}.`) };
     }
     case 'cambio_web': {
       const correo = exigirSolicitud(ws);
@@ -1420,11 +1452,11 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
       const base = portalPublicUrl();
       const ayuda = correoDeCambios();
       const fotografias = ayuda
-        ? `\n\nSi el cambio lleva fotografías, envíalas en JPG o PNG a ${ayuda} desde ${correoEnmascarado(correo)}, con este código en el asunto: *${getRequest(r.id)!.referencia}*\n\nNo envíes documentos de identidad, datos de salud ni fotos de clientes o pacientes sin su permiso por escrito para publicarlas.`
+        ? `\n\n*Fotografías*\nSi el cambio incluye fotografías, envíalas en JPG o PNG a ${ayuda} desde ${correoEnmascarado(correo)}, con este código en el asunto: *${getRequest(r.id)!.referencia}*\n\nNo envíes documentos de identidad, datos de salud ni fotos de clientes o pacientes sin su permiso por escrito para publicarlas.`
         : '';
       return {
         resultado: 'hecho',
-        texto: `¡Gracias! Hemos recibido tu petición de cambio. El equipo de Nubimio la revisará y te responderá por correo.${fotografias}`,
+        texto: `✅ *Petición de cambio recibida*\n\n¡Gracias! El equipo de Nubimio la revisará y te responderá por correo.${fotografias}`,
         ...(base ? { url: `${base}/clientes/solicitudes`, boton: 'Ver mis solicitudes' } : {}),
       };
     }
@@ -1436,7 +1468,7 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
         auditar: (numero) => auditSystem('whatsapp_aviso_transferencia', numero, { type: 'invoice', id: inv.id }),
       });
       if (r === 'cerrada' || r === 'sin_pendiente') throw noEncontrado();
-      return { resultado: 'hecho', texto: `¡Gracias por avisarnos! Registraremos el pago de la factura ${inv.number ?? ''} al recibir el ingreso.` };
+      return { resultado: 'hecho', texto: mensaje('*Transferencia comunicada*', [['Factura', inv.number]], '¡Gracias por avisarnos! Registraremos el pago al recibir el ingreso.') };
     }
     case 'soporte':
     case 'cambio_tienda':
@@ -1458,8 +1490,10 @@ interface SalidaRow {
   id: string;
   wa_id: string;
   texto: string;
+  pie: string | null;
   botones: string | null;
   tipo: string;
+  acuse_wamid: string | null;
   conversation_id: string | null;
   estado: string;
   intentos: number;
@@ -1491,7 +1525,7 @@ const SALIDA_CANCELADA = 'cancelada_por_destino_o_consentimiento';
 export function cancelarSalidasNumero(waId: string, incluirRespuestas: boolean, ahora = Date.now()): void {
   negocioRun(
     `UPDATE whatsapp_salida SET estado = 'fallido', error = ?, enviando_hasta = NULL, updated_at = ?
-      WHERE wa_id = ? AND estado IN ('pendiente', 'enviando') AND (tipo IN ('aviso_cliente', 'recordatorio') OR (? = 1 AND tipo = 'respuesta'))`,
+      WHERE wa_id = ? AND estado IN ('pendiente', 'enviando') AND (tipo IN ('aviso_cliente', 'recordatorio', 'despedida') OR (? = 1 AND tipo = 'respuesta'))`,
     SALIDA_CANCELADA, ahora, waId, incluirRespuestas ? 1 : 0,
   );
 }
@@ -1504,7 +1538,7 @@ const MAX_PLANTILLA = 900;
 /** Meta rechaza una variable con saltos de línea, tabuladores o más de cuatro espacios seguidos. */
 const enUnaLinea = (t: string): string => t.trim().replace(/\s*\n\s*/g, ' · ').replace(/\s+/g, ' ');
 /** Con lo que empieza lo que escribe una persona. */
-const FIRMA = /^Equipo de Nubimio:\s*/i;
+const FIRMA = /^\*?Equipo de Nubimio:\*?\s*/i;
 
 /**
  * La plantilla con la que sale un mensaje fuera de la ventana, o null si Meta no
@@ -1582,9 +1616,16 @@ const MAX_INTENTOS_SALIDA = 3;
 
 /** Una reserva perdida no demuestra que el mensaje no saliera. Persiste
  * la incertidumbre aunque el bot se reinicie; jamás vuelve a la cola. */
-function caducarReservasSalida(ahora: number): void {
-  const n = transaction(() => negocioRun("UPDATE whatsapp_salida SET estado = 'fallido', error = ?, enviando_hasta = NULL, updated_at = ? WHERE estado = 'enviando' AND enviando_hasta < ?", SALIDA_INCIERTA, ahora, ahora));
-  if (n > 0) avisarSalidasInciertas();
+/** `llega`: la salida de la que se está recibiendo el resultado, que se dice con él. */
+function caducarReservasSalida(ahora: number, llega?: string): void {
+  const caducadas = transaction(() => {
+    const filas = negocioAll<SalidaRow>("SELECT * FROM whatsapp_salida WHERE estado = 'enviando' AND enviando_hasta < ?", ahora);
+    for (const f of filas) negocioRun("UPDATE whatsapp_salida SET estado = 'fallido', error = ?, enviando_hasta = NULL, updated_at = ? WHERE id = ?", SALIDA_INCIERTA, ahora, f.id);
+    return filas;
+  });
+  if (!caducadas.length) return;
+  avisarSalidasInciertas();
+  for (const f of caducadas) if (f.id !== llega) avisarSinAcuse(f, 'incierta');
 }
 
 /** Mensajes que tocan, reservados una sola vez por intento. */
@@ -1605,9 +1646,13 @@ export function tomarSalida(limite: number, ahora = Date.now(), confirmacionV2 =
           OR (tipo = 'recordatorio' AND NOT EXISTS (
             SELECT 1 FROM whatsapp_conversations c
              WHERE c.id = whatsapp_salida.conversation_id AND c.estado = 'persona' AND c.last_inbound_at < whatsapp_salida.created_at AND c.last_inbound_at > ?
+          ))
+          OR (tipo = 'despedida' AND NOT EXISTS (
+            SELECT 1 FROM whatsapp_conversations c
+             WHERE c.id = whatsapp_salida.conversation_id AND c.estado <> 'persona' AND c.last_inbound_at < whatsapp_salida.created_at AND whatsapp_salida.created_at > ?
           )))`,
-    // Un recordatorio no sale si el cliente ya ha escrito ni como plantilla de pago.
-    SALIDA_CANCELADA, ahora, ajustes.adminNumber, ahora - VENTANA_MS,
+    // Un recordatorio no sale si el cliente ya ha escrito ni como plantilla de pago. Una despedida, tampoco tarde.
+    SALIDA_CANCELADA, ahora, ajustes.adminNumber, ahora - VENTANA_MS, ahora - DESPEDIDA_VALE_MS,
   );
   llamarAdministracion(ajustes.adminNumber, ahora);
   // Solo lo que hoy puede salir o ya no va a salir: lo que espera a que alguien escriba no detiene a los demás.
@@ -1646,19 +1691,39 @@ export function tomarSalida(limite: number, ahora = Date.now(), confirmacionV2 =
       ...(envioId ? { envioId } : {}),
       waId: f.wa_id,
       texto: f.texto,
+      ...(f.pie ? { pie: f.pie } : {}),
       ...(botones?.length ? { botones } : {}),
       ...(plantilla ? { plantilla } : {}),
+      // Cuando salga, el bot pone un ✅ al mensaje con el que se ha contestado.
+      ...(f.acuse_wamid && ajustes.adminNumber ? { reaccion: { waId: ajustes.adminNumber, wamid: f.acuse_wamid } } : {}),
     });
   }
   return mensajes;
 }
 
-/** Quien ha contestado ya ha leído «Enviado»: si al final no sale, tiene que saberlo. */
+/** Lo que ha pasado con una respuesta que no ha salido, con quién la espera y qué se le había escrito. */
+function avisarDeRespuesta(f: SalidaRow, conv: ConversacionRow, titulo: string, final: string): void {
+  avisarAdminWhatsapp({
+    urgente: true,
+    conversationId: conv.id,
+    texto: `⚠️ *${titulo}*\n\n*Para:* ${quienEs(conv)}\n*Tu mensaje:* «${recortado(enUnaLinea(f.texto.replace(FIRMA, '')), 200)}»\n\n${final}`,
+  });
+}
+
+/** Quien ha contestado cuenta con que sale: si al final no sale, tiene que saberlo. */
 function avisarNoEntregada(f: SalidaRow, ahora: number): void {
   const conv = f.tipo === 'respuesta' ? conversacionDe(f.wa_id) : undefined;
   if (!conv) return;
   anotarSistema(conv, 'WhatsApp no ha entregado la última respuesta del equipo.', ahora);
-  avisarAdminWhatsapp({ urgente: true, conversationId: conv.id, texto: `WhatsApp no ha entregado tu respuesta a ${quienEs(conv)}: «${f.texto.replace(FIRMA, '').slice(0, 200)}». Escríbele por correo.` });
+  avisarDeRespuesta(f, conv, 'Respuesta no entregada', 'Escríbele por correo.');
+}
+
+/** Quien contesta desde su WhatsApp espera un ✅: si tarda o no se sabe, se le dice con palabras. */
+function avisarSinAcuse(f: SalidaRow, que: 'espera' | 'incierta'): void {
+  const conv = f.tipo === 'respuesta' && f.acuse_wamid ? conversacionDe(f.wa_id) : undefined;
+  if (!conv) return;
+  if (que === 'espera') avisarDeRespuesta(f, conv, 'Respuesta pendiente de envío', 'WhatsApp no la ha admitido en este momento. Se enviará de nuevo automáticamente en unos minutos.');
+  else avisarDeRespuesta(f, conv, 'Respuesta sin confirmar', 'No se ha podido comprobar si la ha recibido. Consúltalo en la bandeja de WhatsApp de Skyway antes de escribirle de nuevo.');
 }
 
 /**
@@ -1668,7 +1733,7 @@ function avisarNoEntregada(f: SalidaRow, ahora: number): void {
  * comunicación o de un bot anterior signifique que Meta no aceptó.
  */
 export function marcarSalida(id: string, r: { estado: 'enviado' | 'fallido' | 'incierto'; envioId?: string; wamid?: string; error?: string }, ahora = Date.now()): boolean {
-  caducarReservasSalida(ahora);
+  caducarReservasSalida(ahora, r.estado === 'enviado' ? id : undefined);
   const f = negocioGet<SalidaRow>('SELECT * FROM whatsapp_salida WHERE id = ?', id);
   if (!f || (r.envioId ?? null) !== f.envio_id) return false;
   if (f.estado === 'enviado') return r.estado === 'enviado' && !!r.wamid && r.wamid === f.wamid;
@@ -1699,6 +1764,7 @@ export function marcarSalida(id: string, r: { estado: 'enviado' | 'fallido' | 'i
   if (r.estado === 'incierto' || !f.envio_id || r.error !== 'rechazo_meta') {
     transaction(() => negocioRun("UPDATE whatsapp_salida SET estado = 'fallido', error = ?, enviando_hasta = NULL, updated_at = ? WHERE id = ?", SALIDA_INCIERTA, ahora, id));
     avisarSalidasInciertas();
+    avisarSinAcuse(f, 'incierta');
     return true;
   }
   const intentos = f.intentos + 1;
@@ -1712,6 +1778,7 @@ export function marcarSalida(id: string, r: { estado: 'enviado' | 'fallido' | 'i
     id,
   ));
   if (intentos >= MAX_INTENTOS_SALIDA) avisarNoEntregada(f, ahora);
+  else if (intentos === 1) avisarSinAcuse(f, 'espera');
   return true;
 }
 
@@ -1720,8 +1787,8 @@ export function exigirPlantilla(nombre: string): void {
   if (!plantillaUtil(nombre)) throw new WhatsappError(409, 'sin_plantilla', 'Han pasado más de 24 horas desde su último mensaje y Meta todavía no ha aprobado el texto para escribirle. Envíale un correo.');
 }
 
-/** Respuesta de una persona (Eduardo, desde WhatsApp o el panel) a un cliente. */
-export function responderACliente(conversacionId: string, texto: string, ahora = Date.now()): ConversacionRow {
+/** Respuesta de una persona (Eduardo, desde WhatsApp o el panel) a un cliente. `acuseWamid`: su mensaje, si la escribe en WhatsApp. */
+export function responderACliente(conversacionId: string, texto: string, ahora = Date.now(), acuseWamid?: string): ConversacionRow {
   const conv = getConversacion(conversacionId);
   if (!conv) throw noEncontrado();
   const limpio = texto.trim().replace(FIRMA, '');
@@ -1731,7 +1798,7 @@ export function responderACliente(conversacionId: string, texto: string, ahora =
     throw new WhatsappError(400, 'demasiado_largo', `Han pasado más de 24 horas desde su último mensaje y WhatsApp solo admite ${MAX_PLANTILLA} caracteres. Acorta la respuesta o envíala por correo.`);
   }
   if (!enVentana(conv, ahora)) exigirPlantilla(PLANTILLA_RESPUESTA);
-  encolarSalida({ waId: conv.wa_id, texto: `Equipo de Nubimio: ${limpio}`, tipo: 'respuesta', conversationId: conv.id, urgente: true }, null, ahora);
+  encolarSalida({ waId: conv.wa_id, texto: `*Equipo de Nubimio:*\n${limpio}`, tipo: 'respuesta', acuseWamid, conversationId: conv.id, urgente: true }, null, ahora);
   if (conv.estado !== 'persona') negocioRun("UPDATE whatsapp_conversations SET estado = 'persona', updated_at = ? WHERE id = ?", ahora, conv.id);
   // Sin cuenta, sigue con la persona que le ha contestado hasta que se devuelva al asistente.
   if (!cuentaDeNumero(conv.wa_id)) negocioRun('UPDATE whatsapp_conversations SET persona_fija = 1 WHERE id = ?', conv.id);
@@ -1748,6 +1815,38 @@ export function cerrarConversacion(conversacionId: string, estado: 'bot' | 'cerr
   if (estado === 'cerrada' && conv.prioritaria_at !== null) for (const dias of DIAS_AVISO_PETICION) resolveAlertsByDedupe(claveAvisoPeticion(conv, dias));
   negocioRun("UPDATE whatsapp_conversations SET estado = ?, motivo = NULL, sin_atender = NULL, persona_fija = CASE WHEN negocio_slug IS NULL THEN 0 ELSE persona_fija END, prioritaria_at = CASE WHEN ? = 'cerrada' THEN NULL ELSE prioritaria_at END, updated_at = ? WHERE id = ?", estado, estado, ahora, conv.id);
   return getConversacion(conv.id)!;
+}
+
+/** El texto es del Editor. Sin emoji: puede cerrar una queja. */
+export const DESPEDIDA = '*Conversación finalizada*\n\nGracias por escribirnos. Si necesitas algo más, escríbenos aquí y te atenderá nuestro asistente.';
+/** Pasado este tiempo sin salir, ya no viene a cuento. */
+const DESPEDIDA_VALE_MS = 10 * MIN;
+/** Los últimos mensajes en los que se busca un «no». */
+const MENSAJES_RECIENTES = 20;
+
+/** Por qué no se le envía la despedida; null, si se le envía. */
+function sinDespedida(conv: ConversacionRow, ahora: number): 'ya_finalizada' | 'no_escribir' | 'negocio' | 'ventana' | null {
+  if (conv.estado !== 'persona') return 'ya_finalizada';
+  // A quien dice que no, no se le escribe ni para confirmarlo.
+  const recientes = negocioAll<{ texto: string }>("SELECT texto FROM whatsapp_messages WHERE conversation_id = ? AND autor = 'cliente' AND created_at >= ? ORDER BY created_at DESC LIMIT ?", conv.id, ahora - 30 * DIA, MENSAJES_RECIENTES);
+  if (conv.baja_at !== null || recientes.some((m) => pideBaja('', m.texto))) return 'no_escribir';
+  // A un negocio con propuesta solo le escribe una persona.
+  if (conv.negocio_slug && !cuentaDeNumero(conv.wa_id)) return 'negocio';
+  return enVentana(conv, ahora) ? null : 'ventana';
+}
+
+/** «Finalizar chat», desde el WhatsApp de la administración: la cierra y se despide del cliente (Eduardo, 27-12-2026). */
+export function finalizarDesdeWhatsapp(conversacionId: string, ahora = Date.now()): { conv: ConversacionRow; despedida: boolean; motivo?: string } {
+  return transaction(() => {
+    const antes = getConversacion(conversacionId);
+    if (!antes) throw noEncontrado();
+    const motivo = sinDespedida(antes, ahora);
+    // La de un negocio con propuesta no vuelve al bot: queda cerrada hasta que escriba.
+    const conv = cerrarConversacion(conversacionId, antes.negocio_slug ? 'cerrada' : 'bot', ahora);
+    if (motivo) return { conv, despedida: false, motivo };
+    encolarSalida({ waId: conv.wa_id, texto: DESPEDIDA, tipo: 'despedida', conversationId: conv.id, urgente: true }, null, ahora);
+    return { conv, despedida: true };
+  });
 }
 
 /** Conversación de un aviso de derivación citado por Eduardo (por el `wamid` con el que se envió). */
@@ -1784,7 +1883,7 @@ export function comprobarPin(pin: string, ahora = Date.now()): 'ok' | 'incorrect
     bloquear('pin', 'admin', ahora + PIN_BLOQUEO_MS, ahora);
     negocioRun("DELETE FROM whatsapp_bloqueos WHERE tipo = 'pin_vigente' AND clave = 'admin'");
     auditSystem('whatsapp_pin_bloqueado', 'demasiados intentos del PIN');
-    avisarAdminWhatsapp({ clave: `pin_bloqueado:${Math.floor(ahora / HORA)}`, urgente: true, texto: 'Se ha bloqueado una hora el PIN del WhatsApp tras 5 intentos fallidos. Si no has sido tú, revisa quién tiene acceso a tu teléfono.' });
+    avisarAdminWhatsapp({ clave: `pin_bloqueado:${Math.floor(ahora / HORA)}`, urgente: true, texto: '🔒 *PIN bloqueado durante una hora*\n\nSe han realizado 5 intentos fallidos. Si no has sido tú, revisa quién tiene acceso a tu teléfono.' });
     return 'bloqueado';
   }
   return 'incorrecto';
@@ -1884,7 +1983,7 @@ export function usarIa(waId: string, mensaje: { wamid: string; texto: string }, 
   if (total >= alDia) {
     avisarAdminWhatsapp({
       clave: `tope_ia${ws ? '' : '_sin_cuenta'}:${dia}`,
-      texto: `Se ha alcanzado el tope diario de ${alDia} respuestas con IA del WhatsApp${ws ? '' : ' a quien todavía no es cliente'}. Hasta mañana, el bot responde solo con el menú.`,
+      texto: `⚠️ *Tope diario de respuestas con IA alcanzado*\n\nHoy se han enviado ${alDia}${ws ? '' : ' a quien todavía no es cliente'}. Hasta mañana, el asistente responde solo con el menú.`,
     });
     return { permitido: false, motivo: 'global' };
   }
@@ -1963,7 +2062,7 @@ export async function whatsappTick(ahora = Date.now()): Promise<void> {
     for (const a of listAltas({ estado: 'atencion' })) {
       avisarAdminWhatsapp({
         clave: `alta_atencion:${a.id}`,
-        texto: `El alta de ${a.negocio}${a.dominio ? ` (${a.dominio})` : ''} necesita atención: ${a.ultimo_error ?? 'lleva 14 días parada'}.`,
+        texto: `⚠️ *Alta por revisar*\n\n*Negocio:* ${a.negocio}${a.dominio ? `\n*Dominio:* ${a.dominio}` : ''}\n*Motivo:* ${(a.ultimo_error ?? 'lleva 14 días detenida').replace(/[.\s]+$/, '')}.`,
       });
     }
     // Cuando un alta sale de «atención», el siguiente atasco vuelve a avisar.
@@ -1991,7 +2090,7 @@ export function escucharPagosWhatsapp(): void {
     avisarAdminWhatsapp({
       // Un cobro que el banco devolvió y se vuelve a pagar es otro pago.
       clave: `pago:${inv.id}${cobrosRetiradosDe(inv.id).length || ''}`,
-      texto: `Pago recibido: factura ${inv.number ?? inv.id} de ${ws ? `${ws.client_code} ${ws.name}` : 'una cuenta'}, ${euros(inv.total_cents)}.`,
+      texto: `✅ *Pago recibido*\n\n*Cliente:* ${ws ? `${ws.name} (${ws.client_code})` : 'sin identificar'}\n*Factura:* ${inv.number ?? inv.id}\n*Importe:* ${euros(inv.total_cents)}`,
     });
   });
 }

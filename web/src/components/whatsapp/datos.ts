@@ -144,7 +144,7 @@ export function iniciales(nombre: string): string {
 }
 
 /** Lo que ponemos delante para que el cliente sepa que le escribe una persona. En la bandeja ya consta. */
-export const sinFirma = (t: string): string => t.replace(/^Equipo de Nubimio:\s*/i, '');
+export const sinFirma = (t: string): string => t.replace(/^\*?Equipo de Nubimio:\*?\s*/i, '');
 
 /** «4 min», «1 h 34 min», «2 días». Nunca «0 min». */
 export function duracion(ms: number): string {

@@ -5488,7 +5488,16 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
   `conversacion` pone los últimos mensajes en la cola (`encolado: true`), para poder contestar citándolos.
 - Cola de salida: el bot recoge los mensajes (`GET salida`, con reserva de
   2 minutos) y marca cada uno. Los avisos no urgentes esperan al fin del
-  silencio. Si Meta rechaza del todo una respuesta, se avisa a la administración.
+  silencio. Cada mensaje lleva `texto` y, aparte, `pie`: la nota que WhatsApp enseña en letra pequeña.
+- **Formato** (Eduardo, 27-12-2026; `whatsappformato.ts`): título en negrita, un dato por línea y un hueco
+  entre bloques. Un emoji por mensaje como norma, delante del título; ninguno en una baja, una queja, un problema
+  o una factura vencida. En los avisos a la administración, el título dice quién escribe.
+- **La respuesta de una persona desde WhatsApp** lleva su propio mensaje (`acuse_wamid`): cuando sale, el bot
+  le pone un ✅ (`reaccion`). Si Meta la rechaza, no se puede confirmar o caduca su reserva, se le dice con un
+  aviso, nunca con el ✅.
+- **«Finalizar chat»** (`finalizarDesdeWhatsapp`): la conversación vuelve al asistente y el cliente recibe una
+  despedida (`tipo = 'despedida'`, 10 minutos como mucho en la cola). No se envía pasadas 24 horas, a quien
+  ha dicho que no se le escriba, a un negocio con propuesta (queda cerrada) ni dos veces; `motivo` lo dice.
 - **Plantillas** (`whatsappplantillas.ts`, `whatsappmeta.ts`): fuera de la ventana de 24 h, Meta
   solo admite una plantilla aprobada, y cobra más por las que considera publicidad. El texto va
   cerrado y dice de qué es (solo cambia el nombre del negocio, nunca su código: con el teléfono de la ficha basta para vincularse): uno que sea casi todo variable,
@@ -5505,7 +5514,7 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
     resuelve cuando la administración escribe al número. Al pulsar «Ver los avisos» se abre el chat y salen como mensajes
     normales, sin coste. Esperan 30 como mucho, y lo que nadie ha podido leer en 7 días ya no sale.
 - **Aviso de una derivación** (Eduardo, 27-12-2026): dice quién es, el motivo y qué necesita, con
-  los botones «Ver la conversación» (con su PIN) y «Volver al asistente». El de un cliente entra en la cola retenido 45 segundos
+  los botones «Ver la conversación» (con su PIN) y «Finalizar chat». El de un cliente entra en la cola retenido 45 segundos
   (`ESPERA_RESUMEN_MS`) mientras la IA interna hace su resumen (`resumirParaAviso`, el mismo que se ve en la
   bandeja y con sus mismas reglas). Si no llega, o es de quien no tiene cuenta, sale con sus tres
   últimos mensajes; de lo reservado, solo que lo es, igual que si algún mensaje nombra una
@@ -5622,7 +5631,7 @@ clave, con las reglas de `managedenv`: una variable puesta a mano gana):
 | `POST /volver` | Con prueba: el propio cliente escribe «menú» o pulsa «Volver al asistente». La conversación vuelve a `bot`. `entrada` avisa con `conversacion.pendiente` si nadie ha contestado en 30 minutos. |
 | `POST /avisos` | Con prueba. `{ activar }`: avisos de la cuenta por WhatsApp. |
 | `GET /salida`, `POST /salida/:id` | Cola de salida y su resultado (`enviado`/`fallido`). |
-| `POST /admin/pin`, `POST /admin/consulta`, `POST /admin/responder`, `POST /admin/cerrar` | Con prueba. Solo el número de la administración (si no, `404`); consulta (`{ que, codigo? }`), responder y cerrar piden el PIN vigente (`403 pin_requerido`). Una respuesta con un IBAN, una tarjeta o un DNI no se envía (`400 dato_reservado`), tampoco desde el panel. |
+| `POST /admin/pin`, `POST /admin/consulta`, `POST /admin/responder`, `POST /admin/cerrar` | Con prueba. Solo el número de la administración (si no, `404`); consulta (`{ que, codigo? }`), responder y cerrar piden el PIN vigente (`403 pin_requerido`). `responder` devuelve `acuse: true` (el ✅ llega por la cola) y `cerrar`, `{ despedida, motivo? }` (`ventana`, `no_escribir`, `negocio` o `ya_finalizada`). Una respuesta con un IBAN, una tarjeta o un DNI no se envía (`400 dato_reservado`), tampoco desde el panel. |
 
 | Ruta del panel (administrador) | Qué hace |
 |---|---|

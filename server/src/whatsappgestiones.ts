@@ -27,6 +27,7 @@ import { trasladosDeCuenta } from './trasladoentrada';
 import { WorkspaceRow } from './types';
 import { sondearWebLocal, type SondeoWeb } from './vigilaweb';
 import { WhatsappError, contarIntentos, euros, registrarIntento } from './whatsapp';
+import { mensaje } from './whatsappformato';
 
 const HORA = 3_600_000;
 const DIA = 24 * HORA;
@@ -124,7 +125,7 @@ export type TipoGestion = 'soporte' | 'cambio_tienda' | 'baja';
 
 /** Aprobado por Legal (26-12-2026): qué cuenta como baja no se cambia solo aquí. */
 export const TEXTO_BAJA =
-  '¿Quieres solicitar la baja de todo tu contrato? La solicitud cuenta desde hoy. El equipo te escribirá por correo con la fecha en la que termina cada servicio y con los pasos para conservar tu dominio y tus correos. De momento no se interrumpe ningún servicio.';
+  '*¿Quieres solicitar la baja de todo tu contrato?*\n\nLa solicitud cuenta desde hoy. El equipo te escribirá por correo con la fecha en la que termina cada servicio y con los pasos para conservar tu dominio y tus correos.\n\nDe momento no se interrumpe ningún servicio.';
 
 /** Los cambios de la tienda, contados y con su precio como en el Área. Lanza si no los gestionamos nosotros. */
 function cambiosDeTienda(ws: WorkspaceRow, texto: string, aceptado?: { extra: number; extraCents: number }): { cambios: CambiosSolicitud | null; extra: number; extraCents: number } {
@@ -149,7 +150,7 @@ function cambiosDeTienda(ws: WorkspaceRow, texto: string, aceptado?: { extra: nu
  * `aceptado` se guarda con ella: al confirmar se cobra eso o no se registra.
  */
 export function prepararGestion(ws: WorkspaceRow, tipo: TipoGestion, texto: string): { inicio: string; final: string; aceptado?: { extra: number; extraCents: number } } {
-  if (tipo === 'soporte') return { inicio: 'Enviaré al equipo de Nubimio esta consulta', final: 'Te responderá por correo.' };
+  if (tipo === 'soporte') return { inicio: '*Enviar una consulta*\n\nEnviaré este mensaje al equipo de Nubimio:', final: 'Te responderá por correo.' };
   if (tipo === 'cambio_tienda') {
     const { cambios, extra, extraCents } = cambiosDeTienda(ws, texto);
     const n = cambios?.cambios ?? 0;
@@ -159,7 +160,7 @@ export function prepararGestion(ws: WorkspaceRow, tipo: TipoGestion, texto: stri
         : n > 0
           ? `${n === 1 ? 'Este cambio está incluido' : `Estos ${n} cambios están incluidos`} en la gestión de tu tienda.`
           : 'Estos cambios están incluidos en la gestión de tu tienda.';
-    return { inicio: 'Enviaré al equipo de Nubimio estos cambios de tu tienda', final: cuenta, aceptado: { extra, extraCents } };
+    return { inicio: '🛍️ *Solicitar cambios en tu tienda*\n\nEnviaré estos cambios al equipo de Nubimio:', final: cuenta, aceptado: { extra, extraCents } };
   }
   const fin = finParaCliente(ws.id);
   if (fin) throw new WhatsappError(409, 'baja_con_fecha', fin.ended ? `Tu contrato terminó el ${fecha(fin.at)}.` : `Tu contrato ya tiene fecha de finalización: el ${fecha(fin.at)}.`);
@@ -211,11 +212,11 @@ export function registrarGestion(o: {
 }
 
 export const TEXTO_HECHA: Record<TipoGestion, (numero: string | null) => string> = {
-  soporte: (n) => `¡Gracias! Hemos recibido tu consulta${conNumero(n)}. El equipo de Nubimio la revisará y te responderá por correo.`,
-  cambio_tienda: (n) => `¡Gracias! Hemos recibido los cambios de tu tienda${conNumero(n)}. El equipo de Nubimio los revisará y te avisaremos por correo cuando estén realizados.`,
-  baja: (n) => `Hemos recibido tu solicitud de baja${conNumero(n)}. Cuenta desde hoy, ${fecha(Date.now())}. El equipo te escribirá con la fecha en la que termina cada servicio. De momento no se interrumpe ningún servicio.`,
+  soporte: (n) => mensaje('*Consulta recibida*', [['Número', n]], '¡Gracias! El equipo de Nubimio la revisará y te responderá por correo.'),
+  cambio_tienda: (n) => mensaje('✅ *Cambios recibidos*', [['Número', n]], '¡Gracias! El equipo de Nubimio los revisará y te avisaremos por correo cuando estén realizados.'),
+  baja: (n) =>
+    mensaje('*Solicitud de baja recibida*', [['Número', n]], `Cuenta desde hoy, ${fecha(Date.now())}. El equipo te escribirá con la fecha en la que termina cada servicio.`, 'De momento no se interrumpe ningún servicio.'),
 };
-const conNumero = (n: string | null) => (n ? `, con el número *${n}*` : '');
 
 const QUE_ES = { soporte: 'Consulta', cambio_tienda: 'Cambios en la tienda', baja: 'Baja del contrato', cambio_web: 'Cambio en la página web' } as const;
 

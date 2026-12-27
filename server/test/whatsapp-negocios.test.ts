@@ -44,7 +44,7 @@ describe('un negocio contesta a su propuesta', () => {
     expect(r.conversacion).toMatchObject({ estado: 'persona', pendiente: false });
     expect(getCaptacionOportunidad('lopez')?.respondio_at).toBe(T0);
     expect(avisos()).toHaveLength(1);
-    expect(avisos()[0].texto).toContain('Bar lopez, sin cuenta: Hola, he visto la web. ¿Cuánto cuesta al mes?');
+    expect(avisos()[0].texto).toMatch(/^🔔 \*Bar lopez\*, sin cuenta\n\n\*Motivo:\* .+\.\n\n\*Mensaje:\*\nHola, he visto la web\. ¿Cuánto cuesta al mes\?$/);
     expect(vistaConversacion(getConversacion(r.conversacion.id)!)).toMatchObject({ negocio: 'Bar lopez', cuenta: null });
     // Días después sigue con la persona, y nunca se le dice que está pendiente.
     const luego = escribe('34600112233', '¿Seguís ahí?', T0 + 72 * HORA);
@@ -186,9 +186,9 @@ describe('avisos a quien atiende', () => {
     // El primero, como derivada; después, veinte.
     expect(avisos()).toHaveLength(21);
     expect(avisos()[20].texto).toContain('solo se mostrarán en la bandeja');
-    expect(JSON.parse(avisos()[20].botones!)[0].titulo).toBe('Cerrar');
+    expect(JSON.parse(avisos()[20].botones!)[0].titulo).toBe('Finalizar chat');
     escribe('34600112233', '', T0 + 2 * HORA, 'otro');
-    expect(avisos()[21].texto).toContain('ha enviado un archivo');
+    expect(avisos()[21].texto).toMatch(/^📎 \*Bar lopez\*, sin cuenta\n\nHa enviado un archivo/);
   });
 
   it('alternar «persona» y «menú» no llena el teléfono, y de noche solo suena por un cliente', () => {
@@ -210,7 +210,7 @@ describe('avisos a quien atiende', () => {
     derivar('34615000001', 'Pide una persona', T0);
     expect(escribe('34615000001', '¿Hay novedades?', T0 + 20 * HORA).conversacion.estado).toBe('persona');
     expect(escribe('34615000001', 'Hola', T0 + 45 * HORA).conversacion.estado).toBe('bot');
-    expect(avisos().some((a) => a.texto.includes('sin que ninguna persona haya respondido'))).toBe(true);
+    expect(avisos().some((a) => a.texto.includes('sin que el personal haya respondido'))).toBe(true);
     derivar('34615000001', 'Pide una persona', T0 + 46 * HORA);
     const conv = getConversacion(escribe('34615000001', 'Hola', T0 + 46 * HORA).conversacion.id)!;
     // En la cola todavía: cuenta igual.
@@ -241,6 +241,6 @@ describe('fuera de las 24 horas', () => {
       const m = tomarSalida(5, at, true).find((x) => x.waId === '34616000002')!;
       marcarSalida(m.id, { estado: 'fallido', envioId: m.envioId, error: 'rechazo_meta' }, at);
     }
-    expect(avisos().at(-1)?.texto).toContain('WhatsApp no ha entregado tu respuesta');
+    expect(avisos().at(-1)?.texto).toMatch(/^⚠️ \*Respuesta no entregada\*\n\n\*Para:\* .+\n\*Tu mensaje:\* «Te llamo mañana»\n\nEscríbele por correo\.$/);
   });
 });
