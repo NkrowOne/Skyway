@@ -183,7 +183,7 @@ export async function enviarConfirmacionAceptacion(q: QuoteRow, opts: OpcionesCo
   const { contratosAutomaticosTick } = await import('./firmaautomatica');
   await Promise.race([contratosAutomaticosTick(), new Promise<void>((seguir) => setTimeout(seguir, ESPERA_CONTRATO_MS).unref())]);
   const contrato = await copiaDeContratoPendiente(q.id);
-  const conContrato = 'Te adjuntamos también una copia del contrato que has aceptado con este presupuesto, y su justificante. No tienes que firmar nada más.';
+  const conContrato = 'También te adjuntamos una copia del contrato aceptado con este presupuesto y el justificante de la aceptación. No es necesaria ninguna otra firma.';
 
   const correo: BrandMail = {
     to: c.email,

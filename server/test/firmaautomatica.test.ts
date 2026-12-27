@@ -213,7 +213,7 @@ describe('al aceptar el presupuesto', () => {
     const [confirmacion, ...otras] = enviados.filter((c) => c.to === `cliente${n}@negocio.test`);
     expect(otras).toHaveLength(0);
     expect(confirmacion.subject).toBe(`Presupuesto ${numero} aceptado · Nubimio`);
-    expect(confirmacion.paragraphs.join(' ')).toContain('una copia del contrato que has aceptado con este presupuesto');
+    expect(confirmacion.paragraphs.join(' ')).toContain('una copia del contrato aceptado con este presupuesto');
     const nombres = confirmacion.attachments!.map((x) => x.filename);
     expect(nombres.filter((f) => f.startsWith(d.referencia))).toHaveLength(2);
   });
