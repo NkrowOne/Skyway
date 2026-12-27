@@ -54,6 +54,6 @@ describe('mensajes de WhatsApp: sus partes', () => {
 
   it('las imágenes que envía el asistente están en la bandeja', () => {
     const hay = readdirSync(new URL('../src/components/whatsapp/imagenes', import.meta.url)).map((f) => f.replace('.webp', ''));
-    for (const n of ['bienvenida', 'web-una-pagina', 'web', 'web-profesional', 'asistente', 'reservas', 'correo', 'idiomas', 'blog', 'pagina', 'bono']) expect(hay).toContain(n);
+    for (const n of ['bienvenida', 'web-una-pagina', 'web', 'web-profesional', 'asistente', 'reservas', 'correo', 'idiomas', 'blog', 'pagina', 'bono', 'tienda']) expect(hay).toContain(n);
   });
 });
