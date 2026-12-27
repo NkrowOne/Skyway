@@ -77,6 +77,7 @@ import { DATO_RETIRADO, motivoReservado, retirarDatos } from '../src/whatsapppri
 import { SERVICIOS_CHAT, historialDe } from '../src/whatsappservicios';
 import { encolarSalida, finDelSilencio, guardarAjustesWhatsapp, leerAjustesWhatsapp, lineaWhatsapp, normalizarTelefono, telefonoEnmascarado } from '../src/whatsappavisos';
 import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
+import { plantillasAprobadas } from './plantillaswhatsapp';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
 type Json = any;
@@ -606,11 +607,21 @@ describe('derivación, cola de salida y PIN', () => {
     expect(r.json).toEqual({ ok: true });
     const conv = negocioGet<{ estado: string }>("SELECT estado FROM whatsapp_conversations WHERE wa_id = '34600112233'")!;
     expect(conv.estado).toBe('persona');
-    const s = await call('GET', '/api/whatsapp/bot/salida?limite=20', bot());
-    const aviso = s.json.mensajes.find((m: Json) => m.texto.includes('Quiere cambiar el diseño'));
-    expect(aviso.waId).toBe(ADMIN_WA);
-    // Eduardo no ha escrito en 24 h: va como plantilla, sin los saltos de línea que Meta rechaza.
-    expect(aviso.plantilla).toEqual({ nombre: 'aviso_nubimio', idioma: 'es', variables: [aviso.texto.replace(/\n+/g, ' · ')] });
+    // Eduardo no ha escrito en 24 h. Sin una plantilla de servicio, el aviso espera y no detiene a los demás.
+    const salida = async () => (await call('GET', '/api/whatsapp/bot/salida?limite=20', bot())).json.mensajes as Json[];
+    const paraEduardo = async () => (await salida()).filter((m) => m.waId === ADMIN_WA);
+    plantillasAprobadas([]);
+    expect(await paraEduardo()).toEqual([]);
+    // Con ella, una sola llamada para todos los avisos, sin su contenido.
+    plantillasAprobadas();
+    const llamada = await paraEduardo();
+    expect(llamada.map((m) => m.plantilla)).toEqual([{ nombre: 'nubimio_avisos', idioma: 'es', variables: [] }]);
+    await call('POST', `/api/whatsapp/bot/salida/${llamada[0].id}`, bot(), { estado: 'enviado', wamid: 'wamid.llamada' });
+    expect(await paraEduardo()).toEqual([]);
+    // Al pulsar el botón se abre el chat y los avisos salen como mensajes normales.
+    await call('POST', '/api/whatsapp/bot/entrada', bot(), { ...mensaje(ADMIN_WA, { boton: 'Ver los avisos' }, 'wamid.abre'), tipo: 'boton', texto: 'Ver los avisos', botonId: 'Ver los avisos' });
+    const aviso = (await paraEduardo()).find((m) => m.texto.includes('Quiere cambiar el diseño'))!;
+    expect(aviso.plantilla).toBeUndefined();
     avisoId = aviso.id;
     // Reservado: una segunda lectura no lo vuelve a dar.
     const s2 = await call('GET', '/api/whatsapp/bot/salida', bot());
@@ -1361,6 +1372,9 @@ describe('consentimiento por número y destino de la cola', () => {
     const respuesta = encolar(uno, 'respuesta');
     const nuevoAdmin = '34677710110';
     const nuevo = encolar(nuevoAdmin, 'aviso_admin');
+    // Han escrito hace poco: sus avisos salen sin plantilla.
+    for (const w of [dos, nuevoAdmin]) await entrada(w, 'Hola');
+    plantillasAprobadas();
     try {
       guardarAjustesWhatsapp({ ...ajustes, activo: false });
       expect(tomarSalida(50)).toEqual([]);
@@ -1390,6 +1404,8 @@ describe('confirmación durable de las reservas de salida v2', () => {
     expect(m?.envioId).toBeTruthy();
     return m!.envioId!;
   };
+
+  beforeAll(() => plantillasAprobadas());
 
   it('tras reinicio y vencimiento, una salida sin confirmación no se reenvía; solo su reserva admite el ACK tardío', async () => {
     const id = generar();
