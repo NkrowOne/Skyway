@@ -114,7 +114,8 @@ function conversacion(id: string | undefined, ahora: number): RespuestaAdmin {
   // Lo de antes de cambiar de cuenta o de manos es de quien lo tenía.
   const desde = negocioGet<{ desde: number | null }>('SELECT historial_desde AS desde FROM whatsapp_conversations WHERE id = ?', conv.id)?.desde ?? 0;
   const mensajes = mensajesDe(conv.id, 20).filter((m) => autores[m.autor] && m.fecha >= desde).slice(-4);
-  const cabecera = `*${quienEs(conv)}*`;
+  const resumen = negocioGet<{ resumen: string | null }>('SELECT resumen FROM whatsapp_bandeja WHERE conversation_id = ? AND resumen_at >= ?', conv.id, Math.max(desde, ahora - 24 * 3_600_000))?.resumen;
+  const cabecera = `*${quienEs(conv)}*${resumen ? `\n\n*Resumen:* ${resumen}` : ''}`;
   const pie = enVentana(conv, ahora) ? CITAR : 'Han pasado más de 24 horas desde su último mensaje: escríbele por correo o desde la bandeja de WhatsApp de Skyway.';
   let hueco = MAX_CONVERSACION - cabecera.length - pie.length;
   const textos: string[] = [];

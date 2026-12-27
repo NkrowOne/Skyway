@@ -159,6 +159,8 @@ function puntoNombre(estado: string, limite: string): Punto {
   const clientes = /^TIER_(\d+K?|UNLIMITED)$/.exec(limite)?.[1];
   const tope = clientes ? ` Límite actual: ${clientes === 'UNLIMITED' ? 'sin límite de' : clientes.replace('K', '.000')} clientes nuevos al día.` : '';
   if (estado === 'APPROVED') return { ...base, estado: 'bien', detalle: `Aprobado por Meta.${tope}` };
+  // Así lo deja Meta sin revisarlo: el nombre vale, pero la lista de chats no lo enseña hasta verificar la empresa.
+  if (estado === 'AVAILABLE_WITHOUT_REVIEW') return { ...base, estado: 'aviso', detalle: `Meta lo admite sin revisión. En la lista de chats se muestra el teléfono hasta que Meta verifique la empresa.${tope}` };
   if (estado === 'DECLINED' || estado === 'REJECTED') return { ...base, estado: 'falta', detalle: `Meta lo ha rechazado. Revísalo en el administrador de WhatsApp.${tope}` };
   return { ...base, estado: 'aviso', detalle: `Meta todavía no lo ha aprobado (estado: ${/^[A-Z_]{1,40}$/.test(estado) ? estado : 'desconocido'}). Mientras tanto, se muestra el teléfono.${tope}` };
 }

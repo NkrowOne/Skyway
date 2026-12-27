@@ -24,11 +24,11 @@ import { closeDb, createUser, createWorkspaceRow, deleteWorkspace, initDb, inser
 import { RUTAS_GESTION } from '../src/gestionauth';
 import type { WorkspaceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
-import { cambiarAvisos, cerrarConversacion, derivar, marcarSalida, purgarWhatsapp, quitarNumero, registrarEntrada, registrarIntento, responderACliente, tomarSalida, verificarNumero } from '../src/whatsapp';
+import { ESPERA_RESUMEN_MS, cambiarAvisos, cerrarConversacion, derivar, marcarSalida, purgarWhatsapp, quitarNumero, registrarEntrada, registrarIntento, responderACliente, tomarSalida, verificarNumero } from '../src/whatsapp';
 import { guardarAjustesWhatsapp, leerAjustesWhatsapp, encolarSalida } from '../src/whatsappavisos';
 import { bandejaTick, cambiarEstado, detalleBandeja, escribirPrimero, horaDelRecordatorio, listaBandeja, mantenerAbierta } from '../src/whatsappbandeja';
 import { AJUSTES_BANDEJA_POR_DEFECTO, guardarAjustesBandeja } from '../src/whatsappbandejaajustes';
-import { bandejaWhatsappTick } from '../src/whatsappresumen';
+import { bandejaWhatsappTick, resumirParaAviso } from '../src/whatsappresumen';
 import { plantillasAprobadas } from './plantillaswhatsapp';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
@@ -532,6 +532,60 @@ describe('resumen con IA', () => {
     for (const min of [5, 6, 7]) await bandejaWhatsappTick(T0 + min * 60_000);
     ia.respuesta = antes;
     expect(ia.preguntas).toHaveLength(1);
+  });
+
+  describe('el aviso a la administración lleva el resumen', () => {
+    const avisoDe = () => negocioGet<{ texto: string; botones: string; no_antes_de: number }>("SELECT texto, botones, no_antes_de FROM whatsapp_salida WHERE tipo = 'aviso_admin' ORDER BY rowid DESC LIMIT 1")!;
+    const pasa = (w: string, texto: string) => {
+      escribe(w, texto, T0);
+      return derivar(w, 'El asistente no ha podido resolver su consulta', T0 + 1, true);
+    };
+
+    it('espera unos segundos, dice quién es, por qué y qué necesita, y no se resume dos veces', async () => {
+      vi.useFakeTimers({ now: T0 + 1, toFake: ['Date'] });
+      const espera = pasa('34600000001', 'Quiero que la web diga que abrimos los sábados')!;
+      // En la cola desde el principio: si Skyway se apaga ahora, sale con los últimos mensajes.
+      expect(avisoDe().no_antes_de).toBe(T0 + 1 + ESPERA_RESUMEN_MS);
+      expect(avisoDe().texto).toContain('«Quiero que la web diga que abrimos los sábados»');
+      await resumirParaAviso(espera, T0 + 5000);
+      expect(avisoDe().no_antes_de).toBe(T0 + 1);
+      vi.useRealTimers();
+      expect(avisoDe().texto).toBe(`*${ws.name}* (${ws.client_code}) espera tu respuesta.\n\nMotivo: El asistente no ha podido resolver su consulta.\n\n*Resumen:* Pide cambiar el horario de su web.\n\nResponde citando este mensaje.`);
+      expect(JSON.parse(avisoDe().botones).map((b: { titulo: string }) => b.titulo)).toEqual(['Ver la conversación', 'Volver al asistente']);
+      await bandejaWhatsappTick(T0 + 5 * 60_000);
+      expect(ia.preguntas).toHaveLength(1);
+    });
+
+    it('si la IA falla o el ajuste está desactivado, sale con sus últimos mensajes', async () => {
+      const antes = ia.respuesta;
+      ia.respuesta = new Error('caída');
+      await resumirParaAviso(pasa('34600000001', 'No llegan los correos')!, T0 + 5000);
+      ia.respuesta = antes;
+      expect(avisoDe().texto).toContain('*Sus últimos mensajes:*\n«No llegan los correos»');
+      guardarAjustesBandeja({ resumenAutomatico: false });
+      cliente('34600000002');
+      await resumirParaAviso(pasa('34600000002', 'Otra consulta')!, T0 + 5000);
+      expect(avisoDe().texto).toContain('«Otra consulta»');
+      expect(ia.preguntas).toHaveLength(1);
+    });
+
+    it('lo reservado no lleva ni resumen ni texto, y quien no tiene cuenta no pasa por la IA', async () => {
+      await resumirParaAviso(pasa('34600000001', 'Quiero que borréis mis datos personales')!, T0 + 5000);
+      expect(avisoDe().texto).toContain('Es una consulta reservada');
+      expect(avisoDe().texto).not.toContain('borréis');
+      expect(pasa('34600000008', '¿Cuánto cuesta una web para una clínica dental?')).toBeNull();
+      expect(avisoDe().texto).toContain('¿Cuánto cuesta una web');
+      expect(ia.preguntas).toHaveLength(0);
+    });
+
+    it('si el número cambia de cuenta mientras se resume, el resumen no sale', async () => {
+      const espera = pasa('34600000001', 'Mi web no carga')!;
+      const otra = createWorkspaceRow('Otra cuenta');
+      const enCurso = resumirParaAviso(espera, T0 + 5000);
+      negocioRun('UPDATE whatsapp_conversations SET workspace_id = ? WHERE id = ?', otra.id, espera.conversationId);
+      await enCurso;
+      expect(avisoDe().texto).not.toContain('*Resumen:*');
+    });
   });
 
   it('una respuesta fuera del esquema se descarta', async () => {

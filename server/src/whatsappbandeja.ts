@@ -507,11 +507,21 @@ export function escribirPrimero(m: { conversacionId: string; plantilla: Plantill
 
 export const TEMAS = ['Web', 'Correo', 'Dominio', 'Factura', 'Presupuesto', 'Cambio', 'Otro'] as const;
 
+/** Con los ajustes activados y nada reservado (Legal): ni a quien ha dicho que no. */
+const admiteResumen = (f: Fila, ahora: number): boolean => !esPrioritaria(f, ahora) && !reservaDe(f, ahora).motivo && !noEscribirle(f, ahora);
+const hayResumenes = (): boolean => leerAjustesBandeja().resumenAutomatico && leerAjustesWhatsapp().activo;
+
+/** La conversación que acaba de pasar a una persona, si se puede resumir ya. */
+export function paraResumirAhora(id: string, ahora = Date.now()): ConversacionRow | null {
+  const f = hayResumenes() ? filaDe(id) : undefined;
+  return f && f.estado === 'persona' && f.workspace_id && admiteResumen(f, ahora) ? f : null;
+}
+
 /** Conversaciones por responder cuyo resumen falta o se ha quedado antiguo. Nunca lo reservado. */
 export function pendientesDeResumen(limite: number, ahora = Date.now()): ConversacionRow[] {
-  if (!leerAjustesBandeja().resumenAutomatico || !leerAjustesWhatsapp().activo) return [];
+  if (!hayResumenes()) return [];
   return negocioAll<Fila>(`SELECT ${CAMPOS} WHERE c.estado = 'persona' AND c.workspace_id IS NOT NULL AND c.last_inbound_at > COALESCE(b.resumen_at, 0) AND c.last_inbound_at < ? ORDER BY c.last_inbound_at LIMIT 50`, ahora - MIN)
-    .filter((f) => montonDe(f) === 'por_responder' && !esPrioritaria(f, ahora) && !reservaDe(f, ahora).motivo && !noEscribirle(f, ahora))
+    .filter((f) => montonDe(f) === 'por_responder' && admiteResumen(f, ahora))
     .slice(0, limite);
 }
 

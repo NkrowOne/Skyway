@@ -278,6 +278,9 @@ describe('WhatsApp en Meta', () => {
     meta.publicidad = [];
     expect(await punto('plantilla')).toMatchObject({ estado: 'bien' });
     expect(await punto('nombre')).toMatchObject({ estado: 'aviso', detalle: 'Meta todavía no lo ha aprobado (estado: PENDING_REVIEW). Mientras tanto, se muestra el teléfono. Límite actual: 250 clientes nuevos al día.' });
+    // Lo que devuelve Meta en el número de Nubimio (27-12-2026): el nombre vale y falta verificar la empresa.
+    meta.nombre = 'AVAILABLE_WITHOUT_REVIEW';
+    expect(await punto('nombre')).toMatchObject({ estado: 'aviso', detalle: 'Meta lo admite sin revisión. En la lista de chats se muestra el teléfono hasta que Meta verifique la empresa. Límite actual: 250 clientes nuevos al día.' });
     meta.nombre = 'APPROVED';
     expect(await punto('nombre')).toMatchObject({ estado: 'bien' });
     meta.nombre = 'DECLINED';

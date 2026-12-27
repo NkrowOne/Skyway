@@ -5447,10 +5447,15 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
   - A la administración se la llama con `nubimio_avisos`, una para todos los avisos que esperan y
     como mucho cada 4 horas. Al pulsar «Ver los avisos» se abre el chat y salen como mensajes
     normales, sin coste. Esperan 30 como mucho, y lo que nadie ha podido leer en 7 días ya no sale.
+- **Aviso de una derivación** (Eduardo, 27-12-2026): dice quién es, el motivo y qué necesita, con
+  los botones «Ver la conversación» (con su PIN) y «Volver al asistente». El de un cliente entra en la cola retenido 45 segundos
+  (`ESPERA_RESUMEN_MS`) mientras la IA interna hace su resumen (`resumirParaAviso`, el mismo que se ve en la
+  bandeja y con sus mismas reglas). Si no llega, o es de quien no tiene cuenta, sale con sus tres
+  últimos mensajes; de lo reservado, solo que lo es.
 - **Conversación con una persona**: cada mensaje del cliente se reenvía al número de la
   administración, que contesta citándolo. Freno por hora: 2 avisos de derivación y 20
   mensajes por conversación, y 40 entre todos los números sin cuenta. De noche solo suena
-  por un cliente. Vuelve al asistente tras 12 horas sin mensajes si nadie ha contestado
+  por un cliente. Vuelve al asistente tras 24 horas sin mensajes si nadie ha contestado
   (con un aviso) y tras 48 si sí; cuenta también una respuesta que espera en la cola.
 - **Quien no tiene cuenta** (`whatsappnegocios.ts`): los negocios con una propuesta
   enviada se reconocen por el teléfono de su ficha o de su web y los atiende siempre una
@@ -5547,7 +5552,7 @@ clave, con las reglas de `managedenv`: una variable puesta a mano gana):
 | `POST /ia` | Con prueba (un texto). Cuenta un uso de la IA si quedan: `{ permitido, texto?, motivo? }`. |
 | `POST /acciones` | Con prueba. `{ tipo, params }`: propone una acción; devuelve su id y el resumen a confirmar. |
 | `POST /acciones/:id/confirmar` | Con prueba del botón `acc:<id>`: la ejecuta una vez: `{ resultado, texto, url?, boton? }` (`boton`, el título del botón que abre `url`). |
-| `POST /derivar` | Con prueba. `{ motivo }`: pasa a atención personal y avisa a la administración. |
+| `POST /derivar` | Con prueba. `{ motivo }`: pasa a atención personal y avisa a la administración, con un resumen si es de un cliente. |
 | `POST /volver` | Con prueba: el propio cliente escribe «menú» o pulsa «Volver al asistente». La conversación vuelve a `bot`. `entrada` avisa con `conversacion.pendiente` si nadie ha contestado en 30 minutos. |
 | `POST /avisos` | Con prueba. `{ activar }`: avisos de la cuenta por WhatsApp. |
 | `GET /salida`, `POST /salida/:id` | Cola de salida y su resultado (`enviado`/`fallido`). |
