@@ -133,14 +133,14 @@ describe('lo que se solicita', () => {
   it('soporte: se confirma con un botón, llega como solicitud y el titular recibe un correo', async () => {
     const { ws, wa } = cuenta();
     const p = await proponerAccion(wa, 'soporte', { texto: 'No recibo correos desde ayer. Mi DNI es 12345678Z' });
-    expect(p.resumen).toMatch(/^Enviaré al equipo de Nubimio esta consulta: «No recibo correos desde ayer\./);
+    expect(p.resumen).toMatch(/^\*Enviar una consulta\*\n\nEnviaré este mensaje al equipo de Nubimio:\n\n«No recibo correos desde ayer\./);
     expect(p.resumen).not.toContain('12345678Z');
     expect(solicitudes(ws)).toHaveLength(0);
     const { resultado } = await confirmarAccion(p.id, wa);
     const [s] = solicitudes(ws);
     expect(s).toMatchObject({ kind: 'support', subject: 'Consulta por WhatsApp' });
     expect(s.message).not.toContain('12345678Z');
-    expect(resultado).toMatchObject({ resultado: 'hecho', texto: `¡Gracias! Hemos recibido tu consulta, con el número *${s.numero}*. El equipo de Nubimio la revisará y te responderá por correo.` });
+    expect(resultado).toMatchObject({ resultado: 'hecho', texto: `*Consulta recibida*\n\n*Número:* ${s.numero}\n\n¡Gracias! El equipo de Nubimio la revisará y te responderá por correo.` });
     expect(correo.enviados).toHaveLength(1);
     expect(correo.enviados[0]).toMatchObject({ to: CORREO, kind: 'request_whatsapp', subject: `Hemos recibido tu solicitud ${s.numero}` });
     // Lo que ha escrito no va en el correo.

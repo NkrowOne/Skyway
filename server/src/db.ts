@@ -7583,6 +7583,10 @@ function ensureWhatsappSchema(): void {
   // reescribir filas ni ampliar el CHECK histórico de estado de la cola.
   ensureColumn('whatsapp_salida', 'envio_id', 'TEXT');
   ensureColumn('whatsapp_salida', 'numero_id_envio', 'TEXT');
+  // La nota que WhatsApp enseña en letra pequeña, debajo del mensaje.
+  ensureColumn('whatsapp_salida', 'pie', 'TEXT');
+  // El mensaje de la administración que la originó: recibe un ✅ cuando sale.
+  ensureColumn('whatsapp_salida', 'acuse_wamid', 'TEXT');
   // Conversación sin cuenta que lleva siempre una persona (1), o que ha vuelto al bot (0); null, sin decidir.
   ensureColumn('whatsapp_conversations', 'persona_fija', 'INTEGER');
   // El negocio de captación que escribe, si se reconoce su teléfono.
