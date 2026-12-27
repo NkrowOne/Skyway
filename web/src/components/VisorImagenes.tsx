@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronLeft, ChevronRight, Download, Loader2, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, Loader2, Trash2, X } from 'lucide-react';
 import { cx, fmtBytes } from '../utils';
 import { tipoDeImagen, TOPE_VISTA_BYTES } from '../visor';
 
@@ -20,7 +20,22 @@ const BOTON = 'press inline-flex min-h-11 min-w-11 shrink-0 items-center justify
  * y cerrar con Esc. La imagen vive en un `blob:` que solo se usa en `<img>` y se libera al pasar o
  * cerrar; nunca se navega a él.
  */
-export function VisorImagenes({ imagenes, indice, onIndice, onClose }: { imagenes: ImagenVisor[]; indice: number; onIndice: (i: number) => void; onClose: () => void }) {
+export function VisorImagenes({
+  imagenes,
+  indice,
+  onIndice,
+  onClose,
+  sinDescarga,
+  onEliminar,
+}: {
+  imagenes: ImagenVisor[];
+  indice: number;
+  onIndice: (i: number) => void;
+  onClose: () => void;
+  /** Los archivos de una conversación se ven, pero el visor no ofrece guardarlos. */
+  sinDescarga?: boolean;
+  onEliminar?: () => void;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
   const desde = useRef<number | null>(null);
   const cerrar = useRef<HTMLButtonElement>(null);
@@ -93,10 +108,15 @@ export function VisorImagenes({ imagenes, indice, onIndice, onClose }: { imagene
             {imagenes.length > 1 && ` · ${indice + 1} de ${imagenes.length}`}
           </span>
         </p>
-        {carga.estado === 'lista' && (
+        {!sinDescarga && carga.estado === 'lista' && (
           <a className={BOTON} href={carga.blob} download={actual.nombre} aria-label="Descargar">
             <Download size={16} aria-hidden /> <span className="max-sm:hidden">Descargar</span>
           </a>
+        )}
+        {onEliminar && (
+          <button type="button" className={BOTON} onClick={onEliminar} aria-label="Eliminar">
+            <Trash2 size={16} aria-hidden /> <span className="max-sm:hidden">Eliminar</span>
+          </button>
         )}
         <button ref={cerrar} type="button" className={BOTON} onClick={() => ref.current?.close()} aria-label="Cerrar">
           <X size={16} aria-hidden /> <span className="max-sm:hidden">Cerrar</span>

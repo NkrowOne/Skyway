@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { AlertTriangle, Bot, FileText, Image as Imagen, Lock, Mic, Sticker, Trash2, UserRound, Video } from 'lucide-react';
 import { cx } from '../../utils';
-import { Button, ConfirmModal, IconoEstado, Modal } from '../ui';
+import { ConfirmModal, IconoEstado } from '../ui';
+import { VisorImagenes } from '../VisorImagenes';
 import { cuando, explicacionDeArchivo, hiloDe, hora, nombreDeClase, nombreDelDia, sinFirma, type Archivo, type Detalle, type Envio, type Mensaje, type Nota } from './datos';
 
 const ICONO: Record<Archivo['clase'], typeof Imagen> = { imagen: Imagen, sticker: Sticker, audio: Mic, video: Video, documento: FileText };
@@ -94,10 +95,7 @@ function ArchivoRecibido({ a, conversacionId, onEliminar }: { a: Archivo; conver
       onConfirm={() => {
         setBorrando(true);
         onEliminar(a.id)
-          .then(() => {
-            setEliminar(false);
-            setGrande(false);
-          })
+          .then(() => setEliminar(false))
           // El aviso ya lo da quien elimina.
           .catch(() => undefined)
           .finally(() => setBorrando(false));
@@ -146,14 +144,20 @@ function ArchivoRecibido({ a, conversacionId, onEliminar }: { a: Archivo; conver
           className={a.clase === 'sticker' ? 'size-32 object-contain' : 'max-h-72 min-h-16 w-auto max-w-[min(20rem,70vw)] border border-line bg-surface2 object-cover'}
         />
       </button>
-      <Modal open={grande} onClose={() => setGrande(false)} title={nombre} wide>
-        <img src={url} alt={`${nombre} del cliente`} className="mx-auto max-h-[65dvh] w-auto max-w-full rounded-lg object-contain" />
-        <div className="mt-4 flex justify-end">
-          <Button variant="danger" onClick={() => setEliminar(true)}>
-            <Trash2 size={14} /> Eliminar
-          </Button>
-        </div>
-      </Modal>
+      {grande && (
+        <VisorImagenes
+          imagenes={[{ nombre, url, bytes: a.bytes }]}
+          indice={0}
+          onIndice={() => undefined}
+          onClose={() => setGrande(false)}
+          sinDescarga
+          // El visor ocupa la capa superior: se cierra antes de pedir la confirmación.
+          onEliminar={() => {
+            setGrande(false);
+            setEliminar(true);
+          }}
+        />
+      )}
       {confirmar}
     </div>
   );
