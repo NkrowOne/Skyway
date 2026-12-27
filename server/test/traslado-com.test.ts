@@ -165,6 +165,15 @@ const autorizar = (c: Cuenta, dominio: string) => app.inject({ method: 'PUT', ur
 const fila = (dominio: string) => negocioGet<any>('SELECT * FROM traslados_entrada WHERE dominio = ?', dominio);
 const dns = (dominio: string) => negocioGet<any>('SELECT * FROM traslados_dns WHERE dominio = ?', dominio);
 const tipos = () => falso.correos.map((m) => m.kind).filter((k) => k.startsWith('domain_'));
+/** Confirmar un estado del registro no confirma la continuidad de las aplicaciones ni de los buzones. */
+const comprobarServiciosEnCorreo = (tipo: string) => {
+  const correo = falso.correos.find((m) => m.kind === tipo);
+  expect(correo).toBeDefined();
+  const texto = correo.paragraphs.join(' ');
+  expect(texto.toLowerCase()).toContain('comprueba que tu web y tu correo funcionan tras el cambio de servidores dns');
+  expect(texto).toContain('Si algo no funciona, escríbenos desde «Ayuda»');
+  expect(texto).not.toContain('siguen funcionando igual');
+};
 const porHacer = async (c: Cuenta) => (await listarPendientes()).pendientes.filter((p) => p.tipo === 'traslado_dominio' && p.titulo.endsWith(c.ws.name)).map((p) => p.titulo);
 const activar = (dominio: string) => {
   falso.ns = NUESTROS;
@@ -264,6 +273,7 @@ describe('el recorrido completo', () => {
       contacts: { registrant: { email: c.duena.email, phone: '+34.600000000', postal_info: { name: 'Ana Ruiz', organization: c.ws.name, address: { street: 'Calle Mayor 1', city: 'Madrid', state: expect.any(String), postal_code: '28001', country_code: 'ES' } } } },
     }]);
     expect(tipos()).toEqual(['domain_transfer_code_needed', 'domain_transfer_waiting']);
+    comprobarServiciosEnCorreo('domain_transfer_waiting');
     expect((await escribir(c, d)).json.code).toBe('transfer_code_sent');
 
     // Terminado en Cloudflare, pero el dominio todavía no consta activo: se espera.
@@ -277,6 +287,7 @@ describe('el recorrido completo', () => {
     expect(negocioGet('SELECT registrador, zona_id, estado FROM registros_dominio WHERE dominio = ?', d)).toEqual({ registrador: 'cloudflare', zona_id: `zona-${d}`, estado: 'hecho' });
     expect([dns(d), getPortalSettings().transferDomains]).toEqual([undefined, []]);
     expect(tipos()).toEqual(['domain_transfer_code_needed', 'domain_transfer_waiting', 'domain_transferred_in']);
+    comprobarServiciosEnCorreo('domain_transferred_in');
     // Ni el código ni lo que Cloudflare repite de él.
     const todo = JSON.stringify([negocioAll('SELECT * FROM traslados_entrada'), listAudit({ limit: 200 }), falso.correos, falso.avisos, t.json]);
     for (const x of [CODIGO, Buffer.from(CODIGO).toString('base64')]) expect(todo).not.toContain(x);
@@ -526,6 +537,7 @@ describe('sus servidores DNS', () => {
     await trasladosEntradaTick(Date.now() + 2 * HORA, true);
     await trasladosEntradaTick(Date.now() + 3 * HORA, true);
     expect(tipos()).toEqual(['domain_transfer_ready']);
+    comprobarServiciosEnCorreo('domain_transfer_ready');
   });
 
   it('mientras llega, el cliente administra sus registros', async () => {
@@ -909,6 +921,7 @@ describe('el código y lo que contesta Cloudflare', () => {
     expect((await suyo(c)).com).toEqual({ paso: 'codigo', rechazado: 'traslado' });
     expect(tipos()).toEqual(['domain_transfer_waiting', 'domain_transfer_code_rejected']);
     expect(JSON.stringify(falso.correos.at(-1))).toContain('No es necesario pagar de nuevo');
+    comprobarServiciosEnCorreo('domain_transfer_code_rejected');
     expect(falso.avisos).toHaveLength(1);
     expect(JSON.stringify([falso.avisos, falso.correos])).not.toContain(CODIGO);
     // El nuevo no lo confunde el fallo del anterior.

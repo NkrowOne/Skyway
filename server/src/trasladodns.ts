@@ -476,7 +476,7 @@ async function avisarListo(f: FilaDns): Promise<void> {
     subject: `${f.dominio} ya está preparado para el traslado`,
     preheader: 'Ya puedes solicitarlo desde tu Área de clientes.',
     heading: 'Tu dominio está preparado',
-    paragraphs: [`Hemos comprobado ${f.dominio} y ya se puede trasladar a ${brandName()}. **Solo falta que lo solicites.**`, 'Tu web y tu correo siguen funcionando igual.'],
+    paragraphs: [`Hemos comprobado ${f.dominio} y ya se puede trasladar a ${brandName()}. **Solo falta que lo solicites.**`, 'Antes de solicitarlo, comprueba que tu web y tu correo funcionan tras el cambio de servidores DNS. Si algo no funciona, escríbenos desde «Ayuda».'],
     details: [{ label: 'Dominio', value: f.dominio }],
     action: url ? { label: 'Solicitar el traslado', url } : undefined,
     kind: 'domain_transfer_ready',
