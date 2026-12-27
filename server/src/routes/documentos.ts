@@ -17,14 +17,9 @@ import { audit } from '../audit';
 import { currentUser, requireAdmin, requireSession } from '../auth';
 import { getWorkspace } from '../db';
 import {
-  ORDENES_DOCUMENTOS,
   Actor,
-  CALIDADES,
-  CLASES_FICHERO,
   DocumentoError,
   DocumentoRow,
-  ESTADOS_DOCUMENTO,
-  MAX_PDF_BYTES,
   anularDocumento,
   archivarDocumento,
   avisarCliente,
@@ -42,8 +37,6 @@ import {
   correoTapado,
   enlaceDeFirma,
   enviarAFirmar,
-  MAX_DETALLE,
-  MAX_MOTIVO,
   eventosDe,
   ficherosDe,
   firmaTitular,
@@ -70,7 +63,8 @@ import {
   subirDocumento,
   subirFirmado,
 } from '../documentos';
-import { sha256 } from '../archivocifrado';
+import { MAX_PDF_BYTES, sha256 } from '../archivocifrado';
+import { CALIDADES, CLASES_FICHERO, ESTADOS_DOCUMENTO, MAX_DETALLE, MAX_MOTIVO, ORDENES_DOCUMENTOS } from '../documentosvalores';
 import { destinatarioDe } from '../clientaccounts';
 import { evidenciaDelPanel } from '../evidencia';
 import { autorizarFirma, estadoFirmaAutomatica, retirarFirma } from '../firmaautomatica';

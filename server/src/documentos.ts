@@ -43,10 +43,9 @@ import { Sentido, ordenSql } from './ordenlista';
 import { UserRow, WorkspaceRow } from './types';
 import { fechaPrueba } from './util';
 
-export type EstadoDocumento = 'borrador' | 'pendiente' | 'por_revisar' | 'firmado' | 'rechazado' | 'anulado' | 'archivado';
-export const ESTADOS_DOCUMENTO = ['borrador', 'pendiente', 'por_revisar', 'firmado', 'rechazado', 'anulado', 'archivado'] as const satisfies readonly EstadoDocumento[];
-export type ClaseFichero = 'original' | 'firmado' | 'justificante';
-export const CLASES_FICHERO = ['original', 'firmado', 'justificante'] as const satisfies readonly ClaseFichero[];
+import { CLASES_FICHERO, MAX_DETALLE, type Calidad, type ClaseFichero, type EstadoDocumento, type OrdenDocumentos } from './documentosvalores';
+export { CALIDADES, CLASES_FICHERO, ESTADOS_DOCUMENTO, MAX_DETALLE, MAX_MOTIVO, ORDENES_DOCUMENTOS } from './documentosvalores';
+export type { Calidad, ClaseFichero, EstadoDocumento, OrdenDocumentos } from './documentosvalores';
 /** Cómo se nombra cada fichero en el historial. */
 const NOMBRE_FICHERO: Record<ClaseFichero, string> = { original: 'Documento original', firmado: 'Documento firmado', justificante: 'Justificante de firma' };
 
@@ -145,10 +144,6 @@ export const CODIGO_TTL_MS = 10 * 60_000;
 export const CODIGO_INTENTOS = 5;
 /** Entre un código y el siguiente, para no llenar el buzón del cliente. */
 const CODIGO_ESPERA_MS = 60_000;
-
-/** En qué calidad firma cada persona (Legal, 22-12-2026). */
-export const CALIDADES = ['Representante legal', 'Titular, en su propio nombre', 'Apoderado'] as const;
-export type Calidad = (typeof CALIDADES)[number];
 
 const nuevoId = (prefijo: string): string => `${prefijo}_${crypto.randomBytes(10).toString('hex')}`;
 // eslint-disable-next-line no-control-regex
@@ -281,10 +276,6 @@ export const llevaFirmaDigital = (b: Buffer): boolean => b.includes('/ByteRange'
 // Registro de hechos
 // ---------------------------------------------------------------------------
 
-/** Cabe entero el mensaje al cliente: es la prueba de lo que se le dijo. */
-export const MAX_DETALLE = 2000;
-export const MAX_MOTIVO = 500;
-
 const huellaEvento = (anterior: string, e: Omit<EventoRow, 'id' | 'huella'>): string =>
   sha256(JSON.stringify([anterior, e.documento_id, e.tipo, e.actor, e.detalle, e.ip, e.at]));
 
@@ -361,9 +352,6 @@ export interface FiltroDocumentos {
   porPagina?: number;
 }
 
-/** Las columnas por las que se ordena la lista. */
-export const ORDENES_DOCUMENTOS = ['fecha', 'documento', 'cliente', 'proveedor', 'vence'] as const;
-export type OrdenDocumentos = (typeof ORDENES_DOCUMENTOS)[number];
 const COLUMNA_ORDEN: Record<OrdenDocumentos, string> = {
   fecha: 'fecha',
   documento: 'sin_acentos(titulo)',
