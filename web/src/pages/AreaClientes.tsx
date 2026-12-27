@@ -383,6 +383,7 @@ const AUTOSERVICIO: { key: keyof PortalSelfService; titulo: string; texto: strin
   { key: 'mail', titulo: 'Correo', texto: 'Crear buzones y alias, cambiar contraseñas, suspender y eliminar buzones, dentro de su plan.' },
   { key: 'team', titulo: 'Equipo', texto: 'Añadir y retirar personas de su cuenta y enviarles el enlace de contraseña.' },
   { key: 'hosting', titulo: 'Alojamiento', texto: 'Reiniciar sus webs, ver su registro y crear claves de alojamiento.' },
+  { key: 'files', titulo: 'Archivos de sus webs', texto: 'Ver y cambiar los archivos de sus webs subidas, desde el Área de clientes o con un programa SFTP (FileZilla).' },
   { key: 'domains', titulo: 'DNS', texto: 'Añadir registros a sus dominios y eliminar los que haya añadido.' },
   { key: 'transfers', titulo: 'Traslado automático de dominios .es', texto: 'Solicitar el traslado al registrador con el código del cliente. Desactivado, el traslado se solicita con un presupuesto.' },
   { key: 'transfersCom', titulo: 'Traslado automático de dominios .com', texto: 'Solicitar el traslado con el código del cliente cuando ha pagado el presupuesto. Desactivado, cada dominio se autoriza antes aquí.' },

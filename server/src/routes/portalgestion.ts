@@ -76,6 +76,7 @@ const AREA: Record<keyof PortalSelfService, string> = {
   mail: 'el correo',
   team: 'las personas con acceso',
   hosting: 'el alojamiento',
+  files: 'los archivos de tu web',
   domains: 'tus dominios',
   transfers: 'los traslados de dominios',
   transfersCom: 'los traslados de dominios .com',

@@ -1,7 +1,8 @@
+import { AsyncLocalStorage } from 'async_hooks';
 import { createHash, randomBytes } from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { Readable, Transform } from 'stream';
+import { finished, PassThrough, Readable, Transform } from 'stream';
 import { pipeline } from 'stream/promises';
 import { config } from './config';
 import { insideDir } from './paths';
@@ -31,8 +32,18 @@ export const MAX_BYTES_ARCHIVO = 100 * 1024 * 1024;
 export const MAX_BYTES_ZIP = 300 * 1024 * 1024;
 /** Tamaño máximo de una web cuando el servicio no tiene cuota de disco propia. */
 export const MAX_BYTES_SITIO = 1024 * 1024 * 1024;
-/** Archivos por web: más allá, el listado y cada publicación dejan de ser ágiles. */
+/** Archivos y carpetas por web: más allá, el listado y cada publicación dejan de ser ágiles. */
 export const MAX_ARCHIVOS_SITIO = 20_000;
+/** Niveles de una ruta: sin tope, un ZIP de pocos KB crea millones de carpetas. */
+export const MAX_PROFUNDIDAD = 20;
+/** Descargas en ZIP que una cuenta puede tener en marcha a la vez. */
+export const MAX_DESCARGAS_A_LA_VEZ = 2;
+/** ZIP que una web puede estar recibiendo o extrayendo a la vez. */
+const MAX_ZIP_A_LA_VEZ = 2;
+/** Espacio que se deja libre en el disco del servidor. */
+const RESERVA_DISCO = 1024 * 1024 * 1024;
+/** Cada cuánto, mientras llega un archivo, se vuelve a mirar el disco. */
+const TRAMO_DISCO = 8 * 1024 * 1024;
 
 const ID_SERVICIO = /^svc_[0-9a-f]{16}$/;
 
@@ -65,6 +76,7 @@ export interface EntradaCarpeta {
 export interface ResumenSitio {
   bytes: number;
   files: number;
+  folders: number;
 }
 
 function carpetaSitios(): string {
@@ -112,6 +124,9 @@ export function normalizarRuta(raw: unknown): string {
     if (parte === '..') throw new ErrorSitio('La ruta no puede contener «..».');
     if (Buffer.byteLength(parte) > 255) throw new ErrorSitio('Un nombre de archivo o carpeta admite hasta 255 bytes.');
   }
+  if (partes.length > MAX_PROFUNDIDAD) {
+    throw new ErrorSitio(`Se ha superado el máximo de ${MAX_PROFUNDIDAD} niveles de carpetas.`, 413);
+  }
   const ruta = partes.join('/');
   if (Buffer.byteLength(ruta) > 1024) throw new ErrorSitio('La ruta es demasiado larga.');
   return ruta;
@@ -129,7 +144,87 @@ function noExiste(err: unknown): boolean {
   return code === 'ENOENT' || code === 'ENOTDIR';
 }
 
-// ---------- resumen (bytes y número de archivos) ----------
+// ---------- turnos y disco ----------
+
+interface Turno {
+  activo: boolean;
+}
+const enTurno = new AsyncLocalStorage<Map<string, Turno>>();
+const colas = new Map<string, Promise<void>>();
+
+/**
+ * Un cambio cada vez en cada web: entre comprobar el espacio y escribir no se
+ * cuela otro. Quien ya tiene el turno puede volver a pedirlo (una tanda que,
+ * por dentro, escribe archivo a archivo).
+ */
+export async function conTurno<T>(serviceId: string, hacer: () => Promise<T>): Promise<T> {
+  const tengo = enTurno.getStore();
+  if (tengo?.get(serviceId)?.activo) return hacer();
+  const anterior = colas.get(serviceId) ?? Promise.resolve();
+  let soltar!: () => void;
+  const cola = anterior.then(() => new Promise<void>((ok) => (soltar = ok)));
+  colas.set(serviceId, cola);
+  await anterior;
+  const turno: Turno = { activo: true };
+  try {
+    return await enTurno.run(new Map([...(tengo ?? []), [serviceId, turno]]), hacer);
+  } finally {
+    turno.activo = false;
+    soltar();
+    if (colas.get(serviceId) === cola) colas.delete(serviceId);
+  }
+}
+
+export function reservaDisco(): number {
+  return Number(process.env.SKYWAY_COPIAS_RESERVA) || RESERVA_DISCO;
+}
+
+/** Antes de escribir: que quepa y quede sitio para lo demás del servidor. */
+async function exigirDisco(bytes: number): Promise<void> {
+  await fs.promises.mkdir(config.dataDir, { recursive: true });
+  const disco = await fs.promises.statfs(config.dataDir);
+  if (disco.bavail * disco.bsize < bytes + reservaDisco()) {
+    throw new ErrorSitio('El servidor no tiene espacio suficiente en este momento. Avísanos desde «Ayuda».', 503);
+  }
+}
+
+/** Cuenta los bytes que pasan, aplica el tope y vigila el disco cada pocos megas. */
+function contador(tope: (total: number) => ErrorSitio | null, vigilar = true): Transform {
+  let total = 0;
+  let mirado = 0;
+  return new Transform({
+    transform(chunk: Buffer, _enc, cb) {
+      total += chunk.length;
+      const fallo = tope(total);
+      if (fallo) return cb(fallo);
+      if (!vigilar || total - mirado < TRAMO_DISCO) return cb(null, chunk);
+      mirado = total;
+      exigirDisco(0).then(() => cb(null, chunk), cb);
+    },
+  });
+}
+
+/**
+ * Guarda en `destino` lo que llega, contando. Si se rechaza a medias, lo que
+ * falta se lee y se descarta: cerrar la petición dejaría a quien sube sin la
+ * respuesta que dice por qué.
+ */
+async function recibir(origen: Readable, cuenta: Transform, destino: string): Promise<void> {
+  const paso = new PassThrough();
+  const dejarDeVigilar = finished(origen, (err) => {
+    if (err) paso.destroy(err);
+  });
+  origen.pipe(paso);
+  try {
+    await pipeline(paso, cuenta, fs.createWriteStream(destino));
+  } finally {
+    dejarDeVigilar();
+    origen.unpipe(paso);
+    origen.resume();
+  }
+}
+
+// ---------- resumen (bytes, archivos y carpetas) ----------
 
 /**
  * Bytes y archivos por web, en memoria. Cada subida comprueba la cuota, y una
@@ -140,9 +235,33 @@ function noExiste(err: unknown): boolean {
  */
 const resumenes = new Map<string, ResumenSitio>();
 
-function ajustarResumen(serviceId: string, bytes: number, files: number): void {
+function ajustarResumen(serviceId: string, bytes: number, files: number, folders = 0): void {
   const r = resumenes.get(serviceId);
-  if (r) resumenes.set(serviceId, { bytes: Math.max(0, r.bytes + bytes), files: Math.max(0, r.files + files) });
+  if (r) {
+    resumenes.set(serviceId, {
+      bytes: Math.max(0, r.bytes + bytes),
+      files: Math.max(0, r.files + files),
+      folders: Math.max(0, r.folders + folders),
+    });
+  }
+}
+
+/** Que quepan `nuevas` entradas (archivos o carpetas) más. */
+function exigirHueco(resumen: ResumenSitio, nuevas: number): void {
+  if (nuevas > 0 && resumen.files + resumen.folders + nuevas > MAX_ARCHIVOS_SITIO) {
+    throw new ErrorSitio(`La web ha alcanzado el máximo de ${MAX_ARCHIVOS_SITIO} archivos y carpetas.`, 413);
+  }
+}
+
+/** Cuántas carpetas habrá que crear para que exista `rel`. */
+async function carpetasQueFaltan(serviceId: string, rel: string): Promise<number> {
+  const partes = rel.split('/').slice(0, -1);
+  let faltan = 0;
+  for (let i = partes.length; i > 0; i--) {
+    if (await infoRuta(serviceId, partes.slice(0, i).join('/'))) break;
+    faltan += 1;
+  }
+  return faltan;
 }
 
 /** Olvida el resumen guardado (pruebas, y operaciones que no saben cuánto cambian). */
@@ -196,15 +315,15 @@ export async function listarSitio(serviceId: string): Promise<{ files: ArchivoSi
   });
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   dirs.sort();
-  resumenes.set(serviceId, { bytes, files: files.length });
+  resumenes.set(serviceId, { bytes, files: files.length, folders: dirs.length });
   return { files, dirs, bytes };
 }
 
 export async function resumenSitio(serviceId: string): Promise<ResumenSitio> {
   const guardado = resumenes.get(serviceId);
   if (guardado) return guardado;
-  const { files, bytes } = await listarSitio(serviceId);
-  return { bytes, files: files.length };
+  const { files, dirs, bytes } = await listarSitio(serviceId);
+  return { bytes, files: files.length, folders: dirs.length };
 }
 
 /**
@@ -313,12 +432,33 @@ export interface LimitesEscritura {
   bytesSitio: number;
   /** Tamaño máximo de este archivo; por defecto, `MAX_BYTES_ARCHIVO`. */
   bytesArchivo?: number;
+  /** Solo para devolver a su sitio lo que ya estaba: no puede fallar por falta de disco. */
+  sinReserva?: boolean;
+}
+
+/** Lo que está llegando ahora mismo a cada web y aún no está en ella. */
+interface Vuelo {
+  rel: string;
+  bytes: number;
+  /** Lo que ocupa el archivo al que sustituirá. */
+  margen: number;
+}
+const vuelos = new Map<string, Set<Vuelo>>();
+
+/** Lo que añaden las demás subidas en marcha. */
+function enVuelo(serviceId: string, menos: Vuelo): number {
+  let total = 0;
+  for (const v of vuelos.get(serviceId) ?? []) if (v !== menos) total += Math.max(0, v.bytes - v.margen);
+  return total;
 }
 
 /**
  * Guarda un archivo. Se escribe en un temporal y se renombra al final: quien
  * lea la carpeta (una publicación en curso) ve el archivo anterior o el nuevo,
  * nunca medio archivo, y una subida cortada no deja nada.
+ *
+ * Mientras llega, cuenta para el tope de la web junto con las demás subidas en
+ * marcha; al colocarlo se vuelve a comprobar, ya con el turno de la web.
  */
 export async function escribirArchivo(
   serviceId: string,
@@ -329,64 +469,106 @@ export async function escribirArchivo(
   if (rel === '') throw new ErrorSitio('Indica el nombre del archivo.');
   const previo = await infoRuta(serviceId, rel);
   if (previo?.type === 'dir') throw new ErrorSitio('Ya existe una carpeta con ese nombre.', 409);
-  const resumen = await resumenSitio(serviceId);
-  if (!previo && resumen.files >= MAX_ARCHIVOS_SITIO) {
-    throw new ErrorSitio(`La web ha alcanzado el máximo de ${MAX_ARCHIVOS_SITIO} archivos.`, 413);
-  }
-  const libre = limites.bytesSitio - resumen.bytes + (previo?.size ?? 0);
+  const inicial = await resumenSitio(serviceId);
+  if (!previo) exigirHueco(inicial, 1);
   const porArchivo = limites.bytesArchivo ?? MAX_BYTES_ARCHIVO;
-  const tope = Math.min(porArchivo, Math.max(0, libre));
-  const mensaje =
-    libre < porArchivo
-      ? `No queda espacio: la web admite hasta ${fmtBytesEs(limites.bytesSitio)}.`
-      : `El archivo supera el máximo de ${fmtBytesEs(porArchivo)}.`;
+  const sinEspacio = () => new ErrorSitio(`No queda espacio: la web admite hasta ${fmtBytesEs(limites.bytesSitio)}.`, 413);
 
-  const tmp = await temporal(serviceId);
+  const otros = vuelos.get(serviceId) ?? new Set<Vuelo>();
+  vuelos.set(serviceId, otros);
+  // El hueco del archivo anterior lo usa una sola subida: varias a la vez sobre la misma ruta no se lo reparten.
+  const vuelo: Vuelo = { rel, bytes: 0, margen: [...otros].some((v) => v.rel === rel) ? 0 : (previo?.size ?? 0) };
+  otros.add(vuelo);
+  let tmp: string | null = null;
   let size = 0;
+  const tope = (total: number): ErrorSitio | null => {
+    size = vuelo.bytes = total;
+    if (total > porArchivo) return new ErrorSitio(`El archivo supera el máximo de ${fmtBytesEs(porArchivo)}.`, 413);
+    const guardado = resumenes.get(serviceId)?.bytes ?? inicial.bytes;
+    const libre = limites.bytesSitio - guardado - enVuelo(serviceId, vuelo) + vuelo.margen;
+    return total > Math.max(0, libre) ? sinEspacio() : null;
+  };
   try {
+    tmp = await temporal(serviceId);
+    if (!limites.sinReserva) await exigirDisco(Buffer.isBuffer(origen) ? origen.length : 0);
     if (Buffer.isBuffer(origen)) {
-      if (origen.length > tope) throw new ErrorSitio(mensaje, 413);
+      const fallo = tope(origen.length);
+      if (fallo) throw fallo;
       await fs.promises.writeFile(tmp, origen);
-      size = origen.length;
     } else {
-      const contador = new Transform({
-        transform(chunk: Buffer, _enc, cb) {
-          size += chunk.length;
-          if (size > tope) cb(new ErrorSitio(mensaje, 413));
-          else cb(null, chunk);
-        },
-      });
-      await pipeline(origen, contador, fs.createWriteStream(tmp));
+      await recibir(origen, contador(tope, !limites.sinReserva), tmp);
     }
-    await crearPadres(serviceId, rel);
-    await fs.promises.rename(tmp, absoluta(serviceId, rel));
+    const recibido = tmp;
+    return await conTurno(serviceId, async () => {
+      // Mientras llegaba, la web ha podido cambiar.
+      const antes = await infoRuta(serviceId, rel);
+      if (antes?.type === 'dir') throw new ErrorSitio('Ya existe una carpeta con ese nombre.', 409);
+      const ahora = await resumenSitio(serviceId);
+      if (size > Math.max(0, limites.bytesSitio - ahora.bytes + (antes?.size ?? 0))) throw sinEspacio();
+      const carpetas = await carpetasQueFaltan(serviceId, rel);
+      exigirHueco(ahora, carpetas + (antes ? 0 : 1));
+      await crearPadres(serviceId, rel);
+      await fs.promises.rename(recibido, absoluta(serviceId, rel));
+      ajustarResumen(serviceId, size - (antes?.size ?? 0), antes ? 0 : 1, carpetas);
+      return { created: !antes, size };
+    });
   } catch (err) {
-    await fs.promises.rm(tmp, { force: true });
+    if (!Buffer.isBuffer(origen)) origen.resume();
     throw err;
+  } finally {
+    otros.delete(vuelo);
+    if (otros.size === 0) vuelos.delete(serviceId);
+    if (tmp) await fs.promises.rm(tmp, { force: true });
   }
-  ajustarResumen(serviceId, size - (previo?.size ?? 0), previo ? 0 : 1);
-  return { created: !previo, size };
 }
 
 export async function crearCarpeta(serviceId: string, rel: string): Promise<boolean> {
   if (rel === '') return false;
-  const previo = await infoRuta(serviceId, rel);
-  if (previo?.type === 'file') throw new ErrorSitio('Ya existe un archivo con ese nombre.', 409);
-  if (previo) return false;
-  // `crearPadres` crea la carpeta que contendría a ese hijo: la que se pide.
-  await crearPadres(serviceId, `${rel}/hijo`);
-  return true;
+  return conTurno(serviceId, async () => {
+    const previo = await infoRuta(serviceId, rel);
+    if (previo?.type === 'file') throw new ErrorSitio('Ya existe un archivo con ese nombre.', 409);
+    if (previo) return false;
+    // `crearPadres` crea la carpeta que contendría a ese hijo: la que se pide.
+    const nuevas = await carpetasQueFaltan(serviceId, `${rel}/hijo`);
+    exigirHueco(await resumenSitio(serviceId), nuevas);
+    await crearPadres(serviceId, `${rel}/hijo`);
+    ajustarResumen(serviceId, 0, 0, nuevas);
+    return true;
+  });
 }
 
 /** Borra un archivo o una carpeta con todo su contenido. Devuelve si existía. */
 export async function borrarRuta(serviceId: string, rel: string): Promise<boolean> {
-  if (rel === '') throw new ErrorSitio('Indica qué se quiere eliminar.');
-  const previo = await infoRuta(serviceId, rel);
-  if (!previo) return false;
-  await fs.promises.rm(absoluta(serviceId, rel), { recursive: true, force: true });
-  if (previo.type === 'file') ajustarResumen(serviceId, -previo.size, -1);
-  else invalidarResumen(serviceId);
-  return true;
+  if (rel === '') throw new ErrorSitio('Indica el elemento que quieres eliminar.');
+  return conTurno(serviceId, async () => {
+    const previo = await infoRuta(serviceId, rel);
+    if (!previo) return false;
+    await fs.promises.rm(absoluta(serviceId, rel), { recursive: true, force: true });
+    if (previo.type === 'file') ajustarResumen(serviceId, -previo.size, -1);
+    else invalidarResumen(serviceId);
+    return true;
+  });
+}
+
+/** Lo que tiene dentro una carpeta: bytes, archivos, carpetas (con ella) y niveles que cuelgan. */
+async function medirCarpeta(serviceId: string, rel: string): Promise<{ bytes: number; files: number; folders: number; niveles: number }> {
+  const medida = { bytes: 0, files: 0, folders: 1, niveles: 0 };
+  await recorrer(absoluta(serviceId, rel), (hijo, st, esCarpeta) => {
+    medida.niveles = Math.max(medida.niveles, hijo.split('/').length);
+    if (esCarpeta) {
+      medida.folders += 1;
+      return;
+    }
+    medida.bytes += st.size;
+    medida.files += 1;
+  });
+  return medida;
+}
+
+function exigirNiveles(destino: string, niveles: number): void {
+  if (destino.split('/').length + niveles > MAX_PROFUNDIDAD) {
+    throw new ErrorSitio(`Se ha superado el máximo de ${MAX_PROFUNDIDAD} niveles de carpetas.`, 413);
+  }
 }
 
 /**
@@ -397,15 +579,20 @@ export async function moverRuta(serviceId: string, de: string, a: string, sobres
   if (de === '' || a === '') throw new ErrorSitio('Indica el origen y el destino.');
   if (de === a) return true;
   if (a.startsWith(`${de}/`)) throw new ErrorSitio('Una carpeta no se puede mover dentro de sí misma.', 409);
-  const origen = await infoRuta(serviceId, de);
-  if (!origen) throw new ErrorSitio('El archivo o la carpeta de origen no existe.', 404);
-  const destino = await infoRuta(serviceId, a);
-  if (destino && !sobrescribir) throw new ErrorSitio('Ya existe un archivo o una carpeta con ese nombre.', 409);
-  if (destino) await fs.promises.rm(absoluta(serviceId, a), { recursive: true, force: true });
-  await crearPadres(serviceId, a);
-  await fs.promises.rename(absoluta(serviceId, de), absoluta(serviceId, a));
-  invalidarResumen(serviceId);
-  return !!destino;
+  return conTurno(serviceId, async () => {
+    const origen = await infoRuta(serviceId, de);
+    if (!origen) throw new ErrorSitio('El archivo o la carpeta de origen no existe.', 404);
+    const destino = await infoRuta(serviceId, a);
+    if (destino && !sobrescribir) throw new ErrorSitio('Ya existe un archivo o una carpeta con ese nombre.', 409);
+    if (origen.type === 'dir') exigirNiveles(a, (await medirCarpeta(serviceId, de)).niveles);
+    const nuevas = await carpetasQueFaltan(serviceId, a);
+    if (nuevas) exigirHueco(await resumenSitio(serviceId), nuevas);
+    if (destino) await fs.promises.rm(absoluta(serviceId, a), { recursive: true, force: true });
+    await crearPadres(serviceId, a);
+    await fs.promises.rename(absoluta(serviceId, de), absoluta(serviceId, a));
+    invalidarResumen(serviceId);
+    return !!destino;
+  });
 }
 
 /** Copia un archivo o una carpeta (WebDAV COPY). Devuelve si el destino existía. */
@@ -418,40 +605,33 @@ export async function copiarRuta(
 ): Promise<boolean> {
   if (de === '' || a === '') throw new ErrorSitio('Indica el origen y el destino.');
   if (de === a || a.startsWith(`${de}/`)) throw new ErrorSitio('El destino no puede estar dentro del origen.', 409);
-  const origen = await infoRuta(serviceId, de);
-  if (!origen) throw new ErrorSitio('El archivo o la carpeta de origen no existe.', 404);
-  const destino = await infoRuta(serviceId, a);
-  if (destino && !sobrescribir) throw new ErrorSitio('Ya existe un archivo o una carpeta con ese nombre.', 409);
-  let bytes = origen.size;
-  let archivos = 1;
-  if (origen.type === 'dir') {
-    bytes = 0;
-    archivos = 0;
-    await recorrer(absoluta(serviceId, de), (_rel, st, esCarpeta) => {
-      if (esCarpeta) return;
-      bytes += st.size;
-      archivos += 1;
+  return conTurno(serviceId, async () => {
+    const origen = await infoRuta(serviceId, de);
+    if (!origen) throw new ErrorSitio('El archivo o la carpeta de origen no existe.', 404);
+    const destino = await infoRuta(serviceId, a);
+    if (destino && !sobrescribir) throw new ErrorSitio('Ya existe un archivo o una carpeta con ese nombre.', 409);
+    let medida = { bytes: origen.size, files: 1, folders: 0, niveles: 0 };
+    if (origen.type === 'dir') medida = await medirCarpeta(serviceId, de);
+    exigirNiveles(a, medida.niveles);
+    const resumen = await resumenSitio(serviceId);
+    if (resumen.bytes + medida.bytes > limites.bytesSitio) {
+      throw new ErrorSitio(`No queda espacio: la web admite hasta ${fmtBytesEs(limites.bytesSitio)}.`, 413);
+    }
+    exigirHueco(resumen, medida.files + medida.folders + (await carpetasQueFaltan(serviceId, a)));
+    await exigirDisco(medida.bytes);
+    if (destino) await fs.promises.rm(absoluta(serviceId, a), { recursive: true, force: true });
+    await crearPadres(serviceId, a);
+    await fs.promises.cp(absoluta(serviceId, de), absoluta(serviceId, a), {
+      recursive: true,
+      // Solo ficheros y carpetas normales, igual que al recorrer.
+      filter: async (src) => {
+        const st = await fs.promises.lstat(src);
+        return st.isFile() || st.isDirectory();
+      },
     });
-  }
-  const resumen = await resumenSitio(serviceId);
-  if (resumen.bytes + bytes > limites.bytesSitio) {
-    throw new ErrorSitio(`No queda espacio: la web admite hasta ${fmtBytesEs(limites.bytesSitio)}.`, 413);
-  }
-  if (resumen.files + archivos > MAX_ARCHIVOS_SITIO) {
-    throw new ErrorSitio(`La web ha alcanzado el máximo de ${MAX_ARCHIVOS_SITIO} archivos.`, 413);
-  }
-  if (destino) await fs.promises.rm(absoluta(serviceId, a), { recursive: true, force: true });
-  await crearPadres(serviceId, a);
-  await fs.promises.cp(absoluta(serviceId, de), absoluta(serviceId, a), {
-    recursive: true,
-    // Solo ficheros y carpetas normales, igual que al recorrer.
-    filter: async (src) => {
-      const st = await fs.promises.lstat(src);
-      return st.isFile() || st.isDirectory();
-    },
+    invalidarResumen(serviceId);
+    return !!destino;
   });
-  invalidarResumen(serviceId);
-  return !!destino;
 }
 
 /** Borra todo lo que el almacén guarda de un servicio (al eliminarlo). */
@@ -525,11 +705,22 @@ function raizComun(rutas: string[]): string | null {
  * entero y de una vez (se extrae aparte y se intercambian las carpetas); sin
  * él, los archivos del ZIP se añaden y pisan a los que se llamen igual.
  */
-export async function importarZip(
-  serviceId: string,
-  zipPath: string,
-  opts: { reemplazar: boolean; bytesSitio: number },
-): Promise<ResultadoZip> {
+export interface OpcionesZip {
+  reemplazar: boolean;
+  bytesSitio: number;
+  /** Carpeta de la web en la que se extrae (vacía = la raíz). */
+  destino?: string;
+  /** Con `false`, las rutas del ZIP se respetan tal cual, también si todo cuelga de una carpeta. */
+  quitarRaiz?: boolean;
+  /** Se llama con cada ruta antes de escribir nada: si lanza, no se extrae nada. */
+  validar?: (ruta: string) => void | Promise<void>;
+}
+
+export function importarZip(serviceId: string, zipPath: string, opts: OpcionesZip): Promise<ResultadoZip> {
+  return conTurno(serviceId, () => extraerZip(serviceId, zipPath, opts));
+}
+
+async function extraerZip(serviceId: string, zipPath: string, opts: OpcionesZip): Promise<ResultadoZip> {
   const fh = await fs.promises.open(zipPath, 'r');
   const staging = await temporal(serviceId);
   try {
@@ -542,9 +733,10 @@ export async function importarZip(
       let ruta: string;
       try {
         ruta = normalizarRuta(entrada.nombre);
-      } catch {
+      } catch (err) {
+        if (err instanceof ErrorSitio && err.status === 413) throw err;
         // Un `..` en un ZIP es un intento de escribir fuera de la web: no se extrae nada.
-        throw new ErrorZip(`El ZIP contiene una ruta no válida («${entrada.nombre.slice(0, 80)}»).`);
+        throw new ErrorZip(`El ZIP contiene una ruta no válida («${entrada.nombre.slice(0, 80)}»). ${(err as Error).message}`);
       }
       if (ruta === '') continue;
       if (/^[A-Za-z]:\//.test(entrada.nombre)) throw new ErrorZip('El ZIP contiene rutas absolutas.');
@@ -555,20 +747,36 @@ export async function importarZip(
       candidatas.push({ entrada, ruta });
     }
     if (candidatas.length === 0) throw new ErrorZip('El ZIP no contiene ningún archivo.');
-    const raiz = raizComun(candidatas.map((c) => c.ruta));
+    const raiz = opts.quitarRaiz === false ? null : raizComun(candidatas.map((c) => c.ruta));
     if (raiz) for (const c of candidatas) c.ruta = c.ruta.slice(raiz.length + 1);
+    if (opts.destino) for (const c of candidatas) c.ruta = normalizarRuta(`${opts.destino}/${c.ruta}`);
+    if (opts.validar) for (const c of candidatas) await opts.validar(c.ruta);
 
-    const actual = opts.reemplazar ? { bytes: 0, files: 0 } : await resumenSitio(serviceId);
+    const actual = opts.reemplazar ? { bytes: 0, files: 0, folders: 0 } : await resumenSitio(serviceId);
     const declarado = candidatas.reduce((n, c) => n + c.entrada.tamano, 0);
-    if (actual.files + candidatas.length > MAX_ARCHIVOS_SITIO) {
-      throw new ErrorZip(`El ZIP contiene ${candidatas.length} archivos y la web admite ${MAX_ARCHIVOS_SITIO}.`);
+    // Archivos y carpetas que el ZIP añadiría, contados antes de extraer nada.
+    const demasiados = () =>
+      new ErrorSitio(`El ZIP no cabe: la web admite hasta ${MAX_ARCHIVOS_SITIO} archivos y carpetas.`, 413);
+    if (candidatas.length > MAX_ARCHIVOS_SITIO) throw demasiados();
+    const carpetas = new Set<string>();
+    for (const c of candidatas) {
+      const partes = c.ruta.split('/');
+      for (let i = 1; i < partes.length; i++) carpetas.add(partes.slice(0, i).join('/'));
+      if (carpetas.size + candidatas.length > MAX_ARCHIVOS_SITIO) throw demasiados();
     }
+    let nuevas = 0;
+    for (const ruta of [...carpetas, ...new Set(candidatas.map((c) => c.ruta))]) {
+      if (opts.reemplazar || !(await infoRuta(serviceId, ruta))) nuevas += 1;
+    }
+    if (actual.files + actual.folders + nuevas > MAX_ARCHIVOS_SITIO) throw demasiados();
     if (actual.bytes + declarado > opts.bytesSitio) {
-      throw new ErrorZip(
+      throw new ErrorSitio(
         `El contenido del ZIP ocupa ${fmtBytesEs(declarado)} y la web admite hasta ${fmtBytesEs(opts.bytesSitio)}.`,
+        413,
       );
     }
 
+    await exigirDisco(declarado);
     await fs.promises.mkdir(staging, { recursive: true });
     let bytes = 0;
     const vistas = new Set<string>();
@@ -621,40 +829,105 @@ export async function importarZip(
   }
 }
 
-/** Guarda un cuerpo en un temporal de la web con un tope de bytes (para recibir un ZIP). */
-export async function guardarTemporal(serviceId: string, origen: Readable, maxBytes: number): Promise<string> {
-  const tmp = await temporal(serviceId);
-  let size = 0;
-  const contador = new Transform({
-    transform(chunk: Buffer, _enc, cb) {
-      size += chunk.length;
-      if (size > maxBytes) cb(new ErrorSitio(`El archivo supera el máximo de ${fmtBytesEs(maxBytes)}.`, 413));
-      else cb(null, chunk);
-    },
-  });
-  try {
-    await pipeline(origen, contador, fs.createWriteStream(tmp));
-  } catch (err) {
-    await fs.promises.rm(tmp, { force: true });
-    throw err;
+const recibiendo = new Map<string, number>();
+
+/**
+ * Guarda un ZIP que llega en un temporal de la web, hace algo con él y lo
+ * borra. Pocos a la vez: cada uno ocupa disco hasta que se termina.
+ */
+export async function conZipRecibido<T>(
+  serviceId: string,
+  origen: Readable,
+  maxBytes: number,
+  hacer: (ruta: string) => Promise<T>,
+): Promise<T> {
+  const enMarcha = recibiendo.get(serviceId) ?? 0;
+  if (enMarcha >= MAX_ZIP_A_LA_VEZ) {
+    origen.resume();
+    throw new ErrorSitio('Ya hay otras subidas en marcha en esta web. Espera a que terminen.', 429);
   }
-  return tmp;
+  recibiendo.set(serviceId, enMarcha + 1);
+  let tmp: string | null = null;
+  try {
+    tmp = await temporal(serviceId);
+    await exigirDisco(0);
+    const tope = (total: number) =>
+      total > maxBytes ? new ErrorSitio(`El archivo supera el máximo de ${fmtBytesEs(maxBytes)}.`, 413) : null;
+    await recibir(origen, contador(tope), tmp);
+    return await hacer(tmp);
+  } catch (err) {
+    origen.resume();
+    throw err;
+  } finally {
+    const quedan = (recibiendo.get(serviceId) ?? 1) - 1;
+    if (quedan > 0) recibiendo.set(serviceId, quedan);
+    else recibiendo.delete(serviceId);
+    if (tmp) await fs.promises.rm(tmp, { force: true });
+  }
 }
 
-/** Escribe en `salida` un ZIP con todo el contenido de la web. */
-export async function exportarZip(serviceId: string, salida: NodeJS.WritableStream): Promise<void> {
-  const { files } = await listarSitio(serviceId);
+// ---------- descargas en ZIP ----------
+
+const descargas = new Map<string, number>();
+
+/** Un sitio entre las descargas en marcha de una cuenta: devuelve cómo soltarlo, o null si no queda. */
+export function reservarDescarga(clave: string): (() => void) | null {
+  const enMarcha = descargas.get(clave) ?? 0;
+  if (enMarcha >= MAX_DESCARGAS_A_LA_VEZ) return null;
+  descargas.set(clave, enMarcha + 1);
+  let suelta = false;
+  return () => {
+    if (suelta) return;
+    suelta = true;
+    const quedan = (descargas.get(clave) ?? 1) - 1;
+    if (quedan > 0) descargas.set(clave, quedan);
+    else descargas.delete(clave);
+  };
+}
+
+export const TEXTO_DEMASIADAS_DESCARGAS = 'Ya hay dos descargas en marcha. Espera a que terminen.';
+
+/**
+ * Escribe en `salida` un ZIP con el contenido de la web. Con `seleccion`, solo
+ * esos archivos y carpetas, con los nombres a partir de `base`. Cada archivo
+ * pasa a trozos, y quien deja de leer pierde la descarga.
+ */
+export async function exportarZip(
+  serviceId: string,
+  salida: NodeJS.WritableStream,
+  seleccion?: { rutas: string[]; base: string },
+): Promise<void> {
+  let { files } = await listarSitio(serviceId);
+  const base = seleccion?.base ? `${seleccion.base}/` : '';
+  if (seleccion) {
+    const elegidas = new Set(seleccion.rutas);
+    files = files.filter((f) => {
+      const partes = f.path.split('/');
+      return f.path.startsWith(base) && partes.some((_, i) => elegidas.has(partes.slice(0, i + 1).join('/')));
+    });
+  }
   let i = 0;
-  await escribirZip(salida, async () => {
-    while (i < files.length) {
-      const f = files[i++];
-      try {
-        return { nombre: f.path, contenido: await fs.promises.readFile(absoluta(serviceId, f.path)), mtimeMs: f.mtime };
-      } catch (err) {
-        // Borrado mientras se exportaba: se sigue con el resto.
-        if (!noExiste(err)) throw err;
-      }
-    }
-    return null;
-  });
+  let abierto: fs.promises.FileHandle | null = null;
+  try {
+    await escribirZip(
+      salida,
+      async () => {
+        while (i < files.length) {
+          const f = files[i++];
+          try {
+            await abierto?.close();
+            const fh = (abierto = await fs.promises.open(absoluta(serviceId, f.path), 'r'));
+            return { nombre: f.path.slice(base.length), contenido: () => fh.createReadStream(), mtimeMs: f.mtime };
+          } catch (err) {
+            // Borrado mientras se exportaba: se sigue con el resto.
+            if (!noExiste(err)) throw err;
+          }
+        }
+        return null;
+      },
+      { esperaMaximaMs: Number(process.env.SKYWAY_DESCARGA_ESPERA_MS) || 60_000 },
+    );
+  } finally {
+    await (abierto as fs.promises.FileHandle | null)?.close().catch(() => undefined);
+  }
 }

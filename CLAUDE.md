@@ -206,6 +206,12 @@ identificador nuevo se apunta en `SEGMENTOS`.
   notas internas: el consumo de IA sale a precio de venta (`portalai.ts`) y los
   avisos internos se filtran con `esAvisoInterno`. Los saltos al panel
   (`sso.ts`) son de un solo uso y nunca para un administrador.
+- **Archivos de la web para el cliente** (`archivosweb.ts`, `routes/portalarchivos.ts`, `sftp.ts`,
+  [docs/AREA-CLIENTES.md](docs/AREA-CLIENTES.md), «Archivos de la web»): nada se cambia sin el aviso aceptado ni sin
+  copia previa, y toda vía del cliente pasa por `escribirComoCliente` (una nueva, también). `sftp.ts` da a Internet: no
+  importa nada de Skyway, no le des Docker, `/data` ni secretos, y todo pasa por el WebDAV, donde están las
+  comprobaciones. El gestor (`web/src/components/archivos/gestor.ts` y su CSS) se copia igual en Nubimio: un cambio,
+  en los dos; nombres solo con `textContent`.
 - **Ver como el cliente** (`vistacliente.ts`, [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.9.6):
   solo `GET`, solo un administrador con la sesión del navegador, y nunca en nombre del cliente. Cada dato se copia
   campo a campo; correo, mensajes, documentos, enlaces y claves no salen. Ampliarlo pasa por Ciberseguridad y Legal.

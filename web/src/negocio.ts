@@ -346,6 +346,7 @@ export interface PortalSelfService {
   mail: boolean;
   team: boolean;
   hosting: boolean;
+  files: boolean;
   domains: boolean;
   transfers: boolean;
   /** Un Skyway anterior no lo da. */

@@ -1173,3 +1173,53 @@ El remitente es un número, obligatorio para activarla; los envíos se borran a 
 Verificar el móvil no abre ni recupera nada (un SMS se puede desviar duplicando la SIM) y
 no retiene el código de traslado de un dominio. Antes de activarla tiene que estar publicada la
 privacidad que nombra a LabsMobile como encargado (Nubimio #531).
+
+## Archivos de la web (panel y SFTP)
+
+Solo webs estáticas subidas a Skyway (las que monta el alta). Las webs de un repositorio y las tiendas no: su código
+sale del repositorio o de la imagen, y un cambio a mano se perdería.
+
+| Método y ruta (`/api/portal/accounts/:ws/webs/:id/…`) | Qué hace |
+|---|---|
+| `GET arbol` | Todas las carpetas y archivos, textos protegidos, aviso de riesgo, copias, acceso, SFTP (con la huella del servidor) y límites. Con `?entradas=0`, sin la lista |
+| `GET archivo?path=` · `GET zip?path=…&path=…&base=` | Descarga de un archivo, o de varios y carpetas en un ZIP |
+| `POST aceptar` `{acepto:true}` | Aceptación del aviso (quién, cuándo, versión, texto e IP) |
+| `PUT archivo?path=` · `POST lote?carpeta=` | Sube un archivo, o varios en un ZIP de hasta 30 MB que se extrae en la carpeta |
+| `POST carpeta` `{path}` · `mover` · `copiar` `{items:[{from,to}], sobrescribir?}` · `eliminar` `{paths}` | Cambios (hasta 500 elementos) |
+| `POST restaurar` `{copia}` | Vuelve a una copia (5 por hora y web) |
+| `POST acceso` · `DELETE acceso` | Contraseña de SFTP (se enseña una vez) y revocarla |
+
+- **Apagado de fábrica**: se activa en Ajustes → Área de clientes («Archivos de sus webs»). Apagado, tampoco entra la
+  contraseña del cliente por SFTP; la clave del equipo sí.
+- Sin aceptar el aviso no se cambia nada ni se crea contraseña (`409 risk_not_accepted`). El texto es de Legal.
+- Todo lo que cambia un cliente (Área, panel, WebDAV, SFTP y publicación por ZIP) pasa por la misma comprobación
+  (`escribirComoCliente`): cuenta suspendida, cortada por impago o contrato terminado, no se cambia nada.
+- Las webs en una dirección de Nubimio (el dominio de la web pública o un subdominio) no se abren al cliente: un archivo
+  suyo se serviría bajo nuestro nombre.
+- Antes de cambiar se guarda una copia: las 6 últimas y una por día de 6 días anteriores, hasta 1 GiB por web. Si en el
+  disco no queda reserva, no se cambia nada. Volver a una copia conserva los textos legales actuales.
+- **Topes, por todas las vías** (`sitios.ts`): los cambios de una web van de uno en uno; lo que está llegando cuenta
+  para el tope de espacio junto con lo ya guardado; nada se escribe si el disco del servidor baja de su reserva (1 GiB).
+  20.000 entre archivos y carpetas y 20 niveles de carpetas, comprobado antes de extraer un ZIP. Dos ZIP a la vez por
+  web (`429`). Dos descargas en ZIP a la vez por cuenta (`429`); se envían a trozos y se cortan si quien descarga deja de
+  leer durante 60 s. `413 site_full` es «no cabe».
+- En las webs del alta, el aviso legal y privacidad y las cookies no los cambia el cliente, por ninguna vía.
+- La contraseña se elimina al cambiar la contraseña de quien la creó, al quitarle de la cuenta o al pasar el proyecto a
+  otra cuenta; crearla o cambiarla avisa por correo. Un token no la crea. Cuando exista el código de seguridad de las
+  cuentas (#576), esta ruta lo pedirá.
+- `servicios` marca con `archivos: true` las webs que admiten esta pantalla.
+
+En las dos interfaces, el gestor es el mismo (`web/src/components/archivos/gestor.ts`, copiado en Nubimio en
+`src/scripts/gestor-archivos/`): árbol, lista, ruta, selección múltiple, mover, copiar, renombrar, subir carpetas
+arrastrando, editor de texto y vista de imágenes. Un cambio en uno se copia al otro.
+
+### SFTP
+
+El servicio `sftp` del `docker-compose.yml` (puerto `SFTP_PORT`, 2222) traduce SFTP al WebDAV del panel
+(`server/src/sftp.ts`): sin Docker, sin `/data`, sin secretos, sin root y en una red aparte; el panel solo le
+responde en `/dav`. Solo sirve archivos: ni consola ni túneles, sin compresión, con un canal por conexión, topes de
+conexiones, de memoria y de temporales por web, y corte de quien no se identifica. El puerto tiene que estar abierto en el cortafuegos del proveedor.
+
+La administración ve y corta todos los accesos en «Sitios web» (`GET /api/sitios/accesos`,
+`DELETE /api/sitios/accesos/:id?tipo=`, también en `RUTAS_GESTION`) y crea la clave del equipo, que caduca a los 30 días,
+en la pestaña de la web (solo con la sesión del navegador).
