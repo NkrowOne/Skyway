@@ -14,6 +14,7 @@ import {
   ChevronRight,
   CreditCard,
   FileText,
+  FolderKanban,
   Globe,
   Hammer,
   Inbox,
@@ -69,6 +70,7 @@ const PAGE_LABEL: Record<string, string> = {
   '/users': 'Usuarios',
   '/account': 'Mi perfil',
   '/monitor': 'Monitor',
+  '/projects': 'Proyectos por cliente',
   '/sites': 'Sitios web',
   '/workspaces': 'Cuentas y clientes',
   '/plans': 'Planes',
@@ -207,6 +209,14 @@ function CommandPalette({ open, onClose, unread, isAdmin, isManager }: { open: b
         : []),
       ...(isAdmin
         ? [
+            {
+              key: 'a-projects',
+              group: 'Acciones rápidas' as const,
+              icon: <FolderKanban size={15} className="text-subtle" />,
+              label: 'Proyectos por cliente',
+              keywords: 'proyectos clientes cuentas workspaces espacios servicios',
+              to: '/projects',
+            },
             {
               key: 'a-pendiente',
               group: 'Acciones rápidas' as const,
@@ -740,6 +750,7 @@ function useMenu(isAdmin: boolean, isManager: boolean, unread: number) {
               <Contador n={porAtender} tone={urgentes > 0 ? 'err' : 'warn'} />
             ) : undefined,
         },
+        { to: '/projects', icon: <FolderKanban size={16} />, label: 'Proyectos por cliente' },
         {
           to: '/approvals',
           icon: <ClipboardCheck size={16} />,
@@ -829,9 +840,8 @@ function useMenu(isAdmin: boolean, isManager: boolean, unread: number) {
 
   // Marca también las rutas hijas: dentro de una cuenta (/workspaces/:id) el
   // menú no señalaba «Cuentas y clientes» y parecía que no estabas en ninguna parte.
-  // Los proyectos se abren desde el inicio.
   const activa = (to: string) =>
-    location.pathname === to || (to === '/' ? location.pathname.startsWith('/projects/') : location.pathname.startsWith(`${to}/`));
+    location.pathname === to || (to === '/' ? !isAdmin && location.pathname.startsWith('/projects/') : location.pathname.startsWith(`${to}/`));
 
   return { groups, avisoMenu, urgentes, activa };
 }
