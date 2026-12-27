@@ -352,6 +352,11 @@ del Área), WhatsApp y el panel crean la misma fila de `requests`. Cada una tien
   la web solo puede indicar `Nubi`. En WhatsApp crean solicitud los cambios de la web y las
   contrataciones; una conversación derivada a una persona sigue en su propia lista.
 
+**Solicitud de llamada** (página «Contacto» de la web): `kind: other`, asunto «Solicitud de
+llamada» y `meta.respuesta` = «Llamada». Es la única que entra sin correo, con un teléfono de
+8 a 15 cifras: no recibe acuse ni se contesta por correo, y el presupuesto que se cree desde
+ella pide la dirección antes de enviarlo.
+
 **Correo al terminar** (`cierresolicitud.ts`): al marcar «Hecha» una solicitud del Área, de
 Nubi o de WhatsApp, el cliente recibe un correo con el número y el enlace a su Área. Sale
 a los 10 minutos, por si se marcó por error, una sola vez por solicitud. No se envía en

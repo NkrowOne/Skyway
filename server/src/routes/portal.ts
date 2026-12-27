@@ -383,12 +383,14 @@ export async function mailClientFor(workspaceId: string): Promise<string | null>
 // que responde `400 validation` con el campo concreto.
 const metaSchema = z.record(z.string(), z.unknown());
 
+const correoValido = z.string().email();
 const requestSchema = z.object({
   externalId: z.string().trim().min(8, 'El identificador debe tener entre 8 y 80 caracteres.').max(80, 'El identificador debe tener entre 8 y 80 caracteres.'),
   kind: z.enum(['quote', 'change', 'support', 'other']),
   name: z.string().trim().min(1, 'Indica tu nombre.').max(120),
   company: z.string().trim().max(160).optional(),
-  email: z.string().trim().email('El correo electrónico no es válido.').max(200),
+  /** Vacío solo en una solicitud de llamada, con su teléfono: lo comprueba `createRequest`. */
+  email: z.string().trim().max(200).refine((v) => v === '' || correoValido.safeParse(v).success, 'El correo electrónico no es válido.'),
   phone: z.string().trim().max(40).optional(),
   subject: z.string().trim().max(200).optional(),
   message: z.string().trim().min(1, 'Escribe el mensaje.').max(5000),

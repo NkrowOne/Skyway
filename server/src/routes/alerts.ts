@@ -62,7 +62,7 @@ export async function alertRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.post('/api/alerts/read-all', async (req) => {
-    markAlertsRead(alertScope(currentUser(req)!));
+    markAlertsRead(alertScope(currentUser(req)!), conToken(req) ? [...AVISOS_DE_TOKEN] : []);
     return { ok: true };
   });
 
