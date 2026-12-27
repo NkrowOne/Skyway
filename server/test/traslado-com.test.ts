@@ -235,7 +235,7 @@ describe('el recorrido completo', () => {
     await trasladosEntradaTick(Date.now(), true);
     await trasladosEntradaTick(Date.now(), true);
     expect(tipos()).toEqual(['domain_transfer_code_needed']);
-    expect(falso.correos.at(-1).action.url).toBe(`https://nubimio.test/clientes/dominios/traer?dominio=${d}`);
+    expect(falso.correos.at(-1).action.url).toBe(`https://nubimio.test/clientes/dominios/traer?dominio=${d}&paso=continuar`);
     expect((await suyo(c)).com).toEqual({ paso: 'codigo', rechazado: null });
     expect(await porHacer(c)).toEqual([]);
 
@@ -342,6 +342,23 @@ describe('antes de cobrar', () => {
     expect(cf.zonas.size).toBe(0);
     falso.dnssecEnMemoria = false;
     expect((await servidores(c, 'firmado.com')).json.preparado.com).toMatchObject({ dnssec: null, nameServers: NUESTROS });
+  });
+
+  it('cuando DNSSEC deja de verse y él ya no está, se le escribe para que siga, una vez', async () => {
+    const c = cuenta();
+    rdap = registro({ dnssec: true });
+    await preparar(c, 'espera.com');
+    await servidores(c, 'espera.com');
+    rdap = registro();
+    await trasladosEntradaTick(Date.now(), true);
+    expect([tipos(), JSON.parse(dns('espera.com').servidores).nameServers]).toEqual([[], NUESTROS]);
+    falso.sinCorreo = true;
+    await trasladosEntradaTick(Date.now() + HORA, true);
+    falso.sinCorreo = false;
+    await trasladosEntradaTick(Date.now() + 2 * HORA, true);
+    await trasladosEntradaTick(Date.now() + 3 * HORA, true);
+    expect(tipos()).toEqual(['domain_transfer_ready']);
+    expect(falso.correos.at(-1).subject).toBe('Ya puedes cambiar los servidores DNS de espera.com');
   });
 
   it.each([

@@ -147,7 +147,7 @@ async function avisarFallo(ws: WorkspaceRow, dominio: string, paso: string, moti
     subject: `Traslado de un .com por revisar: ${dominio}`,
     label: 'Dominio',
     heading: 'Un traslado de entrada necesita revisión',
-    paragraphs: [motivo, 'Compruébalo en Cloudflare. Si lo terminas a mano, añade el dominio desde la ficha del cliente: el traslado se dará por hecho. Si no se puede completar, se le devuelve el importe.'],
+    paragraphs: [motivo, 'Compruébalo en Cloudflare. Si lo terminas manualmente, añade el dominio desde la ficha del cliente: el traslado se dará por hecho. Si no se puede completar, se le devuelve el importe.'],
     details: [{ label: 'Cuenta', value: ws.name }, { label: 'Dominio', value: dominio }],
     workspaceId: ws.id,
     dedupeKey: clave,

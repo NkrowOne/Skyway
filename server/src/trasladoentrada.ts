@@ -556,8 +556,8 @@ export const enEmpresa = (f: Pick<Fila, 'workspace_id' | 'dominio'>): string => 
 
 export const enlaceGuia = (dominio: string): string | null => {
   const web = getPortalSettings().publicUrl;
-  // Un .com continúa donde está: la guía lo sabe.
-  return web ? `${web}/clientes/dominios/traer?dominio=${encodeURIComponent(dominio)}${dominio.endsWith('.es') ? '&paso=aceptar' : ''}` : null;
+  // Un .com continúa por donde va: la guía lo sabe.
+  return web ? `${web}/clientes/dominios/traer?dominio=${encodeURIComponent(dominio)}&paso=${dominio.endsWith('.es') ? 'aceptar' : 'continuar'}` : null;
 };
 
 /** Lo que Legal pide confirmar por escrito, además de la cuota y su fecha. */

@@ -46,6 +46,8 @@ interface Servidores {
   /** Cuándo se ha visto el cambio en el registro: Cloudflare puede tardar en dar la zona por activa. */
   vistoAt?: number;
   comprobadaAt?: number;
+  /** Han salido después de esperar a DNSSEC, y el cliente no lo sabe: se le escribe si no vuelve antes. */
+  porDecir?: boolean;
 }
 
 interface FilaDns {
@@ -144,6 +146,9 @@ export async function prepararDns(ws: WorkspaceRow, dominio: string, datos: Dato
   if (f.motivo) return;
   try {
     await mirar(ws, f, datos);
+    const hoy = dnsDe(ws.id, dominio);
+    const s = hoy && servidoresDe(hoy);
+    if (hoy && s?.porDecir) guardar(hoy, { ...s, porDecir: undefined });
   } catch (e) {
     if (e instanceof DnsPropioError) throw new TrasladoError(502, 'transfer_dns_failed', 'No se han podido leer todos los registros de tu dominio. Inténtalo de nuevo en unos minutos.');
     if (e instanceof RegistradorError || e instanceof CloudflareError) throw new TrasladoError(502, 'transfer_unavailable', 'El registrador no responde. Vuelve a intentarlo en unos minutos.');
@@ -174,7 +179,7 @@ async function avanzar(ws: WorkspaceRow, leida: FilaDns, datos: DatosDominio): P
     if (dnssec) return;
     const nueva = await prepararZona(ws, f);
     if (!nueva) return;
-    f = nueva;
+    f = leida.dnssec ? guardar(nueva, { ...servidoresDe(nueva)!, porDecir: true }) : nueva;
   }
   await comprobarCambio(f);
 }
@@ -342,6 +347,24 @@ async function avisarListo(f: FilaDns): Promise<void> {
   if (enviado) cambiar(f, { avisado: 'listo', avisado_at: Date.now() });
 }
 
+/** Tuvo que esperar a que DNSSEC dejara de verse: ya puede cambiar los servidores. */
+async function avisarServidores(f: FilaDns, s: Servidores): Promise<void> {
+  const url = enlaceGuia(f.dominio);
+  const enviado = await escribir(f, 'servidores', {
+    subject: `Ya puedes cambiar los servidores DNS de ${f.dominio}`,
+    preheader: 'DNSSEC ya no aparece en tu dominio.',
+    heading: 'Cambia los servidores DNS',
+    paragraphs: [
+      `DNSSEC ya no aparece en ${f.dominio}. **El siguiente paso para trasladarlo es cambiar sus servidores DNS en ${enEmpresa(f)}.** En tu Área de clientes tienes los dos que debes utilizar y cómo hacerlo.`,
+      'Tu web y tu correo siguen funcionando igual.',
+    ],
+    details: [{ label: 'Dominio', value: f.dominio }],
+    action: url ? { label: 'Continuar con el traslado', url } : undefined,
+    kind: 'domain_transfer_ready',
+  });
+  if (enviado) guardar(f, { ...s, porDecir: undefined });
+}
+
 async function avisarPlazo(f: FilaDns, hasta: number, ahora: number): Promise<void> {
   const url = enlaceGuia(f.dominio);
   const fecha = fechaLargaMadrid(hasta);
@@ -414,7 +437,10 @@ export async function trasladosDnsTick(ahora: number, completa: boolean): Promis
       const datos = await releerPreparado(ws, f.dominio);
       await mirar(ws, f, datos);
       const hoy = dnsDe(ws.id, f.dominio);
-      if (hoy?.activa_at && !hoy.dnssec && !hoy.motivo && !datos.bloqueado && ahora - hoy.updated_at > AUSENTE_MS) await avisarListo(hoy);
+      if (!hoy || hoy.dnssec || hoy.motivo || ahora - hoy.updated_at <= AUSENTE_MS) continue;
+      const s = servidoresDe(hoy);
+      if (hoy.activa_at && !datos.bloqueado) await avisarListo(hoy);
+      else if (!hoy.activa_at && s?.porDecir && !s.vistoAt) await avisarServidores(hoy, s);
     } catch (e) {
       console.error('[traslados] No se ha podido revisar el DNS de un dominio:', (e as Error).message);
     }
