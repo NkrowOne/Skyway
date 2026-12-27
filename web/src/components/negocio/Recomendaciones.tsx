@@ -5,7 +5,8 @@ import { Gift } from 'lucide-react';
 import { api } from '../../api';
 import { fecha } from '../../negocio';
 import { fmtMoney } from '../../utils';
-import { useSinGuardar } from '../ajustes/PaginaPestanas';
+import { useGuardarEnBarra } from '../ajustes/PaginaPestanas';
+import { Dias, Fila } from '../ajustes/Filas';
 import { Plegado } from '../ajustes/Seccion';
 import { Button, ErrorState, Field, Skeleton, StatusBadge, Toggle, useToast } from '../ui';
 
@@ -89,7 +90,7 @@ export function AjustesRecomendaciones() {
   // Sin el orden de las webs: quitar una y volver a marcarla no es un cambio.
   const comparable = (a: Ajustes) => JSON.stringify({ ...a, productosWeb: [...a.productosWeb].sort() });
   const cambia = !!form && !!guardados && comparable(form) !== comparable(guardados);
-  useSinGuardar(cambia);
+  useGuardarEnBarra({ pendiente: cambia, guardando: guardar.isPending, guardar: () => guardar.mutate(form!), descartar: () => setForm(guardados!) });
   const lista = q.data?.recomendaciones ?? [];
   // Con lo guardado y no con lo marcado: una casilla no cambia de sitio al pulsarla.
   const { webs, extras } = websDelCatalogo(q.data?.productos ?? [], guardados?.productosWeb ?? []);
@@ -128,65 +129,56 @@ export function AjustesRecomendaciones() {
           <Skeleton className="h-32 w-full" />
         </div>
       ) : (
-        <form
-          className="flex flex-col gap-4 p-4"
-          onSubmit={(e) => {
-            e.preventDefault();
-            guardar.mutate(form);
-          }}
-        >
-          <label className="flex items-start justify-between gap-3">
-            <span className="min-w-0">
-              <span className="block text-sm">Programa activo</span>
-              <span className="block text-xs text-subtle">
-                Publica las condiciones en la web y muestra el enlace a los clientes que pueden participar. Al desactivarlo, los descuentos concedidos se conservan.
-              </span>
-            </span>
+        <div className="divide-y divide-line">
+          <Fila titulo="Programa activo" ayuda="Publica las condiciones en la web y muestra el enlace a los clientes que pueden participar. Al desactivarlo, los descuentos concedidos se conservan.">
             <Toggle checked={form.activo} onChange={(activo) => setForm({ ...form, activo })} label="Programa de recomendaciones activo" />
-          </label>
-          <fieldset>
-            <legend className="text-sm">Webs que cuentan al contratarlas</legend>
-            {webs.length > 0 ? casillas(webs) : <p className="mt-2 text-xs text-subtle">No hay ninguna web en el catálogo.</p>}
-            {extras.length > 0 && (
-              <Plegado titulo="Otros servicios de web" className="mt-3">
-                {casillas(extras)}
-              </Plegado>
-            )}
+          </Fila>
+          <Fila titulo="Descuento" ayuda={form.desde ? 'En euros, sin IVA. Cambiarlo exige una versión nueva de las condiciones.' : 'En euros, sin IVA.'}>
+            <input
+              className="input tnum w-20 text-right"
+              type="number"
+              min={1}
+              max={1000}
+              step="0.01"
+              aria-label="Descuento en euros, sin IVA"
+              value={form.descuentoCents / 100}
+              onChange={(e) => setForm({ ...form, descuentoCents: Math.round(Number(e.target.value) * 100) })}
+            />
+            <span className="w-8 text-xs text-subtle">€</span>
+          </Fila>
+          <Fila apilada titulo="Renovación de los clientes que participan">
+            <select
+              className="input w-full min-w-0 sm:w-[26rem]"
+              aria-label="Renovación de los clientes que participan"
+              value={form.productoRenovacion ?? ''}
+              onChange={(e) => setForm({ ...form, productoRenovacion: e.target.value || null })}
+            >
+              <option value="">Sin elegir</option>
+              {q.data.productos
+                .filter((p) => p.anual)
+                .map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.nombre} · {fmtMoney(p.centimos)}
+                  </option>
+                ))}
+            </select>
+          </Fila>
+          <Fila titulo="Versión de las condiciones" ayuda={form.desde ? `Vigentes desde el ${fecha(form.desde)}.` : 'La fecha es la de la primera activación.'}>
+            <input className="input w-20 text-right" aria-label="Versión de las condiciones" value={form.condiciones} onChange={(e) => setForm({ ...form, condiciones: e.target.value })} />
+            <span className="w-8" />
+          </Fila>
+          <fieldset className="px-4 py-3">
+            <legend className="float-left w-full text-sm">Webs que cuentan al contratarlas</legend>
+            <div className="clear-both pt-1">
+              {webs.length > 0 ? casillas(webs) : <p className="mt-2 text-xs text-subtle">No hay ninguna web en el catálogo.</p>}
+              {extras.length > 0 && (
+                <Plegado titulo="Otros servicios de web" className="mt-3">
+                  {casillas(extras)}
+                </Plegado>
+              )}
+            </div>
           </fieldset>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Renovación de los clientes que participan">
-              <select className="input" value={form.productoRenovacion ?? ''} onChange={(e) => setForm({ ...form, productoRenovacion: e.target.value || null })}>
-                <option value="">Sin elegir</option>
-                {q.data.productos
-                  .filter((p) => p.anual)
-                  .map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.nombre} · {fmtMoney(p.centimos)}
-                    </option>
-                  ))}
-              </select>
-            </Field>
-            <Field label="Descuento en euros, sin IVA" hint={form.desde ? 'Cambiarlo exige una versión nueva de las condiciones.' : undefined}>
-              <input
-                className="input"
-                type="number"
-                min={1}
-                max={1000}
-                step="0.01"
-                value={form.descuentoCents / 100}
-                onChange={(e) => setForm({ ...form, descuentoCents: Math.round(Number(e.target.value) * 100) })}
-              />
-            </Field>
-            <Field label="Versión de las condiciones" hint={form.desde ? `Vigentes desde el ${fecha(form.desde)}.` : 'La fecha es la de la primera activación.'}>
-              <input className="input" value={form.condiciones} onChange={(e) => setForm({ ...form, condiciones: e.target.value })} />
-            </Field>
-          </div>
-          <div className="flex justify-end">
-            <Button type="submit" disabled={!cambia} loading={guardar.isPending}>
-              Guardar
-            </Button>
-          </div>
-        </form>
+        </div>
       )}
       {lista.length > 0 && (
         <ul className="divide-y divide-line border-t border-line">
