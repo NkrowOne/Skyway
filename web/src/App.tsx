@@ -36,6 +36,7 @@ const PresupuestosPage = lazy(() => import('./pages/Presupuestos'));
 const PresupuestoPage = lazy(() => import('./pages/Presupuesto'));
 const PresupuestoEditorPage = lazy(() => import('./pages/PresupuestoEditor'));
 const SolicitudesPage = lazy(() => import('./pages/Solicitudes'));
+const ProyectosPage = lazy(() => import('./pages/Proyectos'));
 const WhatsAppPage = lazy(() => import('./pages/WhatsApp'));
 const EncargosPage = lazy(() => import('./pages/Encargos'));
 const AprobacionesPage = lazy(() => import('./pages/Aprobaciones'));
@@ -68,6 +69,7 @@ const PRECARGAS: [RegExp, () => Promise<unknown>][] = [
   [/^\/$/, () => import('./pages/Dashboard')],
   [/^\/projects\//, () => import('./pages/Project')],
   [/^\/web(\/|$)/, () => import('./hosting/HostingApp')],
+  [/^\/projects$/, () => import('./pages/Proyectos')],
   [/^\/monitor$/, () => import('./pages/Monitor')],
   [/^\/sites$/, () => import('./pages/Sites')],
   [/^\/account$/, () => import('./pages/Account')],
@@ -198,6 +200,7 @@ export default function App() {
           )}
           {user?.role === 'admin' && (
             <>
+              <Route path="/projects" element={<ProyectosPage />} />
               <Route path="/plans" element={<PlansPage />} />
               <Route path="/catalog" element={<CatalogPage />} />
               <Route path="/accounting" element={<AccountingPage />} />

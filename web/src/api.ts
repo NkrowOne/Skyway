@@ -45,6 +45,10 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     credentials: 'same-origin',
     headers: options.body ? { 'Content-Type': 'application/json' } : undefined,
     ...options,
+  }).catch((err: unknown) => {
+    // El navegador lo dice en inglés («Failed to fetch»). Una petición cancelada sigue siendo eso.
+    if (err instanceof TypeError) throw new Error('No se ha podido conectar con Skyway. Comprueba la conexión.');
+    throw err;
   });
   let body: any = null;
   const text = await res.text();
@@ -74,6 +78,9 @@ export const api = {
   get: <T>(path: string) => request<T>(path),
   post: <T>(path: string, body?: unknown) =>
     request<T>(path, { method: 'POST', body: body === undefined ? '{}' : JSON.stringify(body) }),
+  /** Un envío que no debe repetirse: con el mismo `envio` (un UUID), el servidor lo hace una sola vez. */
+  postUnaVez: <T>(path: string, body: unknown, envio: string) =>
+    request<T>(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': envio }, body: JSON.stringify(body) }),
   put: <T>(path: string, body: unknown) => request<T>(path, { method: 'PUT', body: JSON.stringify(body) }),
   patch: <T>(path: string, body: unknown) => request<T>(path, { method: 'PATCH', body: JSON.stringify(body) }),
   /** `body`: para los borrados que piden confirmación en el cuerpo (p. ej. `{ confirm }`). */

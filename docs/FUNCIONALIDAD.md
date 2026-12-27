@@ -1921,7 +1921,11 @@ aplican **en caliente**.
 
 Una base de MySQL con un límite de hasta 1024 MB arranca sin `performance_schema`
 (`--performance-schema=OFF`, `templates.ts`): con la configuración de serie ocupa
-unos 235 MB. Se aplica al desplegarla.
+unos 235 MB. Hasta 512 MB, además, arranca sin el protocolo X y con memorias
+pequeñas (búfer de InnoDB de un octavo del límite, 400 tablas abiertas y 60
+conexiones a la vez): con la tienda de muestra pasó de unos 470 MB a unos 160, con
+la misma velocidad. Se aplica al desplegarla. Si una aplicación necesita más
+conexiones, hay que subir el límite por encima de 512 MB y desplegar la base.
 
 | Opción | git | image | database | Notas |
 | --- | --- | --- | --- | --- |
@@ -2859,6 +2863,9 @@ publicar hasta pulsar «Publicar».
     (`alertasnombre.ts`): un tipo nuevo se apunta en los dos
     (`server/test/alertas-destino.test.ts`). `GET /api/alerts` los envía como
     `enlace` y `nombre`; `null` si no hay pantalla o nombre.
+    Lo que se resuelve en el panel de Nubimio (los mensajes de los buzones y el envío de
+    propuestas) lleva además `enNubimio`, su dirección allí, y el panel abre esa; igual en
+    `/api/pendientes` (`enlacenubimio.ts`). `enlace` no cambia: lo convierte la web de Nubimio.
   - **Su texto dice qué ha pasado y qué hacer**, en español y sin palabras internas (opciones de
     Docker, códigos de red, disparadores): lo exige la misma prueba. Lo que solo sirve para
     buscar, como la sesión de Stripe, va al final de la explicación.
@@ -5480,6 +5487,12 @@ las etiquetas, el tema y el resumen se vacían.
   conversación vuelve a `por_responder`. Atenderla sin escribir no cuenta: el cliente sigue
   esperando y no se cierra. Orden: lo prioritario (reclamaciones y derechos sobre
   los datos) y después quien más tiempo espera.
+- **Pantalla** (`web/src/components/whatsapp/`): lista, conversación y ficha del cliente; en el
+  móvil, una cada vez. El montón, la búsqueda y la conversación abierta van en la dirección
+  (`?monton=&id=`). En la lista, `ultimoTexto` es lo último que se han dicho el cliente y
+  Nubimio, nunca lo que anota Skyway («Derivada a una persona»). En rojo, lo prioritario y lo
+  que espera más de una hora. Los ajustes, en `?ver=ajustes`. El menú se queda como lo tenga
+  cada persona, igual que en las demás páginas.
 - **Recordatorio y cierre** (`bandejaTick`, solo en el servidor activo): únicamente si lo
   último es nuestro y la atiende una persona. Un recordatorio a las 20 h del último mensaje del
   cliente, dentro de las 24 h de Meta, fuera del silencio y no antes de 4 h desde la respuesta;

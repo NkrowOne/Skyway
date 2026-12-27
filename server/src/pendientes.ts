@@ -16,6 +16,7 @@
  *   existen.
  */
 import { destinoDeAlerta } from './alertasdestino';
+import { enNubimio } from './enlacenubimio';
 import { legalConfigurado } from './legal';
 import {
   anyProviderConfigured,
@@ -72,6 +73,8 @@ export interface Pendiente {
   cuenta: { id: string; nombre: string } | null;
   /** Ruta del panel donde se resuelve. */
   enlace: string;
+  /** Si se resuelve en el panel de Nubimio, su dirección allí (`enlacenubimio.ts`). */
+  enNubimio?: string;
   /** Texto del enlace (en infinitivo). */
   accion: string;
   /** Desde cuándo está pendiente (ms); null en lo que no tiene fecha (la puesta en marcha). */
@@ -115,8 +118,10 @@ const LIMITE = 25;
 const LIMITE_TOTAL = 120;
 /** Un presupuesto aceptado que sigue sin cobrar pasa a urgente a la semana. */
 const DIAS_COBRO_URGENTE = 7;
-/** Una solicitud sin contestar pasa a urgente a los dos días. */
-const HORAS_SOLICITUD_URGENTE = 48;
+/** Una solicitud sin contestar pasa a urgente a las 12 horas: la web promete responder en menos de 24 (Eduardo, 27-12-2026). */
+const HORAS_SOLICITUD_URGENTE = 12;
+/** La respuesta de un negocio a una propuesta no lleva ese plazo: a los dos días. */
+const HORAS_RESPUESTA_URGENTE = 48;
 /** Margen para avisar de que un presupuesto enviado caduca. */
 const DIAS_AVISO_CADUCIDAD = 3;
 /** Una activación que lleva este rato en cola ya no es «en curso»: algo la retiene. */
@@ -598,7 +603,7 @@ function recogerRespuestas(ahora: number): Borrador[] {
   const sueltas = interesados.length <= RESPUESTAS_SUELTAS ? interesados : [];
   const automaticos = filas.filter((f) => f.categoria === 'automatico');
   const resto = filas.filter((f) => !sueltas.includes(f) && !automaticos.includes(f));
-  const gravedad = (desde: number): Gravedad => ((ahora - desde) / HORA >= HORAS_SOLICITUD_URGENTE ? 'urgente' : 'atencion');
+  const gravedad = (desde: number): Gravedad => ((ahora - desde) / HORA >= HORAS_RESPUESTA_URGENTE ? 'urgente' : 'atencion');
   const items = sueltas.map(
     (f): Borrador => ({
       id: `respuesta:${f.id}`,
@@ -613,8 +618,11 @@ function recogerRespuestas(ahora: number): Borrador[] {
       desde: f.recibida_at,
     }),
   );
+  const deSoporte = (fs: FilaRespuesta[]) => fs.filter((f) => f.uso !== 'captacion').length;
   /** El apartado de la página de Nubimio donde están: con uno solo de un negocio, el de los negocios. */
-  const apartado = (fs: FilaRespuesta[]) => (fs.every((f) => f.uso !== 'captacion') ? 'soporte' : 'negocios');
+  const apartado = (fs: FilaRespuesta[]) => (deSoporte(fs) === fs.length ? 'soporte' : 'negocios');
+  /** Lo automático no espera respuesta: el apartado que más tenga. */
+  const apartadoConMas = (fs: FilaRespuesta[]) => (deSoporte(fs) * 2 >= fs.length ? 'soporte' : 'negocios');
   if (resto.length > 0) {
     const desde = resto[0].recibida_at;
     items.push({
@@ -639,7 +647,7 @@ function recogerRespuestas(ahora: number): Borrador[] {
       titulo: automaticos.length === 1 ? '1 mensaje automático por revisar' : `${automaticos.length} mensajes automáticos por revisar`,
       detalle: 'Códigos y avisos de otros servicios. No esperan respuesta.',
       cuenta: null,
-      enlace: `/client-area?ver=${apartado(automaticos)}&clase=automaticas#buzones`,
+      enlace: `/client-area?ver=${apartadoConMas(automaticos)}&clase=automaticas#buzones`,
       accion: 'Ver los mensajes',
       desde: automaticos[0].recibida_at,
     });
@@ -1759,7 +1767,8 @@ export async function listarPendientes(opts: { incluirOmitidos?: boolean; ahora?
   const todos = [...aceptados.items, ...traslados.items, ...activaciones.items, ...ventas.items, ...respuestas, ...aprobaciones, ...encargos.items, ...facturacion.items, ...correo, ...devueltos, ...certificados, ...buzones.items, ...contratos, ...ia.items, ...plataforma.items, ...dominios.items, ...puesta]
     .map((b): Pendiente => {
       const omitible = b.omitible === true;
-      return { ...b, omitible, omitido: omitible && omitidos.has(b.id) };
+      const fuera = enNubimio(b.alerta ?? b.tipo, b.enlace);
+      return { ...b, ...(fuera ? { enNubimio: fuera } : {}), omitible, omitido: omitible && omitidos.has(b.id) };
     })
     .sort(
       (a, b) =>
