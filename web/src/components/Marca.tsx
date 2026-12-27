@@ -97,26 +97,45 @@ export function AvatarNubimio({ size = 28, className, etiqueta }: { size?: numbe
 /** El azul de Skyway: el mismo `--c-bg` de `[data-tema='skyway']` (index.css), el favicon y el icono de la aplicación. */
 export const AZUL_SKYWAY = '#2c4272';
 
+/** La «s» y el guion, con las medidas del logotipo «n_» de Nubimio (Eduardo, 26-12-2026), en una caja de 512. */
+const LETRA_S =
+  'M177.2 315.5Q162.7 315.5 150.2 311.2Q137.7 306.8 128.3 298.6Q118.8 290.4 113.6 278.6L146.3 263.7Q150.8 271 158.8 276.3Q166.7 281.7 177 281.7Q187.2 281.7 192.9 278.6Q198.6 275.6 198.6 269.8Q198.6 264.1 194.1 261.4Q189.5 258.6 181.6 256.6L167.8 253Q146.4 247.4 134.1 235.1Q121.8 222.9 121.8 206.9Q121.8 184.1 136.5 171.6Q151.2 159.1 178.4 159.1Q192.4 159.1 204.4 163.3Q216.3 167.4 224.9 174.8Q233.5 182.3 236.8 192.1L205.2 206.6Q203 200.3 194.8 196.5Q186.7 192.7 178.2 192.7Q169.7 192.7 165.1 196.3Q160.5 199.9 160.5 206.3Q160.5 210.3 164.9 213.1Q169.3 215.8 177.4 217.7L196.4 222.4Q211.1 226 220 233.8Q228.9 241.7 233 251.3Q237.1 261 237.1 270.3Q237.1 283.7 229.2 294Q221.4 304.3 207.9 309.9Q194.4 315.5 177.2 315.5Z';
+
+function LetraYGuion() {
+  return (
+    <>
+      <path fill="#fff" d={LETRA_S} />
+      <rect x="261.6" y="316" width="136.8" height="36.9" fill="#0bb5d8" />
+    </>
+  );
+}
+
 /**
- * Icono de Skyway: cuadrado azul con la «s» y el guion de la casa. El de Nubimio
- * es un círculo de noche con la «n»: cambian la forma, el color y la letra, y se
- * distinguen también en la pestaña del navegador. `sobreAzul`: invertido, para el menú.
+ * Logotipo de Skyway. Con recuadro azul, donde el fondo es claro (el acceso). `suelto`:
+ * solo la letra y el guion, para el menú, que ya es azul; ahí `size` es el alto del dibujo.
+ * El favicon es otro dibujo, más grueso, para que se lea a 16 px.
  */
-export function IconoSkyway({ size = 32, sobreAzul, className }: { size?: number; sobreAzul?: boolean; className?: string }) {
+export function IconoSkyway({ size = 32, suelto, className }: { size?: number; suelto?: boolean; className?: string }) {
+  if (suelto) {
+    return (
+      <svg viewBox="113 156 286 198" width={Math.round((size * 286) / 198)} height={size} className={cx('shrink-0', className)} aria-hidden>
+        <LetraYGuion />
+      </svg>
+    );
+  }
   return (
     <svg viewBox="0 0 512 512" width={size} height={size} className={cx('shrink-0', className)} aria-hidden>
-      <rect width="512" height="512" rx="128" fill={sobreAzul ? '#fff' : AZUL_SKYWAY} />
-      <path fill={sobreAzul ? AZUL_SKYWAY : '#fff'} d="M197.9 345.5Q175.4 345.5 155.9 339Q136.3 332.4 121.9 320.2Q107.5 308 100.7 290.6L159.5 265.7Q165.5 277.4 176.1 283.2Q186.7 288.9 197.9 288.9Q209.2 288.9 215.7 285.1Q222.1 281.4 222.1 274.2Q222.1 266.9 215.5 262.7Q209 258.6 196.6 255.6L176.6 250.5Q144.6 242.2 127.2 223Q109.8 203.8 109.8 178.5Q109.8 143.1 134.2 123.8Q158.6 104.5 201.9 104.5Q226.2 104.5 244.9 111Q263.5 117.6 276.1 129.3Q288.8 141 294.5 156.5L237.5 180.2Q234.3 170.9 224.3 166Q214.3 161.1 202.5 161.1Q192.4 161.1 186.9 165.5Q181.4 170 181.4 177.2Q181.4 182.9 187.9 186.8Q194.5 190.7 207.4 193.9L231.8 199.9Q253.6 205.2 268.2 216.5Q282.8 227.8 290.3 242.8Q297.8 257.9 297.8 274.9Q297.8 296.5 285 312.4Q272.2 328.3 249.8 336.9Q227.4 345.5 197.9 345.5Z" />
-      <rect x="312" y="334" width="126" height="40" fill="#0bb5d8" />
+      <rect width="512" height="512" rx="128" fill={AZUL_SKYWAY} />
+      <LetraYGuion />
     </svg>
   );
 }
 
 /** Icono, nombre del producto en grande y, debajo, de quién es. */
-export function MarcaSkyway({ sobreAzul, grande, className }: { sobreAzul?: boolean; grande?: boolean; className?: string }) {
+export function MarcaSkyway({ enMenu, grande, className }: { enMenu?: boolean; grande?: boolean; className?: string }) {
   return (
-    <span role="img" aria-label="Skyway, de Nubimio" translate="no" className={cx('inline-flex shrink-0 items-center whitespace-nowrap leading-none', grande ? 'gap-3.5' : 'gap-2.5', className)}>
-      <IconoSkyway size={grande ? 52 : 34} sobreAzul={sobreAzul} />
+    <span role="img" aria-label="Skyway, de Nubimio" translate="no" className={cx('inline-flex shrink-0 items-center whitespace-nowrap leading-none', grande ? 'gap-3.5' : 'gap-3', className)}>
+      {enMenu ? <IconoSkyway size={24} suelto /> : <IconoSkyway size={grande ? 56 : 36} />}
       <span aria-hidden className="flex flex-col">
         <span className={cx('font-bold tracking-tight text-txt', grande ? 'text-[1.75rem] leading-8' : 'text-[1.1875rem] leading-[1.375rem]')}>Skyway</span>
         <span className={cx('font-medium text-subtle', grande ? 'text-sm' : 'text-micro')}>de Nubimio</span>

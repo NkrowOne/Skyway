@@ -206,10 +206,12 @@ ventanas 20 px.
 
 ## Cómo se firma
 
-- **En el panel**: `MarcaSkyway` (`components/Marca.tsx`), el icono cuadrado con
-  «s_», «Skyway» en grande y «de Nubimio» debajo. Sobre el azul, el icono va
-  invertido (`sobreAzul`). El guion es `<rect … fill="#0bb5d8"/>` sin radio.
-  Nombre accesible «Skyway, de Nubimio» y `translate="no"`.
+- **En el panel**: `MarcaSkyway` (`components/Marca.tsx`), la «s_», «Skyway» en
+  grande y «de Nubimio» debajo. La letra y el guion tienen las medidas del logotipo «n_»
+  de Nubimio (Eduardo, 26-12-2026). En el menú van sueltos, en blanco sobre el azul
+  (`enMenu`); en el acceso, dentro del cuadrado azul. El guion es
+  `<rect … fill="#0bb5d8"/>` sin radio. Nombre accesible «Skyway, de Nubimio» y
+  `translate="no"`.
 - **En lo que ve un cliente** («Skyway Web», la página de estado): la firma de
   Nubimio, `Marca`: «nubimio_» y el nombre del producto en peso 500.
 - **«Skyway Web»**: «nubimio_ Skyway Web», letras en tinta y nombre en tinta 2.
@@ -217,6 +219,6 @@ ventanas 20 px.
   lleva marca salvo donde ya había firma: el pie dice «Servicio de nubimio_».
 - **Título del navegador**: «Skyway · Nubimio»; «Skyway Web · Nubimio» en el
   panel sencillo. La página de estado conserva «Estado — <proyecto>».
-- **Iconos**: `favicon.svg` (y `.ico` de respaldo), `apple-touch-icon.png`,
-  `icon-192.png`, con el cuadrado azul y «s_»; `theme-color` `#2c4272`, o `#21325a` en oscuro. Los sirve `@fastify/static` desde
+- **Iconos**: `apple-touch-icon.png` e `icon-*.png`, el logotipo en su cuadrado azul;
+  `favicon.svg` (y `.ico` de respaldo), la misma «s_» más gruesa, para leerse a 16 px; `theme-color` `#2c4272`, o `#21325a` en oscuro. Los sirve `@fastify/static` desde
   `web/dist` como el resto de ficheros raíz.
