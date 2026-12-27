@@ -1,4 +1,5 @@
 import { fmtBytes, type Tone } from '../../utils';
+import { sinFormato, type Forma } from './formato';
 
 /*
  * Lo que devuelve la bandeja del WhatsApp (`server/src/whatsappbandeja.ts`) y cómo se
@@ -71,6 +72,8 @@ export interface Mensaje {
   autor: string;
   tipo: string;
   texto: string;
+  /** Sus botones, su lista o sus tarjetas; null, solo texto. */
+  forma?: Forma | null;
   fecha: number;
   archivo?: Archivo | null;
 }
@@ -129,6 +132,10 @@ export const quienEs = (c: Pick<Conversacion, 'cuenta' | 'negocio' | 'nombrePerf
 /** Quién es para Nubimio, en una palabra o dos. */
 export const queEs = (c: Pick<Conversacion, 'cuenta' | 'negocio'>): string => (c.cuenta ? 'Cliente' : c.negocio ? 'Negocio con propuesta' : 'Sin identificar');
 
+/** Lo que va bajo el nombre. Quien no tiene nombre ya lleva su teléfono de título: no se repite. */
+export const datosDeCabecera = (c: Pick<Conversacion, 'cuenta' | 'negocio' | 'nombrePerfil' | 'numero'>): string =>
+  [queEs(c), c.cuenta?.codigo ?? c.numero, c.cuenta && c.nombrePerfil].filter((d) => d && d !== quienEs(c)).join(' · ');
+
 /** «FA» de «Floristería Azahar»; de un número, nada: sus cifras no son iniciales. */
 export function iniciales(nombre: string): string {
   const palabras = nombre.split(/[\s·.,/-]+/).filter((p) => /^\p{L}/u.test(p));
@@ -137,7 +144,7 @@ export function iniciales(nombre: string): string {
 }
 
 /** Lo que ponemos delante para que el cliente sepa que le escribe una persona. En la bandeja ya consta. */
-export const sinFirma = (t: string): string => t.replace(/^Equipo de Nubimio:\s*/i, '');
+export const sinFirma = (t: string): string => t.replace(/^\*?Equipo de Nubimio:\*?\s*/i, '');
 
 /** «4 min», «1 h 34 min», «2 días». Nunca «0 min». */
 export function duracion(ms: number): string {
@@ -213,7 +220,7 @@ export function explicacionDeArchivo(a: Archivo): string {
 /** Lo que se lee de la última línea en la lista. Un mensaje sin texto es un archivo. */
 export function resumenDeFila(f: Fila): string {
   const autor = { persona: 'Equipo: ', bot: 'Asistente: ', sistema: 'Automático: ' }[f.ultimoAutor] ?? '';
-  return autor + (sinFirma(f.ultimoTexto).trim() || 'Archivo');
+  return autor + (sinFormato(sinFirma(f.ultimoTexto)).trim() || 'Archivo');
 }
 
 export type Entrada =

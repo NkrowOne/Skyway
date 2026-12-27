@@ -1000,6 +1000,34 @@ export function initDb(): void {
       last_used_at INTEGER
     );
   `);
+  // Archivos de la web para el cliente (`archivosweb.ts`): el acceso del equipo de Nubimio
+  // (caduca), quién aceptó el aviso de riesgo y cuándo cambió el cliente su web por última vez.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS site_access_equipo (
+      service_id TEXT PRIMARY KEY REFERENCES services(id) ON DELETE CASCADE,
+      username TEXT NOT NULL UNIQUE,
+      secret_hash TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      created_by TEXT,
+      last_used_at INTEGER,
+      expires_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS site_access_aceptaciones (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      workspace_id TEXT NOT NULL,
+      service_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      email TEXT NOT NULL,
+      version TEXT NOT NULL,
+      texto TEXT NOT NULL,
+      ip TEXT,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS site_cambios_cliente (
+      service_id TEXT PRIMARY KEY REFERENCES services(id) ON DELETE CASCADE,
+      at INTEGER NOT NULL
+    );
+  `);
 
   // --- Área de clientes (portal) ---
   // Claves `skp_` con las que la web pública habla con la API del portal; de
@@ -1291,6 +1319,7 @@ export function initDb(): void {
   // La cuota a la que se le factura el año que el registrador renovó al trasladarlo (`cuotadominio.ts`).
   ensureColumn('traslados_entrada', 'anio_sub_id', 'TEXT');
   ensureColumn('traslados_entrada', 'aviso_intento_at', 'INTEGER');
+  ensureColumn('traslados_entrada', 'via', 'TEXT');
   // Hasta ahora lo llevaban el correo de espera y el de aceptar el traslado: a quien no recibió ninguno, le falta.
   if (ensureColumn('traslados_entrada', 'aceptado_at', 'INTEGER')) {
     db.exec("UPDATE traslados_entrada SET aceptado_at = updated_at WHERE quote_id IS NULL AND (estado <> 'en_curso' OR avisado IN ('espera', 'aceptar'))");
@@ -1770,7 +1799,11 @@ export function createUser(
 /** Cambia el workspace al que pertenece un usuario (owner/member). null en admins. */
 export function updateUserWorkspace(userId: string, workspaceId: string | null): void {
   exigirCuentaViva(workspaceId);
-  stmt('UPDATE users SET workspace_id = ? WHERE id = ?').run(workspaceId, userId);
+  transaction(() => {
+    const antes = stmt('SELECT workspace_id FROM users WHERE id = ?').get(userId) as { workspace_id: string | null } | undefined;
+    if (antes && antes.workspace_id !== workspaceId) retirarAccesosWebDe(userId, true);
+    stmt('UPDATE users SET workspace_id = ? WHERE id = ?').run(workspaceId, userId);
+  });
 }
 
 /**
@@ -1809,7 +1842,10 @@ export function updateUserRole(userId: string, role: UserRole): void {
 }
 
 export function deleteUser(userId: string): void {
-  stmt('DELETE FROM users WHERE id = ?').run(userId);
+  transaction(() => {
+    retirarAccesosWebDe(userId, true);
+    stmt('DELETE FROM users WHERE id = ?').run(userId);
+  });
 }
 
 /** La revocación dura lo mismo que la sesión; no se guarda su credencial. */
@@ -1951,10 +1987,14 @@ export function getUser(userId: string): UserRow | undefined {
   return stmt('SELECT * FROM users WHERE id = ?').get(userId) as UserRow | undefined;
 }
 
-/** Actualiza las credenciales de una persona y su ciclo de acceso en una transacción. */
-export function updateUserPassword(userId: string, passwordHash: string): void {
+/**
+ * Actualiza las credenciales de una persona y su ciclo de acceso en una
+ * transacción. Con `primera` (quien estrena su contraseña) no se corta nada más.
+ */
+export function updateUserPassword(userId: string, passwordHash: string, opciones: { primera?: boolean } = {}): void {
   transaction(() => {
     stmt('UPDATE users SET password_hash = ?, session_epoch = session_epoch + 1 WHERE id = ?').run(passwordHash, userId);
+    if (!opciones.primera) retirarAccesosWebDe(userId);
     const t = now();
     // Mantiene las filas a efectos de auditoría y de los topes de emisión existentes.
     stmt('UPDATE portal_login_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL').run(t, userId);
@@ -2020,6 +2060,9 @@ export function countWorkspaceProjects(workspaceId: string): number {
 export function setProjectWorkspace(projectId: string, workspaceId: string | null, clientName: string | null): void {
   exigirCuentaViva(workspaceId);
   db.transaction(() => {
+    const antes = stmt('SELECT workspace_id FROM projects WHERE id = ?').get(projectId) as { workspace_id: string | null } | undefined;
+    // La web pasa a otra cuenta: las contraseñas que tenía la anterior dejan de servir.
+    if (antes?.workspace_id && antes.workspace_id !== workspaceId) retirarAccesosWeb({ projectId });
     stmt('UPDATE projects SET workspace_id = ?, client = ? WHERE id = ?').run(workspaceId, clientName, projectId);
     if (!workspaceId) return;
     // El alta normal crea el proyecto SIN cuenta, despliega los servicios y asigna
@@ -3090,6 +3133,33 @@ export function deleteSiteAccess(serviceId: string): boolean {
   return stmt('DELETE FROM site_access WHERE service_id = ?').run(serviceId).changes > 0;
 }
 
+/**
+ * Corta las contraseñas de las webs (la del cliente y la del equipo) de una
+ * cuenta o de un proyecto. Cuando cambia quién puede entrar, una contraseña
+ * antigua no puede seguir sirviendo. Con `creadoPor`, solo las de esa persona.
+ */
+export function retirarAccesosWeb(donde: { workspaceId: string } | { projectId: string }, creadoPor?: string): void {
+  const webs =
+    'workspaceId' in donde
+      ? 'SELECT s.id FROM services s JOIN projects p ON p.id = s.project_id WHERE p.workspace_id = ?'
+      : 'SELECT id FROM services WHERE project_id = ?';
+  const id = 'workspaceId' in donde ? donde.workspaceId : donde.projectId;
+  for (const tabla of ['site_access', 'site_access_equipo']) {
+    if (creadoPor === undefined) stmt(`DELETE FROM ${tabla} WHERE service_id IN (${webs})`).run(id);
+    else stmt(`DELETE FROM ${tabla} WHERE service_id IN (${webs}) AND created_by = ?`).run(id, creadoPor);
+  }
+}
+
+/**
+ * Lo que una persona deja de poder usar al irse o al cambiar su contraseña. Un
+ * propietario conoce (o pudo compartir) las de toda la cuenta; un miembro, las que creó.
+ */
+function retirarAccesosWebDe(userId: string, todas = false): void {
+  const u = stmt('SELECT email, role, workspace_id FROM users WHERE id = ?').get(userId) as Pick<UserRow, 'email' | 'role' | 'workspace_id'> | undefined;
+  if (!u?.workspace_id || u.role === 'admin') return;
+  retirarAccesosWeb({ workspaceId: u.workspace_id }, todas || u.role === 'owner' ? undefined : u.email);
+}
+
 export function touchSiteAccess(serviceId: string): void {
   stmt('UPDATE site_access SET last_used_at = ? WHERE service_id = ?').run(now(), serviceId);
 }
@@ -4087,6 +4157,9 @@ export function insertAlert(alert: {
 /** ¿Se ha avisado ya de esto, aunque la alerta esté resuelta? Para las tareas periódicas: `dedupe_key` solo evita la alerta, no el correo. */
 export const yaAvisado = (clave: string): boolean => !!stmt('SELECT 1 FROM alerts WHERE dedupe_key = ? LIMIT 1').get(clave);
 
+/** Cuándo salió la última alerta de esa clave, siga abierta o no; 0 si nunca. */
+export const ultimaAlertaAt = (clave: string): number => (stmt('SELECT MAX(ts) AS at FROM alerts WHERE dedupe_key = ?').get(clave) as { at: number | null }).at ?? 0;
+
 /** ¿Sigue abierta la alerta de esa clave? Para lo que se comprueba cada poco y puede volver: un correo por incidencia. */
 export const alertaAbierta = (clave: string): boolean => !!stmt('SELECT 1 FROM alerts WHERE dedupe_key = ? AND resolved_at IS NULL LIMIT 1').get(clave);
 
@@ -4588,6 +4661,7 @@ export function deleteWorkspace(workspaceId: string): void {
   stmt('UPDATE whatsapp_conversations SET historial_desde = ? WHERE workspace_id = ?').run(now(), workspaceId);
   vaciarBandejaWhatsapp({ workspaceId });
   // Los proyectos quedan sin asignar (no se borran): SET NULL manual + limpia el reflejo.
+  retirarAccesosWeb({ workspaceId });
   stmt('UPDATE projects SET workspace_id = NULL, client = NULL WHERE workspace_id = ?').run(workspaceId);
   // Los sub-usuarios del workspace se quedan huérfanos: se borran en cascada lógica desde la ruta.
   stmt('DELETE FROM workspaces WHERE id = ?').run(workspaceId);
@@ -7233,6 +7307,8 @@ function ensureStripeCuadreSchema(): void {
     CREATE INDEX IF NOT EXISTS idx_stripe_cobros_paid ON stripe_cobros(paid_at);
     CREATE INDEX IF NOT EXISTS idx_stripe_cobros_payout ON stripe_cobros(payout_id);
   `);
+  // El dinero ha vuelto al cliente, o su banco lo reclama, y la factura sigue como pagada: lo dicen los avisos de Stripe.
+  ensureColumn('stripe_cobros', 'retirado', "TEXT CHECK (retirado IN ('devolucion', 'reclamacion', 'perdida'))");
 }
 
 export interface StripeCobroRow {
@@ -7251,6 +7327,8 @@ export interface StripeCobroRow {
   payout_id: string | null;
   payout_arrival_at: number | null;
   payout_status: string | null;
+  /** `reclamacion`: abierta y sin resolver. Ganada, vuelve a null. */
+  retirado: 'devolucion' | 'reclamacion' | 'perdida' | null;
   intentos: number;
   ultimo_error: string | null;
   paid_at: number;
@@ -7505,6 +7583,10 @@ function ensureWhatsappSchema(): void {
   // reescribir filas ni ampliar el CHECK histórico de estado de la cola.
   ensureColumn('whatsapp_salida', 'envio_id', 'TEXT');
   ensureColumn('whatsapp_salida', 'numero_id_envio', 'TEXT');
+  // La nota que WhatsApp enseña en letra pequeña, debajo del mensaje.
+  ensureColumn('whatsapp_salida', 'pie', 'TEXT');
+  // El mensaje de la administración que la originó: recibe un ✅ cuando sale.
+  ensureColumn('whatsapp_salida', 'acuse_wamid', 'TEXT');
   // Conversación sin cuenta que lleva siempre una persona (1), o que ha vuelto al bot (0); null, sin decidir.
   ensureColumn('whatsapp_conversations', 'persona_fija', 'INTEGER');
   // El negocio de captación que escribe, si se reconoce su teléfono.
@@ -7516,6 +7598,8 @@ function ensureWhatsappSchema(): void {
   ensureColumn('whatsapp_conversations', 'historial_desde', 'INTEGER');
   // Volvió al asistente sin que nadie respondiera (1): sigue pendiente para una persona.
   ensureColumn('whatsapp_conversations', 'sin_atender', 'INTEGER');
+  // Los botones, la lista o las tarjetas del mensaje, en JSON (`whatsappforma.ts`); null, solo texto.
+  ensureColumn('whatsapp_messages', 'forma', 'TEXT');
   crearTramosWhatsapp();
   // Todas las cuentas que ya existían reciben su código (idempotente: solo las que no lo tienen).
   const sinCodigo = stmt('SELECT id FROM workspaces WHERE client_code IS NULL').all() as { id: string }[];

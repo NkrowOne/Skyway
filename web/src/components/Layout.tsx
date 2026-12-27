@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Outlet, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import {
@@ -54,7 +54,7 @@ import { isEditableTarget, useMediaQuery, usePresence } from '../hooks';
 import { Alert, Me, Project, Service, SystemInfo } from '../types';
 import { CMD_K_LABEL, cx, fmtBytes, fmtNum, SEVERITY_LABEL, SEVERITY_TONE, timeAgo } from '../utils';
 import { ModuleLogo, moduleKind } from './ModuleIcon';
-import { Chip, Contador, Kbd, Spinner, StatusBadge } from './ui';
+import { Chip, Contador, Kbd, PuntoContador, Spinner, StatusBadge } from './ui';
 import ErrorBoundary from './ErrorBoundary';
 import { IconoSkyway, MarcaSkyway } from './Marca';
 import ServidorEnEspera from './ServidorEnEspera';
@@ -632,7 +632,8 @@ interface MenuItem {
   to: string;
   icon: React.ReactNode;
   label: string;
-  meta?: React.ReactNode;
+  /** Lo que espera ahí. Con el menú plegado, un punto de su color. */
+  contador?: { n: number; tone?: 'warn' | 'err' };
   /** Sale del panel (otro producto de la cuenta): se abre en otra pestaña. */
   externo?: boolean;
 }
@@ -677,7 +678,7 @@ function MenuRow({ item, active, onNavigate }: { item: MenuItem; active: boolean
         {/* «Aquí estás»: el cursor de la marca tras el nombre, como en Mailway y en el panel de Nubimio. */}
         {active && <span aria-hidden className="mb-[0.1875rem] h-[0.1875rem] w-[0.5625rem] shrink-0 bg-cursor" />}
       </span>
-      {item.meta}
+      {item.contador && <Contador {...item.contador} />}
     </Link>
   );
 }
@@ -745,23 +746,20 @@ function useMenu(isAdmin: boolean, isManager: boolean, unread: number) {
           to: '/',
           icon: <House size={16} />,
           label: 'Inicio',
-          meta:
-            porAtender > 0 ? (
-              <Contador n={porAtender} tone={urgentes > 0 ? 'err' : 'warn'} />
-            ) : undefined,
+          contador: porAtender > 0 ? { n: porAtender, tone: urgentes > 0 ? 'err' : 'warn' } : undefined,
         },
         { to: '/projects', icon: <FolderKanban size={16} />, label: 'Proyectos por cliente' },
         {
           to: '/approvals',
           icon: <ClipboardCheck size={16} />,
           label: 'Por aprobar',
-          meta: porAprobar > 0 ? <Contador n={porAprobar} tone="warn" /> : undefined,
+          contador: porAprobar > 0 ? { n: porAprobar, tone: 'warn' } : undefined,
         },
         {
           to: '/whatsapp',
           icon: <MessageCircle size={16} />,
           label: 'WhatsApp',
-          meta: porResponder > 0 ? <Contador n={porResponder} tone={whatsapp.data?.conversaciones.some((c) => c.prioritaria) ? 'err' : 'warn'} /> : undefined,
+          contador: porResponder > 0 ? { n: porResponder, tone: whatsapp.data?.conversaciones.some((c) => c.prioritaria) ? 'err' : 'warn' } : undefined,
         },
       ],
     });
@@ -777,10 +775,7 @@ function useMenu(isAdmin: boolean, isManager: boolean, unread: number) {
           to: '/alerts',
           icon: <BellRing size={16} />,
           label: 'Alertas',
-          meta:
-            unread > 0 ? (
-              <Contador n={unread} tone="err" />
-            ) : undefined,
+          contador: unread > 0 ? { n: unread, tone: 'err' } : undefined,
         },
         { to: '/help', icon: <LifeBuoy size={16} />, label: 'Ayuda' },
       ],
@@ -790,7 +785,8 @@ function useMenu(isAdmin: boolean, isManager: boolean, unread: number) {
   const negocio: MenuItem[] = [];
   // El panel de la web pública, donde se lleva el negocio con esta misma cuenta.
   const panelNubimio = isAdmin ? urlDePanel(cuenta.data?.panel) : null;
-  if (panelNubimio) negocio.push({ to: panelNubimio, icon: <LayoutDashboard size={16} />, label: 'Panel de Nubimio', externo: true });
+  const panel: MenuItem | null = panelNubimio ? { to: panelNubimio, icon: <LayoutDashboard size={16} />, label: 'Panel de Nubimio', externo: true } : null;
+  if (panel) negocio.push(panel);
   if (isManager) negocio.push({ to: '/workspaces', icon: <Building2 size={16} />, label: isAdmin ? 'Cuentas y clientes' : 'Tu cuenta' });
   // Las secciones que también están en el panel de Nubimio.
   const compartidas: MenuItem[] = isAdmin
@@ -800,10 +796,7 @@ function useMenu(isAdmin: boolean, isManager: boolean, unread: number) {
           to: '/requests',
           icon: <Inbox size={16} />,
           label: 'Solicitudes',
-          meta:
-            nuevas > 0 ? (
-              <Contador n={nuevas} />
-            ) : undefined,
+          contador: nuevas > 0 ? { n: nuevas } : undefined,
         },
         { to: '/quotes', icon: <FileText size={16} />, label: 'Presupuestos' },
         { to: '/catalog', icon: <Boxes size={16} />, label: 'Catálogo' },
@@ -843,7 +836,7 @@ function useMenu(isAdmin: boolean, isManager: boolean, unread: number) {
   const activa = (to: string) =>
     location.pathname === to || (to === '/' ? !isAdmin && location.pathname.startsWith('/projects/') : location.pathname.startsWith(`${to}/`));
 
-  return { groups, avisoMenu, urgentes, activa };
+  return { groups, avisoMenu, urgentes, activa, panel };
 }
 
 /**
@@ -959,7 +952,7 @@ function MainMenu({
                       className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left eyebrow text-subtle hover:bg-surface2 hover:text-txt max-sm:min-h-11"
                     >
                       <span className="flex-1">{g.label}</span>
-                      {!abierto && g.items.find((it) => it.meta)?.meta}
+                      {!abierto && g.items.filter((it) => it.contador).slice(0, 1).map((it) => <Contador key={it.to} {...it.contador!} />)}
                       <ChevronDown size={14} aria-hidden className={cx('transition-transform motion-reduce:transition-none', abierto && 'rotate-180')} />
                     </button>
                   ) : (
@@ -1010,10 +1003,40 @@ function MainMenu({
 /** El menú recogido a iconos: lo elige la persona y se recuerda en este navegador. */
 const CLAVE_PLEGADO = 'skyway-menu-plegado';
 
+/*
+ * Las medidas del menú (ancho, cabecera, filas, letra y pie) son las mismas en Skyway, Mailway y el panel de
+ * Nubimio: docs/DISENO.md de Nubimio, «El menú lateral». Si cambia una, cambia en los tres.
+ */
+
+/**
+ * El nombre de un apartado con el menú plegado: para el lector de pantalla y, con el teclado, a la vista junto al icono.
+ * Fijo, para que el desplazamiento del menú no lo recorte; su altura la pone `colocarNombre`.
+ */
+const NOMBRE_PLEGADO =
+  'sr-only group-focus-visible:not-sr-only group-focus-visible:fixed group-focus-visible:left-[4.25rem] group-focus-visible:-translate-y-1/2 group-focus-visible:z-50 group-focus-visible:rounded-md group-focus-visible:bg-white group-focus-visible:px-2.5 group-focus-visible:py-1 group-focus-visible:text-[0.8125rem] group-focus-visible:font-medium group-focus-visible:text-[#131928] group-focus-visible:shadow-lg';
+
+/**
+ * Al llegar con el teclado, el menú puede desplazarse para enseñar la fila: el nombre se coloca después, a la altura
+ * en la que ha quedado.
+ */
+function colocarNombre(e: FocusEvent<HTMLAnchorElement>) {
+  const fila = e.currentTarget;
+  if (!fila.matches(':focus-visible')) return;
+  requestAnimationFrame(() => {
+    const nombre = fila.querySelector<HTMLElement>('[data-nombre]');
+    const r = fila.getBoundingClientRect();
+    if (nombre) nombre.style.top = `${r.top + r.height / 2}px`;
+  });
+}
+
+function soltarNombre(e: FocusEvent<HTMLAnchorElement>) {
+  e.currentTarget.querySelector<HTMLElement>('[data-nombre]')?.style.removeProperty('top');
+}
+
 /** Un destino del menú lateral. Recogido, solo el icono, con su nombre al pasar por encima. */
 function FilaLateral({ item, active, plegado }: { item: MenuItem; active: boolean; plegado: boolean }) {
   const clase = cx(
-    'group relative flex h-9 items-center gap-2.5 rounded-lg text-sm transition-colors duration-[--dur-1] focus-visible:outline-offset-[-2px]',
+    'group relative flex h-8 items-center gap-2.5 rounded-lg text-base transition-colors duration-[--dur-1] focus-visible:outline-offset-[-2px]',
     plegado ? 'w-10 justify-center' : 'w-full px-2.5',
     active ? 'bg-surface2 font-semibold text-txt' : 'font-medium text-sub hover:bg-surface hover:text-txt',
   );
@@ -1022,31 +1045,32 @@ function FilaLateral({ item, active, plegado }: { item: MenuItem; active: boolea
       <span className={cx('shrink-0', active ? 'text-txt' : 'text-subtle group-hover:text-txt')}>{item.icon}</span>
       {plegado ? (
         <>
-          <span className="sr-only">{item.label}</span>
-          {item.meta && <span aria-hidden className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full border-2 border-bg bg-[#f5b53d]" />}
+          <span data-nombre className={NOMBRE_PLEGADO}>{item.label}</span>
+          {item.contador && <PuntoContador tone={item.contador.tone} className="absolute right-1.5 top-1.5" />}
         </>
       ) : (
         <>
           <span className="flex min-w-0 flex-1 items-end gap-0.5">
             <span className="truncate">{item.label}</span>
-            {active && <span aria-hidden className="mb-[0.1875rem] h-[0.1875rem] w-[0.5625rem] shrink-0 bg-cursor" />}
+            {active && <span aria-hidden className="mb-[0.25rem] h-[0.1875rem] w-[0.5625rem] shrink-0 bg-cursor" />}
           </span>
-          {item.meta}
+          {item.contador && <Contador {...item.contador} />}
           {item.externo && <ArrowUpRight size={14} aria-hidden className="text-subtle" />}
         </>
       )}
     </>
   );
   const titulo = plegado ? item.label : undefined;
+  const foco = plegado ? { onFocus: colocarNombre, onBlur: soltarNombre } : undefined;
   if (item.externo)
     return (
-      <a href={item.to} target="_blank" rel="noopener" title={titulo} className={clase}>
+      <a href={item.to} target="_blank" rel="noopener" title={titulo} className={clase} {...foco}>
         {cuerpo}
         <span className="sr-only">(se abre en otra pestaña)</span>
       </a>
     );
   return (
-    <Link to={item.to} title={titulo} aria-current={active ? 'page' : undefined} className={clase}>
+    <Link to={item.to} title={titulo} aria-current={active ? 'page' : undefined} className={clase} {...foco}>
       {cuerpo}
     </Link>
   );
@@ -1078,11 +1102,11 @@ function MenuLateral({
   onBuscar: () => void;
   onLogout: () => void;
 }) {
-  const { groups, activa } = useMenu(isAdmin, isManager, unread);
+  const { groups, activa, panel } = useMenu(isAdmin, isManager, unread);
   const [abiertos, setAbiertos] = useState<Record<string, boolean>>({});
   const [tema, setTema] = useTema();
   const Plegar = plegado ? PanelLeftOpen : PanelLeftClose;
-  const boton = 'press flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-subtle hover:bg-surface hover:text-txt';
+  const boton = 'press flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-subtle hover:bg-surface hover:text-txt';
   const oscuro = tema === 'noche';
 
   return (
@@ -1105,20 +1129,22 @@ function MenuLateral({
           <button
             type="button"
             onClick={onBuscar}
-            className="flex h-9 w-full items-center gap-2 rounded-lg border border-line bg-surface pl-2.5 pr-2 text-sm text-subtle transition-colors duration-[--dur-1] hover:border-line2 hover:text-sub"
+            className="flex h-campo w-full items-center gap-2.5 rounded-lg border border-line bg-surface px-2.5 text-campo text-subtle transition-colors duration-[--dur-1] hover:border-line2 hover:text-sub"
           >
-            <Search size={14} className="shrink-0" />
+            <Search size={16} className="shrink-0" />
             <span className="flex-1 text-left">Buscar</span>
-            <Kbd>{CMD_K_LABEL}</Kbd>
+            <Kbd className="!font-sans">{CMD_K_LABEL}</Kbd>
           </button>
         )}
       </div>
 
-      <nav aria-label="Principal" className={cx('min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4 [scrollbar-width:none]', plegado ? 'px-3' : 'px-3')}>
-        {groups.map((g, i) => {
+      <nav aria-label="Principal" className="menu-lateral min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-1">
+        {groups.map((grupo, i) => {
+          // El otro panel va en el pie, como en los de Mailway y Nubimio.
+          const g = panel ? { ...grupo, items: grupo.items.filter((it) => it.to !== panel.to) } : grupo;
           const abierto = !g.plegado || (abiertos[g.label] ?? g.items.some((it) => activa(it.to)));
           return (
-            <div key={g.label || 'inicio'} className={cx(i > 0 && (plegado ? 'mt-2 border-t border-line pt-2' : 'mt-4'))}>
+            <div key={g.label || 'inicio'} className={cx(i > 0 && (plegado ? 'mt-2 border-t border-line pt-2' : 'mt-3'))}>
               {!plegado && g.label && !g.plegado && <p className="px-2.5 pb-1 text-xs font-medium text-subtle">{g.label}</p>}
               {!plegado && g.plegado && (
                 <button
@@ -1137,9 +1163,10 @@ function MenuLateral({
         })}
       </nav>
 
-      <div className={cx('shrink-0 border-t border-line', plegado ? 'flex flex-col items-center gap-1 py-3' : 'p-3')}>
+      <div className={cx('shrink-0 border-t border-line', plegado ? 'flex flex-col items-center gap-1 py-2' : 'px-3 py-2')}>
+        {panel && <FilaLateral item={panel} active={false} plegado={plegado} />}
         {isAdmin && sys && !plegado && (
-          <Link to="/monitor" className="mb-2 flex items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-xs text-subtle hover:bg-surface hover:text-sub" title="Carga y memoria libre del servidor">
+          <Link to="/monitor" className="flex h-8 items-center justify-between gap-3 rounded-lg px-2.5 text-xs text-subtle hover:bg-surface hover:text-sub" title="Carga y memoria libre del servidor">
             <span>
               CPU <span className="tnum font-medium text-sub">{fmtNum(sys.host.load[0], 1)}</span> de {sys.host.cpus}
             </span>
@@ -1148,10 +1175,10 @@ function MenuLateral({
             </span>
           </Link>
         )}
-        <div className={cx('flex items-center gap-1', plegado && 'flex-col')}>
+        <div className={cx('flex items-center gap-1', plegado ? 'flex-col' : (panel || isAdmin) && 'mt-1')}>
           {!plegado && user && (
-            <Link to="/account" className="flex min-w-0 flex-1 flex-col rounded-lg px-2.5 py-1 hover:bg-surface" title="Mi perfil">
-              <span className="truncate text-sm font-medium text-txt">{user.email}</span>
+            <Link to="/account" className="flex min-w-0 flex-1 flex-col rounded-lg px-2.5 py-1 hover:bg-surface" title={`Mi perfil: ${user.email}`}>
+              <span className="truncate text-base font-medium text-txt">{user.email}</span>
               <span className="truncate text-xs text-subtle">{ROLE_LABEL[user.role] ?? user.role}</span>
             </Link>
           )}

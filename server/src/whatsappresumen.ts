@@ -13,7 +13,7 @@ import { z } from 'zod';
 import { fireAlert } from './alerts';
 import { IaInternaError, paradaIaInterna, preguntarJson } from './iainterna';
 import { negocioGet } from './db';
-import { AvisoEnEspera, CITAR, ConversacionRow, getConversacion, textoDerivada, usarIa } from './whatsapp';
+import { AvisoEnEspera, ConversacionRow, getConversacion, textoDerivada, usarIa } from './whatsapp';
 import { descargarArchivos, purgarArchivos } from './whatsapparchivos';
 import { completarAvisoAdmin } from './whatsappavisos';
 import { TEMAS, bandejaTick, guardarResumen, paraResumirAhora, pendientesDeResumen } from './whatsappbandeja';
@@ -85,7 +85,7 @@ export async function resumirParaAviso(a: AvisoEnEspera, ahora = Date.now()): Pr
       });
       // Si mientras tanto el número ha cambiado de cuenta, el resumen ya no es suyo.
       const actual = getConversacion(c.id);
-      if (resumen && actual?.workspace_id === c.workspace_id) texto = `${textoDerivada(actual, a.motivo, resumen, ahora)}\n\n${CITAR}`;
+      if (resumen && actual?.workspace_id === c.workspace_id) texto = textoDerivada(actual, a.motivo, resumen, ahora);
     }
   } catch {
     /* el aviso sale sin resumen */

@@ -20,6 +20,7 @@ import {
 } from '../utils';
 
 // El alta de una web estática (con el selector de repositorios de GitHub) solo se descarga al abrirla.
+const AccesosAbiertos = lazy(() => import('../components/web-estatica/AccesosAbiertos'));
 const NuevaWebEstatica = lazy(() => import('../components/web-estatica/NuevaWebEstatica'));
 
 /**
@@ -363,6 +364,10 @@ export default function SitesPage() {
           />
         ))}
       </div>
+
+      <Suspense fallback={null}>
+        <AccesosAbiertos />
+      </Suspense>
 
       <Modal
         open={nuevaWeb}

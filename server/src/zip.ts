@@ -1,4 +1,6 @@
 import fs from 'fs';
+import { Readable, Transform, Writable } from 'stream';
+import { pipeline } from 'stream/promises';
 import { promisify } from 'util';
 import zlib from 'zlib';
 
@@ -199,59 +201,145 @@ function fechaDos(ms: number): { hora: number; fecha: number } {
 export interface ArchivoParaZip {
   /** Ruta dentro del ZIP, con `/`. */
   nombre: string;
-  contenido: Buffer;
+  /**
+   * El contenido entero, o una función que abre su flujo de lectura: con ella,
+   * el archivo pasa por memoria a trozos y no entero.
+   */
+  contenido: Buffer | (() => Readable);
   /** Fecha de modificación (ms); por defecto, ahora. */
   mtimeMs?: number;
 }
 
+export interface OpcionesEscribirZip {
+  /**
+   * Cuánto puede tardar el destino en aceptar un trozo antes de darlo por
+   * abandonado: quien pide una descarga y no la lee no la mantiene abierta.
+   */
+  esperaMaximaMs?: number;
+}
+
+const FIRMA_DESCRIPTOR = 0x08074b50;
+/** Bit 3: los tamaños y el CRC van detrás de los datos. Bit 11: nombres en UTF-8. */
+const CON_DESCRIPTOR = 0x808;
+
+/** Escribe en `salida` y espera a que lo acepte; falla si se cierra o si no avanza. */
+function escritor(salida: NodeJS.WritableStream, esperaMaximaMs: number | undefined): (buf: Buffer) => Promise<void> {
+  const destino = salida as NodeJS.WritableStream & { destroyed?: boolean; destroy?: () => void };
+  return (buf) =>
+    new Promise((resolve, reject) => {
+      if (destino.destroyed) return reject(new Error('El destino del ZIP está cerrado.'));
+      let reloj: NodeJS.Timeout | undefined;
+      let hecho = false;
+      const fin = (err?: Error | null): void => {
+        if (hecho) return;
+        hecho = true;
+        if (reloj) clearTimeout(reloj);
+        destino.removeListener('close', cerrado);
+        if (err) reject(err);
+        else resolve();
+      };
+      const cerrado = (): void => fin(new Error('El destino del ZIP se ha cerrado.'));
+      destino.once('close', cerrado);
+      if (esperaMaximaMs) {
+        reloj = setTimeout(() => {
+          fin(new Error('El destino del ZIP ha dejado de leer.'));
+          destino.destroy?.();
+        }, esperaMaximaMs);
+        reloj.unref();
+      }
+      destino.write(buf, (err) => fin(err));
+    });
+}
+
 /**
  * Escribe un ZIP en `salida`, entrada a entrada: en memoria solo está el
- * archivo en curso. `siguiente` devuelve el próximo archivo o null al acabar.
+ * archivo en curso (o un trozo, si llega como flujo). `siguiente` devuelve el
+ * próximo archivo o null al acabar.
  */
 export async function escribirZip(
   salida: NodeJS.WritableStream,
   siguiente: () => Promise<ArchivoParaZip | null>,
+  opciones: OpcionesEscribirZip = {},
 ): Promise<void> {
-  const escribir = (buf: Buffer): Promise<void> =>
-    new Promise((resolve, reject) => {
-      salida.write(buf, (err) => (err ? reject(err) : resolve()));
-    });
+  const escribir = escritor(salida, opciones.esperaMaximaMs);
   const centrales: Buffer[] = [];
   let posicion = 0;
   let total = 0;
   for (let archivo = await siguiente(); archivo; archivo = await siguiente()) {
     const nombre = Buffer.from(archivo.nombre, 'utf8');
-    const crc = zlib.crc32(archivo.contenido);
-    const comprimido = await deflateRaw(archivo.contenido);
-    // Lo ya comprimido (imágenes, fuentes) puede crecer con deflate: se guarda tal cual.
-    const guardar = comprimido.length >= archivo.contenido.length;
-    const datos = guardar ? archivo.contenido : comprimido;
     const { hora, fecha } = fechaDos(archivo.mtimeMs ?? Date.now());
-    if (posicion > 0xfffffffe - datos.length - 30 - nombre.length || total >= 0xfffe) {
-      throw new ErrorZip('El contenido es demasiado grande para un ZIP sin ZIP64.');
-    }
+    const cabe = (datos: number): void => {
+      if (posicion > 0xfffffffe - datos - 46 - nombre.length || total >= 0xfffe) {
+        throw new ErrorZip('El contenido es demasiado grande para un ZIP sin ZIP64.');
+      }
+    };
     const local = Buffer.alloc(30);
     local.writeUInt32LE(FIRMA_LOCAL, 0);
     local.writeUInt16LE(20, 4);
     local.writeUInt16LE(0x800, 6); // nombres en UTF-8
-    local.writeUInt16LE(guardar ? 0 : 8, 8);
     local.writeUInt16LE(hora, 10);
     local.writeUInt16LE(fecha, 12);
-    local.writeUInt32LE(crc, 14);
-    local.writeUInt32LE(datos.length, 18);
-    local.writeUInt32LE(archivo.contenido.length, 22);
     local.writeUInt16LE(nombre.length, 26);
+    let crc = 0;
+    let real = 0;
+    let comprimidos = 0;
+    let cola = 0;
+    if (Buffer.isBuffer(archivo.contenido)) {
+      crc = zlib.crc32(archivo.contenido);
+      const comprimido = await deflateRaw(archivo.contenido);
+      // Lo ya comprimido (imágenes, fuentes) puede crecer con deflate: se guarda tal cual.
+      const guardar = comprimido.length >= archivo.contenido.length;
+      const datos = guardar ? archivo.contenido : comprimido;
+      cabe(datos.length);
+      real = archivo.contenido.length;
+      comprimidos = datos.length;
+      local.writeUInt16LE(guardar ? 0 : 8, 8);
+      local.writeUInt32LE(crc, 14);
+      local.writeUInt32LE(comprimidos, 18);
+      local.writeUInt32LE(real, 22);
+      await escribir(Buffer.concat([local, nombre]));
+      await escribir(datos);
+    } else {
+      local.writeUInt16LE(CON_DESCRIPTOR, 6);
+      local.writeUInt16LE(8, 8);
+      cabe(0);
+      await escribir(Buffer.concat([local, nombre]));
+      const contar = new Transform({
+        transform(trozo: Buffer, _enc, cb) {
+          crc = zlib.crc32(trozo, crc);
+          real += trozo.length;
+          cb(null, trozo);
+        },
+      });
+      const enviar = new Writable({
+        write(trozo: Buffer, _enc, cb) {
+          comprimidos += trozo.length;
+          escribir(trozo).then(() => cb(), cb);
+        },
+      });
+      await pipeline(archivo.contenido(), contar, zlib.createDeflateRaw(), enviar);
+      cabe(comprimidos);
+      const descriptor = Buffer.alloc(16);
+      descriptor.writeUInt32LE(FIRMA_DESCRIPTOR, 0);
+      descriptor.writeUInt32LE(crc, 4);
+      descriptor.writeUInt32LE(comprimidos, 8);
+      descriptor.writeUInt32LE(real, 12);
+      await escribir(descriptor);
+      cola = descriptor.length;
+    }
     const central = Buffer.alloc(46);
     central.writeUInt32LE(FIRMA_CENTRAL, 0);
     central.writeUInt16LE((3 << 8) | 20, 4); // creado en Unix
     central.writeUInt16LE(20, 6);
     local.copy(central, 8, 6, 30); // flags … longitud del nombre, igual que en la cabecera local
+    // Con descriptor, los valores de verdad solo se conocen al acabar.
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(comprimidos, 20);
+    central.writeUInt32LE(real, 24);
     central.writeUInt32LE((0o100644 << 16) >>> 0, 38);
     central.writeUInt32LE(posicion, 42);
     centrales.push(central, nombre);
-    await escribir(Buffer.concat([local, nombre]));
-    await escribir(datos);
-    posicion += 30 + nombre.length + datos.length;
+    posicion += 30 + nombre.length + comprimidos + cola;
     total += 1;
   }
   const indice = Buffer.concat(centrales);

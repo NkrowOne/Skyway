@@ -35,12 +35,16 @@ import {
   buscarZonaCf,
   caducidadCf,
   cambiarDnssecCf,
+  CfEstadoTraslado,
   comprobarCf,
+  comprobarTrasladoCf,
   dnssecCf,
   dominioEnCuentaCf,
   estadoRegistroCf,
+  estadoTrasladoCf,
   registrarCf,
   renovacionAutomaticaCf,
+  trasladarCf,
 } from './registradores/cloudflare';
 import {
   DdCredenciales,
@@ -766,7 +770,7 @@ export async function registrarDominio(i: {
       avisarAdminWhatsapp({
         clave: `dondominio:compra:${dominio}`,
         urgente: true,
-        texto: `No se ha podido comprar ${dominio}: el saldo de Dondominio (${euros(saldo)}) no llega al precio (${euros(precio)}). Recargue el saldo; la compra se reintentará automáticamente.`,
+        texto: `⚠️ *Compra detenida por falta de saldo*\n\n*Dominio:* ${dominio}\n*Precio:* ${euros(precio)}\n*Saldo de Dondominio:* ${euros(saldo)}\n\nRecarga el saldo: la compra se intenta de nuevo automáticamente.`,
       });
       fallar(`Saldo insuficiente en Dondominio para comprar ${dominio}.`, 'saldo', true);
     }
@@ -873,6 +877,42 @@ export async function trasladarADondominio(i: { dominio: string; codigo: string;
     return await trasladarDd(dd, { dominio: d, codigo: i.codigo, titular: aTitularDd(i.titular) });
   } catch (e) {
     if (e instanceof DdError && e.tipo === 'red') throw new RegistradorError('No se sabe si el traslado se ha pedido.', 'en_curso', false);
+    throw errorDeProveedor(e);
+  }
+}
+
+const dominioCom = (dominio: string): string => {
+  const d = limpiar(dominio);
+  if (extensionDe(d) !== 'com' || !DOMINIO_RE.test(d)) throw new RegistradorError('Solo se trasladan así los dominios .com.', 'no_disponible', false);
+  return d;
+};
+
+/** ¿Admite Cloudflare el traslado de este .com? Solo lee. Sin el código dice lo demás que lo impide; `costeCents`, en euros. */
+export async function comprobarTrasladoACloudflare(dominio: string, codigo?: string): Promise<{ trasladable: boolean; motivos: string[]; costeCents: number | null }> {
+  try {
+    const { precioUsdCents, ...r } = await comprobarTrasladoCf(cfConfigurado(), dominioCom(dominio), codigo);
+    return { ...r, costeCents: precioUsdCents === null ? null : usdAEur(precioUsdCents) };
+  } catch (e) {
+    throw errorDeProveedor(e);
+  }
+}
+
+/** Solicita a Cloudflare el traslado de un .com, a nombre del cliente. No se repite: sin respuesta lanza `en_curso`. */
+export async function trasladarACloudflare(i: { dominio: string; codigo: string; titular: Titular }): Promise<void> {
+  const d = dominioCom(i.dominio);
+  try {
+    await trasladarCf(cfConfigurado(), d, i.codigo, aContactoCf(i.titular));
+  } catch (e) {
+    if (e instanceof CfRegistrarError && e.tipo === 'red') throw new RegistradorError('No se sabe si el traslado se ha solicitado.', 'en_curso', false);
+    throw errorDeProveedor(e);
+  }
+}
+
+/** En qué punto está el traslado de un .com en Cloudflare. null: no tiene ninguno. */
+export async function trasladoEnCloudflare(dominio: string): Promise<{ estado: CfEstadoTraslado; detalle: string } | null> {
+  try {
+    return await estadoTrasladoCf(cfConfigurado(), dominioCom(dominio));
+  } catch (e) {
     throw errorDeProveedor(e);
   }
 }
@@ -1292,7 +1332,7 @@ export async function saldoDondominio(opts: { antesDeComprarCents?: number } = {
     avisarAdminWhatsapp({
       clave: AVISO_SALDO,
       urgente: opts.antesDeComprarCents !== undefined,
-      texto: `El saldo de Dondominio es de ${euros(saldo)}, por debajo del aviso de ${euros(umbral)}. Recárguelo para que las compras de dominios no se detengan.`,
+      texto: `⚠️ *Saldo bajo en Dondominio*\n\n*Saldo:* ${euros(saldo)}\n*Aviso fijado en:* ${euros(umbral)}\n\nRecárgalo para que las compras de dominios no se detengan.`,
     });
   } else {
     resolveAlertsByDedupe(AVISO_SALDO);

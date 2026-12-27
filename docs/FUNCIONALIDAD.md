@@ -4000,6 +4000,7 @@ no tenga que guardar un token `sky_` de administrador, que lo puede todo
 | Catálogo y precios | productos y planes (`GET`, `POST`, `PATCH`, `DELETE`), suscripciones de una cuenta y cargos puntuales. |
 | IA | claves de una cuenta (ver, cambiar límites, bloquear, desbloquear y revocar; **no crear**), `GET /api/ai/gateway/config` (solo dice si hay claves de proveedor), tarifas (`GET`, `PUT …/prices/config` sin `url`, `PUT`/`DELETE …/prices/:model`), ajustes de IA de una cuenta y consumo. |
 | Avisos y «Pendiente» | `GET /api/alerts`, `POST /api/alerts/read-all`, `POST /api/alerts/:id/resolve` y las cinco rutas de `/api/pendientes*`. |
+| WhatsApp | `GET /api/whatsapp/conversaciones`: solo cuántas conversaciones hay en cada montón (§6.13). Sin nombres, teléfonos ni mensajes, que se leen y se contestan en la bandeja de Skyway. |
 | Conexiones | `GET /api/conexiones` (§6.10.1): el estado de cada una, sin ninguna clave. Sin volver a comprobarlas y sin cambiarlas. |
 | Área de clientes | `GET`/`PUT /api/portal-admin/settings` (sin las direcciones). |
 | Correo | `GET /api/mailway/status`, `GET /api/mailway/plans`, el correo de una cuenta (`GET …/mail`, `POST …/mail/enable`, `GET …/mail/activity`, suspender y activar un buzón), `GET /api/mail/settings` y `GET /api/mail/log`. Sin la conexión con Mailway y sin altas de buzones (entregan una contraseña). |
@@ -4594,6 +4595,30 @@ de encargos. 90 días y sin rol. Las rutas, sus clases, los datos que pueden dar
 | `POST /api/agentes-admin/keys` | Sesión del navegador de un administrador: `{ name, projectId?, dominio?, sustituye? }`; la clave sale una vez. `sustituye` es un token `sky_` suyo, que caduca a los 7 días |
 | `DELETE /api/agentes-admin/keys/:id` | Sesión del navegador de un administrador |
 
+#### 6.9.6 «Ver como el cliente» (`vistacliente.ts`, `routes/vistacliente.ts`)
+
+La cuenta como la ve su propietario en el Área de clientes, para la administración y solo para mirar. Está en
+`/workspaces/:id/vista`, y se abre desde la ficha de la cuenta y desde «Proyectos por cliente». Reutiliza lo que
+el Área calcula para él (`facturasDelCliente`, `cuotasDelCliente`, `portalQuoteSummaries`…), con sus rótulos.
+
+| Ruta | Devuelve |
+|---|---|
+| `GET /api/admin/vista/:ws/resumen` | Situación de la cuenta, lo pendiente de pago, puesta en marcha, servicios, dominios, cuotas, facturas, presupuestos y solicitudes |
+| `GET /api/admin/vista/:ws/actividad?before=` | Su Actividad: los títulos que lee él y, solo en facturación, servicios y solicitudes, el detalle |
+
+- **No se actúa por el cliente**: no hay sesión suya ni cabecera que cambie las rutas del portal. Solo hay `GET`, y
+  ninguno escribe, envía un correo ni crea un enlace, un código o un salto.
+- **Quién**: `requireAdmin` y `requireSession`. Un token `sky_`, una clave (`skg_`, `skp_`, `ska_`…) o la sesión de
+  un cliente no entran, y las rutas no están en ninguna lista cerrada.
+- **Qué no sale**: buzones, mensajes y conversaciones, documentos, equipo, claves, teléfonos, tarjeta guardada y
+  enlaces de pago. Los datos se copian campo a campo: uno nuevo del Área no aparece aquí hasta que se añade. En la
+  Actividad tampoco salen direcciones de buzón, personas del equipo, asuntos de correos ni comentarios (`CON_DETALLE`).
+  Mostrar correo, mensajes o conversaciones necesita antes el visto de Legal.
+- **Constancia**: cada apertura, también la de la Actividad, se anota en la auditoría interna (`vista_cliente`: quién, qué cuenta y cuándo), que se
+  conserva 12 meses (`plazos.ts`). El cliente no la ve en su Actividad.
+- Lo vigila `server/test/vistacliente.test.ts`, que recorre todas las rutas de este apartado: una nueva se comprueba
+  sin añadirla.
+
 ### 6.10 «Pendiente»: la bandeja del propietario (`pendientes.ts`, `resumendiario.ts`)
 
 Lo primero que ve un administrador en la página de inicio: una sola lista con lo
@@ -5068,8 +5093,9 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     `server/test/ciclo-anual.test.ts`.
 
 - **Dominio trasladado a Nubimio** (`dominiotrasladado.ts`): el que ya tenía el
-  cliente paga la misma cuota anual. El traslado se hace a mano en el registrador
-  y después `POST /workspaces/:id/dominios-trasladados` lo añade: lee la caducidad
+  cliente paga la misma cuota anual. Un traslado que solicita el cliente es automático cuando se puede
+  (`docs/AREA-CLIENTES.md`, «Traer un dominio» y «Traer un .com»); los demás se hacen a mano en el registrador
+  y después `POST /workspaces/:id/dominios-trasladados` los añade: lee la caducidad
   real (Dondominio, `domain/getinfo`; Cloudflare, `GET …/registrations/:dominio`),
   lo guarda en `registros_dominio` y crea la cuota del producto `.es` o `.com` con
   inicio en esa fecha. No compra, traslada ni renueva. Exige el contrato y las
@@ -5412,7 +5438,11 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
 - **Servicios** (`SERVICIOS_CHAT`): la lista cerrada de lo que se ofrece, por
   el `slug` de sus productos. El precio sale siempre del catálogo; si falta un
   producto o está inactivo, el servicio no se ofrece. Es lo único que se
-  responde a un número sin cuenta: son precios públicos.
+  responde a un número sin cuenta: son precios públicos. Primero van la web y la
+  tienda online, y después los extras (Eduardo, 27-12-2026). Quien no tiene web, sea
+  cliente o no, ve las webs y la tienda; quien ya la tiene, el módulo de tienda y los
+  extras. Tiene web quien paga la cuota de una o tiene alguna publicada. El precio se dice
+  como en la web: la cuota anual que empieza en el segundo año, por meses.
 - **Lo que no pasa por Meta** (Legal, 23-12-2026; `whatsappprivacidad.ts`): su
   norma no admite documentos de identidad, tarjetas ni cuentas completas. Ni el
   PDF de una factura o de un presupuesto ni el IBAN salen por el chat: la
@@ -5458,7 +5488,16 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
   `conversacion` pone los últimos mensajes en la cola (`encolado: true`), para poder contestar citándolos.
 - Cola de salida: el bot recoge los mensajes (`GET salida`, con reserva de
   2 minutos) y marca cada uno. Los avisos no urgentes esperan al fin del
-  silencio. Si Meta rechaza del todo una respuesta, se avisa a la administración.
+  silencio. Cada mensaje lleva `texto` y, aparte, `pie`: la nota que WhatsApp enseña en letra pequeña.
+- **Formato** (Eduardo, 27-12-2026; `whatsappformato.ts`): título en negrita, un dato por línea y un hueco
+  entre bloques. Un emoji por mensaje como norma, delante del título; ninguno en una baja, una queja, un problema
+  o una factura vencida. En los avisos a la administración, el título dice quién escribe.
+- **La respuesta de una persona desde WhatsApp** lleva su propio mensaje (`acuse_wamid`): cuando sale, el bot
+  le pone un ✅ (`reaccion`). Si Meta la rechaza, no se puede confirmar o caduca su reserva, se le dice con un
+  aviso, nunca con el ✅.
+- **«Finalizar chat»** (`finalizarDesdeWhatsapp`): la conversación vuelve al asistente y el cliente recibe una
+  despedida (`tipo = 'despedida'`, 10 minutos como mucho en la cola). No se envía pasadas 24 horas, a quien
+  ha dicho que no se le escriba, a un negocio con propuesta (queda cerrada) ni dos veces; `motivo` lo dice.
 - **Plantillas** (`whatsappplantillas.ts`, `whatsappmeta.ts`): fuera de la ventana de 24 h, Meta
   solo admite una plantilla aprobada, y cobra más por las que considera publicidad. El texto va
   cerrado y dice de qué es (solo cambia el nombre del negocio, nunca su código: con el teléfono de la ficha basta para vincularse): uno que sea casi todo variable,
@@ -5469,11 +5508,13 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
   - A un cliente, las de `PLANTILLAS_MENSAJE`; lo que contesta una persona, en `respuesta_nubimio`,
     en una sola línea (Meta rechaza los saltos) y hasta 900 caracteres: una más larga no se corta, se
     rechaza (`400 demasiado_largo`). Sin plantilla, `409 sin_plantilla`: por correo.
-  - A la administración se la llama con `nubimio_avisos`, una para todos los avisos que esperan y
-    como mucho cada 4 horas. Al pulsar «Ver los avisos» se abre el chat y salen como mensajes
+  - A la administración se la llama con `nubimio_alerta_cuenta` (cuándo y cuántos), una para todos los avisos
+    que esperan y como mucho cada 4 horas. Mientras Meta no la admita como de servicio y haya un cliente
+    esperando, sale una alerta por los canales de Skyway (`whatsapp_avisos_en_espera`), sin sus datos; se
+    resuelve cuando la administración escribe al número. Al pulsar «Ver los avisos» se abre el chat y salen como mensajes
     normales, sin coste. Esperan 30 como mucho, y lo que nadie ha podido leer en 7 días ya no sale.
 - **Aviso de una derivación** (Eduardo, 27-12-2026): dice quién es, el motivo y qué necesita, con
-  los botones «Ver la conversación» (con su PIN) y «Volver al asistente». El de un cliente entra en la cola retenido 45 segundos
+  los botones «Ver la conversación» (con su PIN) y «Finalizar chat». El de un cliente entra en la cola retenido 45 segundos
   (`ESPERA_RESUMEN_MS`) mientras la IA interna hace su resumen (`resumirParaAviso`, el mismo que se ve en la
   bandeja y con sus mismas reglas). Si no llega, o es de quien no tiene cuenta, sale con sus tres
   últimos mensajes; de lo reservado, solo que lo es, igual que si algún mensaje nombra una
@@ -5574,7 +5615,7 @@ clave, con las reglas de `managedenv`: una variable puesta a mano gana):
 |---|---|
 | `GET /config` | Activo, número de la administración, silencio y topes (`topeIaDiario`, `topeIaPorNumero`, `topeAccionesDiario`), la dirección de la web (`webUrl`) y el correo de ayuda (`correoAyuda`). |
 | `POST /entrada` | Con prueba. Registra un mensaje entrante (idempotente por `wamid`) y devuelve la identidad del número. |
-| `POST /salida-registro` | Registra un mensaje que el bot ha enviado en la conversación. |
+| `POST /salida-registro` | Registra un mensaje que el bot ha enviado en la conversación. `forma`, opcional: su imagen (por su nombre), botones, lista o tarjetas, para enseñarlo como lo ve el cliente. Sin direcciones: `whatsappforma.ts`. |
 | `POST /verificar` | Con prueba. `{ codigoCliente }`: vincula por teléfono o envía el código al correo. |
 | `POST /confirmar-codigo` | Con prueba. `{ codigo }`. |
 | `POST /ficha` | Con prueba. Ficha común de la cuenta: datos, facturas, presupuestos enviados, servicios, documentos por firmar, solicitudes, altas, dominios, correo y `gestion`. |
@@ -5590,18 +5631,18 @@ clave, con las reglas de `managedenv`: una variable puesta a mano gana):
 | `POST /volver` | Con prueba: el propio cliente escribe «menú» o pulsa «Volver al asistente». La conversación vuelve a `bot`. `entrada` avisa con `conversacion.pendiente` si nadie ha contestado en 30 minutos. |
 | `POST /avisos` | Con prueba. `{ activar }`: avisos de la cuenta por WhatsApp. |
 | `GET /salida`, `POST /salida/:id` | Cola de salida y su resultado (`enviado`/`fallido`). |
-| `POST /admin/pin`, `POST /admin/consulta`, `POST /admin/responder`, `POST /admin/cerrar` | Con prueba. Solo el número de la administración (si no, `404`); consulta (`{ que, codigo? }`), responder y cerrar piden el PIN vigente (`403 pin_requerido`). Una respuesta con un IBAN, una tarjeta o un DNI no se envía (`400 dato_reservado`), tampoco desde el panel. |
+| `POST /admin/pin`, `POST /admin/consulta`, `POST /admin/responder`, `POST /admin/cerrar` | Con prueba. Solo el número de la administración (si no, `404`); consulta (`{ que, codigo? }`), responder y cerrar piden el PIN vigente (`403 pin_requerido`). `responder` devuelve `acuse: true` (el ✅ llega por la cola) y `cerrar`, `{ despedida, motivo? }` (`ventana`, `no_escribir`, `negocio` o `ya_finalizada`). Una respuesta con un IBAN, una tarjeta o un DNI no se envía (`400 dato_reservado`), tampoco desde el panel. |
 
 | Ruta del panel (administrador) | Qué hace |
 |---|---|
 | `GET/PUT /api/whatsapp/ajustes` | Ajustes; el `PUT` exige sesión del navegador. `token` y `appSecret` solo se escriben (cifrados); vacío los borra. |
-| `GET /api/whatsapp/meta` | Comprueba en Meta el token, el secreto, el número, si su nombre se ve ya en los chats (`name_status`) y el límite de mensajes, el almacenamiento, los avisos y las plantillas. Solo lee y no devuelve secretos. |
+| `GET /api/whatsapp/meta` | Comprueba en Meta el token, el secreto, el número, si Meta limita o bloquea sus envíos (`health_status`), si su nombre se ve ya en los chats (`name_status`) y el límite de mensajes, el almacenamiento, los avisos y las plantillas. Solo lee y no devuelve secretos. |
 | `POST /api/whatsapp/meta/preparar` | Configura en Meta la dirección de los avisos, la suscripción de la cuenta y las plantillas que falten (sesión del navegador; se puede repetir). |
 | `POST /api/whatsapp/meta/registrar` | Registra un número nuevo con su PIN de 6 cifras (sesión del navegador). Fija antes el almacenamiento en Alemania y, si Meta no lo confirma, no registra. Un número ya registrado no se toca; uno retirado (`DISCONNECTED`) se puede registrar otra vez. Si tenía otro PIN, se cambia por el escrito. |
 | `POST /api/whatsapp/meta/retirar` | Retira el número de Meta para volver a la aplicación del móvil (sesión del navegador). El asistente deja de atender al momento; el número y su historial siguen en Meta. |
 | `PUT /api/whatsapp/pin` | PIN de la administración (sesión del navegador). |
 | `POST/DELETE /api/whatsapp/clave` | Emite (o renueva) y revoca la clave `skw_` (sesión del navegador; `409 sin_servicio` sin servicio del bot). |
-| `GET /api/whatsapp/conversaciones[?estado=]`, `GET /:id`, `POST /:id/responder`, `POST /:id/cerrar` | Bandeja: derivadas primero, con `recuento` (cuántas hay en cada montón), que es lo que enseña el panel de Nubimio. Estas cuatro están también en `RUTAS_GESTION`; con un token de API, `403 session_required`. |
+| `GET /api/whatsapp/conversaciones[?estado=]`, `GET /:id`, `POST /:id/responder`, `POST /:id/cerrar` | Bandeja: derivadas primero, con `recuento` (cuántas hay en cada montón). De las cuatro, solo la primera está en `RUTAS_GESTION`, y a la clave del panel de Nubimio le devuelve únicamente las cifras (`recuento`, `pendientes` y `salidasSinConfirmar`), sin ninguna conversación; con un token de API, `403 session_required`. |
 | `GET /api/whatsapp/bandeja[?monton=&buscar=&etiqueta=]` | Un montón (o todos), hasta 100, con `recuento`, `etiquetas` en uso y `hayMas`. Esta y las siguientes, solo con la sesión del navegador. |
 | `GET /api/whatsapp/bandeja/:id`, `GET /:id/ficha` | Conversación con sus mensajes, notas, resumen y `envios` (lo que espera en la cola o no ha salido); y su teléfono y ficha común. |
 | `POST /:id/leida`, `POST /:id/estado`, `PUT /:id/mantener-abierta`, `PUT /:id/etiquetas` | `{ leida }`, `{ estado: 'resuelta'\|'asistente'\|'persona' }`, `{ activa }`, `{ etiquetas }` (8 como máximo). |

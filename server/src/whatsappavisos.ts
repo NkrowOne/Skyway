@@ -230,9 +230,13 @@ export interface Boton {
 export interface NuevoMensajeSalida {
   waId: string;
   texto: string;
+  /** Nota en letra pequeña debajo del mensaje: 60 caracteres como mucho. */
+  pie?: string;
   botones?: Boton[];
-  /** `aviso_admin` (a Eduardo), `respuesta` (de Eduardo a un cliente), `aviso_cliente` o `recordatorio` (antes de cerrar una conversación). */
-  tipo: 'aviso_admin' | 'respuesta' | 'aviso_cliente' | 'recordatorio';
+  /** `aviso_admin` (a Eduardo), `respuesta` (de Eduardo a un cliente), `aviso_cliente`, `recordatorio` (antes de cerrar una conversación) o `despedida` (al finalizarla). */
+  tipo: 'aviso_admin' | 'respuesta' | 'aviso_cliente' | 'recordatorio' | 'despedida';
+  /** El mensaje de Eduardo que se envía: el bot lo marca con un ✅ cuando sale. */
+  acuseWamid?: string;
   conversationId?: string | null;
   urgente?: boolean;
   /** Además de lo que marque el horario de silencio, no sale antes de este momento. */
@@ -244,13 +248,15 @@ export function encolarSalida(m: NuevoMensajeSalida, dedupeKey: string | null = 
   const id = newId('wso');
   const noAntes = Math.max(m.urgente ? ahora : finDelSilencio(ahora, leerAjustesWhatsapp().silencio), m.noAntesDe ?? 0);
   const n = negocioRun(
-    `INSERT OR IGNORE INTO whatsapp_salida (id, wa_id, texto, botones, tipo, conversation_id, dedupe_key, no_antes_de, estado, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pendiente', ?, ?)`,
+    `INSERT OR IGNORE INTO whatsapp_salida (id, wa_id, texto, pie, botones, tipo, acuse_wamid, conversation_id, dedupe_key, no_antes_de, estado, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendiente', ?, ?)`,
     id,
     m.waId,
     m.texto.slice(0, 4000),
+    m.pie ?? null,
     m.botones?.length ? JSON.stringify(m.botones.slice(0, 3)) : null,
     m.tipo,
+    m.acuseWamid ?? null,
     m.conversationId ?? null,
     dedupeKey,
     noAntes,
@@ -263,6 +269,7 @@ export function encolarSalida(m: NuevoMensajeSalida, dedupeKey: string | null = 
 interface AvisoAdmin {
   clave?: string;
   texto: string;
+  pie?: string;
   urgente?: boolean;
   conversationId?: string | null;
   botones?: Boton[];
@@ -288,7 +295,7 @@ export function encolarAvisoAdmin(a: AvisoAdmin): string | null {
       const nuevo = negocioRun('INSERT OR IGNORE INTO whatsapp_avisos (clave, created_at) VALUES (?, ?)', a.clave, ahora);
       if (nuevo !== 1) return null;
     }
-    return encolarSalida({ waId: ajustes.adminNumber, texto: a.texto, tipo: 'aviso_admin', urgente: a.urgente, conversationId: a.conversationId, botones: a.botones, noAntesDe: a.noAntesDe }, null, ahora);
+    return encolarSalida({ waId: ajustes.adminNumber, texto: a.texto, pie: a.pie, tipo: 'aviso_admin', urgente: a.urgente, conversationId: a.conversationId, botones: a.botones, noAntesDe: a.noAntesDe }, null, ahora);
   } catch {
     return null;
   }

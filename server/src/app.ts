@@ -64,6 +64,7 @@ import { webdavRoutes } from './routes/webdav';
 // Área de clientes: API del portal (claves skp_), sus ajustes y el salto (SSO) al panel.
 import { portalRoutes } from './routes/portal';
 import { portalAdminRoutes } from './routes/portaladmin';
+import { portalArchivosRoutes } from './routes/portalarchivos';
 import { portalControlRoutes } from './routes/portalcontrol';
 import { portalGestionRoutes } from './routes/portalgestion';
 import { cuentaRoutes } from './routes/cuenta';
@@ -99,6 +100,7 @@ import { alojamientoRoutes } from './routes/alojamiento';
 import { encargosWebRoutes } from './routes/encargosweb';
 import { minutosRoutes } from './routes/minutos';
 import { whatsappRoutes } from './routes/whatsapp';
+import { vistaClienteRoutes } from './routes/vistacliente';
 import { whatsappBandejaRoutes } from './routes/whatsappbandeja';
 import { smsRoutes } from './routes/sms';
 import { documentosRoutes } from './routes/documentos';
@@ -116,7 +118,7 @@ import './tope';
 import './pagorecibido';
 // Después de los presupuestos: quien se apunta antes a un cobro lo ve sin registrar (`pagos.ts`).
 import { aprobacionesRoutes } from './routes/aprobaciones';
-import { revisarProxyNoReconocido } from './proxyconfianza';
+import { esPasarelaSftp, revisarProxyNoReconocido } from './proxyconfianza';
 import { fireAlert } from './alerts';
 import { copiasExternasRoutes } from './routes/copias';
 import { ordenesRoutes } from './routes/ordenes';
@@ -225,6 +227,15 @@ export function buildApp(): FastifyInstance {
   });
 
   app.register(cookie);
+
+  // La pasarela SFTP da a Internet: desde ella solo se atiende WebDAV, aunque
+  // alguien se hiciera con ese contenedor.
+  app.addHook('onRequest', async (req, reply) => {
+    if (!esPasarelaSftp(req.socket.remoteAddress ?? '')) return;
+    const ruta = req.routeOptions?.url;
+    if (ruta === '/dav' || ruta === '/dav/*') return;
+    return reply.code(403).send({ error: 'No permitido.' });
+  });
 
   // Cabeceras de seguridad en todas las respuestas (no rompe la SPA: los
   // assets son del mismo origen). Las respuestas SSE hacen hijack y no pasan
@@ -493,6 +504,7 @@ export function buildApp(): FastifyInstance {
   app.register(portalGestionRoutes);
   // Su alojamiento, sus dominios y sus claves de alojamiento.
   app.register(portalControlRoutes);
+  app.register(portalArchivosRoutes);
   app.register(cuentaCorreoRoutes);
   app.register(skywaySsoRoutes);
   // Cuenta Nubimio: el salto al correo con la sesión del panel.
@@ -541,6 +553,8 @@ export function buildApp(): FastifyInstance {
   // WhatsApp de Nubimio: API del bot (claves skw_), bandeja y ajustes.
   app.register(whatsappRoutes);
   app.register(whatsappBandejaRoutes);
+  // La cuenta como la ve el cliente: solo lectura y solo la administración con su sesión.
+  app.register(vistaClienteRoutes);
   app.register(smsRoutes);
   app.register(legalRoutes);
   // Recomendaciones entre clientes: ajustes y premios.

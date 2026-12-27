@@ -99,6 +99,9 @@ const TOUCH_INTERVAL_MS = 60_000;
 export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   // Cuentas de cliente: la ficha, su consumo y su historial. Sin eliminar una
   // cuenta (se lleva sus proyectos) y sin su equipo (crea accesos al panel).
+  // Accesos por programa a los archivos de las webs: verlos y cortarlos, nunca crearlos.
+  'GET /api/sitios/accesos',
+  'DELETE /api/sitios/accesos/:id',
   'GET /api/workspaces',
   'POST /api/workspaces',
   'GET /api/workspaces/:id',
@@ -308,11 +311,8 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'GET /api/alerts',
   'POST /api/alerts/read-all',
   'POST /api/alerts/:id/resolve',
-  // WhatsApp: la bandeja (leer, responder y cerrar). Sin ajustes, PIN ni la clave del bot.
+  // WhatsApp: solo cuántas conversaciones hay. Los mensajes se leen y se contestan en la bandeja de Skyway.
   'GET /api/whatsapp/conversaciones',
-  'GET /api/whatsapp/conversaciones/:id',
-  'POST /api/whatsapp/conversaciones/:id/responder',
-  'POST /api/whatsapp/conversaciones/:id/cerrar',
   // Estado de las conexiones: nombres y si funcionan, nunca una clave. Cambiarlas exige la sesión de Skyway.
   'GET /api/conexiones',
   'GET /api/pendientes',

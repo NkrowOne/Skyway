@@ -1114,6 +1114,14 @@ details[open] > .details-body {
     @apply text-xs font-medium;
   }
 
+  /* El menú que no cabe entero: sin barra, una sombra dice que hay más; al llegar al final, el fondo la tapa. */
+  .menu-lateral {
+    scrollbar-width: none;
+    background:
+      linear-gradient(to top, rgb(var(--c-bg)) 50%, transparent) bottom / 100% 2rem no-repeat local,
+      linear-gradient(to top, rgb(0 0 0 / 0.35), transparent) bottom / 100% 1rem no-repeat scroll;
+  }
+
   .kbd {
     @apply rounded border border-line bg-surface2 px-1.5 py-px font-mono text-micro leading-4 text-sub;
   }

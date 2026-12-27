@@ -1,4 +1,5 @@
 import { FastifyRequest } from 'fastify';
+import { accesoEquipoPorUsuario, tocarAccesoEquipo } from './archivosweb';
 import { claveIp } from './claveip';
 import { hashApiToken } from './auth';
 import {
@@ -114,7 +115,7 @@ function credencialesBasic(req: FastifyRequest): { user: string; pass: string } 
 }
 
 export type ResultadoAcceso =
-  | { ok: true; service: ServiceRow; project: ProjectRow }
+  | { ok: true; service: ServiceRow; project: ProjectRow; equipo: boolean }
   /**
    * `sin_credenciales`: la petición no trae ninguna (el cliente aún no ha
    * preguntado). `otro_sitio`: la lanza una página de otro sitio desde un navegador.
@@ -151,7 +152,9 @@ export function verificarAcceso(req: FastifyRequest): ResultadoAcceso {
   if (desdeOtroSitio(req)) return { ok: false, motivo: 'otro_sitio' };
   const cred = credencialesBasic(req);
   if (!cred) return { ok: false, motivo: 'sin_credenciales' };
-  const row = getSiteAccessByUsername(cred.user);
+  const cliente = getSiteAccessByUsername(cred.user);
+  const equipo = cliente ? undefined : accesoEquipoPorUsuario(cred.user);
+  const row = cliente ?? equipo;
   // Sin usuario se compara igualmente contra un hash que no casa: la respuesta
   // tarda lo mismo exista o no ese usuario.
   const esperado = row?.secret_hash ?? hashApiToken('usuario-inexistente');
@@ -163,8 +166,11 @@ export function verificarAcceso(req: FastifyRequest): ResultadoAcceso {
     return { ok: false, motivo: 'incorrectas' };
   }
   // Una escritura por minuto como mucho: un programa de WebDAV hace decenas de peticiones seguidas.
-  if (!row.last_used_at || Date.now() - row.last_used_at > 60_000) touchSiteAccess(service.id);
-  return { ok: true, service, project };
+  if (!row.last_used_at || Date.now() - row.last_used_at > 60_000) {
+    if (equipo) tocarAccesoEquipo(service.id);
+    else touchSiteAccess(service.id);
+  }
+  return { ok: true, service, project, equipo: !!equipo };
 }
 
 // ---------- publicación ----------

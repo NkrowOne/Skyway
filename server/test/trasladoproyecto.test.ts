@@ -306,6 +306,7 @@ const VIAJAN = [
   'services', 'env_vars', 'deployments', 'project_vars', 'site_access', 'github_connectors', 'github_installations', 'domain_redirects',
 ];
 const SE_QUEDAN: Record<string, string[]> = {
+  'del acceso temporal del equipo y de quién aceptó o cambió aquí los archivos': ['site_access_equipo', 'site_access_aceptaciones', 'site_cambios_cliente'],
   'del negocio, que tiene un solo registro': [
     'user_projects', 'workspace_subscriptions', 'workspace_api_keys', 'agentes_keys', 'cortes_impago_servicios',
     'resenas_google', 'resenas_google_claves', 'resenas_google_peticiones',

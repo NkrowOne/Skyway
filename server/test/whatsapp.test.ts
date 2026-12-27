@@ -49,6 +49,7 @@ import {
   closeDb,
   createInvoice,
   createProduct,
+  createSubscription,
   createProject,
   createService,
   createUser,
@@ -57,6 +58,7 @@ import {
   getWorkspace,
   initDb,
   insertApiToken,
+  insertGestionKey,
   listAudit,
   listWorkspaces,
   negocioAll,
@@ -66,12 +68,12 @@ import {
   setSetting,
   updateWorkspace,
 } from '../src/db';
-import { RUTAS_GESTION } from '../src/gestionauth';
+import { RUTAS_GESTION, crearSesionGestion, hashGestion } from '../src/gestionauth';
 import { MAILWAY_SETTING, resetMailwayCaches, workspaceExternalRef } from '../src/mailway';
 import { createQuote, getQuote, sendQuote } from '../src/quotes';
 import type { UserRow, WorkspaceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
-import { confirmarAccion, marcarSalida, normalizarCodigoCliente, purgarWhatsapp, RETENCION_MENSAJES_MS, tomarSalida } from '../src/whatsapp';
+import { confirmarAccion, marcarSalida, mensajesDe, normalizarCodigoCliente, purgarWhatsapp, RETENCION_MENSAJES_MS, tomarSalida } from '../src/whatsapp';
 import { RUTAS_WHATSAPP, hashWhatsapp, reiniciarLimiteWhatsapp } from '../src/whatsappauth';
 import { DATO_RETIRADO, motivoReservado, retirarDatos } from '../src/whatsappprivacidad';
 import { SERVICIOS_CHAT, historialDe } from '../src/whatsappservicios';
@@ -487,7 +489,7 @@ describe('verificación del número', () => {
     expect((await call('POST', '/api/whatsapp/bot/confirmar-codigo', bot(), { ...mensaje(wa, { texto: '123456' }), codigo: '123456' })).json.resultado).toBe('bloqueado');
     const e = await call('POST', '/api/whatsapp/bot/entrada', bot(), { ...mensaje(wa, { texto: 'x' }, 'wamid.bloq'), tipo: 'texto', texto: 'x' });
     expect(e.json.identidad.estado).toBe('bloqueado');
-    expect(salidaPara(ADMIN_WA).some((s) => s.texto.includes('Se ha bloqueado 24 horas el número +34 ··· ·· 00 07'))).toBe(true);
+    expect(salidaPara(ADMIN_WA).some((s) => s.texto.includes('*Número bloqueado durante 24 horas*') && s.texto.includes('+34 ··· ·· 00 07'))).toBe(true);
   });
 });
 
@@ -535,7 +537,7 @@ describe('ficha común y acciones', () => {
     const inv = negocioGet<{ id: string }>("SELECT id FROM workspace_invoices WHERE number = 'FAC-2027-0012'")!;
     const p = await call('POST', '/api/whatsapp/bot/acciones', bot(), { ...mensaje('34600112233'), tipo: 'enlace_pago', params: { facturaId: inv.id } });
     expect(p.status, p.raw).toBe(200);
-    expect(p.json.resumen).toContain('FAC-2027-0012, de 145,20');
+    expect(p.json.resumen).toMatch(/\*Factura:\* FAC-2027-0012\n\*Importe:\* 145,20/);
     expect(p.json.id).toMatch(/^[A-Za-z0-9_-]{22}$/);
     // Otro número (aunque esté verificado en otra cuenta) no puede confirmarla.
     const otro = await call('POST', `/api/whatsapp/bot/acciones/${p.json.id}/confirmar`, bot(), mensaje('34622000002', { boton: `acc:${p.json.id}` }));
@@ -587,7 +589,7 @@ describe('ficha común y acciones', () => {
     });
     expect(a.status, a.raw).toBe(200);
     const hecho = await call('POST', `/api/whatsapp/bot/acciones/${a.json.id}/confirmar`, bot(), mensaje('34600112233', { boton: `acc:${a.json.id}` }));
-    expect(hecho.json.texto).toBe('El alias pedidos@ruiz.test se ha creado y sus mensajes llegarán a tienda@ruiz.test.');
+    expect(hecho.json.texto).toBe('✅ *Alias creado*\n\n*Alias:* pedidos@ruiz.test\n*Sus mensajes llegarán a:* tienda@ruiz.test');
     expect(escrituras('/api/aliases')[0].body).toEqual({ domainId: 'dom_a', localPart: 'pedidos', destinations: ['tienda@ruiz.test'] });
   });
 
@@ -617,16 +619,24 @@ describe('derivación, cola de salida y PIN', () => {
     const paraEduardo = async () => (await salida()).filter((m) => m.waId === ADMIN_WA);
     plantillasAprobadas([]);
     expect(await paraEduardo()).toEqual([]);
+    // Pero se sabe: una alerta por los canales de Skyway, sin decir quién es ni qué pide, y una sola vez.
+    const alertas = () => negocioAll<{ message: string; resolved_at: number | null }>("SELECT * FROM alerts WHERE dedupe_key = 'whatsapp:avisos_en_espera'");
+    await salida();
+    expect(alertas()).toHaveLength(1);
+    expect(alertas()[0]).toMatchObject({ resolved_at: null, message: expect.stringMatching(/^Hay un aviso que no se ha podido entregar en tu WhatsApp/) });
+    expect(JSON.stringify(alertas())).not.toMatch(/34600112233|diseño|Ruiz/);
     // Con ella, una sola llamada para todos los avisos, sin su contenido.
     plantillasAprobadas();
+    const esperan = salidaPara(ADMIN_WA).filter((f) => f.estado === 'pendiente').length;
     const llamada = await paraEduardo();
-    expect(llamada.map((m) => m.plantilla)).toEqual([{ nombre: 'nubimio_avisos', idioma: 'es', variables: [] }]);
+    expect(llamada.map((m) => m.plantilla)).toEqual([{ nombre: 'nubimio_alerta_cuenta', idioma: 'es', variables: [expect.stringMatching(/^\d+ de [a-z]+.*\d{2}:\d{2}$/), String(esperan)] }]);
     await call('POST', `/api/whatsapp/bot/salida/${llamada[0].id}`, bot(), { estado: 'enviado', wamid: 'wamid.llamada' });
     expect(await paraEduardo()).toEqual([]);
     // Al pulsar el botón se abre el chat y los avisos salen como mensajes normales.
     await call('POST', '/api/whatsapp/bot/entrada', bot(), { ...mensaje(ADMIN_WA, { boton: 'Ver los avisos', dePlantilla: true }, 'wamid.abre'), tipo: 'boton', texto: 'Ver los avisos', botonId: 'Ver los avisos' });
     const aviso = (await paraEduardo()).find((m) => m.texto.includes('Quiere cambiar el diseño'))!;
     expect(aviso.plantilla).toBeUndefined();
+    expect(alertas()[0].resolved_at).not.toBeNull();
     avisoId = aviso.id;
     // Reservado: una segunda lectura no lo vuelve a dar.
     const s2 = await call('GET', '/api/whatsapp/bot/salida', bot());
@@ -663,11 +673,13 @@ describe('derivación, cola de salida y PIN', () => {
   it('Eduardo responde citando el aviso y el cliente lo recibe con su firma', async () => {
     const r = await call('POST', '/api/whatsapp/bot/admin/responder', bot(), { ...mensaje(ADMIN_WA, { texto: 'Le llamo mañana.', cita: 'wamid.aviso' }), citaWamid: 'wamid.aviso', texto: 'Le llamo mañana.' });
     expect(r.status, r.raw).toBe(200);
+    expect(r.json).toEqual({ ok: true, acuse: true });
     const s = salidaPara('34600112233');
-    expect(s.at(-1)?.texto).toBe('Equipo de Nubimio: Le llamo mañana.');
+    expect(s.at(-1)?.texto).toBe('*Equipo de Nubimio:*\nLe llamo mañana.');
     expect(s.at(-1)?.tipo).toBe('respuesta');
     const conv = negocioGet<{ id: string }>("SELECT id FROM whatsapp_conversations WHERE wa_id = '34600112233'")!;
-    expect((await call('POST', '/api/whatsapp/bot/admin/cerrar', bot(), { ...mensaje(ADMIN_WA, { boton: `cerrar:${conv.id}` }), conversacionId: conv.id })).status).toBe(200);
+    expect((await call('POST', '/api/whatsapp/bot/admin/cerrar', bot(), { ...mensaje(ADMIN_WA, { boton: `cerrar:${conv.id}` }), conversacionId: conv.id })).json).toEqual({ ok: true, despedida: true });
+    expect(salidaPara('34600112233').at(-1)).toMatchObject({ tipo: 'despedida', texto: expect.stringContaining('*Conversación finalizada*') });
     expect(negocioGet<{ estado: string }>('SELECT estado FROM whatsapp_conversations WHERE id = ?', conv.id)!.estado).toBe('bot');
   });
 
@@ -743,14 +755,16 @@ describe('derivación, cola de salida y PIN', () => {
       const r = await consulta('conversacion', { boton: fila.id, lista: true }, id);
       expect(r.json, r.raw).toMatchObject({ encolado: true });
       const cola = (await call('GET', '/api/whatsapp/bot/salida?limite=50', bot())).json.mensajes as Json[];
-      const m = cola.find((x) => x.waId === ADMIN_WA && x.texto.includes('Cliente: Quiero cambiar el horario'))!;
+      const m = cola.find((x) => x.waId === ADMIN_WA && x.texto.includes('*Cliente:* Quiero cambiar el horario'))!;
       expect(m.plantilla).toBeUndefined();
       expect(m.texto.length).toBeLessThan(1024);
-      expect(m.botones).toEqual([{ id: `cerrar:${id}`, titulo: 'Volver al asistente' }]);
+      expect(m.texto).toMatch(/^💬 \*Panadería Ruiz\* \(NB-\w{4}\)\n\n/);
+      expect(m.pie).toBe('Responde citando este mensaje.');
+      expect(m.botones).toEqual([{ id: `cerrar:${id}`, titulo: 'Finalizar chat' }]);
       await call('POST', `/api/whatsapp/bot/salida/${m.id}`, bot(), { estado: 'enviado', wamid: 'wamid.abierta' });
       const resp = await call('POST', '/api/whatsapp/bot/admin/responder', bot(), { ...mensaje(ADMIN_WA, { texto: 'Ya está cambiado.', cita: 'wamid.abierta' }), citaWamid: 'wamid.abierta', texto: 'Ya está cambiado.' });
       expect(resp.status, resp.raw).toBe(200);
-      expect(salidaPara(wa).at(-1)?.texto).toBe('Equipo de Nubimio: Ya está cambiado.');
+      expect(salidaPara(wa).at(-1)?.texto).toBe('*Equipo de Nubimio:*\nYa está cambiado.');
       expect((await call('POST', '/api/whatsapp/bot/admin/cerrar', bot(), { ...mensaje(ADMIN_WA, { boton: `cerrar:${id}` }), conversacionId: id })).status).toBe(200);
     });
   });
@@ -772,7 +786,7 @@ describe('derivación, cola de salida y PIN', () => {
     expect((await call('POST', '/api/whatsapp/bot/admin/pin', bot(), { ...mensaje(ADMIN_WA, { texto: `pin ${'246810'}` }), pin: '246810' })).json.resultado).toBe('bloqueado');
     // El bloqueo retira también el PIN que valía.
     expect((await call('POST', '/api/whatsapp/bot/admin/consulta', bot(), { ...mensaje(ADMIN_WA, { texto: 'saldo' }), que: 'saldo' })).status).toBe(403);
-    expect(salidaPara(ADMIN_WA).some((s) => s.texto.includes('Se ha bloqueado una hora el PIN'))).toBe(true);
+    expect(salidaPara(ADMIN_WA).some((s) => s.texto.includes('*PIN bloqueado durante una hora*'))).toBe(true);
   });
 
   it('un fallo ambiguo de un bot anterior no vuelve a entregar el mensaje', async () => {
@@ -816,14 +830,20 @@ describe('panel, Área de clientes y gestión', () => {
     expect(c.json.conversacion.estado).toBe('cerrada');
   });
 
-  it('gestión abre la bandeja y nada más del WhatsApp', () => {
-    const del = [...RUTAS_GESTION].filter((r) => r.includes('/whatsapp'));
-    expect(del.sort()).toEqual([
-      'GET /api/whatsapp/conversaciones',
-      'GET /api/whatsapp/conversaciones/:id',
-      'POST /api/whatsapp/conversaciones/:id/cerrar',
-      'POST /api/whatsapp/conversaciones/:id/responder',
-    ]);
+  it('gestión recibe el recuento y nada más del WhatsApp', async () => {
+    expect([...RUTAS_GESTION].filter((r) => r.includes('/whatsapp'))).toEqual(['GET /api/whatsapp/conversaciones']);
+    const secreto = `skg_${randomToken(24)}`;
+    const clave = insertGestionKey({ name: 'Panel', key_hash: hashGestion(secreto), prefix: secreto.slice(0, 8), created_by: admin.id });
+    const cabeceras = { authorization: `Bearer ${secreto}`, 'x-gestion-user': admin.id, 'x-gestion-session': crearSesionGestion(clave, admin).session };
+    const { conversaciones, ...cifras } = (await call('GET', '/api/whatsapp/conversaciones', sesion())).json;
+    expect(conversaciones.length).toBeGreaterThan(0);
+    const r = await call('GET', '/api/whatsapp/conversaciones', cabeceras);
+    expect(r.status, r.raw).toBe(200);
+    expect(r.json).toEqual(cifras);
+    const una = `/api/whatsapp/conversaciones/${conversaciones[0].id}`;
+    for (const [metodo, ruta, cuerpo] of [['GET', una, undefined], ['POST', `${una}/responder`, { texto: 'Hola.' }], ['POST', `${una}/cerrar`, {}]] as const) {
+      expect((await call(metodo, ruta, cabeceras, cuerpo)).json.code, ruta).toBe('gestion_route_forbidden');
+    }
   });
 
   it('ficha del cliente en el panel: código y números (quitar)', async () => {
@@ -1015,7 +1035,7 @@ describe('topes de IA en Skyway', () => {
       const m = mensaje('34611222333');
       expect((await call('POST', '/api/whatsapp/bot/ia', bot(), m)).json).toEqual({ permitido: true, texto: 'Hola' });
       expect((await call('POST', '/api/whatsapp/bot/ia', bot(), mensaje('34611222333'))).json).toEqual({ permitido: false, motivo: 'global' });
-      expect(salidaPara(ADMIN_WA).some((s) => s.texto.includes('tope diario de 3 respuestas con IA'))).toBe(true);
+      expect(salidaPara(ADMIN_WA).some((s) => s.texto.includes('*Tope diario de respuestas con IA alcanzado*\n\nHoy se han enviado 3.'))).toBe(true);
       // El mismo mensaje no cuenta dos veces.
       expect((await call('POST', '/api/whatsapp/bot/ia', bot(), m)).json.code).toBe('prueba_usada');
       // Persistente: está en la base, no en la memoria del bot.
@@ -1162,6 +1182,8 @@ describe('servicios, documentos y solicitudes', () => {
   const solicitudes = (ws: WorkspaceRow) =>
     negocioAll<{ subject: string; message: string; meta: string; email: string; quote_id: string | null }>('SELECT * FROM requests WHERE workspace_id = ? ORDER BY created_at, rowid', ws.id);
   let alta: { id: string };
+  let tienda: { id: string };
+  let modulo: { id: string };
 
   beforeAll(() => {
     alta = createProduct({ name: 'Reserva de citas, alta', price_cents: 19000, billing_model: 'flat_one_off', interval: 'one_off' });
@@ -1170,6 +1192,10 @@ describe('servicios, documentos y solicitudes', () => {
     createProduct({ name: 'Asistente con IA, alta', price_cents: 19000, billing_model: 'flat_one_off', interval: 'one_off' });
     createProduct({ name: 'Pack Arranque', price_cents: 20000, billing_model: 'flat_one_off', interval: 'one_off' });
     createProduct({ name: 'Renovación Pack Arranque', price_cents: 3900, billing_model: 'subscription', interval: 'yearly' });
+    createProduct({ name: 'Tienda online, alta', price_cents: 49900, billing_model: 'flat_one_off', interval: 'one_off' });
+    tienda = createProduct({ name: 'Tienda online, cuota', price_cents: 1990, billing_model: 'subscription', interval: 'monthly' });
+    createProduct({ name: 'Módulo de tienda, alta', price_cents: 29900, billing_model: 'flat_one_off', interval: 'one_off' });
+    modulo = createProduct({ name: 'Módulo de tienda, cuota', price_cents: 1990, billing_model: 'subscription', interval: 'monthly' });
   });
 
   it('las filas caben en una lista de WhatsApp', () => {
@@ -1178,19 +1204,47 @@ describe('servicios, documentos y solicitudes', () => {
       expect(s.descripcion.length, s.clave).toBeLessThanOrEqual(72);
     }
     // Con el buzón adicional y «Hablar con una persona», diez filas como mucho.
-    expect(SERVICIOS_CHAT.filter((s) => s.para !== 'nuevo').length).toBeLessThanOrEqual(8);
-    expect(SERVICIOS_CHAT.filter((s) => s.para !== 'cliente').length).toBeLessThanOrEqual(8);
+    expect(SERVICIOS_CHAT.filter((s) => s.para !== 'sin_web').length).toBeLessThanOrEqual(8);
+    expect(SERVICIOS_CHAT.filter((s) => s.para !== 'con_web').length).toBeLessThanOrEqual(8);
+    // Lo principal, primero: la web y la tienda.
+    expect(SERVICIOS_CHAT.filter((s) => s.para !== 'con_web').map((s) => s.clave).slice(0, 4)).toEqual(['web-una-pagina', 'tienda', 'web-esencial', 'web-profesional']);
+    expect(SERVICIOS_CHAT.filter((s) => s.para !== 'sin_web').map((s) => s.clave).slice(0, 2)).toEqual(['modulo-tienda', 'web-profesional']);
   });
 
   it('los servicios salen con el precio del catálogo; un producto inactivo o que falta no se ofrece', async () => {
     const r = await pedir('servicios');
     expect(r.status, r.raw).toBe(200);
-    expect(r.json.servicios).toEqual([{ clave: 'reservas', titulo: 'Reserva de citas', descripcion: expect.any(String), precio: '190\u00a0€ de alta y 10,50\u00a0€ al mes, más IVA' }]);
+    expect(r.json.servicios.at(-1)).toEqual({ clave: 'reservas', titulo: 'Reserva de citas', descripcion: expect.any(String), precio: '190\u00a0€ de alta y 10,50\u00a0€ al mes, más IVA' });
     expect(r.raw).not.toContain('prd_');
-    // Quien no es cliente ve los servicios para empezar.
+    // Quien no es cliente ve los servicios para empezar, y un cliente sin web, los mismos: la web y la tienda, primero.
     const nuevo = await pedir('servicios', {}, '34655000111');
-    expect(nuevo.json.servicios.map((s: Json) => s.clave)).toEqual(['web-una-pagina', 'reservas']);
-    expect(nuevo.json.servicios[0].precio).toBe('200\u00a0€ y 39\u00a0€ al año a partir del segundo año, más IVA. El dominio se paga aparte');
+    expect(nuevo.json.servicios.map((s: Json) => s.clave)).toEqual(['web-una-pagina', 'tienda', 'reservas']);
+    expect(r.json.servicios).toEqual(nuevo.json.servicios);
+    // Lo mismo que publica la web: la cuota anual, por meses, y la tienda, con su primer año.
+    expect(nuevo.json.servicios[0].precio).toBe('200\u00a0€ el primer año y 3,25\u00a0€ al mes desde el segundo, facturado anualmente, más IVA. El dominio se paga aparte');
+    expect(nuevo.json.servicios[1].precio).toBe('499\u00a0€ el primer año y 19,90\u00a0€ al mes desde el segundo, más IVA');
+  });
+
+  it('a quien ya tiene una web se le ofrece el módulo de tienda, y a quien ya tiene tienda, ninguna otra', async () => {
+    const ofrecidos = async () => (await pedir('servicios')).json.servicios.map((s: Json) => s.clave);
+    const contrata = (product_id: string) =>
+      createSubscription({ workspace_id: wsA.id, product_id, service_id: null, qty: 1, unit_cents: null, currency: 'EUR', interval: 'monthly', status: 'active', anchor_day: 1, started_at: Date.now(), cancelled_at: null }).id;
+    const deja = (id: string) => negocioRun('DELETE FROM workspace_subscriptions WHERE id = ?', id);
+    const web = contrata(createProduct({ name: 'Web Esencial, cuota', price_cents: 1990, billing_model: 'subscription', interval: 'monthly' }).id);
+    expect(await ofrecidos()).toEqual(['modulo-tienda', 'reservas']);
+    const conModulo = contrata(modulo.id);
+    expect(await ofrecidos()).toEqual(['reservas']);
+    deja(conModulo);
+    deja(web);
+    // Ni con el blog y la página adicional en el catálogo: no se venden con la Tienda online.
+    const sueltos = [
+      createProduct({ name: 'Blog, alta', price_cents: 14900, billing_model: 'flat_one_off', interval: 'one_off' }),
+      createProduct({ name: 'Página adicional', price_cents: 6000, billing_model: 'flat_one_off', interval: 'one_off' }),
+    ];
+    const conTienda = contrata(tienda.id);
+    expect(await ofrecidos()).toEqual(['reservas']);
+    deja(conTienda);
+    for (const x of sueltos) negocioRun('DELETE FROM catalog_products WHERE id = ?', x.id);
   });
 
   it('contratar: al confirmar queda la solicitud con sus productos, sin presupuesto ni cobro, una sola vez', async () => {
@@ -1200,7 +1254,7 @@ describe('servicios, documentos y solicitudes', () => {
     expect(p.json.resumen).toContain('190\u00a0€ de alta');
     expect(solicitudes(wsA)).toHaveLength(0);
     const ok = await confirmar(p.json.id);
-    expect(ok.json, ok.raw).toMatchObject({ resultado: 'hecho', texto: expect.stringContaining('Hemos recibido tu solicitud') });
+    expect(ok.json, ok.raw).toMatchObject({ resultado: 'hecho', texto: expect.stringMatching(/^✅ \*Solicitud recibida\*\n\n\*Servicio:\* Reserva de citas\n\n/) });
     const [s] = solicitudes(wsA);
     expect(s.message).toContain('1 × Reserva de citas, alta');
     expect(s.meta).toContain('WhatsApp');
@@ -1225,7 +1279,7 @@ describe('servicios, documentos y solicitudes', () => {
   });
 
   it('un servicio que no se ofrece a la cuenta no se puede pedir', async () => {
-    for (const servicio of ['web-una-pagina', 'asistente', 'inventado', alta.id]) expect((await proponer('contratar', { servicio })).status, servicio).toBe(404);
+    for (const servicio of ['modulo-tienda', 'asistente', 'inventado', alta.id]) expect((await proponer('contratar', { servicio })).status, servicio).toBe(404);
     expect((await proponer('contratar', { servicio: 'reservas', precio: 1 })).status).toBe(400);
   });
 
@@ -1237,7 +1291,7 @@ describe('servicios, documentos y solicitudes', () => {
     expect(p.raw).not.toMatch(/CAMBIO-|fotografías, envíalas/);
     expect(p.json.resumen.endsWith(DECLARACION_CAMBIO.texto)).toBe(true);
     const ok = await confirmar(p.json.id);
-    expect(ok.json.texto).toContain('Hemos recibido tu petición de cambio');
+    expect(ok.json.texto).toContain('✅ *Petición de cambio recibida*');
     const codigo = /en el asunto: \*(CAMBIO-\w{4})\*/.exec(ok.json.texto)![1];
     expect(ok.json.texto).toContain('No envíes documentos de identidad, datos de salud');
     const cambio = negocioGet<{ id: string; referencia: string }>("SELECT id, referencia FROM requests WHERE kind = 'change' ORDER BY created_at DESC, rowid DESC")!;
@@ -1277,7 +1331,7 @@ describe('servicios, documentos y solicitudes', () => {
     const cuerpo = { ...mensaje(WA), tipo: 'factura', como: 'correo', id: mia.id };
     const r = await call('POST', '/api/whatsapp/bot/documento', bot(), cuerpo);
     expect(r.status, r.raw.slice(0, 200)).toBe(200);
-    expect(r.json).toEqual({ texto: 'Te he enviado la factura FAC-2027-0099 en PDF a ma···@ruiz.test.' });
+    expect(r.json).toEqual({ texto: '📧 *Factura FAC-2027-0099*\n\nTe he enviado el PDF a ma···@ruiz.test.' });
     expect(correo.enviados).toHaveLength(1);
     expect(correo.enviados[0]).toMatchObject({ to: 'maria@ruiz.test' });
     expect((await call('POST', '/api/whatsapp/bot/documento', bot(), cuerpo)).status).toBe(409);
@@ -1296,10 +1350,10 @@ describe('servicios, documentos y solicitudes', () => {
     const q = (await sendQuote(createQuote(datos, 'admin'), { sendEmail: false }, 'admin')).quote;
     const sinEnviar = createQuote(datos, 'admin');
     const ver = await pedir('documento', { tipo: 'presupuesto', como: 'enlace', id: q.id });
-    expect(ver.json, ver.raw).toMatchObject({ boton: 'Ver presupuesto', texto: `Puedes revisar el presupuesto ${q.number} y aceptarlo aquí:` });
+    expect(ver.json, ver.raw).toMatchObject({ boton: 'Ver presupuesto', texto: `📄 *Presupuesto ${q.number}*\n\nPuedes revisarlo y aceptarlo aquí:` });
     expect((await pedir('documento', { tipo: 'presupuesto', como: 'enlace', id: sinEnviar.id })).status).toBe(404);
     const porCorreo = await pedir('documento', { tipo: 'presupuesto', como: 'correo', id: q.id });
-    expect(porCorreo.json, porCorreo.raw).toEqual({ texto: `Te he enviado el presupuesto ${q.number} en PDF a ma···@ruiz.test.` });
+    expect(porCorreo.json, porCorreo.raw).toEqual({ texto: `📧 *Presupuesto ${q.number}*\n\nTe he enviado el PDF a ma···@ruiz.test.` });
     expect(getQuote(q.id)).toMatchObject({ status: 'sent', version: q.version });
     // Un tope al día por cuenta: el correo no se puede usar para llenar un buzón.
     for (let i = 2; i < 10; i++) expect((await pedir('documento', { tipo: 'factura', como: 'correo', id: mia.id })).status, String(i)).toBe(200);
@@ -1330,6 +1384,25 @@ describe('servicios, documentos y solicitudes', () => {
       { autor: 'cliente', texto: '¿Tengo facturas pendientes?' },
       { autor: 'bot', texto: 'Tienes una.' },
     ]);
+  });
+
+  it('guarda los botones, la lista y las tarjetas de lo que envía el bot, sin datos ni direcciones', async () => {
+    const wa = '34622000078';
+    const registrar = (tipo: string, texto: string, forma?: unknown) => call('POST', '/api/whatsapp/bot/salida-registro', bot(), { waId: wa, autor: 'bot', tipo, texto, ...(forma === undefined ? {} : { forma }) });
+    const tarjetas = { cuerpo: 'Servicios', tarjetas: [{ imagen: 'web', texto: '*Web*\n199 €', botones: ['Más información'] }] };
+    expect((await registrar('texto', 'Un bot anterior no la envía')).status).toBe(200);
+    expect((await registrar('tarjetas', 'Servicios', tarjetas)).status).toBe(200);
+    await registrar('lista', 'Elige', { titulo: 'Factura 1', cuerpo: 'Cuenta ES91 2100 0418 4502 0005 1332', lista: { boton: 'Ver', secciones: [{ filas: [{ titulo: 'Pagar', descripcion: '12345678Z' }] }] } });
+    // Lo que no se entiende no deja el mensaje sin registrar; una dirección no se guarda.
+    expect((await registrar('botones', 'Con demasiados', { botones: ['1', '2', '3', '4'] })).status).toBe(200);
+    expect((await registrar('enlace', 'Con dirección', { imagen: 'https://otro.test/a.png', enlace: 'Pagar' })).status).toBe(200);
+    expect((await registrar('enlace', 'Sobra', { enlace: 'Pagar', url: 'https://pago.test/secreto' })).status).toBe(200);
+    const conv = negocioGet<{ id: string }>('SELECT id FROM whatsapp_conversations WHERE wa_id = ?', wa)!.id;
+    const formas = mensajesDe(conv).map((m) => m.forma);
+    expect(formas.slice(0, 2)).toEqual([null, tarjetas]);
+    expect(formas[2]).toEqual({ titulo: 'Factura 1', cuerpo: `Cuenta ${DATO_RETIRADO}`, lista: { boton: 'Ver', secciones: [{ filas: [{ titulo: 'Pagar', descripcion: DATO_RETIRADO }] }] } });
+    expect(formas.slice(3)).toEqual([null, null, { enlace: 'Pagar' }]);
+    expect(JSON.stringify(negocioAll('SELECT * FROM whatsapp_messages'))).not.toMatch(/pago\.test|otro\.test/);
   });
 
   it('visitas: solo con el número vinculado, y dice si se está midiendo', async () => {

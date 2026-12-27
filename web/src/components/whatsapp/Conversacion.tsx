@@ -9,7 +9,7 @@ import { Avatar, useAhora } from './Bandeja';
 import { Ficha } from './Ficha';
 import { Hilo } from './Hilo';
 import { Redactor } from './Redactor';
-import { cuando, queEs, quienEs, type Detalle } from './datos';
+import { cuando, datosDeCabecera, quienEs, type Detalle } from './datos';
 
 type Estado = 'resuelta' | 'asistente' | 'persona';
 const HECHO: Record<Estado, string> = { resuelta: 'Conversación resuelta', asistente: 'Conversación devuelta al asistente', persona: 'La conversación la atiende el equipo' };
@@ -89,6 +89,12 @@ export function ConversacionWhatsApp({
     return () => o.disconnect();
   }, [cargada]);
 
+  // El botón pulsado desaparece al resolver o reabrir, y con el teclado se volvía al principio de la página.
+  const titulo = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (document.activeElement === document.body) titulo.current?.focus({ preventScroll: true });
+  }, [cargada, c?.estado]);
+
   const pedir = (estado: Estado) => {
     // Resolver lo prioritario termina el aviso de su plazo legal: se confirma.
     if (estado === 'resuelta' && c?.prioritaria) setConfirmar(estado);
@@ -120,7 +126,6 @@ export function ConversacionWhatsApp({
   const { resumen } = detalle.data;
   const flecha = 'press hidden size-9 items-center justify-center rounded-md text-sub hover:bg-surface2 hover:text-txt disabled:opacity-40 lg:inline-flex';
   const contenidoFicha = <Ficha conversacion={c} etiquetasEnUso={etiquetasEnUso} />;
-  const datos = [queEs(c), c.cuenta?.codigo ?? c.numero, ...(c.cuenta && c.nombrePerfil ? [c.nombrePerfil] : [])].join(' · ');
 
   return (
     <>
@@ -130,9 +135,9 @@ export function ConversacionWhatsApp({
           <Avatar nombre={nombre} className="hidden sm:flex" />
           <div className="min-w-0 flex-1">
             {conFicha ? (
-              <h2 className="truncate text-lg font-semibold">{nombre}</h2>
+              <h2 ref={titulo} tabIndex={-1} className="truncate text-lg font-semibold focus-visible:outline-none">{nombre}</h2>
             ) : (
-              <h2 className="min-w-0">
+              <h2 ref={titulo} tabIndex={-1} className="min-w-0 focus-visible:outline-none">
                 <button type="button" onClick={() => setFicha(true)} className="press flex max-w-full items-center gap-1 text-left text-lg font-semibold" aria-haspopup="dialog">
                   <span className="min-w-0 truncate">{nombre}</span>
                   <ChevronDown size={14} className="shrink-0 text-subtle" aria-hidden />
@@ -140,7 +145,7 @@ export function ConversacionWhatsApp({
                 </button>
               </h2>
             )}
-            <p className="truncate text-xs text-sub">{datos}</p>
+            <p className="truncate text-xs text-sub">{datosDeCabecera(c)}</p>
           </div>
           <div className="flex shrink-0 items-center gap-1 lg:gap-2">
             <button type="button" className={flecha} onClick={onAnterior ?? undefined} disabled={!onAnterior} title="Conversación anterior" aria-label="Conversación anterior">

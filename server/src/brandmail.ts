@@ -43,8 +43,8 @@ export interface PortalSettings {
    */
   selfService: PortalSelfService;
   /**
-   * Dominios .es cuyo traslado se pide a Dondominio aunque `selfService.transfers` esté apagado, cada uno solo
-   * para su cuenta: si no, otra sabría que está en la lista o gastaría la autorización. Vale una vez. No se
+   * Dominios cuyo traslado se solicita al registrador aunque `selfService.transfers` (.es) o `transfersCom` estén
+   * apagados, cada uno solo para su cuenta: si no, otra sabría que está en la lista o gastaría la autorización. Vale una vez. No se
    * cambian con el resto de ajustes, sino de uno en uno (`autorizarTraslado`): una pantalla abierta desde antes
    * devolvería a la lista uno ya usado.
    */
@@ -62,9 +62,13 @@ export interface PortalSelfService {
   mail: boolean;
   team: boolean;
   hosting: boolean;
+  /** Ver y cambiar los archivos de sus webs, también con un programa SFTP. Apagado de fábrica. */
+  files: boolean;
   domains: boolean;
   /** Pedir a Dondominio el traslado de un .es sin presupuesto. Apagado: el traslado va con presupuesto. */
   transfers: boolean;
+  /** Trasladar a Cloudflare un .com pagado en cuanto el cliente escribe su código. Apagado: antes lo autoriza una persona. */
+  transfersCom: boolean;
 }
 
 /** Cambio parcial de los ajustes; el autoservicio también se cambia por partes. */
@@ -79,14 +83,14 @@ const DEFAULT_PORTAL: PortalSettings = {
   activity: '',
   loginEnabled: true,
   ssoEnabled: true,
-  selfService: { ai: true, mail: true, team: true, hosting: true, domains: true, transfers: false },
+  selfService: { ai: true, mail: true, team: true, hosting: true, files: false, domains: true, transfers: false, transfersCom: false },
   transferDomains: [],
 };
 
-export const DOMINIO_ES_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.es$/;
+export const DOMINIO_TRASLADABLE_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.(?:es|com)$/;
 /** Lo que no dice de qué cuenta es (la lista de #567 solo guardaba el dominio) no autoriza a nadie. */
 const leerTrasladosAutorizados = (raw: unknown): TrasladoAutorizado[] =>
-  (Array.isArray(raw) ? raw : []).flatMap((t) => (typeof t?.dominio === 'string' && DOMINIO_ES_RE.test(t.dominio) && typeof t.cuenta === 'string' && t.cuenta ? [{ dominio: t.dominio, cuenta: t.cuenta }] : []));
+  (Array.isArray(raw) ? raw : []).flatMap((t) => (typeof t?.dominio === 'string' && DOMINIO_TRASLADABLE_RE.test(t.dominio) && typeof t.cuenta === 'string' && t.cuenta ? [{ dominio: t.dominio, cuenta: t.cuenta }] : []));
 
 function leerAutoservicio(raw: unknown): PortalSelfService {
   const v = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof PortalSelfService, unknown>>;
@@ -96,8 +100,10 @@ function leerAutoservicio(raw: unknown): PortalSelfService {
     mail: typeof v.mail === 'boolean' ? v.mail : def.mail,
     team: typeof v.team === 'boolean' ? v.team : def.team,
     hosting: typeof v.hosting === 'boolean' ? v.hosting : def.hosting,
+    files: typeof v.files === 'boolean' ? v.files : def.files,
     domains: typeof v.domains === 'boolean' ? v.domains : def.domains,
     transfers: typeof v.transfers === 'boolean' ? v.transfers : def.transfers,
+    transfersCom: typeof v.transfersCom === 'boolean' ? v.transfersCom : def.transfersCom,
   };
 }
 

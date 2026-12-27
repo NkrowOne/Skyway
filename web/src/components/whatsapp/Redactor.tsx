@@ -40,6 +40,9 @@ export function Redactor({ conversacion: c, ahora, onHecho }: { conversacion: Fi
     // Sigue en el mismo modo: si tras una nota volviera a «Responder», la siguiente saldría al cliente.
     onSuccess: async (_, b) => {
       poner({ modo: b.modo, texto: '' });
+      // El botón pulsado queda desactivado y pierde el foco (el navegador puede tardar en soltarlo): se sigue en el campo. Con el dedo no, que abriría el teclado.
+      const foco = document.activeElement;
+      if ((foco === document.body || campo.current?.form?.contains(foco)) && window.matchMedia('(pointer: fine)').matches) campo.current?.focus();
       await onHecho();
     },
     onError: (err: Error, b) => {

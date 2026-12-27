@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cuando, duracion, estadoDeFila, hiloDe, iniciales, nombreDelDia, plazoDeRespuesta, quienEs, rapidasPara, explicacionDeArchivo, resumenDeFila, sinFirma, type Archivo, type Fila } from '../src/components/whatsapp/datos';
+import { cuando, datosDeCabecera, duracion, estadoDeFila, hiloDe, iniciales, nombreDelDia, plazoDeRespuesta, quienEs, rapidasPara, explicacionDeArchivo, resumenDeFila, sinFirma, type Archivo, type Fila } from '../src/components/whatsapp/datos';
 
 const MIN = 60_000;
 const AHORA = new Date(2026, 11, 23, 11, 0).getTime();
@@ -19,6 +19,12 @@ describe('bandeja de WhatsApp: lo que se lee en la lista', () => {
     expect(quienEs(fila({ cuenta: null, nombrePerfil: null }))).toBe('+34 6•• ••• 418');
   });
 
+  it('no repite el teléfono bajo el nombre cuando ya es el título', () => {
+    expect(datosDeCabecera(fila())).toBe('Cliente · NB-4HT8 · Carmen');
+    expect(datosDeCabecera(fila({ cuenta: null }))).toBe('Sin identificar · +34 6•• ••• 418');
+    expect(datosDeCabecera(fila({ cuenta: null, nombrePerfil: null }))).toBe('Sin identificar');
+  });
+
   it('saca las iniciales de las palabras que importan', () => {
     expect(iniciales('Floristería Azahar')).toBe('FA');
     expect(iniciales('Bar de la Plaza')).toBe('BP');
@@ -34,6 +40,7 @@ describe('bandeja de WhatsApp: lo que se lee en la lista', () => {
 
   it('quita la firma que lleva cada respuesta del equipo, solo al principio', () => {
     expect(sinFirma('Equipo de Nubimio: Ya está cambiado.')).toBe('Ya está cambiado.');
+    expect(sinFirma('*Equipo de Nubimio:*\nYa está cambiado.')).toBe('Ya está cambiado.');
     expect(sinFirma('Escribe al Equipo de Nubimio: hola@ejemplo.test')).toBe('Escribe al Equipo de Nubimio: hola@ejemplo.test');
   });
 

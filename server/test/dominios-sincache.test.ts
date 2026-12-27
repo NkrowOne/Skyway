@@ -100,6 +100,13 @@ describe('comprobación sin caché', () => {
     expect(dnsFalso.servidores.at(-1)).toEqual(['192.0.2.53', '192.0.2.54']);
   });
 
+  it('nunca pregunta a la red del servidor, aunque los NS del dominio lleven a ella', async () => {
+    recienCambiado('dentro.example', 'dentro.example');
+    dnsFalso.a.set('ns1.proveedor.example', ['10.0.0.5', '127.0.0.1', '169.254.169.254', '100.64.0.1']);
+    await comprobar('dentro.example', true);
+    expect(dnsFalso.servidores.at(-1)).toEqual(['192.0.2.54']);
+  });
+
   it('sirve con el proveedor que sea: los servidores salen de los NS de la zona', async () => {
     dnsFalso.ns.set('tienda.example', ['ana.ns.cloudflare.com']);
     dnsFalso.a.set('ana.ns.cloudflare.com', ['172.64.32.1']);
