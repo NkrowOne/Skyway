@@ -5096,8 +5096,11 @@ Contrato con la web, en [AREA-CLIENTES.md](AREA-CLIENTES.md), «Tarjeta guardada
    enlace.
    Unos 14 días antes del cargo sale un único recordatorio con el importe y cómo
    darse de baja (norma de las marcas de tarjeta: entre 7 y 30 días antes), también
-   con «Recordar las renovaciones anuales» apagado. No sale si hay baja, o si la
-   factura ya está pagada o no se va a cobrar.
+   con «Recordar las renovaciones anuales» apagado. No sale si hay baja, si el
+   primer aviso ha vuelto, o si la factura ya está pagada o no se va a cobrar. Un
+   servicio dado de baja no se nombra ni se suma, y con la cuota del mes se dice
+   que se cobra junto a ella. Se anota al empezar a enviar: si la respuesta del
+   servidor de correo se pierde, no se repite.
 3. **Precio** (`cuotas_vigentes`). Una subida solo se aplica con su aviso
    enviado 30 días antes, haya tarjeta o no. Sin él, ese año se factura el precio
    anterior y se avisa a la administración. Una rebaja se aplica siempre.

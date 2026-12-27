@@ -200,6 +200,8 @@ export async function enviarConfirmacionAceptacion(q: QuoteRow, opts: OpcionesCo
     action: url ? (conPago ? { label: 'Realizar el pago', url: `${url}#pago` } : { label: 'Ver el presupuesto aceptado', url }) : undefined,
     footnote: 'Si tienes cualquier duda, responde a este correo y te atenderemos personalmente.',
     attachments: adjuntos.length ? adjuntos : undefined,
+    // Con esto, una respuesta perdida por SMTP se da por incierta y no se envía otra copia a continuación.
+    antesDeEnviar: () => undefined,
   };
   let res = contrato
     ? await sendBrandMail({ ...correo, paragraphs: [...parrafos, conContrato], attachments: [...adjuntos, ...contrato.adjuntos] })

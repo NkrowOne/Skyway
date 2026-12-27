@@ -15,15 +15,16 @@ import { fechaCorreo, portalPublicUrl, saludoCorreo, sendBrandMail } from './bra
 import { getBillingProfile, stripeDisponible } from './company';
 import { confirmacionEnvioAutomatico, envioAutomatico, mailReady } from './correo';
 import { suspendidaPorImpago } from './cargocuota';
-import { CuotaPorRenovar, cuotasPorRenovar } from './cuotascobrables';
+import { CuotaPorRenovar, cuotasPorRenovar, tieneCuotaMensual } from './cuotascobrables';
 import { cobroPrevisto } from './cobroprevisto';
 import { facturaDeAnualidad } from './cuotadominio';
-import { DIAS_AVISO, LineaAvisada, apuntarCuotasNuevas, dadaDeBaja, precioConocido, precioDeRenovacion } from './cuotavigente';
+import { DIAS_AVISO, LineaAvisada, apuntarCuotasNuevas, avisosEnviados, dadaDeBaja, precioConocido, precioDeRenovacion } from './cuotavigente';
 import { diaDeCobro } from './diacobro';
 import { getInvoice, listWorkspaces, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe } from './db';
 import { finDeContrato } from './legal';
 import { TarjetaRow, esDomiciliacion, nombreTarjeta, tarjetaActiva } from './tarjetaguardada';
-import type { WorkspaceRow } from './types';
+import { pendienteDeFactura } from './saldofacturas';
+import type { InvoiceLine, WorkspaceRow } from './types';
 import { MILLARES_SIEMPRE, id as newId, safeParse } from './util';
 
 const DAY = 86_400_000;
@@ -232,58 +233,97 @@ function repetirSiHaVuelto(ws: WorkspaceRow, fila: AvisoRow): void {
 
 /** Entre 7 y 30 días antes del cargo, como pide la marca de la tarjeta en las cuotas anuales (Legal, 27-12-2026). */
 const RECORDAR_CARGO_DIAS = 14;
+/** Una factura emitida puede mover el cargo más allá del día avisado. */
+const MARGEN_RECORDAR_DIAS = 30;
 
-/** ¿Sigue en pie el cargo de alguna línea? No si hay baja, o si su factura ya está pagada o no se va a cobrar. */
-function sigueEnPie(ws: WorkspaceRow, fila: AvisoRow, ahora: number): boolean {
-  return safeParse<LineaAvisada[]>(fila.lineas, []).some((l) => {
-    if (dadaDeBaja(l.subId, l.venceMs)) return false;
-    const factura = facturaDeAnualidad(ws.id, l.subId, l.venceMs);
-    if (!factura || factura.status === 'draft') return true;
-    const inv = getInvoice(factura.id);
-    return !!inv && cobroPrevisto(inv, ahora)?.estado === 'previsto';
-  });
+/** Lo que de verdad se va a cargar de un aviso, o null si no hay nada que recordar. */
+interface CargoPendiente {
+  id: string;
+  at: number;
+  currency: string;
+  bajaAt: number;
+  conceptos: string[];
+  /** Renovaciones aún sin factura, por el importe avisado. */
+  avisadoCents: number;
+  /** Facturas ya emitidas: lo que se carga es lo que queda por pagar de cada una. */
+  facturas: Map<string, number>;
+  /** La cuota del mes va dentro de alguna factura, o todavía falta por sumarse. */
+  cuota: 'incluida' | 'aparte' | null;
 }
+
+function cargoPendiente(ws: WorkspaceRow, tarjeta: TarjetaRow, fila: AvisoRow, ahora: number): CargoPendiente | null {
+  const c: CargoPendiente = { id: fila.id, at: fila.cobrar_at!, currency: fila.currency, bajaAt: fila.baja_at ?? 0, conceptos: [], avisadoCents: 0, facturas: new Map(), cuota: null };
+  for (const l of safeParse<LineaAvisada[]>(fila.lineas, [])) {
+    // Una cuota ya dada de baja no está en la factura: ni se nombra ni se suma.
+    if (!negocioGet("SELECT 1 FROM workspace_subscriptions WHERE id = ? AND status = 'active' AND cancelled_at IS NULL", l.subId)) continue;
+    // Con la baja pedida y sin tramitar, el cargo entero queda retenido (`cobroprevisto.ts`).
+    if (dadaDeBaja(l.subId, l.venceMs)) return null;
+    const factura = facturaDeAnualidad(ws.id, l.subId, l.venceMs);
+    if (factura && factura.status !== 'draft') {
+      const inv = getInvoice(factura.id);
+      const previsto = inv ? cobroPrevisto(inv, ahora) : null;
+      if (!inv || previsto?.estado !== 'previsto') continue;
+      c.at = Math.max(c.at, previsto.at);
+      c.facturas.set(inv.id, pendienteDeFactura(inv));
+      if (safeParse<InvoiceLine[]>(inv.lines, []).some((x) => x.monthlyFee)) c.cuota = 'incluida';
+    } else {
+      c.avisadoCents += l.totalCents;
+      if (!fila.dominio && tarjeta.cuota && tieneCuotaMensual(ws)) c.cuota ??= 'aparte';
+    }
+    c.conceptos.push(l.concepto);
+  }
+  return c.conceptos.length ? c : null;
+}
+
+const claveRecordatorio = (workspaceId: string): string => `ws:${workspaceId}:recordatorio_cargo`;
 
 /** El único recordatorio de un cargo ya anunciado: importe y cómo darse de baja. Los del mismo día van juntos. */
 async function recordarCargo(ws: WorkspaceRow, tarjeta: TarjetaRow, ahora: number): Promise<void> {
   const destino = ws.billing_email?.trim() ?? '';
   if (!mailReady() || !destino) return;
-  const porDia = new Map<string, AvisoRow[]>();
-  const pendientes = negocioAll<AvisoRow>(
+  // Un primer aviso que ha vuelto no lo ha recibido nadie, y sin él no se cobra: no se recuerda.
+  const recibidos = new Set(avisosEnviados(ws.id).map((a) => a.id));
+  const porDia = new Map<string, CargoPendiente[]>();
+  const filas = negocioAll<AvisoRow>(
     "SELECT * FROM avisos_renovacion WHERE workspace_id = ? AND tarjeta_id = ? AND estado = 'enviado' AND recordado_at IS NULL AND cobrar_at > ? AND cobrar_at <= ? ORDER BY cobrar_at, dominio",
     ws.id,
     tarjeta.id,
-    ahora,
+    ahora - MARGEN_RECORDAR_DIAS * DAY,
     ahora + RECORDAR_CARGO_DIAS * DAY,
   );
-  for (const fila of pendientes) {
-    if (!sigueEnPie(ws, fila, ahora)) continue;
-    const dia = `${fechaCorreo(fila.cobrar_at!)}:${fila.currency}`;
-    porDia.set(dia, [...(porDia.get(dia) ?? []), fila]);
+  for (const fila of filas) {
+    if (!recibidos.has(fila.id)) continue;
+    const c = cargoPendiente(ws, tarjeta, fila, ahora);
+    if (!c || c.at <= ahora || c.at > ahora + RECORDAR_CARGO_DIAS * DAY) continue;
+    const dia = `${fechaCorreo(c.at)}:${c.currency}`;
+    porDia.set(dia, [...(porDia.get(dia) ?? []), c]);
   }
-  for (const filas of porDia.values()) {
-    const fecha = fechaCorreo(filas[0].cobrar_at!);
-    const total = importeAviso(filas.reduce((s, f) => s + f.total_cents, 0), filas[0].currency);
-    const nombres = filas.flatMap((f) => safeParse<LineaAvisada[]>(f.lineas, []).map((l) => l.concepto));
+  for (const cargos of porDia.values()) {
+    const fecha = fechaCorreo(cargos[0].at);
+    // Una factura puede llevar renovaciones de dos avisos: se suma una vez.
+    const facturas = new Map(cargos.flatMap((c) => [...c.facturas]));
+    const cents = cargos.reduce((s, c) => s + c.avisadoCents, 0) + [...facturas.values()].reduce((s, v) => s + v, 0);
+    const total = importeAviso(cents, cargos[0].currency);
+    const nombres = cargos.flatMap((c) => c.conceptos);
     const servicios = nombres.length > 1 ? `${nombres.slice(0, -1).join(', ')} y ${nombres.at(-1)}` : nombres[0];
+    const aparte = cargos.some((c) => c.cuota === 'aparte');
+    const incluida = !aparte && cargos.some((c) => c.cuota === 'incluida');
     // La fecha límite es la del primer aviso; pasada, no se promete otra.
-    const bajas = filas.map((f) => f.baja_at ?? 0).filter((t) => t > ahora);
-    const plazo = bajas.length === filas.length ? ` antes del ${fechaCorreo(Math.min(...bajas))}` : '';
-    const subject = `Recordatorio: el ${fecha} cargaremos ${total}`;
+    const bajas = cargos.map((c) => c.bajaAt).filter((t) => t > ahora);
+    const plazo = bajas.length === cargos.length ? ` antes del ${fechaCorreo(Math.min(...bajas))}` : '';
+    const subject = aparte ? `Recordatorio: el ${fecha} se cobra tu renovación y la cuota del mes` : `Recordatorio: el ${fecha} cargaremos ${total}`;
     const paragraphs = [
-      `El ${fecha} cargaremos ${total} (IVA incluido) en ${nombreTarjeta(tarjeta)}, por la renovación de: ${servicios}.`,
+      aparte
+        ? `El ${fecha} cargaremos en ${nombreTarjeta(tarjeta)} ${total} (IVA incluido) por la renovación de: ${servicios}, junto con la cuota del mes.`
+        : `El ${fecha} cargaremos ${total} (IVA incluido) en ${nombreTarjeta(tarjeta)}, por la renovación de: ${servicios}${incluida ? ', y la cuota del mes' : ''}.`,
       `Si no quieres renovar, responde a este correo${plazo}: la baja no tiene coste ni penalización.`,
       `Si prefieres pagar de otra forma, ${esDomiciliacion(tarjeta) ? 'anula la domiciliación' : 'elimina la tarjeta'} en tu Área de clientes antes del cargo y te enviaremos un enlace de pago.`,
     ];
-    const clave = `recordatorio-cargo:${filas.map((f) => f.id).join(':')}`;
-    const anotar = (): void => {
-      for (const f of filas) negocioRun('UPDATE avisos_renovacion SET recordado_at = ? WHERE id = ?', Date.now(), f.id);
+    // Se anota al empezar a enviar: si la respuesta se pierde o Skyway se para, no se repite.
+    const anotar = (at: number | null): void => {
+      for (const c of cargos) negocioRun('UPDATE avisos_renovacion SET recordado_at = ? WHERE id = ?', at, c.id);
     };
-    // Skyway se paró después de enviarlo: consta que salió y no se repite.
-    if (confirmacionEnvioAutomatico(clave) !== null) {
-      anotar();
-      continue;
-    }
+    let inicio = false;
     const base = portalPublicUrl();
     const res = await sendBrandMail({
       to: destino,
@@ -296,11 +336,31 @@ async function recordarCargo(ws: WorkspaceRow, tarjeta: TarjetaRow, ahora: numbe
       heading: subject,
       paragraphs: [saludoCorreo(ws.contact_name || ws.name), ...paragraphs],
       action: base ? { label: esDomiciliacion(tarjeta) ? 'Ver mi forma de pago' : 'Ver mi tarjeta', url: `${base}/clientes/facturas` } : undefined,
-      idempotencyKey: clave,
+      idempotencyKey: `recordatorio-cargo:${cargos.map((c) => c.id).join(':')}`,
+      antesDeEnviar: () => {
+        anotar(Date.now());
+        inicio = true;
+      },
     });
+    if (res.ok) {
+      anotar(Date.now());
+      resolveAlertsByDedupe(claveRecordatorio(ws.id));
+      auditSystem('renewal_reminder_sent', `${ws.name} (antes del cargo del ${fecha}) → ${destino}`, { type: 'workspace', id: ws.id });
+      continue;
+    }
     // Sin confirmar no se repite: mejor ninguno que dos.
-    if (res.ok || res.incierto) anotar();
-    else auditSystem('renewal_reminder_failed', `${ws.name}: ${res.error.slice(0, 200)}`, { type: 'workspace', id: ws.id });
+    const incierto = res.incierto === true || (inicio && res.incierto === undefined);
+    anotar(incierto ? Date.now() : null);
+    fireWorkspaceAlert({
+      severity: 'warning',
+      workspaceId: ws.id,
+      type: 'negocio',
+      title: incierto ? `Recordatorio del cargo sin confirmar: ${ws.name}` : `No se ha podido recordar el cargo a ${ws.name}`,
+      message: res.error.slice(0, 300),
+      explanation: incierto ? 'No se repite. Compruébalo en el registro de correos.' : 'Se reintenta automáticamente. Si persiste, revisa el correo saliente.',
+      dedupeKey: claveRecordatorio(ws.id),
+      quiet: true,
+    });
   }
 }
 
