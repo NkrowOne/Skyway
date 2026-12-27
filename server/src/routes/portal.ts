@@ -78,6 +78,7 @@ import {
   fmtEur,
   getPortalQuoteForWorkspace,
   getQuoteByPublicToken,
+  indicarCodigoInvitacion,
   markQuoteViewed,
   notifyQuoteTransfer,
   permisoDeFactura,
@@ -88,7 +89,7 @@ import {
   rejectQuote,
   sentContent,
 } from '../quotes';
-import { vistaCliente, vistaPublica } from '../recomendaciones';
+import { anotarVisita, vistaCliente, vistaPublica } from '../recomendaciones';
 import { claseDeServicio } from '../servicioclase';
 import { createSkywaySsoTicket, skywayPublicUrl } from '../sso';
 import {
@@ -101,7 +102,7 @@ import {
   urlsDeVuelta,
   vueltaFacturasAreaClientes,
 } from './billing';
-import { rateLimit } from '../ratelimit';
+import { dentroDelLimite, rateLimit } from '../ratelimit';
 import { suspendidaPorImpago } from '../cargocuota';
 import { cobroDeFactura, cobroPrevisto } from '../cobroprevisto';
 import { quitarTarjetaDelCliente } from '../cobrotarjeta';
@@ -498,6 +499,7 @@ const legalAcceptSchema = z.object({
   hashes: huellasVistasSchema,
 });
 
+const codigoSchema = z.object({ codigo: z.string().trim().min(1).max(40) }).strict();
 const rejectSchema = z.object({ reason: z.string().trim().max(2000).optional(), version: z.number().int().positive().optional() });
 const commentSchema = z.object({
   message: z.string().trim().min(10, 'El mensaje debe tener al menos 10 caracteres.').max(2000, 'El mensaje no puede superar los 2000 caracteres.'),
@@ -691,6 +693,24 @@ function quoteActionRoutes(
     return { quote: view, account: result.account };
   });
 
+  // El código de quien invitó, escrito en el propio presupuesto antes de aceptarlo y pagarlo.
+  const limiteCodigo = rateLimit({
+    max: 8,
+    windowMs: 10 * 60_000,
+    key: (req) => `codigo:${load(req)?.id ?? req.ip}`,
+    code: 'rate_limited',
+  });
+  app.post(`${base}/codigo`, async (req, reply) => {
+    const q = load(req);
+    if (!q) return quoteNotFound(reply);
+    const body = parseBody(codigoSchema, req.body, reply);
+    if (!body) return reply;
+    if (!(await dentroDelLimite(req, reply, limiteCodigo))) return reply;
+    const aplicado = indicarCodigoInvitacion(q, body.codigo, actorFor(req, via));
+    if (aplicado) portalAudit(req, 'portal_quote_codigo', { type: 'quote', id: q.id, detail: `${q.number} · código de invitación` });
+    return { quote: portalQuoteView(load(req)!), aplicado };
+  });
+
   app.post(`${base}/reject`, async (req, reply) => {
     const q = load(req);
     if (!q) return quoteNotFound(reply);
@@ -786,6 +806,14 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
         },
       },
     };
+  });
+
+  // Una visita al enlace de invitación de un cliente: solo se cuenta.
+  app.post('/api/portal/recomendaciones/visita', async (req, reply) => {
+    const body = parseBody(codigoSchema, req.body, reply);
+    if (!body) return reply;
+    anotarVisita(body.codigo);
+    return { ok: true };
   });
 
   // 3.1.1 Tarifa: el catálogo es el único sitio donde se cambia un precio, y la web lo lee de aquí.
