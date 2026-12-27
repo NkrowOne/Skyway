@@ -4141,6 +4141,9 @@ esa copia nace atendida (`esCopiaDeCaptacion`), porque ya se trata en captación
   pendiente y con su alerta, pero sin correo. Lo que llega por el formulario de la
   web está en «Solicitudes», con su plazo, aunque su copia por correo se cierre.
   Un reenvío nuestro con una petición de datos o una reclamación sigue pendiente.
+- Quien dice ser un banco u otra empresa conocida, escribe desde otro dominio y
+  pide actuar va a «Spam», sin IA ni plazo, salvo que ya tenga relación con la
+  casa (`suplantacion.ts`; las marcas son las de Mailway). Se puede recuperar.
 - Si un buzón lleva más de una hora sin poder leerse, se abre la alerta
   `captacion_buzon_sin_leer`, que se cierra con la primera lectura correcta.
 - Cada respuesta se une a su oportunidad por el correo del negocio o, si

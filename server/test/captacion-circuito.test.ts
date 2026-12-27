@@ -77,6 +77,7 @@ async function call(method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, head
 // ---------- el buzón ----------
 
 interface CorreoFalso {
+  nombre?: string;
   id: string;
   buzon: string;
   de: string;
@@ -118,7 +119,7 @@ async function jmapFalso(url: string, init?: RequestInit): Promise<Response> {
       .filter((c) => c.buzon === usuario && pedidos.includes(c.id))
       .map((c) => ({
         id: c.id,
-        from: [{ email: c.de }],
+        from: [{ email: c.de, name: c.nombre }],
         to: (c.para ?? []).map((email) => ({ email })),
         subject: c.asunto,
         receivedAt: new Date(c.at).toISOString(),
@@ -603,6 +604,21 @@ describe('respuestas que no encajan solas', () => {
     llega({ de: 'hola@ausente.es', asunto: 'Automatic reply: Su web', texto: 'Out of office.' });
     expect((await pendientes()).some((x) => x.slug === 'ausente')).toBe(false);
     expect(getCaptacionOportunidad('ausente')!.respondio_at).toBeNull();
+  });
+
+  it('un falso banco que pide confirmar datos va a «Spam», sin plazo; una petición de verdad sigue pendiente', async () => {
+    const texto = 'Confirme sus datos o su cuenta quedará restringida. Puede ejercer sus derechos de protección de datos.';
+    const malo = llega({ de: 'lauren@web.sendat.test', nombre: 'CaixaBank', buzon: SOPORTE, asunto: 'Aviso de seguridad', texto, refs: [] });
+    const bueno = llega({ de: 'ana@otra.test', nombre: 'Ana Santander', buzon: SOPORTE, asunto: 'Mis datos', texto: 'Quiero que borréis mis datos personales.', refs: [] });
+    await respuestasCaptacionTick();
+    const fila = (id: string) => negocioAll<Json>('SELECT categoria, atendida_at, ia_motivo, tipo, uso FROM captacion_respuestas WHERE jmap_id = ?', id)[0];
+    const [falso, real] = [fila(malo), fila(bueno)];
+    expect(falso).toMatchObject({ categoria: 'spam', ia_motivo: null });
+    expect(falso.atendida_at).not.toBeNull();
+    expect(real).toMatchObject({ atendida_at: null, ia_motivo: 'datos' });
+    // Fuera, para que no cuenten en el cierre de las propuestas, que se prueba después.
+    jmap.correos = jmap.correos.filter((c) => c.id !== malo && c.id !== bueno);
+    negocioRun('DELETE FROM captacion_respuestas WHERE jmap_id IN (?, ?)', malo, bueno);
   });
 });
 
