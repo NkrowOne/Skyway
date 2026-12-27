@@ -272,7 +272,7 @@ export function ConversacionWhatsApp({
       <ConfirmModal
         open={confirmar !== null}
         title="Resolver la conversación"
-        message="Contiene una reclamación o una petición sobre datos. Al resolverla terminan los avisos del plazo: confirma antes que está contestada."
+        message="Contiene una reclamación o una petición sobre datos. Al resolverla terminan los avisos del plazo: confirma antes que se ha respondido."
         confirmLabel="Resolver"
         confirmVariant="primary"
         loading={cambiarEstado.isPending}

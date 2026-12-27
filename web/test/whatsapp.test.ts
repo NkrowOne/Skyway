@@ -52,7 +52,7 @@ describe('bandeja de WhatsApp: lo que se lee en la lista', () => {
   it('un archivo que espera sitio no dice que se está descargando', () => {
     const a = { estado: 'pendiente', motivo: null } as Archivo;
     expect(explicacionDeArchivo(a)).toBe('Descargando…');
-    expect(explicacionDeArchivo({ ...a, motivo: 'sin_sitio' })).toBe('Sin espacio por ahora. Se vuelve a intentar automáticamente.');
+    expect(explicacionDeArchivo({ ...a, motivo: 'sin_sitio' })).toBe('Sin espacio en este momento. Se intentará de nuevo automáticamente.');
   });
 });
 

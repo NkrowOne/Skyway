@@ -45,7 +45,7 @@ export function Redactor({ conversacion: c, ahora, onHecho }: { conversacion: Fi
     onError: (err: Error, b) => {
       // Sin respuesta no se sabe si llegó a salir: se vuelve a leer la conversación para que se vea antes de repetirlo.
       const enDuda = b.modo === 'responder' && !(err instanceof ApiError);
-      toast(enDuda ? 'Se ha perdido la conexión. Comprueba si el mensaje aparece en la conversación antes de repetirlo.' : err.message, 'err');
+      toast(enDuda ? 'Se ha perdido la conexión. Comprueba si el mensaje aparece en la conversación antes de enviarlo de nuevo.' : err.message, 'err');
       if (enDuda) void onHecho();
     },
   });

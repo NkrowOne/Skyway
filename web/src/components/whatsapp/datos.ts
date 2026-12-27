@@ -193,7 +193,7 @@ export const nombreDeClase = (a: Pick<Archivo, 'clase'>): string => CLASE[a.clas
 
 /** Por qué no se ve un archivo. */
 export function explicacionDeArchivo(a: Archivo): string {
-  if (a.estado === 'pendiente') return a.motivo === 'sin_sitio' ? 'Sin espacio por ahora. Se vuelve a intentar automáticamente.' : 'Descargando…';
+  if (a.estado === 'pendiente') return a.motivo === 'sin_sitio' ? 'Sin espacio en este momento. Se intentará de nuevo automáticamente.' : 'Descargando…';
   if (a.estado === 'eliminado') return 'Archivo eliminado. Se conservan 30 días.';
   if (a.estado === 'solo_nombre') return 'Skyway no descarga este tipo de archivo. Solicítalo por correo.';
   switch (a.motivo) {
