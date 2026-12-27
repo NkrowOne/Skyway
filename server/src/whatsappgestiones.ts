@@ -119,6 +119,24 @@ export async function estadoDeWebs(ws: WorkspaceRow, ahora = Date.now()): Promis
   return { webs };
 }
 
+/** Información de saldo al preparar una solicitud web. No reserva minutos ni acepta un precio. */
+export function condicionesCambioWeb(ws: WorkspaceRow, ahora = Date.now()): string {
+  const tarifa = tarifaCambios(ws.id, ahora);
+  let saldo: string;
+  if (!tarifa) saldo = 'No tenemos una tarifa confirmada para mostrar.';
+  else if (tarifa.included === 'build') saldo = 'En tu cuenta consta un encargo pendiente de entrega. Revisaremos si esta solicitud corresponde a una ronda de ajustes incluida.';
+  else if (tarifa.minutesLeft > 0) saldo = `Saldo disponible de la cuenta este mes: ${tarifa.minutesLeft} ${tarifa.minutesLeft === 1 ? 'minuto incluido' : 'minutos incluidos'}.`;
+  else {
+    saldo = 'Tu cuenta no tiene minutos incluidos disponibles este mes.';
+    if (tarifa.currency === accountCurrency(ws) && /^[A-Z]{3}$/.test(tarifa.currency)) {
+      const cifra = new Intl.NumberFormat('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(tarifa.blockCents / 100);
+      const importe = `${cifra}\u00a0${tarifa.currency === 'EUR' ? '€' : tarifa.currency}`;
+      saldo += ` Tarifa de tiempo adicional: ${importe} sin IVA por cada ${tarifa.blockMinutes} minutos.`;
+    } else saldo += ' No tenemos una tarifa confirmada en la moneda de tu cuenta.';
+  }
+  return `${saldo} El tiempo necesario está pendiente de valoración. Cualquier coste adicional deberá presupuestarse antes de empezar el trabajo. Confirmar el envío no reserva ni consume minutos ni implica aceptar un cargo.`;
+}
+
 // ---------- lo que se solicita ----------
 
 export type TipoGestion = 'soporte' | 'cambio_tienda' | 'baja';
