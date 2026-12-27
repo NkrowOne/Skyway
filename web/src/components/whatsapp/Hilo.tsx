@@ -91,7 +91,11 @@ function ArchivoRecibido({ a, conversacionId, onEliminar }: { a: Archivo; conver
       message="Se elimina de Skyway y no es posible recuperarlo. El cliente lo conserva en su teléfono."
       confirmLabel="Eliminar"
       loading={borrando}
-      onClose={() => setEliminar(false)}
+      onClose={() => {
+        setEliminar(false);
+        // Al cancelar, se vuelve a la imagen que se estaba viendo (el audio no tiene visor).
+        if (a.clase !== 'audio') setGrande(true);
+      }}
       onConfirm={() => {
         setBorrando(true);
         onEliminar(a.id)
