@@ -713,6 +713,29 @@ describe('correos automáticos', () => {
 });
 
 describe('correos nuestros', () => {
+  it('de cualquier dirección de nuestro dominio, comprobada, no queda pendiente; sin comprobar o reenviado con datos, sí', async () => {
+    const texto = 'Quiero que borréis mis datos personales.';
+    const nuestro = llega({ de: 'eduardo@web.nubimio.test', buzon: SOPORTE, asunto: 'Prueba', texto, refs: [] });
+    const falso = llega({ de: 'eduardo@nubimio.test', buzon: SOPORTE, asunto: 'Mis datos', texto, refs: [], dmarc: false });
+    const reenviado = llega({ de: 'otra@nubimio.test', buzon: SOPORTE, asunto: 'Para ti', texto: `---------- Forwarded message ---------\n${texto}`, refs: [] });
+    const parecido = llega({ de: 'ana@falsonubimio.test', buzon: SOPORTE, asunto: 'Mis datos', texto, refs: [] });
+    const formulario = llega({ de: 'avisos@nubimio.test', buzon: SOPORTE, asunto: 'Solicitud desde la web', texto, refs: [], cabeceras: { replyTo: [{ email: 'ana@particular.example' }] as unknown as string } });
+    await respuestasCaptacionTick();
+    const fila = (id: string) => negocioAll<Json>('SELECT atendida_at, ia_motivo FROM captacion_respuestas WHERE jmap_id = ?', id)[0];
+    expect(fila(nuestro).atendida_at).not.toBeNull();
+    expect(fila(nuestro).ia_motivo).toBeNull();
+    for (const [n, id] of Object.entries({ falso, reenviado, parecido, formulario })) expect(fila(id), n).toMatchObject({ atendida_at: null, ia_motivo: 'datos' });
+
+    // La pasada única quita la marca a lo nuestro que ya estaba cerrado.
+    negocioRun("UPDATE captacion_respuestas SET atendida_at = 1, ia_motivo = 'datos' WHERE jmap_id = ?", nuestro);
+    setSetting('captacion.correos_de_casa2.soporte', '');
+    await respuestasCaptacionTick();
+    expect(fila(nuestro).ia_motivo).toBeNull();
+    const ids = [nuestro, falso, reenviado, parecido, formulario];
+    jmap.correos = jmap.correos.filter((c) => !ids.includes(c.id));
+    negocioRun('DELETE FROM captacion_respuestas WHERE jmap_id IN (?, ?, ?, ?, ?)', ...ids);
+  });
+
   it('uno enviado desde una dirección nuestra no queda pendiente, no abre plazo y no pasa por la IA', async () => {
     llega({ de: SOPORTE, buzon: SOPORTE, asunto: 'Prueba', texto: 'Quiero que borréis mis datos personales.' });
     await respuestasCaptacionTick();

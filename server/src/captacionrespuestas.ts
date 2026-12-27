@@ -46,6 +46,7 @@ import {
   transaction,
 } from './db';
 import { CABECERAS_DE_ENVIO, deAdministracion, deLista, deProveedor, envioEnMasa, remitenteAutomatico } from './correosmaquina';
+import { tipoDeEntrega } from './correosdevueltos';
 import { sinPie, vigilarCorreo } from './enviocomercialparadas';
 import { estadoIaInterna } from './iainterna';
 import { createApiKey, revokeApiKey, revokeAppPassword } from './mailway';
@@ -260,6 +261,8 @@ export interface Correo {
   enRespuestaA: string[];
   /** A quién va dirigido («Para» y «Cc»). */
   para: string[];
+  /** A quién pide que se le conteste («Responder a»). */
+  responderA: string[];
   /** Sin recortar, para reconocer los avisos de Skyway. */
   crudo: CorreoCrudo;
 }
@@ -269,6 +272,7 @@ const PROPIEDADES = [
   'from',
   'to',
   'cc',
+  'replyTo',
   'subject',
   'receivedAt',
   'messageId',
@@ -357,6 +361,7 @@ function correoDeJmap(e: any, sessionUrl: string): Correo {
     references: ids(e.references).slice(-20),
     enRespuestaA: ids(e.inReplyTo).slice(-5),
     crudo: crudoDeJmap(e),
+    responderA: (Array.isArray(e.replyTo) ? e.replyTo : []).flatMap((d: any) => (typeof d?.email === 'string' ? [d.email.trim().toLowerCase()] : [])),
     para: [e.to, e.cc].flatMap((l) => (Array.isArray(l) ? l : [])).flatMap((d) => (typeof d?.email === 'string' ? [d.email.trim().toLowerCase()] : [])),
   };
 }
@@ -909,18 +914,38 @@ function deCasa(c: Correo): boolean {
   return esRemitentePropio(c.de) || USOS_BUZON.some((u) => ajuste(u)?.buzon.toLowerCase() === c.de);
 }
 
+/** ¿Es de uno de nuestros dominios (los de los buzones que se leen) o de un subdominio suyo? Cualquier dirección. */
+function deNuestroDominio(direccion: string): boolean {
+  const dominio = dominioDe(direccion);
+  return USOS_BUZON.some((u) => {
+    const nuestro = dominioDe(ajuste(u)?.buzon.toLowerCase() ?? '');
+    return nuestro !== '' && (dominio === nuestro || dominio.endsWith(`.${nuestro}`));
+  });
+}
+
 /**
- * Un correo nuestro de verdad: de una dirección nuestra y, además, comprobado por nuestro servidor (DMARC) o
- * nacido en él. El «De» se puede falsificar, así que no basta. No lo lee la IA, no queda pendiente y no abre
- * ningún plazo (Eduardo, 27-12-2026). Lo que llega por el formulario de la web no depende de su copia por
- * correo: está en «Solicitudes», con su propio plazo. Lo que reenviamos nosotros con una petición de datos o
- * una reclamación de otra persona sigue pendiente: no consta en ningún otro sitio.
+ * ¿Trae el texto de otra persona? Un reenvío (por el asunto o por la cabecera del original dentro del texto) o
+ * la copia de un formulario, que pide contestar a una dirección que no es nuestra.
+ */
+const REENVIO_ASUNTO = /^\s*(rv|fwd?)\s*:/i;
+const REENVIO_TEXTO = /^\s*-{2,}\s*(mensaje (reenviado|original)|forwarded message|original message)\b|^\s*(begin forwarded message|inicio del mensaje reenviado)\b/im;
+const conTextoAjeno = (c: Correo): boolean =>
+  REENVIO_ASUNTO.test(c.asunto) || REENVIO_TEXTO.test(c.texto) || c.responderA.some((d) => !deNuestroDominio(d));
+
+/**
+ * Un correo nuestro de verdad: de una dirección o un dominio nuestros y, además, comprobado por nuestro servidor
+ * (DMARC) o nacido en él. El «De» se puede falsificar, así que no basta. No lo lee la IA, no queda pendiente y no
+ * abre ningún plazo (Eduardo, 27-12-2026). Si trae el texto de otra persona con una petición de datos o una
+ * reclamación, sigue pendiente (Legal, art. 12.3 RGPD), aunque lo envíe una dirección nuestra.
  */
 const correoDeLaCasa = (c: Correo): boolean =>
-  deCasa(c) &&
+  c.remitente !== 'fallido' &&
+  // Una devolución de nuestro propio servidor no lleva comprobación: tiene que verla el freno del envío.
+  tipoDeEntrega(c) === null &&
+  (deCasa(c) || deNuestroDominio(c.de)) &&
   (c.dominioComprobado || c.remitente === 'sin_resultado') &&
   !c.para.some((d) => BUZON_RESERVADO.test(d)) &&
-  !(/^\s*(rv|fwd?)\s*:/i.test(c.asunto) && motivoReservado(c) !== null);
+  !(conTextoAjeno(c) && motivoReservado(c) !== null);
 
 /** ¿Ya es cliente? Lo que pida sobre su servicio lo lleva una persona, aunque suene a una baja. */
 export function esCliente(slug: string | null, de: string): boolean {
@@ -1136,7 +1161,7 @@ function tratar(uso: UsoBuzon, c: Correo, leidosEnCaptacion: ReadonlyMap<string,
   if (esCopiaDeCaptacion(uso, c, leidosEnCaptacion) && apuntarAtendido(uso, c, () => true)) return;
   const nuestra = deCasa(c);
   // Antes de apuntarlo: si el proceso se corta aquí, la pasada siguiente lo mira otra vez.
-  if (!nuestra && !esSuplantacion(uso, c)) vigilarCorreo(uso, c, uso === 'captacion' || oportunidadDe(c.de) !== null);
+  if (!nuestra && !correoDeLaCasa(c) && !esSuplantacion(uso, c)) vigilarCorreo(uso, c, uso === 'captacion' || oportunidadDe(c.de) !== null);
   if (nuestra && esRemitentePropio(c.de) && apuntarAtendido(uso, c, () => consumirAvisoPropio({ ...c.crudo, recibidaAt: c.recibidaAt }))) return;
   // Un aviso a un cliente que vuelve sin entregar queda en «Pendiente», con su cuenta.
   if (uso !== 'captacion' && apuntarAtendido(uso, c, () => anotarDevuelto(c))) return;
@@ -1249,18 +1274,22 @@ async function cerrarAvisosAnteriores(uso: UsoBuzon): Promise<void> {
   setSetting(claveAnteriores(uso), String(Date.now()));
 }
 
-const claveDeCasa = (uso: UsoBuzon) => `captacion.correos_de_casa.${uso}`;
+// La 2: la primera pasada solo miraba lo pendiente y solo las direcciones exactas.
+const claveDeCasa = (uso: UsoBuzon) => `captacion.correos_de_casa2.${uso}`;
 
 /** Una sola vez por buzón: cierra los correos nuestros y las suplantaciones que ya estaban pendientes. No borra ni contesta nada. */
 async function cerrarCorreosDeCasa(uso: UsoBuzon): Promise<void> {
   if (getSetting(claveDeCasa(uso))) return;
   const filas = negocioAll<FilaRespuesta>(
-    'SELECT * FROM captacion_respuestas WHERE uso = ? AND atendida_at IS NULL AND enviada_at IS NULL ORDER BY recibida_at ASC LIMIT 400',
+    // También lo ya cerrado que sigue marcado como reservado: se le quita la marca.
+    `SELECT * FROM captacion_respuestas WHERE uso = ? AND enviada_at IS NULL
+       AND (atendida_at IS NULL OR ia_motivo IN ('datos', 'legal', 'delicada') OR categoria = 'datos')
+     ORDER BY recibida_at DESC LIMIT 400`,
     uso,
   );
   let cerrados = 0;
   for (const [id, c] of await correosDe(uso, filas)) {
-    if (esSuplantacion(uso, c)) {
+    if (filas.find((f) => f.id === id)?.atendida_at == null && esSuplantacion(uso, c)) {
       negocioRun("UPDATE captacion_respuestas SET categoria = 'spam', resumen = ?, ia_estado = NULL, ia_motivo = NULL WHERE id = ?", RESUMEN_SUPLANTACION, id);
       atenderRespuesta(id);
       continue;

@@ -4144,11 +4144,12 @@ esa copia nace atendida (`esCopiaDeCaptacion`), porque ya se trata en captación
   aviso con texto o nombre de otra persona («Solicitud nueva», un motivo de rechazo…).
 - El resto de correos nuestros también nace atendido, en «Automáticas»: no lo lee
   la IA, no avisa y no abre ningún plazo (`correoDeLaCasa`; Eduardo, 27-12-2026).
-  Es nuestro si viene de una dirección nuestra y nuestro servidor lo ha comprobado
+  Es nuestro si viene de una dirección nuestra, o de cualquiera de nuestro dominio
+  o sus subdominios, y nuestro servidor lo ha comprobado
   (DMARC) o ha nacido en él: el «De» solo no basta. Uno sin comprobar queda
-  pendiente y con su alerta, pero sin correo. Lo que llega por el formulario de la
-  web está en «Solicitudes», con su plazo, aunque su copia por correo se cierre.
-  Un reenvío nuestro con una petición de datos o una reclamación sigue pendiente.
+  pendiente y con su alerta, pero sin correo. Si trae el texto de otra persona
+  (un reenvío, o la copia de un formulario que pide contestar fuera) con una
+  petición de datos o una reclamación, sigue pendiente.
 - Quien dice ser un banco u otra empresa conocida, escribe desde otro dominio y
   pide actuar va a «Spam», sin IA ni plazo, salvo que ya tenga relación con la
   casa (`suplantacion.ts`; las marcas son las de Mailway). Se puede recuperar.
