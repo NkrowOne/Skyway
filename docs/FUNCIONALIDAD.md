@@ -1919,6 +1919,10 @@ Los tres tipos se editan con `PATCH /api/services/:id` (campo `config`). Cambiar
 un campo de *redeploy* marca `needsRedeploy: true`; los recursos (CPU/RAM) se
 aplican **en caliente**.
 
+Una base de MySQL con un límite de hasta 1024 MB arranca sin `performance_schema`
+(`--performance-schema=OFF`, `templates.ts`): con la configuración de serie ocupa
+unos 235 MB. Se aplica al desplegarla.
+
 | Opción | git | image | database | Notas |
 | --- | --- | --- | --- | --- |
 | `repoUrl`, `branch`, `rootDir`, `dockerfilePath`, `startCmd` | ✓ | — | — | build del repo |
@@ -6645,7 +6649,7 @@ distroless), el explorador lo indica y no está disponible.
 | GET | `/audit` | admin | registro de auditoría (`?limit=&action=`, `action` de hasta 80 caracteres) |
 | POST | `/security/rotate-sessions` | admin | invalida todas las sesiones |
 | GET | `/alerts` | auth | alertas del ámbito del usuario (`?open=&limit=`); `enlace` es la pantalla del panel donde se arregla cada una, o `null` |
-| POST | `/alerts/read-all` | auth | marca todas como leídas |
+| POST | `/alerts/read-all` | auth | marca todas como leídas; con un token, salvo los avisos de lo hecho con un token. `unread` no cuenta las resueltas. Un `cambio_sin_sesion` idéntico al último abierto con su título no crea otro: sube ese y vuelve a contar como no leído |
 | POST | `/alerts/:id/resolve` | auth | resuelve una alerta accesible; los avisos de lo hecho con un token (`AVISOS_DE_TOKEN`), solo con la sesión del navegador |
 | GET | `/monitor/overview` | auth | todos los servicios accesibles con estado/consumo |
 | GET | `/monitor/logs/search` | auth | busca texto en logs (`?q=&tail=&projectId=`); 4 contenedores a la vez y 15 s en total (`timedOut`, `truncated`); 10 por minuto y usuario, después 429 |

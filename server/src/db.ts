@@ -2419,9 +2419,13 @@ export function bumpConfigRev(serviceIds: readonly string[]): void {
   })();
 }
 
-/** Las variables compartidas llegan a todos los servicios del proyecto. */
-export function bumpProjectConfigRev(projectId: string): void {
-  stmt('UPDATE services SET config_rev = config_rev + 1 WHERE project_id = ?').run(projectId);
+/**
+ * Las variables compartidas llegan a todos los servicios del proyecto. La IA del
+ * proyecto no llega a las bases de datos (`sinBases`): marcarlas como «sin
+ * desplegar» sería un cambio que no existe.
+ */
+export function bumpProjectConfigRev(projectId: string, opciones: { sinBases?: boolean } = {}): void {
+  stmt(`UPDATE services SET config_rev = config_rev + 1 WHERE project_id = ?${opciones.sinBases ? " AND type <> 'database'" : ''}`).run(projectId);
 }
 
 /**
@@ -4169,23 +4173,37 @@ export function getAlert(alertId: string): AlertRow | undefined {
   return stmt('SELECT * FROM alerts WHERE id = ?').get(alertId) as AlertRow | undefined;
 }
 
+/** Lo que ya se ha cerrado no cuenta: la campana avisa de lo que queda. */
 export function countUnreadAlerts(projectIds?: string[]): number {
+  const sinLeer = 'SELECT COUNT(*) AS c FROM alerts WHERE read_at IS NULL AND resolved_at IS NULL';
   if (projectIds) {
     if (projectIds.length === 0) return 0;
-    const sql = `SELECT COUNT(*) AS c FROM alerts WHERE read_at IS NULL AND project_id IN (${projectIds.map(() => '?').join(',')})`;
-    return (stmt(sql).get(...projectIds) as any).c;
+    return (stmt(`${sinLeer} AND project_id IN (${projectIds.map(() => '?').join(',')})`).get(...projectIds) as any).c;
   }
-  return (stmt('SELECT COUNT(*) AS c FROM alerts WHERE read_at IS NULL').get() as any).c;
+  return (stmt(sinLeer).get() as any).c;
 }
 
-export function markAlertsRead(projectIds?: string[]): void {
-  if (projectIds) {
-    if (projectIds.length === 0) return;
-    const sql = `UPDATE alerts SET read_at = ? WHERE read_at IS NULL AND project_id IN (${projectIds.map(() => '?').join(',')})`;
-    stmt(sql).run(now(), ...projectIds);
-    return;
-  }
-  stmt('UPDATE alerts SET read_at = ? WHERE read_at IS NULL').run(now());
+/** `salvo`: tipos que se quedan sin leer (un token no da por leído lo que la persona debe ver). */
+export function markAlertsRead(projectIds?: string[], salvo: readonly string[] = []): void {
+  if (projectIds && projectIds.length === 0) return;
+  const enLista = (valores: readonly string[]) => valores.map(() => '?').join(',');
+  const sql =
+    'UPDATE alerts SET read_at = ? WHERE read_at IS NULL' +
+    (projectIds ? ` AND project_id IN (${enLista(projectIds)})` : '') +
+    (salvo.length ? ` AND type NOT IN (${enLista(salvo)})` : '');
+  stmt(sql).run(now(), ...(projectIds ?? []), ...salvo);
+}
+
+/**
+ * El mismo aviso otra vez, sin otro distinto con ese título entre medias: no es
+ * una noticia nueva, así que sube el que hay y vuelve a contar como no leído.
+ */
+export function subirAvisoRepetido(type: string, title: string, message: string): boolean {
+  const ultimo = stmt('SELECT id, message FROM alerts WHERE type = ? AND title = ? AND resolved_at IS NULL ORDER BY ts DESC, rowid DESC LIMIT 1')
+    .get(type, title) as Pick<AlertRow, 'id' | 'message'> | undefined;
+  if (ultimo?.message !== message) return false;
+  stmt('UPDATE alerts SET ts = ?, read_at = NULL WHERE id = ?').run(now(), ultimo.id);
+  return true;
 }
 
 /** La cierra una persona. Cuando desaparece la causa se cierra por su clave o por su servicio. */

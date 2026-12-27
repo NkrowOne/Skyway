@@ -24,7 +24,7 @@ export interface DockerStatsSample {
     cpu_usage?: { total_usage?: number };
     system_cpu_usage?: number;
   };
-  memory_stats?: { usage?: number; limit?: number };
+  memory_stats?: { usage?: number; limit?: number; stats?: Record<string, number> };
   networks?: Record<string, { rx_bytes?: number; tx_bytes?: number }>;
 }
 
@@ -68,4 +68,16 @@ export function cpuPercentFromDocker(s: DockerStatsSample): number {
   const sysDelta = (s.cpu_stats?.system_cpu_usage || 0) - (s.precpu_stats?.system_cpu_usage || 0);
   const onlineCpus = s.cpu_stats?.online_cpus || 1;
   return sysDelta > 0 && cpuDelta > 0 ? (cpuDelta / sysDelta) * onlineCpus * 100 : 0;
+}
+
+/**
+ * RAM ocupada, como la cuenta `docker stats`: el uso del cgroup incluye la caché
+ * de ficheros inactiva, que el kernel libera en cuanto hace falta. Contarla daba
+ * «memoria al 100 %» en bases de datos que no estaban llenas y sumaba GB·h que
+ * no se ocupaban. `total_inactive_file` es cgroup v1; `inactive_file`, v2.
+ */
+export function memoriaEnUso(s: DockerStatsSample): number {
+  const uso = s.memory_stats?.usage ?? 0;
+  const cache = s.memory_stats?.stats?.total_inactive_file ?? s.memory_stats?.stats?.inactive_file ?? 0;
+  return cache < uso ? uso - cache : uso;
 }

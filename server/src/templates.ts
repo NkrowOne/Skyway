@@ -32,6 +32,8 @@ export interface DbTemplate {
   conn: DbConn;
   /** Comando opcional (forma shell) que puede usar variables de entorno. */
   cmd?: string[];
+  /** El mismo comando para una base con poca memoria (hasta `POCA_MEMORIA_MB`). */
+  cmdConPocaMemoria?: string[];
   /**
    * Genera las variables del servicio (se guardan como env vars normales).
    * Con `existing` conserva las credenciales ya guardadas y solo deriva lo
@@ -44,6 +46,14 @@ export interface DbTemplate {
 /** Codifica credenciales dentro de una URL de conexión (las generadas son
  * alfanuméricas y quedan igual; las personalizadas pueden llevar reservados). */
 const enc = (s: string) => encodeURIComponent(s);
+
+export const POCA_MEMORIA_MB = 1024;
+
+/** Con qué se arranca una base: sin límite de memoria, con el de la imagen. */
+export function comandoDeBase(template: DbTemplate, memoryMb: number | null): string[] | null {
+  const pequena = !!memoryMb && memoryMb <= POCA_MEMORIA_MB;
+  return (pequena && template.cmdConPocaMemoria) || template.cmd || null;
+}
 
 export const DB_TEMPLATES: Record<string, DbTemplate> = {
   postgres: {
@@ -108,6 +118,10 @@ export const DB_TEMPLATES: Record<string, DbTemplate> = {
     defaultVersion: '8',
     port: 3306,
     volumePath: '/var/lib/mysql',
+    // Con la configuración de serie, `performance_schema` ocupa unos 235 MB: en una
+    // base de 512 MB la deja al límite. Es solo para
+    // diagnosticar MySQL; las aplicaciones no lo leen.
+    cmdConPocaMemoria: ['mysqld', '--performance-schema=OFF'],
     conn: {
       main: 'MYSQL_URL',
       host: 'MYSQL_HOST',

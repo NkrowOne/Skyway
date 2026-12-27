@@ -2640,7 +2640,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
     if (noFacturar) {
       const detalle = `${nombreFactura(inv)} · ${diaMadrid(inv.period_start)} a ${diaMadrid(inv.period_end)} · base ${enMoneda(base, inv.currency)} · ${MOTIVOS_SIN_FACTURAR[motivo!]}`;
       audit(req, 'billing_period_skipped', { type: 'workspace', id: inv.workspace_id, detail: detalle });
-      avisarSinSesion(req, nombreFactura(inv), `periodo: se facturaba → no se factura (${MOTIVOS_SIN_FACTURAR[motivo!]})`);
+      avisarSinSesion(req, nombreFactura(inv), `periodo ${diaMadrid(inv.period_start)} a ${diaMadrid(inv.period_end)}: se facturaba → no se factura (${MOTIVOS_SIN_FACTURAR[motivo!]})`);
     }
     const partes = rebajaDeFactura(inv, null);
     if (noFacturar) partes.push(`periodo sin facturar (${MOTIVOS_SIN_FACTURAR[motivo!]})`);
