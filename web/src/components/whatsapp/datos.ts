@@ -193,7 +193,7 @@ export const nombreDeClase = (a: Pick<Archivo, 'clase'>): string => CLASE[a.clas
 
 /** Por qué no se ve un archivo. */
 export function explicacionDeArchivo(a: Archivo): string {
-  if (a.estado === 'pendiente') return 'Descargando…';
+  if (a.estado === 'pendiente') return a.motivo === 'sin_sitio' ? 'Sin espacio por ahora. Se vuelve a intentar automáticamente.' : 'Descargando…';
   if (a.estado === 'eliminado') return 'Archivo eliminado. Se conservan 30 días.';
   if (a.estado === 'solo_nombre') return 'Skyway no descarga este tipo de archivo. Solicítalo por correo.';
   switch (a.motivo) {
@@ -202,7 +202,7 @@ export function explicacionDeArchivo(a: Archivo): string {
     case 'tamano':
       return `Supera el tamaño admitido${a.bytes ? ` (${fmtBytes(a.bytes)})` : ''}.`;
     case 'tope':
-      return 'Este número ha superado el máximo de archivos al día.';
+      return 'Este número ha superado el máximo de archivos admitido.';
     case 'sin_sitio':
       return 'No queda espacio para archivos de WhatsApp.';
     default:
@@ -212,7 +212,7 @@ export function explicacionDeArchivo(a: Archivo): string {
 
 /** Lo que se lee de la última línea en la lista. Un mensaje sin texto es un archivo. */
 export function resumenDeFila(f: Fila): string {
-  const autor = f.ultimoAutor === 'persona' ? 'Equipo: ' : f.ultimoAutor === 'bot' ? 'Asistente: ' : '';
+  const autor = { persona: 'Equipo: ', bot: 'Asistente: ', sistema: 'Automático: ' }[f.ultimoAutor] ?? '';
   return autor + (sinFirma(f.ultimoTexto).trim() || 'Archivo');
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cuando, duracion, estadoDeFila, hiloDe, iniciales, nombreDelDia, plazoDeRespuesta, quienEs, rapidasPara, resumenDeFila, sinFirma, type Fila } from '../src/components/whatsapp/datos';
+import { cuando, duracion, estadoDeFila, hiloDe, iniciales, nombreDelDia, plazoDeRespuesta, quienEs, rapidasPara, explicacionDeArchivo, resumenDeFila, sinFirma, type Archivo, type Fila } from '../src/components/whatsapp/datos';
 
 const MIN = 60_000;
 const AHORA = new Date(2026, 11, 23, 11, 0).getTime();
@@ -46,6 +46,13 @@ describe('bandeja de WhatsApp: lo que se lee en la lista', () => {
   it('un mensaje sin texto es un archivo', () => {
     expect(resumenDeFila(fila({ ultimoTexto: '' }))).toBe('Archivo');
     expect(resumenDeFila(fila({ ultimoTexto: 'Hecho', ultimoAutor: 'persona' }))).toBe('Equipo: Hecho');
+    expect(resumenDeFila(fila({ ultimoTexto: 'Hola', ultimoAutor: 'sistema' }))).toBe('Automático: Hola');
+  });
+
+  it('un archivo que espera sitio no dice que se está descargando', () => {
+    const a = { estado: 'pendiente', motivo: null } as Archivo;
+    expect(explicacionDeArchivo(a)).toBe('Descargando…');
+    expect(explicacionDeArchivo({ ...a, motivo: 'sin_sitio' })).toBe('Sin espacio por ahora. Se vuelve a intentar automáticamente.');
   });
 });
 

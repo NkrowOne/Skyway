@@ -197,7 +197,9 @@ export function ConversacionWhatsApp({
                   icono={<Mail size={14} />}
                   onClick={() => {
                     setMenu(false);
-                    leida.mutate(false, { onSuccess: onVolver });
+                    // Primero se sale: con la conversación abierta, el refresco la volvería a dar por leída.
+                    onVolver();
+                    leida.mutate(false);
                   }}
                 >
                   Marcar como no leída

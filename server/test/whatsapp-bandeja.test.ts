@@ -173,6 +173,8 @@ describe('recordatorio y cierre automáticos', () => {
     expect(salen).toHaveLength(1);
     expect(salen[0].texto).toMatch(/^Hola, Ana\. ¿Necesitas ayuda con algo más/);
     expect(salen[0].plantilla).toBeUndefined();
+    // El recordatorio sí es lo último que ha recibido el cliente.
+    expect(vista(id, T0 + 23 * HORA)).toMatchObject({ ultimoAutor: 'sistema', ultimoTexto: expect.stringContaining('¿Necesitas ayuda con algo más') });
     expect(vista(id, T0 + 23 * HORA)).toMatchObject({ monton: 'en_espera', recordatorioEnviado: T0 + 22 * HORA, recordatorioPrevisto: null, cierrePrevisto: T0 + 49 * HORA });
     expect(bandejaTick(T0 + 48 * HORA).cerradas).toBe(0);
     expect(bandejaTick(T0 + 49 * HORA).cerradas).toBe(1);
@@ -413,6 +415,7 @@ describe('escribir primero', () => {
     escribirPrimero({ conversacionId: id, plantilla: 'novedades', envio: crypto.randomUUID() }, T0);
     expect(vista(id, T0)).toMatchObject({ monton: 'en_espera', recordatorioPrevisto: null, cierrePrevisto: T0 + 48 * HORA });
     expect(enviarCola(T0 + 1)[0].plantilla).toMatchObject({ nombre: 'aviso_nubimio' });
+    expect(vista(id, T0 + 2)).toMatchObject({ ultimoAutor: 'persona' });
     escribe('34600000002', 'Dime', T0 + 30 * HORA);
     expect(vista(id, T0 + 30 * HORA).monton).toBe('por_responder');
   });

@@ -271,8 +271,12 @@ const etiquetasDe = (f: Pick<BandejaRow, 'etiquetas'>): string[] => safeParse<st
  * después del mensaje del cliente, y en la lista taparía lo que pide.
  */
 function loUltimo(id: string) {
-  const m = negocioGet<{ texto: string; autor: string }>("SELECT texto, autor FROM whatsapp_messages WHERE conversation_id = ? AND autor <> 'sistema' ORDER BY created_at DESC LIMIT 1", id);
-  return m ? { ultimoTexto: m.texto.slice(0, 200), ultimoAutor: m.autor } : {};
+  const m = negocioGet<{ texto: string; autor: string; tipo: string }>(
+    "SELECT texto, autor, tipo FROM whatsapp_messages WHERE conversation_id = ? AND tipo <> 'derivacion' ORDER BY created_at DESC LIMIT 1",
+    id,
+  );
+  // Lo que escribe primero el equipo se guarda como del sistema, porque sale con una plantilla.
+  return m ? { ultimoTexto: m.texto.slice(0, 200), ultimoAutor: m.tipo === 'aviso_cliente' ? 'persona' : m.autor } : {};
 }
 
 function vistaFila(f: Fila, a: AjustesBandeja, silencio: Silencio, ahora: number) {

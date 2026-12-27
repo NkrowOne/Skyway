@@ -54,7 +54,9 @@ function Burbuja({ m, conversacionId, onEliminarArchivo }: { m: Mensaje; convers
       </li>
     );
   const suyo = m.direccion === 'in';
-  const persona = m.autor === 'persona';
+  // Lo que escribe primero el equipo sale con un texto aprobado, y el servidor lo guarda como del sistema.
+  const persona = m.autor === 'persona' || m.tipo === 'aviso_cliente';
+  const firma = persona ? 'Equipo' : m.autor === 'bot' ? 'Asistente' : 'Automático';
   return (
     <li className={cx('flex max-w-[min(85%,36rem)] flex-col gap-1', suyo ? 'items-start self-start' : 'items-end self-end')}>
       {m.archivo && <ArchivoRecibido a={m.archivo} conversacionId={conversacionId} onEliminar={onEliminarArchivo} />}
@@ -64,8 +66,8 @@ function Burbuja({ m, conversacionId, onEliminarArchivo }: { m: Mensaje; convers
         </p>
       )}
       <span className="flex items-center gap-1 px-1 text-xs text-subtle">
-        {!suyo && !persona && <Bot size={12} aria-hidden />}
-        {suyo ? '' : persona ? 'Equipo · ' : 'Asistente · '}
+        {!suyo && m.autor === 'bot' && <Bot size={12} aria-hidden />}
+        {suyo ? '' : `${firma} · `}
         {hora(m.fecha)}
       </span>
     </li>
