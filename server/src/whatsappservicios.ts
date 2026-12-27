@@ -41,6 +41,8 @@ interface ServicioChat {
   desdeSegundoAno?: boolean;
   /** Con dominio, que se paga aparte. */
   dominioAparte?: boolean;
+  /** Se vende suelto: a quien aún no es cliente se le dice que no necesita una web. */
+  sinWeb?: boolean;
   /** A quién se ofrece: quien ya es cliente, quien todavía no, o ambos. */
   para: 'cliente' | 'nuevo' | 'todos';
 }
@@ -58,7 +60,7 @@ export const SERVICIOS_CHAT: readonly ServicioChat[] = [
   { clave: 'web-profesional', titulo: 'Web Profesional', descripcion: 'Página web más completa, con cuota mensual o anual', alta: 'web-profesional-alta', cuota: 'web-profesional-cuota', alternativa: 'web-profesional-cuota-anual', para: 'todos' },
   { clave: 'asistente', titulo: 'Asistente con IA', descripcion: 'Atiende en tu web las preguntas de tus clientes', alta: 'asistente-con-ia-alta', cuota: 'asistente-con-ia-cuota', para: 'todos' },
   { clave: 'reservas', titulo: 'Reserva de citas', descripcion: 'Tus clientes reservan desde la página web', alta: 'reserva-de-citas-alta', cuota: 'reserva-de-citas-cuota', para: 'todos' },
-  { clave: 'correo', titulo: 'Correo profesional', descripcion: 'Direcciones de correo con el dominio de tu negocio', alta: 'solo-correo-alta', cuota: 'solo-correo-buzon-al-ano', dominioAparte: true, para: 'todos' },
+  { clave: 'correo', titulo: 'Correo profesional', descripcion: 'Direcciones de correo con el dominio de tu negocio', alta: 'solo-correo-alta', cuota: 'solo-correo-buzon-al-ano', dominioAparte: true, sinWeb: true, para: 'todos' },
   { clave: 'idiomas', titulo: 'Web en dos idiomas', descripcion: 'Tu página web, también en otro idioma', alta: 'dos-idiomas-alta', cuota: 'dos-idiomas-cuota', para: 'cliente' },
   { clave: 'blog', titulo: 'Blog', descripcion: 'Un apartado de artículos en tu página web', alta: 'blog-alta', para: 'cliente' },
   { clave: 'pagina', titulo: 'Página adicional', descripcion: 'Una página más en tu web', alta: 'pagina-adicional', para: 'cliente' },
@@ -123,7 +125,7 @@ function serviciosPara(ws: WorkspaceRow | null): ServicioConProductos[] {
       clave: s.clave,
       titulo: s.titulo,
       descripcion: s.descripcion,
-      precio: textoPrecio(alta, cuota, alternativa, s),
+      precio: `${textoPrecio(alta, cuota, alternativa, s)}${s.sinWeb && !ws ? '. No necesitas tener una web' : ''}`,
       productos: [alta, cuota].filter((p): p is ProductRow => !!p),
     });
   }
