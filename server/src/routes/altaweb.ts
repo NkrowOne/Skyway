@@ -403,7 +403,9 @@ export async function altaWebRoutes(app: FastifyInstance): Promise<void> {
     const { id, contenido } = req.params as { id: string; contenido: string };
     try {
       const { fila, datos } = await descargarContenido(id, contenido);
-      audit(req, 'alta_web_contenido_descargado', { type: 'alta_web', id, detail: fila.id });
+      // El panel pinta las miniaturas con `?vista=1`: se anota igual, con su nombre.
+      const vista = (req.query as { vista?: string }).vista === '1' && fila.tipo !== 'text/plain';
+      audit(req, vista ? 'alta_web_contenido_visto' : 'alta_web_contenido_descargado', { type: 'alta_web', id, detail: fila.id });
       return reply
         .header('Content-Disposition', `attachment; filename="${fila.nombre.replace(/[^A-Za-z0-9._-]/g, '-')}"`)
         .header('Cache-Control', 'no-store')
