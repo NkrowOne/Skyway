@@ -90,7 +90,10 @@ export function AjustesRecomendaciones() {
   // Sin el orden de las webs: quitar una y volver a marcarla no es un cambio.
   const comparable = (a: Ajustes) => JSON.stringify({ ...a, productosWeb: [...a.productosWeb].sort() });
   const cambia = !!form && !!guardados && comparable(form) !== comparable(guardados);
-  useGuardarEnBarra({ pendiente: cambia, guardando: guardar.isPending, guardar: () => guardar.mutate(form!), descartar: () => setForm(guardados!) });
+  // Lo mismo que admite el servidor: sin esto solo dice «Revisa los datos enviados.» y no marca el campo.
+  const errDescuento = form && (form.descuentoCents < 100 || form.descuentoCents > 100_000) ? 'Entre 1 y 1000' : null;
+  const errCondiciones = form && !/^\d{1,3}\.\d{1,3}$/.test(form.condiciones.trim()) ? 'La versión tiene el formato 1.0' : null;
+  useGuardarEnBarra({ pendiente: cambia, valido: !errDescuento && !errCondiciones, guardando: guardar.isPending, guardar: () => guardar.mutate(form!), descartar: () => setForm(guardados!) });
   const lista = q.data?.recomendaciones ?? [];
   // Con lo guardado y no con lo marcado: una casilla no cambia de sitio al pulsarla.
   const { webs, extras } = websDelCatalogo(q.data?.productos ?? [], guardados?.productosWeb ?? []);
@@ -133,7 +136,7 @@ export function AjustesRecomendaciones() {
           <Fila titulo="Programa activo" ayuda="Publica las condiciones en la web y muestra el enlace a los clientes que pueden participar. Al desactivarlo, los descuentos concedidos se conservan.">
             <Toggle checked={form.activo} onChange={(activo) => setForm({ ...form, activo })} label="Programa activo de recomendaciones" />
           </Fila>
-          <Fila titulo="Descuento" ayuda={form.desde ? 'En euros, sin IVA. Cambiarlo exige una versión nueva de las condiciones.' : 'En euros, sin IVA.'}>
+          <Fila titulo="Descuento" error={errDescuento} ayuda={form.desde ? 'En euros, sin IVA. Cambiarlo exige una versión nueva de las condiciones.' : 'En euros, sin IVA.'}>
             <input
               className="input tnum w-20 text-right"
               type="number"
@@ -141,6 +144,7 @@ export function AjustesRecomendaciones() {
               max={1000}
               step="0.01"
               aria-label="Descuento en euros, sin IVA"
+              aria-invalid={!!errDescuento}
               value={form.descuentoCents / 100}
               onChange={(e) => setForm({ ...form, descuentoCents: Math.round(Number(e.target.value) * 100) })}
             />
@@ -163,8 +167,8 @@ export function AjustesRecomendaciones() {
                 ))}
             </select>
           </Fila>
-          <Fila titulo="Versión de las condiciones" ayuda={form.desde ? `Vigentes desde el ${fecha(form.desde)}.` : 'La fecha es la de la primera activación.'}>
-            <input className="input w-20 text-right" aria-label="Versión de las condiciones" value={form.condiciones} onChange={(e) => setForm({ ...form, condiciones: e.target.value })} />
+          <Fila titulo="Versión de las condiciones" error={errCondiciones} ayuda={form.desde ? `Vigentes desde el ${fecha(form.desde)}.` : 'La fecha es la de la primera activación.'}>
+            <input className="input w-20 text-right" aria-label="Versión de las condiciones" aria-invalid={!!errCondiciones} value={form.condiciones} onChange={(e) => setForm({ ...form, condiciones: e.target.value })} />
             <span className="w-8" />
           </Fila>
           <fieldset className="px-4 py-3">
