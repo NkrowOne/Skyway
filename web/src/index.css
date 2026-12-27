@@ -8,49 +8,187 @@
  * de Google Fonts ni CDN: la CSP solo permite fuentes propias.
  */
 
-:root {
-  /*
-   * «La noche de Nubimio»: el oscuro de la web de Nubimio llevado al panel.
-   * Los mismos valores están en tailwind.config.js (para las clases con
-   * opacidad); `npm run check:contrast` comprueba que coinciden y mide cada
-   * par de texto y fondo. Razones y ratios en docs/DISENO.md.
-   */
-  --color-bg: #131928;
-  --color-surface: #1b2234;
-  --color-surface-2: #242c41;
-  --color-surface-3: #2e3750;
-  --color-line: #2d364b;
-  --color-line-2: #3f4a63;
-  --color-txt: #f4f4f7;
-  --color-sub: #a7aebe;
-  --color-subtle: #8b93a6;
-  /* La acción es clara (papel) con tinta encima; el acento sobre oscuro, cian aclarado. */
-  --color-acc: #f4f4f7;
-  --color-acc-soft: #8ad9ec;
-  --color-ok: #54c57a;
-  --color-warn: #ebb143;
-  --color-err: #ff7a6e;
-  --color-info: #8ad9ec;
-  /* Cian de marca: guion del logo, foco y «aquí estás». Nunca texto ni relleno grande. */
-  --color-cursor: #0bb5d8;
-  /*
-   * Serie categórica de las gráficas. Escalonada en luminosidad (Δ≈0.10 entre
-   * series consecutivas) para que se distingan también en escala de grises y
-   * con daltonismo, no solo por tono. Cada magnitud tiene su color fijo en
-   * toda la aplicación: la CPU es siempre chart-1, la memoria siempre chart-2.
-   */
+/*
+ * Los dos aspectos del panel. Cada color se escribe una vez por aspecto, en
+ * componentes RGB, y de ahí salen las clases de Tailwind (con opacidad) y las
+ * variables `--color-*` del CSS propio. Claro: el papel de Nubimio, como el
+ * panel de la web y el Área de clientes. Noche: el menú y la consola siempre, y
+ * todo el panel si la persona elige el aspecto oscuro. Razones en docs/DISENO.md.
+ */
+:root,
+[data-tema='claro'] {
+  --c-bg: 244 244 247; /* #f4f4f7 */
+  --c-surface: 255 255 255; /* #ffffff */
+  --c-surface-2: 238 240 244; /* #eef0f4 */
+  --c-surface-3: 225 228 236; /* #e1e4ec */
+  --c-line: 223 226 233; /* #dfe2e9 */
+  --c-line-2: 201 205 215; /* #c9cdd7 */
+  --c-txt: 19 25 40; /* #131928 */
+  --c-sub: 75 82 100; /* #4b5264 */
+  --c-subtle: 95 102 118; /* #5f6676 */
+  --c-ficha: 122 129 147; /* #7a8193 */
+  --c-acc: 19 25 40; /* #131928 */
+  --c-acc-encima: 42 51 73; /* #2a3349 */
+  --c-acc-soft: 19 25 40; /* #131928 */
+  --c-ok: 10 110 68; /* #0a6e44 */
+  --c-warn: 138 79 0; /* #8a4f00 */
+  --c-err: 180 35 24; /* #b42318 */
+  --c-info: 31 79 163; /* #1f4fa3 */
+  --c-ok-fondo: 227 243 234; /* #e3f3ea */
+  --c-warn-fondo: 252 240 220; /* #fcf0dc */
+  --c-err-fondo: 253 236 235; /* #fdeceb */
+  --c-info-fondo: 228 237 251; /* #e4edfb */
+  --c-neutro-fondo: 233 234 240; /* #e9eaf0 */
+  /* El icono de un estado, más vivo que su palabra: es lo que se ve de lejos. */
+  --c-ok-vivo: 14 138 82; /* #0e8a52 */
+  --c-warn-vivo: 196 106 0; /* #c46a00 */
+  --c-err-vivo: 217 45 32; /* #d92d20 */
+  --c-info-vivo: 37 99 235; /* #2563eb */
+  --c-term: 13 18 32; /* #0d1220 */
+  --c-term-2: 19 25 40; /* #131928 */
+  --c-cursor: 11 181 216; /* #0bb5d8 */
+  --c-foco: 19 25 40; /* #131928: el cian no llega a 3:1 sobre el papel */
+  --c-sombra: 19 25 40;
+  --logo-propio: 42%; /* cuánto conserva un logotipo de su color aclarado */
+  color-scheme: light;
+}
+[data-tema='noche'],
+[data-tema='skyway'],
+.bg-term {
+  --c-bg: 19 25 40; /* #131928 */
+  --c-surface: 27 34 52; /* #1b2234 */
+  --c-surface-2: 36 44 65; /* #242c41 */
+  --c-surface-3: 46 55 80; /* #2e3750 */
+  --c-line: 45 54 75; /* #2d364b */
+  --c-line-2: 63 74 99; /* #3f4a63 */
+  --c-txt: 244 244 247; /* #f4f4f7 */
+  --c-sub: 167 174 190; /* #a7aebe */
+  --c-subtle: 139 147 166; /* #8b93a6 */
+  --c-ficha: 113 124 154; /* #717c9a */
+  --c-acc: 244 244 247; /* #f4f4f7 */
+  --c-acc-encima: 255 255 255; /* #ffffff */
+  --c-acc-soft: 138 217 236; /* #8ad9ec */
+  --c-ok: 84 197 122; /* #54c57a */
+  --c-warn: 235 177 67; /* #ebb143 */
+  --c-err: 255 122 110; /* #ff7a6e */
+  --c-info: 138 217 236; /* #8ad9ec */
+  --c-ok-fondo: 35 57 62; /* #23393e */
+  --c-warn-fondo: 56 54 54; /* #383636 */
+  --c-err-fondo: 59 46 60; /* #3b2e3c */
+  --c-info-fondo: 43 60 78; /* #2b3c4e */
+  --c-neutro-fondo: 47 54 71; /* #2f3647 */
+  --c-ok-vivo: 84 197 122; /* #54c57a */
+  --c-warn-vivo: 235 177 67; /* #ebb143 */
+  --c-err-vivo: 255 122 110; /* #ff7a6e */
+  --c-info-vivo: 138 217 236; /* #8ad9ec */
+  --c-term: 13 18 32; /* #0d1220 */
+  --c-term-2: 19 25 40; /* #131928 */
+  --c-foco: 11 181 216; /* #0bb5d8 */
+  --c-cursor: 11 181 216; /* #0bb5d8 */
+  --c-sombra: 0 0 0;
+  --logo-propio: 100%;
+  color-scheme: dark;
   --color-chart-1: #0bb5d8; /* CPU / carga: el cian de marca, que sobre la noche da 7,2:1 */
   --color-chart-2: oklch(68.9% 0.150 352); /* memoria */
   --color-chart-3: oklch(72.7% 0.145 152); /* red · descarga */
   --color-chart-4: oklch(81.3% 0.105 296); /* red · subida */
   --color-chart-5: oklch(86.1% 0.130 80); /* disco */
   --color-chart-6: oklch(89.4% 0.090 196); /* libre */
+}
+/*
+ * El azul de Skyway: el menú y la barra superior, más hondo en el aspecto oscuro.
+ * Es lo que lo distingue de un vistazo del panel de Nubimio (de noche) y de
+ * Mailway (verde). No se usa en botones, estados ni enlaces.
+ */
+[data-tema='skyway'] {
+  --c-bg: 44 66 114; /* #2c4272 */
+  --c-surface: 55 78 128; /* #374e80 */
+  --c-surface-2: 59 83 134; /* #3b5386 */
+  --c-surface-3: 84 105 154; /* #54699a */
+  --c-line: 66 88 138; /* #42588a */
+  --c-line-2: 106 127 174; /* #6a7fae */
+  --c-txt: 255 255 255; /* #ffffff */
+  --c-sub: 213 220 236; /* #d5dcec */
+  --c-subtle: 184 196 222; /* #b8c4de */
+}
+[data-tema='noche'] [data-tema='skyway'] {
+  --c-bg: 33 50 90; /* #21325a */
+  --c-surface: 42 60 103; /* #2a3c67 */
+  --c-surface-2: 50 69 113; /* #324571 */
+  --c-surface-3: 70 90 136; /* #465a88 */
+  --c-line: 53 71 111; /* #35476f */
+  --c-line-2: 90 108 150; /* #5a6c96 */
+  --c-txt: 255 255 255; /* #ffffff */
+  --c-sub: 205 213 232; /* #cdd5e8 */
+  --c-subtle: 169 181 210; /* #a9b5d2 */
+}
+:root,
+[data-tema],
+.bg-term {
+  --color-bg: rgb(var(--c-bg));
+  --color-surface: rgb(var(--c-surface));
+  --color-surface-2: rgb(var(--c-surface-2));
+  --color-surface-3: rgb(var(--c-surface-3));
+  --color-line: rgb(var(--c-line));
+  --color-line-2: rgb(var(--c-line-2));
+  --color-txt: rgb(var(--c-txt));
+  --color-sub: rgb(var(--c-sub));
+  --color-subtle: rgb(var(--c-subtle));
+  --color-ficha: rgb(var(--c-ficha));
+  --color-acc: rgb(var(--c-acc));
+  --color-acc-encima: rgb(var(--c-acc-encima));
+  --color-acc-soft: rgb(var(--c-acc-soft));
+  --color-ok: rgb(var(--c-ok));
+  --color-warn: rgb(var(--c-warn));
+  --color-err: rgb(var(--c-err));
+  --color-info: rgb(var(--c-info));
+  --color-ok-fondo: rgb(var(--c-ok-fondo));
+  --color-warn-fondo: rgb(var(--c-warn-fondo));
+  --color-err-fondo: rgb(var(--c-err-fondo));
+  --color-info-fondo: rgb(var(--c-info-fondo));
+  --color-neutro-fondo: rgb(var(--c-neutro-fondo));
+  --color-term: rgb(var(--c-term));
+  --color-term-2: rgb(var(--c-term-2));
+  --color-cursor: rgb(var(--c-cursor));
+  --color-foco: rgb(var(--c-foco));
+  --color-sombra: var(--c-sombra);
+}
+/* Hasta que el panel elige el aspecto, el fondo del dispositivo: nunca un destello blanco de noche. */
+:root:not([data-tema]) {
+  color-scheme: light dark;
+}
+:root:not([data-tema]) body {
+  background: Canvas;
+}
+/* Una zona de noche dentro del claro (menú, consola) no hereda la tinta de fuera. */
+@layer base {
+  /* Un enlace se distingue por la raya, no solo por el color, como en la web de Nubimio. */
+  [data-tema='claro'] a.text-acc-soft,
+  [data-tema='claro'] button.text-acc-soft {
+    text-decoration: underline;
+    text-decoration-color: var(--color-line-2);
+    text-underline-offset: 0.2em;
+  }
+  [data-tema],
+  .bg-term {
+    color: var(--color-txt);
+  }
+}
 
-  /* Color de las sombras: un negro con alfa, declarado una vez. */
-  --color-sombra: 0 0 0;
-
-  --color-term: #0d1220;
-  --color-term-2: #131928;
+:root {
+  /*
+   * Serie categórica de las gráficas. Escalonada en luminosidad (Δ≈0.10 entre
+   * series consecutivas) para que se distingan también en escala de grises y
+   * con daltonismo, no solo por tono. Cada magnitud tiene su color fijo en
+   * toda la aplicación: la CPU es siempre chart-1, la memoria siempre chart-2.
+   * En claro van más hondas: cada trazo llega a 3:1 sobre la hoja blanca.
+   */
+  --color-chart-1: #0a84a0; /* CPU / carga */
+  --color-chart-2: oklch(55% 0.170 352); /* memoria */
+  --color-chart-3: oklch(53% 0.130 152); /* red · descarga */
+  --color-chart-4: oklch(60% 0.140 296); /* red · subida */
+  --color-chart-5: oklch(64% 0.130 66); /* disco */
+  --color-chart-6: oklch(65% 0.080 196); /* libre */
 
   /*
    * Escala de duración. Antes había quince valores sueltos entre 0,13 s y
@@ -150,12 +288,12 @@ summary,
   scrollbar-color: var(--color-line-2) transparent;
 }
 *::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 0.5rem;
+  height: 0.5rem;
 }
 *::-webkit-scrollbar-thumb {
   background: var(--color-line-2);
-  border-radius: 4px;
+  border-radius: 0.25rem;
 }
 *::-webkit-scrollbar-track {
   background: transparent;
@@ -175,7 +313,7 @@ summary,
 input,
 textarea,
 select {
-  scroll-margin-block: 96px;
+  scroll-margin-block: 6rem;
 }
 
 @media (pointer: coarse) {
@@ -188,13 +326,13 @@ select {
   input:not([type='checkbox']):not([type='radio']),
   select:not([hidden]):not([aria-hidden='true']),
   textarea:not([hidden]):not([aria-hidden='true']) {
-    font-size: 16px;
+    font-size: 1rem;
   }
 }
 
-/* Foco visible en todo lo interactivo: anillo de 2px en el cian de marca (7,2:1 sobre la noche). */
+/* Foco visible en todo lo interactivo: anillo de 2px, tinta sobre el papel y cian sobre la noche. */
 :focus-visible {
-  outline: 2px solid var(--color-cursor);
+  outline: 2px solid var(--color-foco);
   outline-offset: 2px;
 }
 
@@ -431,7 +569,7 @@ details > summary::-webkit-details-marker {
   min-height: 0;
   overflow: hidden;
   margin: -24px;
-  padding: 24px;
+  padding: 1.5rem;
 }
 .toast-shell.toast-shell-closing {
   grid-template-rows: 0fr;
@@ -847,7 +985,7 @@ details[open] > .details-body {
  */
 @layer components {
   .input {
-    @apply h-9 w-full rounded-lg border border-line bg-bg px-3 text-sm text-txt placeholder-subtle outline-none transition-[border-color,box-shadow] duration-[--dur-1];
+    @apply h-campo w-full rounded-lg border border-ficha bg-surface px-[--relleno-campo] text-campo text-txt placeholder-subtle outline-none transition-[border-color,box-shadow] duration-[--dur-1];
   }
   /*
    * Valor tapado sobre un campo de texto normal (ver VariablesTab): evita
@@ -861,12 +999,21 @@ details[open] > .details-body {
   select[multiple].input {
     @apply h-auto py-2;
   }
+  /* La flecha del sistema se pega al borde y cambia en cada navegador: una propia, con su aire. */
+  select.input:not([multiple]) {
+    appearance: none;
+    padding-right: 2.25rem;
+    background-image: linear-gradient(45deg, transparent 50%, var(--color-sub) 50%), linear-gradient(135deg, var(--color-sub) 50%, transparent 50%);
+    background-position: right 1.1rem center, right 0.8rem center;
+    background-size: 0.3rem 0.3rem;
+    background-repeat: no-repeat;
+  }
   .input:hover:not(:focus) {
-    border-color: var(--color-line-2);
+    border-color: var(--color-subtle);
   }
   .input:focus {
-    border-color: var(--color-cursor);
-    outline: 2px solid color-mix(in oklab, var(--color-cursor) 35%, transparent);
+    border-color: var(--color-foco);
+    outline: 2px solid color-mix(in oklab, var(--color-cursor) 45%, transparent);
     outline-offset: 0;
   }
   /*
@@ -906,34 +1053,23 @@ details[open] > .details-body {
   }
 
   /*
-   * La tarjeta se apoya sobre la rejilla del fondo, así que necesita despegarse
-   * de ella: superficie opaca, borde nítido y una sombra corta. Neutra, no del
-   * color de marca —una sombra teñida era justo lo que sobraba antes—: aquí
-   * solo sirve para separar el panel del papel.
+   * La tarjeta: una hoja sobre el papel. Se separa por el tono y un filo fino, sin
+   * sombra: borde y sombra a la vez, en cada bloque, es lo que la hacía pesada.
    */
   .card {
     @apply rounded-xl border border-line bg-surface;
-    box-shadow:
-      0 1px 2px rgb(var(--color-sombra) / 0.32),
-      0 12px 28px -20px rgb(var(--color-sombra) / 0.7);
   }
 
-  /* Tarjeta interactiva: borde de marca + lift + sombra tintada al pasar; asiento al pulsar. */
+  /* Tarjeta que se abre: al pasar, el filo se marca y la hoja se levanta un poco. */
   .card-hover {
     transition:
-      border-color var(--dur-2) var(--ease-out),
-      box-shadow var(--dur-2) var(--ease-out),
-      transform var(--dur-2) var(--ease-out);
+      border-color var(--dur-1) var(--ease-out),
+      box-shadow var(--dur-2) var(--ease-out);
   }
-  /* Al pasar por encima, la tarjeta sube un pelo: el borde se aclara y la
-     sombra se alarga. Un solo gesto, no cuatro cosas cambiando a la vez. */
   @media (hover: hover) and (pointer: fine) {
     .card-hover:hover {
       border-color: var(--color-line-2);
-      transform: translateY(-1px);
-      box-shadow:
-        0 1px 2px rgb(var(--color-sombra) / 0.32),
-        0 18px 36px -22px rgb(var(--color-sombra) / 0.85);
+      box-shadow: 0 6px 20px -10px rgb(var(--color-sombra) / 0.22);
     }
   }
   .card-hover:active {
@@ -976,6 +1112,14 @@ details[open] > .details-body {
    */
   .eyebrow {
     @apply text-xs font-medium;
+  }
+
+  /* El menú que no cabe entero: sin barra, una sombra dice que hay más; al llegar al final, el fondo la tapa. */
+  .menu-lateral {
+    scrollbar-width: none;
+    background:
+      linear-gradient(to top, rgb(var(--c-bg)) 50%, transparent) bottom / 100% 2rem no-repeat local,
+      linear-gradient(to top, rgb(0 0 0 / 0.35), transparent) bottom / 100% 1rem no-repeat scroll;
   }
 
   .kbd {

@@ -55,9 +55,11 @@ import {
   createWorkspaceRow,
   getService,
   getSubscription,
+  pausasDeCuota,
   getWorkspace,
   initDb,
   insertApiToken,
+  insertMailwayLink,
   insertPortalKey,
   listDeployments,
   listInvoices,
@@ -200,8 +202,8 @@ describe('termina ahora', () => {
     expect([ia.status, JSON.stringify(ia.json)]).toEqual([403, expect.stringContaining('El contrato de la cuenta ha terminado.')]);
     expect((await pedir('POST', `/api/workspaces/${c.ws.id}/keys`, admin(), { name: 'otra' })).json.code).toBe('contract_ended');
     const [aviso] = correos(c, 'legal_fin_contrato');
-    expect(aviso.paragraphs[0]).toContain('Desde entonces, tu web ya no está publicada, el acceso a tus buzones está cerrado y tus claves de IA ya no funcionan. No hemos borrado nada.');
-    expect(aviso.paragraphs[2]).toContain('La copia no incluye los mensajes de tus buzones.');
+    expect(aviso.paragraphs[1]).toContain('Desde entonces, tu web ya no está publicada, el acceso a tus buzones está cerrado y tus claves de IA ya no funcionan. No hemos borrado nada.');
+    expect(aviso.paragraphs[3]).toContain('La copia no incluye los mensajes de tus buzones.');
   });
 
   it('nada la vuelve a poner en marcha: ni un despliegue, ni el titular, ni pagar lo que debía', async () => {
@@ -345,7 +347,7 @@ describe('termina en una fecha', () => {
     const r = await fin(c, '2028-01-25');
     // El último instante del 25 de enero en Madrid.
     expect([r.status, r.json]).toEqual([200, { finAt: Date.UTC(2028, 0, 25, 23) - 1, avisado: true, previsto: true }]);
-    expect(correos(c, 'legal_fin_previsto')[0].paragraphs[0]).toBe('Los servicios de tu cuenta terminarán el 25 de enero de 2028. Hasta ese día, tu web y tu correo seguirán activos.');
+    expect(correos(c, 'legal_fin_previsto')[0].paragraphs[1]).toBe('Los servicios de tu cuenta terminarán el 25 de enero de 2028. Hasta ese día, tu web y tu correo seguirán activos.');
     expect(await area(c)).toMatchObject({ at: r.json.finAt, ended: false });
     expect(await ficha(c)).toMatchObject({ finContrato: null, finPrevisto: r.json.finAt, finMaximo: '2029-01-09', pagadoHasta: '2028-01-25', anualidades: [{ venceAt: new Date(2028, 0, 26).getTime(), anualCents: 3900, facturada: null }] });
     vi.setSystemTime(Date.UTC(2028, 0, 25, 22, 50));
@@ -355,7 +357,7 @@ describe('termina en una fecha', () => {
     await tareas();
     expect(estado(c)).toEqual(RETIRADO);
     expect(finDeContrato(c.ws.id)).toBe(r.json.finAt);
-    expect(correos(c, 'legal_fin_contrato')[0].paragraphs[0]).toContain('han terminado el 25 de enero de 2028');
+    expect(correos(c, 'legal_fin_contrato')[0].paragraphs[1]).toContain('han terminado el 25 de enero de 2028');
     // La anualidad que vencía al día siguiente no se cobra.
     expect(getSubscription(anual)!.status).toBe('cancelled');
     vi.setSystemTime(Date.UTC(2028, 1, 1, 10));
@@ -610,7 +612,8 @@ describe('deshacer', () => {
   it('después devuelve la web, el correo, el plan y las cuotas, y solo cobra desde entonces', async () => {
     const c = await cuenta();
     const pausada = c.cuota(700, 'monthly');
-    negocioRun("UPDATE workspace_subscriptions SET status = 'paused', paused_by = 'manual' WHERE id = ?", pausada);
+    negocioRun("UPDATE workspace_subscriptions SET status = 'paused', paused_by = 'manual', status_changed_at = ? WHERE id = ?", Date.now() - 9 * DIA, pausada);
+    const pausadaEl = getSubscription(pausada)!.status_changed_at;
     await fin(c);
     await tareas();
     vi.setSystemTime(Date.now() + 5 * DIA);
@@ -618,8 +621,11 @@ describe('deshacer', () => {
     expect([r.status, r.json]).toEqual([200, { cuotas: 2, avisado: true }]);
     await tareas();
     expect(estado(c)).toEqual(EN_MARCHA);
-    expect(getSubscription(pausada)).toMatchObject({ status: 'paused', paused_by: 'manual' });
+    expect(getSubscription(pausada)).toMatchObject({ status: 'paused', paused_by: 'manual', status_changed_at: pausadaEl });
     expect(getSubscription(c.mensual)!.status_changed_at).toBeGreaterThan(Date.now() - DIA);
+    // Los días sin contrato no se facturan; los de antes, sí.
+    expect(pausasDeCuota(c.mensual)).toEqual([{ desde: expect.any(Number), hasta: getSubscription(c.mensual)!.status_changed_at }]);
+    expect(pausasDeCuota(pausada)).toEqual([]);
     expect(finDeContrato(c.ws.id)).toBeNull();
     expect(correos(c, 'legal_fin_anulado')).toHaveLength(1);
   });
@@ -845,17 +851,98 @@ describe('recepción del correo', () => {
     expect(error()).toBeNull();
   });
 
-  it('si el motor falla, lo repite Mailway: Skyway no vuelve a pedirlo', async () => {
+  it('si el motor falla, conserva la recepción pendiente hasta confirmar su aplicación', async () => {
     const c = await cuenta();
     await fin(c);
     await tareas();
     mw.fallarRecepcion = true;
     await pasar(31);
-    expect(await ficha(c)).toMatchObject({ recepcion: { aplicada: true } });
+    expect(await ficha(c)).toMatchObject({ recepcion: { aplicada: false } });
+    expect((await area(c)).mailClosedAt).toBeNull();
     const pedidas = () => mw.calls.filter((x) => x.method === 'PATCH' && x.path === `/api/clients/${c.correoWs.id}`).length;
     const antes = pedidas();
     await tareas();
-    expect(pedidas()).toBe(antes);
+    expect(pedidas()).toBeGreaterThan(antes);
+    mw.fallarRecepcion = false;
+    await tareas();
+    expect(await ficha(c)).toMatchObject({ recepcion: { aplicada: true } });
+    expect((await area(c)).mailClosedAt).not.toBeNull();
+    const terminadas = pedidas();
+    await tareas();
+    expect(pedidas()).toBe(terminadas);
+  });
+
+  it('no termina la reactivación de un contrato mientras falte reabrir la recepción en el motor', async () => {
+    const c = await cuenta();
+    await fin(c);
+    await tareas();
+    await recepcion(c, true);
+    await tareas();
+    mw.fallarRecepcion = true;
+    await deshacer(c);
+    await tareas();
+    expect(c.correoWs.suspended).toBe(false); // guardado, no confirmado del todo
+    const fila = () => negocioGet<{ correo_hecho: number; correo_clientes: string }>('SELECT correo_hecho, correo_clientes FROM cortes_impago WHERE workspace_id = ?', c.ws.id);
+    expect(fila()).toMatchObject({ correo_hecho: 0 });
+    expect(fila()?.correo_clientes).toContain(c.correoWs.id);
+    expect(correos(c, 'legal_fin_anulado')[0].paragraphs.join(' ')).not.toContain('unos minutos');
+    mw.fallarRecepcion = false;
+    await tareas();
+    expect(fila()).toBeUndefined();
+    expect(estado(c)).toEqual(EN_MARCHA);
+  });
+
+  it('con Mailway desconectado no confirma la suspensión de correo conocido, pero una cuenta sin correo no bloquea el corte', async () => {
+    const c = await cuenta();
+    const sinCorreo = await cuenta();
+    mw.clients.splice(mw.clients.findIndex((x) => x.id === sinCorreo.correoWs.id), 1);
+    const proyecto = negocioGet<{ id: string }>('SELECT id FROM projects WHERE workspace_id = ?', c.ws.id)!;
+    insertMailwayLink({ project_id: proyecto.id, client_id: c.correoWs.id, client_name: c.correoWs.name, created_by: null });
+    const hecho = (id: string) => negocioGet<{ correo_hecho: number }>('SELECT correo_hecho FROM cortes_impago WHERE workspace_id = ?', id)?.correo_hecho;
+    setSetting(MAILWAY_SETTING.baseUrl, null);
+    try {
+      await fin(c);
+      await fin(sinCorreo);
+      await tareas();
+      expect(hecho(c.ws.id)).toBe(0);
+      expect(c.correoWs.suspended).toBe(false);
+      expect(hecho(sinCorreo.ws.id)).toBe(1);
+    } finally {
+      setSetting(MAILWAY_SETTING.baseUrl, MW_BASE);
+    }
+    await tareas();
+    expect(hecho(c.ws.id)).toBe(1);
+    expect(c.correoWs.suspended).toBe(true);
+  });
+
+  it('una respuesta de intermediario no confirma que el cliente de correo haya desaparecido', async () => {
+    const c = await cuenta();
+    await fin(c);
+    await tareas();
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (init?.method === 'PATCH' && url.pathname === `/api/clients/${c.correoWs.id}`) return new Response('Not found', { status: 404 });
+      return fakeFetch(input, init);
+    }));
+    try {
+      await recepcion(c, true);
+      await tareas();
+      expect(await ficha(c)).toMatchObject({ recepcion: { aplicada: false } });
+    } finally { vi.stubGlobal('fetch', vi.fn(fakeFetch)); }
+    await tareas();
+    expect(await ficha(c)).toMatchObject({ recepcion: { aplicada: true } });
+  });
+
+  it('reactiva con un Mailway anterior que no permite cerrar la recepción', async () => {
+    mw.recepcionSoportada = false;
+    vi.setSystemTime(Date.now() + 6 * 60_000);
+    const c = await cuenta();
+    await fin(c);
+    await tareas();
+    await deshacer(c);
+    await tareas();
+    expect(estado(c)).toEqual(EN_MARCHA);
+    expect(negocioGet('SELECT 1 FROM cortes_impago WHERE workspace_id = ?', c.ws.id)).toBeUndefined();
   });
 
   it('un cliente eliminado en Mailway no la deja pendiente para siempre', async () => {

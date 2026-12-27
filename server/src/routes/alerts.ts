@@ -1,6 +1,7 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { destinoDeAlerta } from '../alertasdestino';
+import { enNubimio } from '../enlacenubimio';
 import { nombreDeAlerta } from '../alertasnombre';
 import { canAccessProject, currentUser, requireAuth } from '../auth';
 import {
@@ -12,7 +13,9 @@ import {
   markAlertsRead,
   resolveAlert,
 } from '../db';
-import { UserRow } from '../types';
+import { esFalloDelServidor } from '../deploy/diagnose';
+import { AVISOS_DE_TOKEN, conToken, exigeSesion } from '../sinsesion';
+import { AlertRow, UserRow } from '../types';
 
 /**
  * undefined = sin restricción (admin); lista = solo esos proyectos. Replica la
@@ -30,6 +33,16 @@ function alertScope(user: UserRow): string[] | undefined {
   return [...ids];
 }
 
+/**
+ * Lo que lee quien no administra: un fallo del servidor, sin Docker ni órdenes
+ * del host. La administración ve la alerta entera.
+ */
+function paraElCliente(a: AlertRow): AlertRow & { reintentable?: false } {
+  if (a.type !== 'deploy_failed' || !esFalloDelServidor(a.message)) return a;
+  const proyecto = / Proyecto «.*$/.exec(a.message)?.[0] ?? '';
+  return { ...a, message: `No se ha podido publicar. Nubimio está revisando la incidencia.${proyecto}`, explanation: null, reintentable: false };
+}
+
 export async function alertRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('preHandler', requireAuth);
 
@@ -42,14 +55,18 @@ export async function alertRoutes(app: FastifyInstance): Promise<void> {
         open: z.enum(['true', 'false']).optional(),
       })
       .parse(req.query);
+    const visibles = listAlerts({ limit: query.limit, openOnly: query.open === 'true', projectIds });
     return {
-      alerts: listAlerts({ limit: query.limit, openOnly: query.open === 'true', projectIds }).map((a) => ({ ...a, nombre: nombreDeAlerta(a.type), enlace: destinoDeAlerta(a) })),
+      alerts: (user.role === 'admin' ? visibles : visibles.map(paraElCliente)).map((a) => {
+        const enlace = destinoDeAlerta(a);
+        return { ...a, nombre: nombreDeAlerta(a.type), enlace, enNubimio: user.role === 'admin' ? enNubimio(a.type, enlace, a.dedupe_key) : null };
+      }),
       unread: countUnreadAlerts(projectIds),
     };
   });
 
   app.post('/api/alerts/read-all', async (req) => {
-    markAlertsRead(alertScope(currentUser(req)!));
+    markAlertsRead(alertScope(currentUser(req)!), conToken(req) ? [...AVISOS_DE_TOKEN] : []);
     return { ok: true };
   });
 
@@ -61,6 +78,8 @@ export async function alertRoutes(app: FastifyInstance): Promise<void> {
     if (user.role !== 'admin' && (!alert.project_id || !canAccessProject(user, alert.project_id))) {
       return reply.code(403).send({ error: 'No tienes acceso a esta alerta' });
     }
+    // Lo que ha hecho un token no lo da por visto otro token.
+    if (conToken(req) && AVISOS_DE_TOKEN.has(alert.type)) return exigeSesion(reply, 'Cerrar este aviso');
     if (!resolveAlert(id)) return reply.code(404).send({ error: 'Alerta no encontrada o ya resuelta' });
     return { ok: true };
   });

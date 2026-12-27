@@ -7,6 +7,7 @@ import {
   loginBlocked,
   recordLoginFailure,
   requireSession,
+  revokeCurrentBrowserSession,
   setAuthCookie,
   signToken,
 } from '../auth';
@@ -116,7 +117,7 @@ function avisarRecuperacion(user: UserRow, remaining: number): void {
       saludoCorreo(user.workspace_id ? getWorkspace(user.workspace_id)?.name : null),
       'Se ha cambiado la contraseña de tu cuenta con un código de recuperación y se han cerrado las demás sesiones.',
       remaining === 1 ? 'Te queda 1 código de recuperación sin usar.' : `Te quedan ${remaining} códigos de recuperación sin usar.`,
-      '**Si no has sido tú**, recupera el acceso con otro de tus códigos o avisa a quien administra el servicio. Después, genera códigos nuevos en «Mi perfil» y revisa tus passkeys y tokens de API.',
+      '**Si no has sido tú**, recupera el acceso con otro de tus códigos o avisa a quien administra el servicio. Después, genera códigos nuevos en «Mi perfil» y revisa tus llaves de acceso y tokens de API.',
     ],
     details: [{ label: 'Usuario', value: user.email }],
   }).catch(() => undefined);
@@ -153,6 +154,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       { type: 'user', id: r.user.id, detail: `${r.purpose === 'invite' ? 'invitación' : 'restablecimiento'}: ${r.revocadas.tokens} tokens, ${r.revocadas.llaves} llaves de acceso y ${r.revocadas.codigos} códigos de recuperación revocados` },
       r.user.email,
     );
+    await cerrarSesionesDeCorreo(r.user.email);
     return { ok: true };
   });
 
@@ -270,6 +272,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/auth/logout', async (req, reply) => {
     const user = currentUser(req);
     audit(req, 'logout');
+    revokeCurrentBrowserSession(req);
     clearAuthCookie(reply);
     // Cuenta única: lo que se abrió en el correo con esta cuenta se cierra con
     // ella. Espera como mucho unos segundos y nunca impide salir.

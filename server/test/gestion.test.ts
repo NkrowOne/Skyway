@@ -428,6 +428,14 @@ describe('lista cerrada', () => {
     }
   });
 
+  it('la revisión completa de un alta se marca desde el panel', async () => {
+    expect(RUTAS_GESTION.has('POST /api/altas-web/:id/revisada')).toBe(true);
+    expect(RUTAS_GESTION.has('POST /api/altas-web/:id/maqueta')).toBe(true);
+    // Pasa la lista y llega al manejador: lo que falta es el alta, no el permiso.
+    const r = await call('POST', '/api/altas-web/no-existe/revisada', gestion(), {});
+    expect(r.json.code).toBe('not_found');
+  });
+
   it('todas las entradas de la lista son rutas registradas', () => {
     expect(RUTAS_GESTION.size).toBeGreaterThan(100);
     for (const ruta of RUTAS_GESTION) expect(registradas.has(ruta), ruta).toBe(true);
@@ -571,6 +579,19 @@ describe('lo que la clave no puede cambiar dentro de una ruta permitida', () => 
     const r = await call('PUT', '/api/portal-admin/settings', gestion(), { publicUrl: WEB, skywayUrl: 'https://skyway.nubimio.test/', brandName: 'Nubimio' });
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     expect(r.json).toMatchObject({ publicUrl: WEB, skywayUrl: 'https://skyway.nubimio.test', brandName: 'Nubimio' });
+  });
+
+  it('Área de clientes: el traslado automático de dominios se desactiva con la clave, pero no se activa', async () => {
+    const poner = (h: Record<string, string>, selfService: object) => call('PUT', '/api/portal-admin/settings', h, { selfService });
+    for (const k of ['transfers', 'transfersCom']) {
+      const r = await poner(gestion(), { mail: true, [k]: true });
+      expect([r.status, r.json.code], k).toEqual([403, 'gestion_session_required']);
+      expect((await poner(conSesion(adminCookie), { [k]: true })).json.selfService[k]).toBe(true);
+      // Repetir lo que ya está no lo activa: la pantalla envía los ajustes enteros.
+      expect((await poner(gestion(), { [k]: true })).status).toBe(200);
+      expect((await poner(gestion(), { [k]: false })).json.selfService[k]).toBe(false);
+    }
+    expect((await call('PUT', '/api/portal-admin/transfer-domains', gestion(), { dominio: 'algo.com', cuenta: 'ws' })).status).toBe(403);
   });
 
   it('tarifas de IA: márgenes sí, la fuente que descarga el servidor no', async () => {

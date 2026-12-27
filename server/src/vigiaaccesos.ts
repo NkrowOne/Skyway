@@ -68,12 +68,15 @@ function puertosDeServicios(): string[] {
   );
 }
 
+/** El de SFTP (contenedor `skyway-sftp`) se publica siempre, con los archivos de las webs apagados o no. */
+const puertoSftp = (): string => `${Number(process.env.SFTP_PORT) || 2222}/tcp`;
+
 /** La última lectura, comparada con lo esperado; null si aún no hay ninguna. */
 export function situacionAccesos(): SituacionAccesos | null {
   const guardada = getSetting(CLAVE);
   if (!guardada) return null;
   const { fecha, lectura } = JSON.parse(guardada) as { fecha: number; lectura: Lectura };
-  const esperados = new Set([...PUERTOS_ESPERADOS, ...(lectura.ssh?.puertos ?? [22]).map((p) => `${p}/tcp`), ...puertosDeServicios()]);
+  const esperados = new Set([...PUERTOS_ESPERADOS, puertoSftp(), ...(lectura.ssh?.puertos ?? [22]).map((p) => `${p}/tcp`), ...puertosDeServicios()]);
   return {
     fecha: new Date(fecha).toISOString(),
     ssh: lectura.ssh,

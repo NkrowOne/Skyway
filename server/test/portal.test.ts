@@ -279,7 +279,7 @@ describe('acceso por enlace de correo', () => {
     const token = new URL(correo.enviados[0].action!.url).searchParams.get('t')!;
     const r = await call('POST', '/api/portal/access/verify', portal(), { token });
     expect(r.status).toBe(200);
-    expect(r.json).toEqual({ user: { id: ownerA.id, email: ownerA.email, role: 'owner' }, workspace: { id: wsA.id, name: 'Cliente A' } });
+    expect(r.json).toEqual({ user: { id: ownerA.id, email: ownerA.email, role: 'owner' }, workspace: { id: wsA.id, name: 'Cliente A' }, epoch: ownerA.session_epoch });
     const otra = await call('POST', '/api/portal/access/verify', portal(), { token });
     expect(otra.status).toBe(401);
     expect(otra.json.code).toBe('invalid_token');
@@ -472,6 +472,32 @@ describe('resumen, facturas y datos de la cuenta', () => {
   it('el propietario de otra cuenta no puede tocar la de A', async () => {
     const r = await call('PATCH', `/api/portal/accounts/${wsA.id}/profile`, como(ownerB), { taxId: 'X' });
     expect(r.status).toBe(403);
+  });
+});
+
+describe('recomendaciones por correo (LSSI, art. 21)', () => {
+  const url = () => `/api/portal/accounts/${wsA.id}/offers`;
+  const recibe = async () => (await call('GET', `/api/portal/accounts/${wsA.id}/overview`, como(ownerA))).json.offers;
+
+  it('están desactivadas hasta que el cliente las activa, y quedan la fecha y quién', async () => {
+    expect(await recibe()).toEqual({ receive: false, rejected: false });
+    const r = await call('PUT', url(), como(ownerA, { 'x-portal-client-ip': '203.0.113.7' }), { receive: true });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(r.json.offers).toEqual({ receive: true });
+    const fecha = getWorkspace(wsA.id)!.offers_informed_at;
+    expect(fecha).toBeGreaterThan(0);
+    // Repetirlo no mueve la fecha del consentimiento.
+    await call('PUT', url(), como(ownerA), { receive: true });
+    expect(getWorkspace(wsA.id)!.offers_informed_at).toBe(fecha);
+    const apunte = listAudit({ limit: 20 }).find((a) => a.action === 'portal_offers_changed')!;
+    expect(apunte.actor).toContain(ownerA.email);
+  });
+
+  it('desactivarlas queda como «sin ofertas» y otro cliente no puede cambiarlas', async () => {
+    expect((await call('PUT', url(), como(ownerA), { receive: false })).json.offers).toEqual({ receive: false });
+    expect(getWorkspace(wsA.id)!.offers_rejected_at).toBeGreaterThan(0);
+    expect((await call('PUT', url(), como(ownerB), { receive: true })).status).toBe(403);
+    expect((await call('PUT', url(), como(ownerA), { receive: 'si' })).status).toBe(400);
   });
 });
 

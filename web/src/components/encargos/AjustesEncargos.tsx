@@ -11,7 +11,7 @@ import { EnLinea } from '../listas';
 const MAX_CONSTRUCCION = 50;
 const ESTADO_CLAVE: Record<ClaveEncargos['status'], { tone: 'ok' | 'neutral' | 'warn'; label: string }> = {
   active: { tone: 'ok', label: 'Activa' },
-  expired: { tone: 'warn', label: 'Caducada' },
+  expired: { tone: 'neutral', label: 'Caducada' },
   revoked: { tone: 'neutral', label: 'Revocada' },
 };
 

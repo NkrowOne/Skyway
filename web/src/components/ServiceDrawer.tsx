@@ -256,7 +256,7 @@ export default function ServiceDrawer({
    * lienzo en 64px. Como la preferencia se guarda, bastaba haberlo ensanchado
    * una vez en un monitor grande para encontrárselo así en el portátil.
    */
-  const targetWidth = wide ? 'min(840px, 62vw)' : 'min(600px, 50vw, calc(100vw - 64px))';
+  const targetWidth = wide ? 'min(52.5rem, 62vw)' : 'min(37.5rem, 50vw, calc(100vw - 4rem))';
   const asideStyle = fullscreen ? undefined : { width: entered && !closing ? targetWidth : 0 };
 
   /*
@@ -306,7 +306,7 @@ export default function ServiceDrawer({
         {barraDeCierre}
         <div className="border-b border-line p-5">
           <div className="flex items-center gap-3">
-            <Skeleton className="h-[38px] w-[38px] rounded-[10px]" />
+            <Skeleton className="h-[2.375rem] w-[2.375rem] rounded-[10px]" />
             <div>
               <Skeleton className="h-4 w-36" />
               <Skeleton className="mt-1.5 h-3 w-52" />
@@ -403,7 +403,6 @@ export default function ServiceDrawer({
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="truncate text-base font-semibold">{service.name}</h2>
                 <StatusBadge
-                  pill
                   tone={status.tone}
                   label={status.label}
                   pulse={status.pulse}
@@ -411,10 +410,7 @@ export default function ServiceDrawer({
                   replicas={replicas}
                 />
                 {activeDeployment && (
-                  <span className="badge-in inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-warn/35 bg-warn/[.1] px-2 py-0.5 text-xs font-medium text-warn">
-                    <span className="pulse-soft h-[5px] w-[5px] rounded-full bg-warn" />
-                    {DEPLOY_STATUS_LABEL[activeDeployment.status]}
-                  </span>
+                  <StatusBadge tone="info" pulse className="badge-in" label={DEPLOY_STATUS_LABEL[activeDeployment.status]} />
                 )}
               </div>
               {/* Si no caben en una línea bajan a la siguiente; una rama o un host muy largos se recortan. */}
@@ -539,7 +535,7 @@ export default function ServiceDrawer({
               // forma de abrir el sitio desde el panel y ahí no estaba.
               className={cx(
                 'inline-flex min-w-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-sub transition-colors duration-150 hover:bg-surface2 hover:text-txt',
-                fullscreen ? 'h-11 w-full border border-line' : 'ml-auto max-w-[190px]',
+                fullscreen ? 'h-11 w-full border border-line' : 'ml-auto max-w-[11.875rem]',
               )}
               title={`Abrir ${domain}`}
             >

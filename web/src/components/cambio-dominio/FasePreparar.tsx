@@ -3,13 +3,13 @@ import { useMutation } from '@tanstack/react-query';
 import { Download, RefreshCw } from 'lucide-react';
 import { cambioDominioApi, contar, enumerar, MigracionSkyway, servirTambien, WebhookEnRiesgo } from '../../cambioDominio';
 import { copyToClipboard } from '../../utils';
-import { Button, Chip, ConfirmModal, Modal, useToast } from '../ui';
+import { Button, ConfirmModal, Modal, StatusBadge, useToast } from '../ui';
 import { Aviso, Avisos, AvisosWebhooks, Bloque, Condicion } from './comunes';
 import ServiciosCambio from './ServiciosCambio';
 
 const DNS_CHIP = {
   ok: { tone: 'ok', label: 'Apunta a este servidor' },
-  pendiente: { tone: 'warn', label: 'Pendiente' },
+  pendiente: { tone: 'warn', label: 'Pendiente de DNS' },
   desconocido: { tone: 'neutral', label: 'Sin comprobar' },
 } as const;
 
@@ -131,7 +131,7 @@ export default function FasePreparar({
             <a
               href={cambioDominioApi.ficheroDeZonaUrl(projectId, m.id)}
               download
-              className="press inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-surface2 px-2.5 text-xs font-medium text-txt hover:border-line2 hover:bg-surface3"
+              className="press inline-flex h-mini items-center gap-1.5 rounded-lg border border-line bg-surface2 px-2.5 text-xs font-medium text-txt hover:border-line2 hover:bg-surface3"
             >
               <Download size={13} aria-hidden /> Descargar fichero de zona
             </a>
@@ -149,9 +149,7 @@ export default function FasePreparar({
                 {/* Sin comprobar: por qué (el proxy de Cloudflare, un DNS que no responde) y qué hacer. */}
                 {h.dns === 'desconocido' && h.detalle && <span className="mt-0.5 block text-xs text-sub">{h.detalle}</span>}
               </span>
-              <Chip tone={DNS_CHIP[h.dns].tone} size="sm" dot>
-                {DNS_CHIP[h.dns].label}
-              </Chip>
+              <StatusBadge tone={DNS_CHIP[h.dns].tone} size="sm" label={DNS_CHIP[h.dns].label} />
             </li>
           ))}
           {correo && (
@@ -159,9 +157,7 @@ export default function FasePreparar({
               <span className="min-w-0 text-sm text-sub">
                 Correo de <span className="font-mono text-txt">{m.toDomain}</span> (MX, SPF, DKIM y verificación)
               </span>
-              <Chip tone={correo.compuertas.find((c) => c.id === 'dns')?.ok ? 'ok' : 'warn'} size="sm" dot>
-                {correo.compuertas.find((c) => c.id === 'dns')?.ok ? 'Completo' : 'Pendiente'}
-              </Chip>
+              <StatusBadge tone={correo.compuertas.find((c) => c.id === 'dns')?.ok ? 'ok' : 'warn'} size="sm" label={correo.compuertas.find((c) => c.id === 'dns')?.ok ? 'Completo' : 'Pendiente de DNS'} />
             </li>
           )}
           {nuevos.length === 0 && !correo && <li className="py-1.5 text-sm text-subtle">No hay registros que crear.</li>}
@@ -170,7 +166,7 @@ export default function FasePreparar({
           {correo?.hacia.cloudflare
             ? 'Registros del correo creados en Cloudflare. '
             : 'Añade estos registros en tu proveedor de DNS: el fichero de zona los incluye todos. '}
-          {nuevos.length > 0 && 'Los registros de la web van comentados: elimina antes el registro anterior de cada nombre, si existe.'}
+          {nuevos.length > 0 && 'Los registros de la web están comentados: elimina antes el registro anterior de cada nombre, si existe.'}
         </p>
         {otroProveedor && correo && (
           <Aviso tono="warn" className="mt-2">
@@ -179,7 +175,7 @@ export default function FasePreparar({
               servidor
               {correo.hacia.cloudflare
                 ? '.'
-                : ': en el fichero de zona va comentado, porque importarlo lo añadiría al actual en vez de sustituirlo.'}
+                : ': en el fichero de zona está comentado, porque importarlo lo añadiría al actual en vez de sustituirlo.'}
             </p>
             {correo.hacia.cloudflare && (
               <div className="mt-2">
@@ -266,10 +262,10 @@ export default function FasePreparar({
           </Button>
         </p>
         <div className="flex flex-col-reverse gap-2 sm:flex-row">
-          <Button variant="ghost" onClick={() => setCancelarAbierto(true)} disabled={!m.puedeCancelar} className="max-sm:h-11">
+          <Button variant="ghost" onClick={() => setCancelarAbierto(true)} disabled={!m.puedeCancelar}>
             Cancelar el cambio
           </Button>
-          <Button onClick={() => setPasarAbierto(true)} disabled={!m.puedePasar || !m.variables} className="max-sm:h-11">
+          <Button onClick={() => setPasarAbierto(true)} disabled={!m.puedePasar || !m.variables}>
             Pasar a {m.toDomain}
           </Button>
         </div>

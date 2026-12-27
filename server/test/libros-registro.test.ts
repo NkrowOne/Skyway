@@ -321,9 +321,9 @@ describe('rutas', () => {
     expect(auditada.detail).toBe('2027, hasta el 2T: 1 filas de emitidas y 0 de recibidas');
   });
 
-  it('la actividad solo se cambia con la sesión del navegador', async () => {
+  it('la actividad se cambia con la sesión o con un token de la administración', async () => {
     const r = await pedir('/api/accounting/actividad', 'PUT', { codigo: 'A', tipo: '05', epigrafe: '763' });
-    expect(r.statusCode).toBe(403);
-    expect((await pedir('/api/accounting/actividad')).json()).toEqual({ actividad: { codigo: '', tipo: '', epigrafe: '' } });
+    expect(r.statusCode).toBe(200);
+    expect((await pedir('/api/accounting/actividad')).json()).toEqual({ actividad: { codigo: 'A', tipo: '05', epigrafe: '763' } });
   });
 });

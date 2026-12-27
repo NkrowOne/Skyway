@@ -433,7 +433,13 @@ describe('ordenes.sh en el host', () => {
     no('No se ha podido comprobar la CI', {}, 'mailway');
     expect(piezas()).toEqual([]);
 
-    ci(['completed', 'success']);
+    // Un escaneo de seguridad programado que falla o sigue en marcha no bloquea la actualización.
+    fs.writeFileSync(en('ci.json'), JSON.stringify({ total_count: 4, check_runs: [
+      { name: 'Pruebas', status: 'completed', conclusion: 'success' },
+      { name: 'Dependencias npm', status: 'completed', conclusion: 'failure' },
+      { name: 'Imágenes de la plataforma', status: 'in_progress', conclusion: null },
+      { name: 'CodeQL', app: { slug: 'github-advanced-security' }, status: 'completed', conclusion: 'failure' },
+    ] }));
     dejar({ accion: 'actualizar', pieza: 'mailway' });
     ordenes('atender');
     expect(ultimo()).toMatchObject({ resultado: 'correcta' });

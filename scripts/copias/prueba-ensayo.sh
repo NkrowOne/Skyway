@@ -183,6 +183,9 @@ manifiesto_codigo web-cortada "$publicado"; empezar
 comprobar "Un paquete cortado falla" falla_con "no se ha podido recuperar" ensayar_codigo svc_w
 empezar; comprobar "Una web cuyo código no va en la copia no falla" ensayar_codigo svc_sin
 comprobar "y se dice" test "$(ultimo)" = "La copia no lleva el código de la web svc_sin."
+manifiesto_codigo web-codigo "$publicado"; empezar
+comprobar "Una web que no arranca da el ensayo por fallido" falla_con "con el publicado" ensayar_la_web svc_w
+comprobar "y aun así se comprueba su código" test "${#ENSAYO_DETALLE[@]}" = 2
 
 echo "== Documentos =="
 # Hace de Skyway: comprueba con qué ficheros se le llama. Leer un documento de

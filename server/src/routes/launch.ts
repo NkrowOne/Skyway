@@ -14,6 +14,7 @@
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { assertWorkspaceAccess, currentUser, requireAdmin, requireAuth } from '../auth';
+import { conToken } from '../sinsesion';
 import { audit } from '../audit';
 import { accountBudgetCents, accountSpendCentsCycle, getAiAccountDefaults, getProviderApiKey } from '../aigateway';
 import { canSendMail, portalPublicUrl } from '../brandmail';
@@ -60,7 +61,7 @@ import {
 import { ProductRow, WorkspaceRow } from '../types';
 import { VISIBLE_NAME_RE } from '../util';
 import { publicProduct } from './products';
-import { negocioErrorHandler, parseBody, quoteLineSchema } from './quotes';
+import { exigeDuenoOSesion, negocioErrorHandler, parseBody, quoteLineSchema } from './quotes';
 
 const NO_CONTROL = 'No puede contener saltos de línea ni caracteres de control.';
 const unaLinea = (max: number, min = 0) => z.string().trim().min(min).max(max).regex(VISIBLE_NAME_RE, NO_CONTROL);
@@ -219,6 +220,7 @@ export async function workspaceServices(ws: WorkspaceRow, isAdmin: boolean) {
     .filter((s) => s.status === 'active' && s.firstChargeAt === null)
     .reduce((sum, s) => sum + (s.interval === 'yearly' ? Math.round((s.qty * s.unitCents) / 12) : Math.round(s.qty * s.unitCents)), 0);
   if (asignado && asignado.price_cents > 0) mrr += asignado.interval === 'yearly' ? Math.round(asignado.price_cents / 12) : asignado.price_cents;
+  if (ws.billing_exempt) mrr = 0;
   const estados = isAdmin ? ['draft', 'sent', 'changes_requested'] : ['sent', 'changes_requested'];
   const openQuotes = negocioAll<Pick<QuoteRow, 'id' | 'number' | 'title' | 'status'>>(
     `SELECT id, number, title, status FROM quotes WHERE workspace_id = ? AND status IN (${estados.map(() => '?').join(',')}) ORDER BY created_at DESC LIMIT 20`,
@@ -395,6 +397,7 @@ export async function launchRoutes(app: FastifyInstance): Promise<void> {
     }
     const ws = body.workspaceId ? getWorkspace(body.workspaceId) : undefined;
     if (body.workspaceId && !ws) throw new QuoteError(400, 'validation', 'La cuenta no existe.', { workspaceId: 'La cuenta no existe.' });
+    exigeDuenoOSesion(req, ws?.id);
     const currency = accountCurrency(ws);
     const lines = [...catalogQuoteLines(body.items, { currency }), ...((body.extraLines ?? []) as QuoteLineInput[])];
     const cliente = ws
@@ -443,7 +446,7 @@ export async function launchRoutes(app: FastifyInstance): Promise<void> {
     let account: { created: boolean; accessEmailSent: boolean } | null = null;
     if (body.mode === 'send') {
       try {
-        const r = await sendQuote(q, { sendEmail: true }, actor);
+        const r = await sendQuote(q, { sendEmail: true, persona: !conToken(req) }, actor);
         sent = r.emailed;
         if (!r.emailed) warnings.push(`El presupuesto está listo, pero no se ha enviado por correo: ${r.emailError ?? 'no hay correo configurado.'} Copia el enlace y envíaselo al cliente.`);
       } catch (err) {
@@ -454,7 +457,7 @@ export async function launchRoutes(app: FastifyInstance): Promise<void> {
       try {
         // Se congela la versión sin mandar el presupuesto: el cliente recibe la
         // confirmación de la aceptación y, después, el aviso de servicios activos.
-        const r = await sendQuote(q, { sendEmail: false }, actor);
+        const r = await sendQuote(q, { sendEmail: false, persona: !conToken(req) }, actor);
         const a = adminAcceptQuote(r.quote, { name: body.acceptedBy, note: body.note }, user?.id ?? null, req.ip);
         accepted = true;
         account = a.account;

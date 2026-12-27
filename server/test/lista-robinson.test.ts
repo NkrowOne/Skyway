@@ -9,8 +9,10 @@ import { buildApp } from '../src/app';
 import { signToken } from '../src/auth';
 import { hashCaptacion } from '../src/captacionauth';
 import { listarConexiones } from '../src/conexiones';
-import { closeDb, createUser, getSetting, initDb, insertCaptacionKey, negocioAll, negocioRun, setSetting } from '../src/db';
-import { DIAS_VALIDEZ, TOPE_DIARIO, consultarRobinson, firmar, guardarCredencialesRobinson, huellaParaConsultar } from '../src/listarobinson';
+import { closeDb, createUser, getSetting, initDb, insertCaptacionKey, negocioAll, negocioGet, negocioRun, setSetting } from '../src/db';
+import { diaMadrid } from '../src/fechamadrid';
+import { DIAS_VALIDEZ, TOPE_ANUAL, TOPE_DIARIO, anotarUsoRobinson, consultarRobinson, estadoRobinson, firmar, guardarCredencialesRobinson, huellaParaConsultar } from '../src/listarobinson';
+import { purgarPlazos } from '../src/plazos';
 import { descifrarSecreto } from '../src/registrador';
 import { hashPassword, randomToken } from '../src/util';
 
@@ -183,6 +185,36 @@ describe('POST /api/captacion/lista-robinson', () => {
     expect(peticiones).toHaveLength(TOPE_DIARIO / 100 + 1);
   });
 
+  it('no pasa de las 30.000 al año de la tarifa gratuita, y el año siguiente empieza en cero', async () => {
+    const dia = diaMadrid(Date.now());
+    setSetting('listaRobinson.pedidas', JSON.stringify({ dia: `${dia.slice(0, 4)}-01-01`, n: 5, anual: TOPE_ANUAL - 1 }));
+    expect((await consultarRobinson(['uno@a.es', 'dos@a.es'])).error?.code).toBe('tope_anual');
+    expect((await consultarRobinson(['uno@a.es'])).error).toBeNull();
+    // Comprobar las claves también cuenta, salvo si las rechaza.
+    expect((await guardar()).json().consultasAnio).toBe(TOPE_ANUAL + 1);
+    estado = 403;
+    await guardar();
+    expect(estadoRobinson().consultasAnio).toBe(TOPE_ANUAL + 1);
+    expect(estadoRobinson(Date.UTC(Number(dia.slice(0, 4)) + 1, 5, 1)).consultasAnio).toBe(0);
+  });
+
+  it('solo se conserva como prueba la consulta de una dirección a la que se escribe', async () => {
+    const now = Date.now();
+    responder = (h) => ({ found: h === huellaParaConsultar('si@a.es'), signature: 'firma' });
+    await consultarRobinson(['escrita@a.es', 'sin@a.es', 'si@a.es'], now);
+    anotarUsoRobinson(['escrita@a.es', 'si@a.es', 'nunca@a.es'], now + DIA);
+    const quedan = () => negocioGet<{ n: number; con: number }>('SELECT count(*) AS n, count(usada_at) AS con FROM lista_robinson')!;
+    expect(quedan()).toEqual({ n: 3, con: 1 });
+    purgarPlazos(now + 27 * DIA);
+    expect(quedan().n).toBe(3);
+    purgarPlazos(now + 32 * DIA);
+    expect(quedan()).toEqual({ n: 1, con: 1 });
+    purgarPlazos(now + 36 * 30 * DIA);
+    expect(quedan().n).toBe(1);
+    purgarPlazos(now + 38 * 31 * DIA);
+    expect(quedan().n).toBe(0);
+  });
+
   it('las claves rechazadas no gastan el tope', async () => {
     estado = 403;
     const lote = Array.from({ length: 100 }, (_, i) => `a${i}@a.es`);
@@ -203,7 +235,7 @@ describe('POST /api/captacion/lista-robinson', () => {
 describe('las claves', () => {
   it('se guardan cifradas, tras comprobarlas, y nunca se devuelven', async () => {
     const r = await guardar();
-    expect(r.json()).toMatchObject({ configurada: true, problema: null, consultas: 0 });
+    expect(r.json()).toMatchObject({ configurada: true, problema: null, consultasAnio: 1, topeAnual: TOPE_ANUAL });
     expect(peticiones).toHaveLength(1);
     expect(peticiones[0]).toMatchObject({ url: 'https://api.listarobinson.es/v1/api/requests', metodo: 'GET' });
     const salidas = [r.body, (await llamar('GET', AJUSTES, { cookie })).body, JSON.stringify(listarConexiones()), JSON.stringify(negocioAll('SELECT * FROM settings')), JSON.stringify(negocioAll('SELECT * FROM audit_log'))];

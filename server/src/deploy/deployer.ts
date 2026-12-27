@@ -98,7 +98,7 @@ import {
   graciaParada,
   llamadoPorOtros,
 } from './estrategia';
-import { effectiveDbVersion, getTemplate, volumePathFor } from '../templates';
+import { comandoDeBase, effectiveDbVersion, getTemplate, volumePathFor } from '../templates';
 import { reconcileOnDeploy } from '../integrations';
 import { adviseEnv, detectNeeds } from '../needs';
 import { availableReferences, resolveServiceEnv, systemVars } from '../variables';
@@ -477,15 +477,15 @@ export async function awaitDeployment(
 const TRIGGER_SIN_CONTENEDOR = 'sin-contenedor';
 
 /** Disparadores cuyo reintento tras un reinicio despliega la imagen del despliegue cortado. */
-const CON_IMAGEN_AL_REINTENTAR = new Set(['rollback', 'cambio-de-dominio', 'mailway', 'red-de-borde', TRIGGER_SIN_CONTENEDOR]);
+const CON_IMAGEN_AL_REINTENTAR = new Set(['rollback', 'cambio-de-dominio', 'mailway', 'modelo-ia', 'red-de-borde', TRIGGER_SIN_CONTENEDOR]);
 
 /**
  * Disparadores que, con imagen, vuelven a desplegar la versión en marcha para
- * que tome otras variables (el usuario o la credencial de correo) u otra red
+ * que tome otras variables (el usuario o la credencial de correo, o el modelo de IA) u otra red
  * de borde (`aislamientored.ts`), o porque su contenedor ya no existe: no son una vuelta atrás y el registro no
  * debe decirlo.
  */
-const MISMA_IMAGEN_SIN_COMPILAR = new Set(['cambio-de-dominio', 'mailway', 'red-de-borde', TRIGGER_SIN_CONTENEDOR]);
+const MISMA_IMAGEN_SIN_COMPILAR = new Set(['cambio-de-dominio', 'mailway', 'modelo-ia', 'red-de-borde', TRIGGER_SIN_CONTENEDOR]);
 
 /**
  * Si el despliegue volvía a una versión anterior (una vuelta atrás, o el
@@ -517,6 +517,7 @@ export function resumeInterruptedDeployments(): { retried: number; alerted: numb
     const service = getService(dep.service_id);
     if (!service) continue;
     const project = getProject(service.project_id);
+    const nombre = `«${service.name}»${project ? `, del proyecto «${project.name}»,` : ''}`;
     const reintentoCortado = dep.trigger === RETRY_TRIGGER;
     const rollbackTo = rollbackTargetOf(service, dep.trigger, dep.image_tag);
     fireAlert({
@@ -525,8 +526,8 @@ export function resumeInterruptedDeployments(): { retried: number; alerted: numb
       serviceId: service.id,
       title: `Despliegue interrumpido por un reinicio: ${service.name}`,
       message: reintentoCortado
-        ? `El reintento automático del despliegue de "${service.name}" en ${project?.name ?? '?'} también se interrumpió por un reinicio de Skyway. No se vuelve a intentar de forma automática: el servicio sigue con la versión anterior.`
-        : `El despliegue (${dep.trigger}) de "${service.name}" en ${project?.name ?? '?'} se interrumpió por un reinicio de Skyway. Se ha vuelto a lanzar una vez de forma automática.`,
+        ? `El segundo intento de desplegar ${nombre} también se ha interrumpido por un reinicio de Skyway. No se vuelve a intentar automáticamente: el servicio sigue con la versión anterior.`
+        : `El despliegue de ${nombre} se ha interrumpido por un reinicio de Skyway. Se ha iniciado otra vez automáticamente.`,
       explanation: reintentoCortado
         ? 'Si el reinicio lo provocó el propio despliegue (por ejemplo, por falta de memoria durante la compilación), revisa los recursos del servidor antes de volver a desplegar. ' +
           (rollbackTo
@@ -653,7 +654,8 @@ async function runDeployment(deploymentId: string): Promise<void> {
       throw new Error(`La cuenta «${workspace.name}» está suspendida: los despliegues están detenidos hasta reactivarla.`);
     }
     if (!(await dockerAvailable(true))) {
-      throw new Error('Docker no está disponible. Comprueba que el daemon está en ejecución y que Skyway tiene acceso a /var/run/docker.sock');
+      // Sin rutas ni órdenes: el registro lo lee también el cliente. El diagnóstico dice a la administración qué comprobar.
+      throw new Error('Docker no está disponible en el servidor.');
     }
 
     log(`Despliegue de "${service.name}" en el proyecto "${project.name}" (${deployment.trigger})`);
@@ -795,8 +797,9 @@ async function runDeployment(deploymentId: string): Promise<void> {
         type: 'deploy_failed',
         serviceId: service.id,
         title: `Despliegue fallido: ${service.name}`,
-        message: `El despliegue (${deployment.trigger}) de "${service.name}" en ${project.name} falló: ${message.slice(0, 300)}`,
-        explanation: diag ? `${diag.title}. ${diag.fix}` : null,
+        // Un fallo conocido se dice por su nombre. Si no se reconoce, el error tal cual es la única pista.
+        message: `${(diag && diag.id !== 'unknown' ? diag.title : message.slice(0, 300)).replace(/\.?$/, '.')} Proyecto «${project.name}».`,
+        explanation: diag?.fix ?? null,
         // Con dedupe no se apilan reintentos fallidos y un despliegue correcto la cierra.
         dedupe: true,
         // `deployment` es la fila leída al empezar: su imagen es la de la vuelta
@@ -1646,7 +1649,7 @@ async function deployContainer(
     const cfg = service.config as DatabaseConfig;
     const template = getTemplate(cfg.template)!;
     internalPort = template.port;
-    cmd = template.cmd || null;
+    cmd = comandoDeBase(template, cfg.memoryMb ?? null);
     // La misma versión efectiva decide imagen y ruta de montaje: si divergieran,
     // un Postgres <18 escribiría los datos en un subdirectorio del volumen y ese
     // layout rompería cualquier cambio de versión posterior.

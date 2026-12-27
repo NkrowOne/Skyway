@@ -16,7 +16,7 @@ function Cifra({ rotulo, importe, facturas, tone }: { rotulo: string; importe: s
     // En el móvil van las tres en una línea, y a la siguiente si un importe largo no cabe.
     <div className="min-w-fit flex-1 px-4 py-3 sm:py-4">
       <p className="text-xs text-subtle">{rotulo}</p>
-      <p className={cx('mt-1.5 whitespace-nowrap text-[15px] font-semibold leading-none tnum sm:text-xl', tone === 'err' ? 'text-err' : 'text-txt')}>{importe}</p>
+      <p className={cx('mt-1.5 whitespace-nowrap text-[0.9375rem] font-semibold leading-none tnum sm:text-xl', tone === 'err' ? 'text-err' : 'text-txt')}>{importe}</p>
       <p className="mt-1 text-xs text-subtle tnum">{facturas === 1 ? '1 factura' : `${facturas} facturas`}</p>
     </div>
   );

@@ -13,6 +13,7 @@ type Alerta = Pick<AlertRow, 'type' | 'dedupe_key' | 'service_id' | 'project_id'
 const POR_CLAVE: [clave: RegExp, enlace: (id: string) => string][] = [
   [/^(?:quote|recomendacion_anulada):([^:]+)/, (id) => `/quotes/${id}`],
   [/^request:([^:]+)/, (id) => `/requests?id=${id}`],
+  [/^aprobacion:([^:]+)/, (id) => `/approvals?id=${id}`],
   [/^encargo_web:([^:]+)/, (id) => `/custom-webs?id=${id}`],
 ];
 
@@ -27,8 +28,15 @@ const PESTANA_DEL_SERVICIO: Record<string, string> = {
 };
 
 const POR_TIPO: Record<string, string> = {
+  ai_lifecycle: '/accounting?tab=ia#cambios-modelo',
+  ai_lifecycle_source: '/accounting?tab=ia#gateway',
+  resumen_diario: '/settings#correo',
+  whatsapp_envio_incierto: '/whatsapp',
+  whatsapp_avisos_en_espera: '/whatsapp',
+  whatsapp_peticion: '/whatsapp',
   aviso_sin_correo: '/settings#correo',
   captacion_buzon_sin_leer: '/client-area#buzones',
+  captacion_automaticos: '/client-area#buzones',
   captacion_rebote: '/client-area#buzones',
   captacion_respuesta: '/client-area#buzones',
   copias_externas_atrasadas: '/settings#copias-externas',
@@ -42,6 +50,9 @@ const POR_TIPO: Record<string, string> = {
   envio_comercial: '/client-area#envio-comercial',
   host_disk: '/monitor',
   ia_interna: '/accounting?tab=ia#ia-interna',
+  ia_sin_sesion: '/accounting?tab=ia',
+  cambio_sin_sesion: '/security',
+  por_aprobar: '/approvals',
   ia_tope_total: '/accounting?tab=ia#proveedores',
   invoice_archive_failed: '/accounting?tab=facturas',
   legal_emisor: '/client-area#documentos-legales',
@@ -62,6 +73,9 @@ const POR_TIPO: Record<string, string> = {
   servidor_en_espera: '/',
   // Las supresiones de datos.
   sistema: '/client-area#certificados',
+  solicitud_imagenes: '/requests',
+  whatsapp_archivos: '/whatsapp',
+  scheduler_task: '/monitor',
   system_backup_failed: '/settings#copias-panel',
   traefik_parado: '/monitor',
   tras_reinicio: '/monitor',

@@ -165,7 +165,7 @@ function ConEnlace() {
             Si esa cuenta admite enlaces de restablecimiento, recibirás uno en unos minutos. Caduca en 2 horas y solo se puede usar una vez.
           </p>
           <p className="text-xs text-subtle">
-            Las cuentas de administración no reciben enlaces por correo: usa un código de recuperación, una passkey o el servidor.
+            Las cuentas de administración no reciben enlaces por correo: usa un código de recuperación, una llave de acceso o el servidor.
           </p>
         </div>
       ) : (
@@ -225,10 +225,10 @@ export function RecuperarAcceso({
         )}
         {onPasskey && (
           <div className="border-t border-line pt-5">
-            <Titulo icon={<Fingerprint size={14} className="text-acc-soft" />}>Acceso con passkey</Titulo>
+            <Titulo icon={<Fingerprint size={14} className="text-acc-soft" />}>Acceso con llave de acceso</Titulo>
             {/* «Mi perfil» pide la contraseña actual: sin ella, quien administra la establece en Usuarios. */}
             <p className="mt-1">
-              Si registraste una passkey, inicia sesión con ella: no necesitas la contraseña. Si administras Skyway, después puedes establecer una nueva en{' '}
+              Si registraste una llave de acceso, úsala: no necesitas la contraseña. Si administras Skyway, después puedes establecer una nueva en{' '}
               <span className="text-txt">Usuarios → tu cuenta → Nueva contraseña</span>.
             </p>
             <Button
@@ -240,7 +240,7 @@ export function RecuperarAcceso({
                 onPasskey();
               }}
             >
-              <Fingerprint size={14} /> Iniciar sesión con passkey
+              <Fingerprint size={14} /> Usar llave de acceso
             </Button>
           </div>
         )}

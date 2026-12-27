@@ -49,7 +49,7 @@ export function AiDesglose({ data, from, to, showCost }: { data: AiUsoDesglosado
           <p className="px-4 py-8 text-center text-xs text-subtle">No hay consumo de IA en este periodo.</p>
         ) : (
           <div className="p-3">
-            <Suspense fallback={<Skeleton className="h-[220px]" />}>
+            <Suspense fallback={<Skeleton className="h-[13.75rem]" />}>
               <UsageBars
                 title={medida === 'importe' ? `Importe por día (${data.currency})` : 'Peticiones por día'}
                 points={puntos}
@@ -80,7 +80,7 @@ export function AiDesglose({ data, from, to, showCost }: { data: AiUsoDesglosado
               <div key={k.keyId || `sin-clave-${i}`} className={cx('flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3', i > 0 && 'border-t border-line')}>
                 <div className="min-w-0 flex-1 basis-full md:basis-auto">
                   <p className={cx('break-words text-sm', k.keyId ? 'font-medium' : 'text-sub')}>{k.name}</p>
-                  <div className="mt-1 h-1 max-w-[220px] overflow-hidden rounded-full bg-surface2" aria-hidden>
+                  <div className="mt-1 h-1 max-w-[13.75rem] overflow-hidden rounded-full bg-surface2" aria-hidden>
                     <div className="h-full rounded-full bg-sub" style={{ width: `${Math.max(k.saleCents > 0 ? 3 : 0, (k.saleCents / maxVenta) * 100)}%` }} />
                   </div>
                 </div>

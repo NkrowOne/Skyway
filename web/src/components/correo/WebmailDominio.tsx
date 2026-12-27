@@ -13,14 +13,14 @@ import {
 } from '../../types';
 import { cx, fmtDateTime, safeHref, Tone } from '../../utils';
 import { avisoDnsCorreo } from '../DnsAutoResult';
-import { Button, Chip, CopyButton, ErrorState, Skeleton, Toggle, useToast } from '../ui';
+import { Button, Chip, CopyButton, ErrorState, Skeleton, StatusBadge, Toggle, useToast } from '../ui';
 import { mailKey } from './comun';
 
 /** El webmail en `webmail.<dominio>` y el interruptor del webmail automático. */
 
 /** Estados del webmail con el dominio del cliente, en el orden en que los recorre. */
 const WEBMAIL_STATUS: Record<MailWebmailStatus, { tone: Tone; label: string }> = {
-  pending_dns: { tone: 'warn', label: 'Esperando DNS' },
+  pending_dns: { tone: 'warn', label: 'Pendiente de DNS' },
   issuing: { tone: 'info', label: 'Emitiendo certificado' },
   active: { tone: 'ok', label: 'En servicio' },
   error: { tone: 'err', label: 'Con error' },
@@ -103,9 +103,7 @@ export function WebmailPropioCard({
             <div key={d.hostname} className="border-t border-line/60 px-3.5 py-2.5 text-xs">
               <p className="flex flex-wrap items-center gap-2">
                 <span className="min-w-0 break-all font-mono text-sm text-txt">{d.hostname}</span>
-                <Chip size="sm" tone={st.tone} dot>
-                  {st.label}
-                </Chip>
+                <StatusBadge size="sm" tone={st.tone} label={st.label} />
                 {d.isPrimary && <Chip size="sm">Principal</Chip>}
                 {d.automatico && <Chip size="sm">Automático</Chip>}
                 {href && (
@@ -267,9 +265,7 @@ export function WebmailSection({
     <div className="flex flex-col gap-2 text-xs leading-5">
       <p className="flex flex-wrap items-center gap-2">
         <span className="break-all font-mono font-medium text-txt">{webmail.hostname}</span>
-        <Chip size="sm" tone={st.tone} dot>
-          {st.label}
-        </Chip>
+        <StatusBadge size="sm" tone={st.tone} label={st.label} />
         {webmail.isPrimary && <Chip size="sm">Principal</Chip>}
       </p>
       {webmail.kind === 'panel' && (
@@ -306,7 +302,7 @@ export function WebmailSection({
                 {(i.recommended || i.help) && (
                   <p className="mt-1 text-subtle">
                     {i.recommended && (
-                      <Chip size="sm" tone="ok" dot className="mr-1.5 align-middle">
+                      <Chip size="sm" className="mr-1.5 align-middle">
                         Recomendado
                       </Chip>
                     )}

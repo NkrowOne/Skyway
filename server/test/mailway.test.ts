@@ -10,7 +10,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { leerSecreto } from '../src/ajustessecretos';
 import { buildApp } from '../src/app';
-import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
+import { API_TOKEN_PREFIX, hashApiToken, signToken } from '../src/auth';
 import {
   closeDb,
   createProject,
@@ -54,10 +54,8 @@ let projSinCorreo: ProjectRow;
 let apiService: ServiceRow;
 let otherService: ServiceRow;
 
-function bearerFor(user: UserRow): Record<string, string> {
-  const secret = `${API_TOKEN_PREFIX}${randomToken(24)}`;
-  insertApiToken({ user_id: user.id, name: 'pruebas', token_hash: hashApiToken(secret), prefix: secret.slice(0, 12), expires_at: null });
-  return { authorization: `Bearer ${secret}` };
+function sesionDe(user: UserRow): Record<string, string> {
+  return { cookie: `skyway_token=${signToken(user.id)}`, 'sec-fetch-site': 'same-origin' };
 }
 
 async function call(method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, headers: Record<string, string>, body?: unknown) {
@@ -109,12 +107,12 @@ beforeAll(async () => {
   projSinCorreo = createProject('Otro', 'otro', null, wsNo.id);
 
   const owner = createUser('owner@example.com', hashPassword('contraseña1'), 'owner', ws.id);
-  ownerHeaders = bearerFor(owner);
+  ownerHeaders = sesionDe(owner);
   const member = createUser('member@example.com', hashPassword('contraseña1'), 'member', ws.id);
   setUserProjects(member.id, [projA.id]);
-  memberHeaders = bearerFor(member);
+  memberHeaders = sesionDe(member);
   const ownerNo = createUser('owner2@example.com', hashPassword('contraseña1'), 'owner', wsNo.id);
-  ownerNoMailHeaders = bearerFor(ownerNo);
+  ownerNoMailHeaders = sesionDe(ownerNo);
 
   apiService = createService(projA.id, 'API', 'api', 'git', gitCfg());
   otherService = createService(projC.id, 'Web', 'web', 'git', gitCfg(['blog.cliente.com']));
@@ -196,7 +194,9 @@ describe('configuración de Mailway', () => {
 
   it('con un token de API no se puede probar otra dirección con el token guardado', async () => {
     const otroAdmin = createUser('admin2@example.com', hashPassword('contraseña1'), 'admin');
-    const bearer = bearerFor(otroAdmin);
+    const secreto = `${API_TOKEN_PREFIX}${randomToken(24)}`;
+    insertApiToken({ user_id: otroAdmin.id, name: 'pruebas', token_hash: hashApiToken(secreto), prefix: secreto.slice(0, 12), expires_at: null });
+    const bearer = { authorization: `Bearer ${secreto}` };
     mw.calls = [];
     const r = await call('POST', '/api/mailway/test', bearer, { baseUrl: 'https://recolector.example.net' });
     expect(r.status).toBe(403);

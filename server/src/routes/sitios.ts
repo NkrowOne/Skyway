@@ -1,8 +1,26 @@
-import fs from 'fs';
 import { Readable } from 'stream';
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { assertProjectAccess, currentUser, requireAuth } from '../auth';
+import {
+  accesoEquipo,
+  accesosAbiertos,
+  aceptarAviso,
+  AVISO_CASILLA,
+  AVISO_TEXTO,
+  avisarContrasenaWeb,
+  avisoAceptado,
+  cambioDelCliente,
+  conservandoProtegidos,
+  datosSftp,
+  emitirAccesoEquipo,
+  escribirComoCliente,
+  huellaSftp,
+  motivoSinCambios,
+  protegidosDe,
+  retirarAccesoEquipo,
+} from '../archivosweb';
+import { assertProjectAccess, currentUser, requireAdmin, requireAuth, requireSession } from '../auth';
+import { esWebDePrueba, pideAprobacion } from '../borradosintoken';
 import { audit } from '../audit';
 import { getProject, getService, getSiteAccess, lastSuccessfulBuildKey, lastSuccessfulImage } from '../db';
 import { claveWebSubida } from '../deploy/deployer';
@@ -20,11 +38,14 @@ import {
 import {
   abrirArchivo,
   borrarRuta,
+  copiarRuta,
   crearCarpeta,
   ErrorSitio,
   esBasura,
   exportarZip,
-  guardarTemporal,
+  conZipRecibido,
+  reservarDescarga,
+  TEXTO_DEMASIADAS_DESCARGAS,
   importarZip,
   listarSitio,
   MAX_ARCHIVOS_SITIO,
@@ -90,6 +111,11 @@ export function enviarErrorSitio(reply: FastifyReply, err: unknown): FastifyRepl
   throw err;
 }
 
+function accesoEquipoPublico(serviceId: string): { username: string; expiresAt: number; lastUsedAt: number | null } | null {
+  const a = accesoEquipo(serviceId);
+  return a && a.expires_at > Date.now() ? { username: a.username, expiresAt: a.expires_at, lastUsedAt: a.last_used_at } : null;
+}
+
 /** Página que se sirve en la raíz: index.html o, si no hay, la única página de la raíz. */
 function paginaDeInicio(rutas: string[]): string | null {
   const raiz = rutas.filter((r) => !r.includes('/'));
@@ -111,15 +137,23 @@ function nombreDeCabecera(nombre: string): string {
 
 /**
  * Recibe un ZIP, lo extrae en la web y borra el temporal. `reemplazar`
- * sustituye todo el contenido por el del ZIP.
+ * sustituye todo el contenido por el del ZIP. Con `comoCliente`, se guarda
+ * antes una copia y los textos legales de la web quedan como estaban.
  */
-async function recibirZip(service: ServiceRow, origen: Readable, reemplazar: boolean) {
-  const tmp = await guardarTemporal(service.id, origen, MAX_BYTES_ZIP);
-  try {
-    return await importarZip(service.id, tmp, { reemplazar, bytesSitio: bytesSitio(service) });
-  } finally {
-    await fs.promises.rm(tmp, { force: true });
-  }
+async function recibirZip(service: ServiceRow, origen: Readable, reemplazar: boolean, comoCliente: boolean) {
+  return conZipRecibido(service.id, origen, MAX_BYTES_ZIP, (tmp) => {
+    const extraer = () => importarZip(service.id, tmp, { reemplazar, bytesSitio: bytesSitio(service) });
+    if (!comoCliente) return extraer();
+    return escribirComoCliente(service, [], () => conservandoProtegidos(service.id, extraer), { forzarCopia: true });
+  });
+}
+
+/** Quien no es de la administración escribe en la web como cliente. */
+const esCliente = (req: FastifyRequest): boolean => currentUser(req)?.role !== 'admin';
+
+/** Un cambio desde el panel: el del cliente, con sus comprobaciones y su copia. */
+function cambiarDesdePanel<T>(req: FastifyRequest, service: ServiceRow, rutas: string[], hacer: () => Promise<T>): Promise<T> {
+  return esCliente(req) ? escribirComoCliente(service, rutas, hacer) : hacer();
 }
 
 export async function sitioRoutes(app: FastifyInstance): Promise<void> {
@@ -153,6 +187,16 @@ export async function sitioRoutes(app: FastifyInstance): Promise<void> {
           files: MAX_ARCHIVOS_SITIO,
         },
         access: accesoPublico(getSiteAccess(service.id)),
+        // Acceso por programa (FileZilla): dónde conectar, la clave del equipo y si el cliente ha tocado la web.
+        sftp: { ...datosSftp(base), huella: await huellaSftp() },
+        // Lo que un cliente no puede tocar, el aviso que acepta y por qué ahora no puede cambiar nada.
+        protected: await protegidosDe(service.id),
+        notice: esCliente(req) && found.project.workspace_id
+          ? { accepted: avisoAceptado(found.project.workspace_id, service.id), text: AVISO_TEXTO, box: AVISO_CASILLA }
+          : null,
+        blocked: esCliente(req) ? (motivoSinCambios(service)?.message ?? null) : null,
+        teamAccess: accesoEquipoPublico(service.id),
+        clientChangedAt: cambioDelCliente(service.id),
         endpoints: { dav: `${base}/dav/`, deploy: `${base}/api/hosting/deploy` },
       };
     });
@@ -161,12 +205,15 @@ export async function sitioRoutes(app: FastifyInstance): Promise<void> {
       const found = cargar(req, reply);
       if (!found) return reply;
       if (suspendido(reply, found.project)) return reply;
+      if (!esWebDePrueba(found.project.id, found.service) && pideAprobacion(req, reply, 'borrar_archivos')) return reply;
       const body = z.object({ paths: z.array(z.string().max(2000)).min(1).max(1000) }).parse(req.body);
       try {
-        let borrados = 0;
-        for (const raw of body.paths) {
-          if (await borrarRuta(found.service.id, normalizarRuta(raw))) borrados += 1;
-        }
+        const rutas = body.paths.map((r) => normalizarRuta(r));
+        const borrados = await cambiarDesdePanel(req, found.service, rutas, async () => {
+          let n = 0;
+          for (const rel of rutas) if (await borrarRuta(found.service.id, rel)) n += 1;
+          return n;
+        });
         audit(req, 'site_deleted', {
           type: 'service',
           id: found.service.id,
@@ -186,8 +233,30 @@ export async function sitioRoutes(app: FastifyInstance): Promise<void> {
         .object({ from: z.string().min(1).max(2000), to: z.string().min(1).max(2000), overwrite: z.boolean().default(false) })
         .parse(req.body);
       try {
-        await moverRuta(found.service.id, normalizarRuta(body.from), normalizarRuta(body.to), body.overwrite);
+        const de = normalizarRuta(body.from);
+        const a = normalizarRuta(body.to);
+        await cambiarDesdePanel(req, found.service, [de, a], () => moverRuta(found.service.id, de, a, body.overwrite));
         audit(req, 'site_moved', { type: 'service', id: found.service.id, detail: `${found.service.name}: ${body.from} → ${body.to}` });
+        return { ok: true };
+      } catch (err) {
+        return enviarErrorSitio(reply, err);
+      }
+    });
+
+    scope.post('/api/services/:id/site/copy', async (req, reply) => {
+      const found = cargar(req, reply);
+      if (!found) return reply;
+      if (suspendido(reply, found.project)) return reply;
+      const body = z
+        .object({ from: z.string().min(1).max(2000), to: z.string().min(1).max(2000), overwrite: z.boolean().default(false) })
+        .parse(req.body);
+      try {
+        const de = normalizarRuta(body.from);
+        const a = normalizarRuta(body.to);
+        await cambiarDesdePanel(req, found.service, [de, a], () =>
+          copiarRuta(found.service.id, de, a, body.overwrite, { bytesSitio: bytesSitio(found.service) }),
+        );
+        audit(req, 'site_copied', { type: 'service', id: found.service.id, detail: `${found.service.name}: ${body.from} → ${body.to}` });
         return { ok: true };
       } catch (err) {
         return enviarErrorSitio(reply, err);
@@ -200,7 +269,8 @@ export async function sitioRoutes(app: FastifyInstance): Promise<void> {
       if (suspendido(reply, found.project)) return reply;
       const body = z.object({ path: z.string().min(1).max(2000) }).parse(req.body);
       try {
-        await crearCarpeta(found.service.id, normalizarRuta(body.path));
+        const rel = normalizarRuta(body.path);
+        await cambiarDesdePanel(req, found.service, [rel], () => crearCarpeta(found.service.id, rel));
         return { ok: true };
       } catch (err) {
         return enviarErrorSitio(reply, err);
@@ -226,10 +296,24 @@ export async function sitioRoutes(app: FastifyInstance): Promise<void> {
       }
     });
 
-    /** Toda la web en un ZIP (copia de seguridad, o para llevársela). */
+    /**
+     * Toda la web en un ZIP (copia de seguridad, o para llevársela). Con `path`
+     * (una o varias), solo esos archivos y carpetas, a partir de `base`.
+     */
     scope.get('/api/services/:id/site/download', async (req, reply) => {
       const found = cargar(req, reply);
       if (!found) return reply;
+      const query = z
+        .object({ path: z.union([z.string().max(2000), z.array(z.string().max(2000)).max(500)]).optional(), base: z.string().max(2000).default('') })
+        .parse(req.query);
+      let seleccion: { rutas: string[]; base: string } | undefined;
+      try {
+        if (query.path !== undefined) seleccion = { rutas: [query.path].flat().map((r) => normalizarRuta(r)), base: normalizarRuta(query.base) };
+      } catch (err) {
+        return enviarErrorSitio(reply, err);
+      }
+      const soltar = reservarDescarga(found.project.workspace_id ?? found.service.id);
+      if (!soltar) return reply.code(429).send({ error: TEXTO_DEMASIADAS_DESCARGAS, code: 'rate_limited' });
       audit(req, 'site_downloaded', { type: 'service', id: found.service.id, detail: found.service.name });
       reply.hijack();
       reply.raw.writeHead(200, {
@@ -239,10 +323,11 @@ export async function sitioRoutes(app: FastifyInstance): Promise<void> {
         'X-Content-Type-Options': 'nosniff',
       });
       try {
-        await exportarZip(found.service.id, reply.raw);
+        await exportarZip(found.service.id, reply.raw, seleccion);
       } catch (err) {
         req.log.warn({ err }, 'No se pudo completar la descarga de la web');
       } finally {
+        soltar();
         reply.raw.end();
       }
       return reply;
@@ -261,19 +346,34 @@ export async function sitioRoutes(app: FastifyInstance): Promise<void> {
 
     /**
      * Crea las credenciales de la web o le pone una contraseña nueva. La
-     * contraseña viaja en esta respuesta y en ninguna otra.
+     * contraseña viaja en esta respuesta y en ninguna otra. Solo con la sesión
+     * de una persona: un token no puede quedarse con la contraseña de nadie. El
+     * cliente acepta antes el aviso de riesgo, como en el Área de clientes.
      */
-    scope.post('/api/services/:id/site/access', async (req, reply) => {
+    scope.post('/api/services/:id/site/access', { preHandler: requireSession }, async (req, reply) => {
       const found = cargar(req, reply);
       if (!found) return reply;
       if (suspendido(reply, found.project)) return reply;
+      const user = currentUser(req)!;
+      if (esCliente(req)) {
+        const motivo = motivoSinCambios(found.service);
+        if (motivo) return reply.code(motivo.status).send({ error: motivo.message, code: motivo.code });
+        const cuenta = found.project.workspace_id;
+        const { acepto } = z.object({ acepto: z.boolean().optional() }).parse(req.body ?? {});
+        if (cuenta && !avisoAceptado(cuenta, found.service.id)) {
+          if (!acepto) return reply.code(409).send({ error: 'Antes de crear la contraseña, acepta el aviso de riesgo.', code: 'risk_not_accepted' });
+          aceptarAviso({ workspaceId: cuenta, serviceId: found.service.id, userId: user.id, email: user.email, ip: req.ip || null });
+          audit(req, 'site_risk_accepted', { type: 'service', id: found.service.id, detail: found.service.name });
+        }
+      }
       const habia = !!getSiteAccess(found.service.id);
-      const cred = emitirAcceso(found.service, currentUser(req)?.email ?? null);
+      const cred = emitirAcceso(found.service, user.email);
       audit(req, habia ? 'site_access_rotated' : 'site_access_created', {
         type: 'service',
         id: found.service.id,
         detail: `${found.service.name} (${cred.username})`,
       });
+      avisarContrasenaWeb(found.service, user.email, habia);
       reply.header('Cache-Control', 'no-store');
       return { username: cred.username, password: cred.password };
     });
@@ -285,6 +385,35 @@ export async function sitioRoutes(app: FastifyInstance): Promise<void> {
         audit(req, 'site_access_revoked', { type: 'service', id: found.service.id, detail: found.service.name });
       }
       return { ok: true };
+    });
+  });
+
+  // ---------- accesos por programa: administración ----------
+  app.register(async (admin) => {
+    admin.addHook('preHandler', requireAdmin);
+
+    /** Todas las claves abiertas, de clientes y del equipo, para tenerlas controladas. */
+    admin.get('/api/sitios/accesos', async (req) => ({ sftp: datosSftp(panelBaseUrl(req)), accesos: accesosAbiertos() }));
+
+    admin.delete('/api/sitios/accesos/:id', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      const { tipo } = z.object({ tipo: z.enum(['cliente', 'equipo']) }).parse(req.query);
+      const service = getService(id);
+      if (!service) return reply.code(404).send({ error: 'Servicio no encontrado' });
+      if (tipo === 'cliente' ? retirarAcceso(id) : retirarAccesoEquipo(id)) {
+        audit(req, 'site_access_revoked', { type: 'service', id, detail: `${service.name} (${tipo === 'equipo' ? 'equipo' : 'cliente'})` });
+      }
+      return { ok: true };
+    });
+
+    /** La clave del equipo: aparte de la del cliente, caduca y solo la crea una persona. */
+    admin.post('/api/services/:id/site/access-equipo', { preHandler: requireSession }, async (req, reply) => {
+      const found = cargar(req, reply);
+      if (!found) return reply;
+      const cred = emitirAccesoEquipo(found.service, currentUser(req)?.email ?? null);
+      audit(req, 'site_access_created', { type: 'service', id: found.service.id, detail: `${found.service.name} (${cred.username}, equipo)` });
+      reply.header('Cache-Control', 'no-store');
+      return cred;
     });
   });
 
@@ -306,7 +435,9 @@ export async function sitioRoutes(app: FastifyInstance): Promise<void> {
       const origen = cuerpoComoFlujo(req);
       try {
         const rel = normalizarRuta(query.path);
-        const res = await escribirArchivo(found.service.id, rel, origen ?? Buffer.alloc(0), { bytesSitio: bytesSitio(found.service) });
+        const res = await cambiarDesdePanel(req, found.service, [rel], () =>
+          escribirArchivo(found.service.id, rel, origen ?? Buffer.alloc(0), { bytesSitio: bytesSitio(found.service) }),
+        );
         audit(req, 'site_uploaded', {
           type: 'service',
           id: found.service.id,
@@ -329,7 +460,7 @@ export async function sitioRoutes(app: FastifyInstance): Promise<void> {
       if (!origen) return reply.code(400).send({ error: 'Cuerpo vacío: adjunta el archivo ZIP.' });
       try {
         const reemplazar = query.replace === '1' || query.replace === 'true';
-        const res = await recibirZip(found.service, origen, reemplazar);
+        const res = await recibirZip(found.service, origen, reemplazar, esCliente(req));
         audit(req, 'site_zip_uploaded', {
           type: 'service',
           id: found.service.id,
@@ -374,7 +505,7 @@ export async function sitioRoutes(app: FastifyInstance): Promise<void> {
       if (!origen) return reply.code(400).send({ error: 'Cuerpo vacío: adjunta el archivo ZIP.' });
       try {
         const reemplazar = !(query.merge === '1' || query.merge === 'true');
-        const res = await recibirZip(acceso.service, origen, reemplazar);
+        const res = await recibirZip(acceso.service, origen, reemplazar, !acceso.equipo);
         audit(
           req,
           'site_zip_uploaded',

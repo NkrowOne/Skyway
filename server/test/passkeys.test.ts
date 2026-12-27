@@ -266,7 +266,7 @@ describe('registro de passkeys', () => {
     const repetida = crearCredencial(await opcionesDeRegistro(), ORIGIN, 'ES256', credencial);
     const r = await registrar('Otra vez', repetida.response);
     expect(r.statusCode, r.body).toBe(409);
-    expect(r.json().error).toBe('Esta passkey ya está registrada en Skyway');
+    expect(r.json().error).toBe('Esta llave de acceso ya está registrada en Skyway');
   });
 
   it('un registro hecho desde otro origen no se acepta', async () => {

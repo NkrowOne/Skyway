@@ -268,7 +268,7 @@ export default function DataMigrationModal({
                 title="Copia de datos"
                 downloadName={`copia-${serviceName}.log`}
                 onDownload={() => void downloadFull()}
-                className="h-[min(46dvh,380px)]"
+                className="h-[min(46dvh,23.75rem)]"
                 state={streamLost ? 'error' : 'ready'}
                 onRetry={streamLost ? attach : undefined}
                 statusNote={

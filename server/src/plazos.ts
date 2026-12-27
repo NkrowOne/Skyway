@@ -8,19 +8,22 @@
  * - Registro de actividad (`audit_log`): 12 meses, interés legítimo en la
  *   seguridad. Con una alerta crítica abierta (una incidencia en curso) se
  *   conserva desde 30 días antes de que empezara.
- * - Registro de correo enviado (`mail_log`): 12 meses. El asunto es contenido:
- *   se vacía a los 30 días y la fila sigue (criterio de Legal).
+ * - Registro de correo enviado (`mail_log`): 12 meses. El asunto y la copia del texto son contenido:
+ *   se vacían a los 30 días y la fila sigue (criterio de Legal).
  * - Correos preparados (`correos_preparados`): el texto y el PDF, 30 días; la
  *   fila, 12 meses, como el registro de correo.
+ * - Acciones por aprobar (`aprobaciones`): 30 días; quién aprobó qué sigue en el
+ *   registro de actividad.
  * - Captación sin respuesta (`captacion_oportunidades` que no acabaron en
  *   «aceptada»): 12 meses desde el último cambio. Las bajas
  *   (`captacion_bajas`) nunca se borran: son la lista de no contactar.
  * - Correos vistos en los buzones de captación y soporte
  *   (`captacion_respuestas`) y en el de envío (`captacion_envio`): 12 meses. Sin
  *   texto ni remitente, que no se guardan.
- * - Consultas a la Lista Robinson (`lista_robinson`): 3 años, el plazo más
- *   largo en que se puede reclamar por un correo. Sin la dirección: una huella y
- *   el comprobante, cifrado.
+ * - Consultas a la Lista Robinson (`lista_robinson`): un mes, como pide su
+ *   reglamento (art. 29.2). Si se escribió a esa dirección, 37: tres años desde el
+ *   envío, que puede ser hasta un mes después de la consulta. Sin la dirección: una
+ *   huella y el comprobante, cifrado.
  * - Aceptaciones del contrato (`aceptaciones_legales`): mientras dure el
  *   contrato. Al terminar (la cuenta se elimina) se anota el fin en
  *   `contratos_fin` y se borran 5 años después. Si no hay fin anotado y la
@@ -47,10 +50,12 @@
  * Las conversaciones de WhatsApp entrarán aquí cuando exista el bot.
  */
 import { purgarImagenesDeCambios } from './declaracioncambio';
+import { purgarImagenesDeSolicitudes } from './imagenessolicitud';
 import { insertAlert, negocioGet, negocioRun, getSetting, setSetting } from './db';
 import { diaDe, purgarRecuento } from './asistente';
 import { auditSystem } from './audit';
 import { purgarContenidos } from './contenidos';
+import { purgarAprobaciones } from './aprobaciones';
 import { purgarCorreosPreparados } from './correospreparados';
 import { purgarDocumentos } from './documentos';
 import { reanudarContratos } from './legal';
@@ -72,7 +77,8 @@ export const PLAZOS: readonly Plazo[] = [
   { id: 'encargos', tabla: 'encargos_web_eventos', columna: 'created_at', meses: 12, motivo: 'Historial de los encargos web ya cerrados' },
   { id: 'minutos', tabla: 'minutos_trabajo', columna: 'created_at', meses: 24, motivo: 'Tiempo dedicado, para comparar costes y precios de dos años' },
   { id: 'respuestas', tabla: 'captacion_respuestas', columna: 'recibida_at', meses: 12, motivo: 'Qué respuestas se han atendido (sin su contenido)' },
-  { id: 'lista_robinson', tabla: 'lista_robinson', columna: 'consultada_at', meses: 36, motivo: 'Prueba de haber consultado la Lista Robinson: 3 años (LOPDGDD, art. 72). Sin la dirección' },
+  { id: 'lista_robinson', tabla: 'lista_robinson', columna: 'consultada_at', meses: 37, motivo: 'Prueba de haber consultado la Lista Robinson antes de escribir: 3 años desde el envío (LOPDGDD, art. 72). Sin la dirección' },
+  { id: 'lista_robinson_sin_envio', tabla: 'lista_robinson', columna: 'consultada_at', meses: 1, motivo: 'Consultas a la Lista Robinson sin un envío después: un mes (reglamento del servicio, art. 29.2)' },
   { id: 'aceptaciones', tabla: 'aceptaciones_legales', columna: 'at', meses: 60, motivo: 'Prueba de la aceptación del contrato y de la conformidad con cada web a medida: 5 años desde su fin (art. 1964 CC)' },
   { id: 'declaraciones', tabla: 'declaraciones_contenidos', columna: 'at', meses: 60, motivo: 'Permisos de las fotografías del cliente: 5 años desde el fin del contrato (art. 1964 CC)' },
   { id: 'documentos', tabla: 'documentos', columna: 'updated_at', meses: 60, motivo: 'Contratos y documentos del cliente: 5 años desde el fin del contrato (art. 1964 CC)' },
@@ -116,6 +122,7 @@ export interface ResultadoPurga {
   correo_enviado: number;
   asunto_correo: number;
   correos_preparados: number;
+  aprobaciones: number;
   captacion: number;
   encargos: number;
   minutos: number;
@@ -136,8 +143,9 @@ export interface ResultadoPurga {
 export function purgarPlazos(ahora = Date.now()): ResultadoPurga {
   const actividad = negocioRun('DELETE FROM audit_log WHERE ts < ?', corteDeActividad(haceMeses(ahora, meses('actividad'))));
   const correo_enviado = negocioRun('DELETE FROM mail_log WHERE ts < ?', haceMeses(ahora, meses('correo_enviado')));
-  const asunto_correo = negocioRun("UPDATE mail_log SET subject = '' WHERE ts < ? AND subject <> ''", ahora - DIAS_ASUNTO * DIA_MS);
+  const asunto_correo = negocioRun("UPDATE mail_log SET subject = '', cuerpo = NULL WHERE ts < ? AND (subject <> '' OR cuerpo IS NOT NULL)", ahora - DIAS_ASUNTO * DIA_MS);
   const correos_preparados = purgarCorreosPreparados(haceMeses(ahora, meses('correo_enviado')), ahora);
+  const aprobaciones = purgarAprobaciones(ahora);
   const captacion = negocioRun(
     "DELETE FROM captacion_oportunidades WHERE estado <> 'aceptada' AND updated_at < ?",
     haceMeses(ahora, meses('captacion')),
@@ -150,7 +158,11 @@ export function purgarPlazos(ahora = Date.now()): ResultadoPurga {
   const respuestas = negocioRun('DELETE FROM captacion_respuestas WHERE recibida_at < ?', haceMeses(ahora, meses('respuestas')));
   negocioRun('DELETE FROM captacion_envio WHERE recibida_at < ?', haceMeses(ahora, meses('respuestas')));
   negocioRun('DELETE FROM envio_comercial_permisos WHERE at < ?', haceMeses(ahora, meses('respuestas')));
-  negocioRun('DELETE FROM lista_robinson WHERE consultada_at < ?', haceMeses(ahora, meses('lista_robinson')));
+  negocioRun(
+    'DELETE FROM lista_robinson WHERE consultada_at < ? OR (usada_at IS NULL AND consultada_at < ?)',
+    haceMeses(ahora, meses('lista_robinson')),
+    haceMeses(ahora, meses('lista_robinson_sin_envio')),
+  );
   const corteAceptaciones = haceMeses(ahora, meses('aceptaciones'));
   // Antes de borrar: el fin de quien ha vuelto, o tiene un servicio en marcha, no cuenta.
   reanudarContratos(null, corteAceptaciones);
@@ -171,6 +183,7 @@ export function purgarPlazos(ahora = Date.now()): ResultadoPurga {
   const declaraciones = purgarPruebas('declaraciones_contenidos');
   const contenidos = purgarContenidos(ahora);
   purgarImagenesDeCambios(ahora);
+  purgarImagenesDeSolicitudes(ahora);
   const documentos = purgarDocumentos(haceMeses(ahora, meses('documentos')), haceMeses(ahora, meses('justificantes')));
   negocioRun(
     `DELETE FROM contratos_fin WHERE fin_at < ? AND workspace_id NOT IN (SELECT workspace_id FROM aceptaciones_legales)
@@ -213,7 +226,7 @@ export function purgarPlazos(ahora = Date.now()): ResultadoPurga {
       dedupe_key: 'plazos:gastos_antiguos',
     });
   }
-  return { actividad, correo_enviado, asunto_correo, correos_preparados, captacion, encargos, minutos, respuestas, aceptaciones, declaraciones, contenidos, documentos, asistente, facturas_antiguas, gastos_antiguos };
+  return { actividad, correo_enviado, asunto_correo, correos_preparados, aprobaciones, captacion, encargos, minutos, respuestas, aceptaciones, declaraciones, contenidos, documentos, asistente, facturas_antiguas, gastos_antiguos };
 }
 
 const CLAVE_ULTIMA = 'plazos:ultima_purga';

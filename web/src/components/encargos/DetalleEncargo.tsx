@@ -229,7 +229,7 @@ export function DetalleEncargo({ id, onVolver, mostrarVolver }: { id: string; on
         title="Aprobar la publicación"
         message={`Vas a aprobar la versión ${versionCorta(e.commit ?? '')} de «${e.titulo}». ${
           e.conformidad ? 'El cliente ya ha dado su conformidad: el equipo puede publicarla en su dominio.' : 'La publicación necesita también la conformidad del cliente.'
-        } Una versión posterior necesita otra aprobación.`}
+        } Al entregarla se prepara la factura del resto y empiezan las cuotas. Una versión posterior necesita otra aprobación.`}
         confirmLabel="Aprobar"
         confirmVariant="primary"
         loading={cambio.isPending}

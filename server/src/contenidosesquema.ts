@@ -34,6 +34,17 @@ export function crearEsquemaContenidos(db: Database.Database): void {
       at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_declaraciones_contenidos_ws ON declaraciones_contenidos(workspace_id, at);
+    -- Logotipo y fotografías de una solicitud de presupuesto, cifrados en
+    -- DATA_DIR/solicitudes (imagenessolicitud.ts). Sin clave foránea, por lo mismo.
+    CREATE TABLE IF NOT EXISTS solicitud_imagenes (
+      id TEXT PRIMARY KEY,
+      solicitud_id TEXT NOT NULL,
+      tipo TEXT NOT NULL,
+      bytes INTEGER NOT NULL,
+      sha256 TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_solicitud_imagenes ON solicitud_imagenes(solicitud_id, created_at);
     CREATE TRIGGER IF NOT EXISTS declaraciones_contenidos_fijas BEFORE UPDATE ON declaraciones_contenidos
       BEGIN SELECT RAISE(ABORT, 'una declaración no se modifica'); END;
   `);

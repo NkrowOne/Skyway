@@ -17,7 +17,7 @@ import path from 'path';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app';
-import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
+import { signToken } from '../src/auth';
 import {
   bumpConfigRev,
   closeDb,
@@ -29,7 +29,6 @@ import {
   getEnv,
   getService,
   initDb,
-  insertApiToken,
   insertMailwayLink,
   listDeployments,
   setServiceStopped,
@@ -37,7 +36,7 @@ import {
 } from '../src/db';
 import { detectNeeds } from '../src/needs';
 import type { DetectedNeeds, GitConfig, ImageConfig, ProjectRow, ServiceRow, UserRow } from '../src/types';
-import { hashPassword, randomToken } from '../src/util';
+import { hashPassword } from '../src/util';
 import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
@@ -79,10 +78,8 @@ let viejo: ProjectRow;
 let owner: Record<string, string>;
 let mailboxBot = '';
 
-function bearerFor(user: UserRow): Record<string, string> {
-  const secret = `${API_TOKEN_PREFIX}${randomToken(24)}`;
-  insertApiToken({ user_id: user.id, name: 'pruebas', token_hash: hashApiToken(secret), prefix: secret.slice(0, 12), expires_at: null });
-  return { authorization: `Bearer ${secret}` };
+function sesionDe(user: UserRow): Record<string, string> {
+  return { cookie: `skyway_token=${signToken(user.id)}`, 'sec-fetch-site': 'same-origin' };
 }
 
 async function call(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, headers: Record<string, string>, body?: unknown) {
@@ -145,7 +142,7 @@ beforeAll(async () => {
   // proyecto suelto, sin cuenta, con su propio cliente.
   const ws = createWorkspaceRow('Cuenta Bots', { cpu_cores: 64, memory_mb: 131072, modules_override: JSON.stringify(['mail', 'domains']), max_services: 100 });
   tienda = createProject('Tienda', 'tienda', null, ws.id);
-  owner = bearerFor(createUser('owner@example.com', hashPassword('contraseña1'), 'owner', ws.id));
+  owner = sesionDe(createUser('owner@example.com', hashPassword('contraseña1'), 'owner', ws.id));
   let r = await call('POST', `/api/projects/${tienda.id}/mail/link`, owner, { mode: 'create' });
   expect(r.status, r.raw).toBe(201);
   r = await call('POST', `/api/projects/${tienda.id}/mail/domains`, owner, { domain: 'tienda.es' });

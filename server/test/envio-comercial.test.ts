@@ -8,6 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { buildApp } from '../src/app';
 import { savePortalSettings } from '../src/brandmail';
 import { hashCaptacion } from '../src/captacionauth';
+import { huellaRobinson } from '../src/captacionbajas';
 import { closeDb, getSetting, guardarCaptacionOportunidad, initDb, insertCaptacionKey, insertGestionKey, listAlerts, listUsers, negocioAll, negocioRun, setSetting } from '../src/db';
 import { envioComercialTick } from '../src/enviocomercial';
 import { vigilarCorreo, vigilarDevuelto } from '../src/enviocomercialparadas';
@@ -146,7 +147,7 @@ beforeEach(() => {
   buzones.clear();
   caidos.clear();
   listasLimpias();
-  for (const t of ['envio_comercial_paradas', 'envio_comercial_permisos', 'captacion_envio', 'captacion_respuestas', 'captacion_oportunidades', 'captacion_bajas', 'alerts']) negocioRun(`DELETE FROM ${t}`);
+  for (const t of ['envio_comercial_paradas', 'envio_comercial_permisos', 'captacion_envio', 'captacion_respuestas', 'captacion_oportunidades', 'captacion_bajas', 'lista_robinson', 'alerts']) negocioRun(`DELETE FROM ${t}`);
   // Hasta dónde se leyó cada buzón: la prueba anterior pudo adelantar el reloj.
   for (const uso of ['envio', 'captacion', 'soporte']) {
     const a = getSetting(`captacion.buzon.${uso}`);
@@ -337,6 +338,13 @@ describe('pedir permiso', () => {
     expect((await permiso('bar-11')).status).toBe(200);
   });
 
+  it('con el permiso, la consulta de la Lista Robinson de ese negocio se conserva como prueba; sin él, no', async () => {
+    for (const [i, correo] of ['info@bar-1.es', 'info@bar-2.es'].entries())
+      negocioRun('INSERT INTO lista_robinson (id, huella, inscrito, comprobante, consultada_at) VALUES (?, ?, 0, ?, ?)', `rob_${i}`, huellaRobinson(correo), 'x', MARTES - DIA);
+    expect((await permiso('bar-1')).status).toBe(200);
+    expect(negocioAll<{ id: string }>('SELECT id FROM lista_robinson WHERE usada_at IS NOT NULL')).toEqual([{ id: 'rob_0' }]);
+  });
+
   it('cinco órdenes a la vez para el último hueco: sale una', async () => {
     for (let i = 1; i <= 4; i++) await permiso(`bar-${i}`);
     vi.setSystemTime(Date.now() + ENTRE_CORREOS_MS);
@@ -430,13 +438,18 @@ describe('pedir permiso', () => {
     it.each([
       [RESPUESTAS, 'No me escribáis más. Menuda desfachatez la vuestra.'],
       [RESPUESTAS, 'Dadme de baja de esa página que habéis hecho con mis fotos'],
-      [HOLA, 'No me escribáis más. Menuda desfachatez la vuestra.'],
     ])('con la baja, %s: «%s»', async (buzon, texto) => {
       llega(buzon, { de: 'info@bar-1.es', texto });
       const r = await permiso('bar-2');
       expect(codigos(r)).toEqual(['sin_leer']);
       expect(r.json.error).toContain('un mensaje sin leer: puede ser una queja');
       // La baja no espera a que nadie la lea.
+      expect(deBaja('bar-1')).toBe(true);
+    });
+
+    it('al buzón de envío no llega la IA: la baja queda registrada y no detiene los demás envíos', async () => {
+      llega(HOLA, { de: 'info@bar-1.es', texto: 'No me escribáis más. Menuda desfachatez la vuestra.' });
+      expect((await permiso('bar-2')).status).toBe(200);
       expect(deBaja('bar-1')).toBe(true);
     });
 
@@ -474,24 +487,21 @@ describe('pedir permiso', () => {
       expect(deBaja('bar-1')).toBe(true);
     });
 
-    it('el negocio que escribe a soporte cuenta aunque lo tenga que leer una persona; lo de un cliente, solo hasta leerlo', async () => {
+    it('lo que se deja a una persona no detiene los envíos a los demás negocios', async () => {
       llega(SOPORTE, { de: 'info@bar-1.es', texto: 'Habéis usado mi web sin preguntar a nadie.' });
       llega(SOPORTE, { de: 'cliente@otro-sitio.es', texto: 'Necesito cambiar el horario.' });
       expect((await permiso('bar-2')).json.error).toContain('2 mensajes sin leer: pueden ser una queja');
       negocioRun("UPDATE captacion_respuestas SET ia_estado = 'a_mano', ia_motivo = 'delicada'");
-      expect((await permiso('bar-2')).json.error).toContain('un mensaje sin leer');
-      expect(negocioAll('SELECT slug FROM captacion_respuestas ORDER BY slug')).toEqual([{ slug: null }, { slug: 'bar-1' }]);
-      negocioRun("UPDATE captacion_respuestas SET atendida_at = 1 WHERE slug = 'bar-1'");
       expect((await permiso('bar-2')).status).toBe(200);
     });
 
-    it('al buzón de envío no llega la IA: espera a que una persona lo lea y cierre el aviso', async () => {
-      llega(HOLA, { de: 'info@bar-1.es', texto: 'Habéis usado mi web sin preguntar a nadie.' });
-      expect(codigos(await permiso('bar-2'))).toEqual(['sin_leer']);
-      const aviso = listAlerts({ openOnly: true }).find((a) => a.dedupe_key === 'captacion:envio:persona:bar-1')!;
-      expect(aviso.message).toContain('hasta entonces no sale ningún correo a negocios');
-      expect((await call('POST', `/api/alerts/${aviso.id}/resolve`, admin(), {})).status).toBe(200);
+    it('un mensaje al buzón de envío deja su aviso y no detiene los demás envíos; una queja, sí', async () => {
+      llega(HOLA, { de: 'info@bar-1.es', texto: 'He recibido el correo.' });
       expect((await permiso('bar-2')).status).toBe(200);
+      const aviso = listAlerts({ openOnly: true }).find((a) => a.dedupe_key === 'captacion:envio:persona:bar-1')!;
+      expect(aviso.message).toContain('Los envíos a los demás negocios continúan');
+      llega(HOLA, { de: 'info@bar-1.es', texto: 'Esto es spam, dejad de molestar.' });
+      expect(codigos(await permiso('bar-3'))).toContain('detenido');
     });
 
     it('un correo a un cliente que vuelve por la reputación del servidor también detiene', async () => {
@@ -594,6 +604,12 @@ describe('correos devueltos y retrasos', () => {
     expect((await estado()).servidores.principal.tope).toEqual({ dia: 2, semana: 5 });
     retrasa('bar-3');
     expect((await estado()).paradas).toEqual([expect.objectContaining({ causa: 'retrasos', conforme: 'ciberseguridad', hasta: null })]);
+  });
+
+  it('la devolución de nuestro propio servidor, sin comprobación, no cuenta como correo nuestro: detiene igual', async () => {
+    presentada('bar-1');
+    vuelve('bar-1', { de: 'mailer-daemon@nubimio.test', texto: '<info@bar-1.es> 550 5.7.1 blocked using zen.spamhaus.org' });
+    expect((await estado()).paradas).toEqual([expect.objectContaining({ causa: 'reputacion' })]);
   });
 
   it('un rechazo por reputación detiene todo desde el primero', async () => {

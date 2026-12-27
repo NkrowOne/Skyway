@@ -16,6 +16,8 @@ export interface Pendiente {
   cuenta: { id: string; nombre: string } | null;
   /** Ruta del panel donde se resuelve. */
   enlace: string;
+  /** Si se resuelve en el panel de Nubimio, su dirección allí. */
+  enNubimio?: string;
   accion: string;
   desde: number | null;
   omitible: boolean;

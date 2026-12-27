@@ -4,14 +4,14 @@ import { Cloud, RotateCcw } from 'lucide-react';
 import { api } from '../../api';
 import { MailCloudflarePlan, MailCloudflareResult, MailDomain } from '../../types';
 import { Tone } from '../../utils';
-import { Button, Chip, EmptyState, ErrorState, Modal, Skeleton, useToast } from '../ui';
+import { Button, EmptyState, ErrorState, Modal, Skeleton, StatusBadge, useToast } from '../ui';
 import { DOMAIN_STATUS } from './comun';
 
 /** Registros de correo en Cloudflare: qué va a cambiar y aplicarlo. */
 
 const CHANGE_LABEL: Record<MailCloudflarePlan['changes'][number]['action'], { tone: Tone; label: string }> = {
   create: { tone: 'info', label: 'Crear' },
-  update: { tone: 'warn', label: 'Actualizar' },
+  update: { tone: 'info', label: 'Actualizar' },
   keep: { tone: 'ok', label: 'Sin cambios' },
   conflict: { tone: 'err', label: 'Conflicto' },
 };
@@ -149,9 +149,7 @@ export function CloudflareDialog({
           </p>
           <div className="flex flex-wrap gap-1.5">
             {(['create', 'update', 'keep', 'conflict'] as const).map((k) => (
-              <Chip key={k} size="sm" tone={CHANGE_LABEL[k].tone} dot>
-                {CHANGE_LABEL[k].label}: {p.summary[k]}
-              </Chip>
+              <StatusBadge key={k} size="sm" tone={CHANGE_LABEL[k].tone} label={<>{CHANGE_LABEL[k].label}: {p.summary[k]}</>} />
             ))}
           </div>
           {p.copia && p.copia.borrados.length > 0 && (
@@ -199,9 +197,7 @@ export function CloudflareDialog({
                       aria-label={`Reemplazar ${c.type} ${c.name}`}
                     />
                   )}
-                  <Chip size="sm" tone={CHANGE_LABEL[c.action].tone} dot>
-                    {CHANGE_LABEL[c.action].label}
-                  </Chip>
+                  <StatusBadge size="sm" tone={CHANGE_LABEL[c.action].tone} label={CHANGE_LABEL[c.action].label} />
                   <span className="font-mono font-semibold">{c.type}</span>
                   <span className="min-w-0 break-all font-mono text-sub">{c.name}</span>
                   {!c.required && <span className="text-subtle">(recomendado)</span>}

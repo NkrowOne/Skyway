@@ -9,6 +9,7 @@ import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { currentUser, requireAdmin, requireSession } from '../auth';
 import { audit } from '../audit';
+import { conToken } from '../sinsesion';
 import { adminNotifyEmail, brandName, sendBrandMail } from '../brandmail';
 import {
   clearMailwaySender,
@@ -16,6 +17,7 @@ import {
   getMailTransport,
   getMailwaySender,
   listMailLog,
+  mailLogDetail,
   mailReady,
   saveMailSettings,
   saveMailwaySender,
@@ -191,5 +193,13 @@ export async function correoRoutes(app: FastifyInstance): Promise<void> {
     const parsed = logSchema.safeParse(req.query ?? {});
     if (!parsed.success) return reply.code(400).send({ error: 'Parámetros no válidos.', code: 'validation' });
     return { items: listMailLog(parsed.data) };
+  });
+
+  app.get('/api/mail/log/:id', async (req, reply) => {
+    // Lo lee una persona (el panel o su sesión): un token de agente no abre mensajes de clientes.
+    if (conToken(req)) return reply.code(403).send({ error: 'El texto de un correo solo se ve con la sesión de una persona.', code: 'session_required' });
+    const envio = mailLogDetail((req.params as { id: string }).id);
+    if (!envio) return reply.code(404).send({ error: 'No se ha encontrado el envío.', code: 'not_found' });
+    return envio;
   });
 }

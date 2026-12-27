@@ -26,6 +26,7 @@ import { auditSystem } from './audit';
 import { getPortalSettings } from './brandmail';
 import { config } from './config';
 import {
+  nombreDockerOcupado,
   activeDeploymentIdsForServices,
   createProject,
   createService,
@@ -395,6 +396,9 @@ function configDeAqui(s: PaqueteProyecto['servicios'][number]): ServiceConfig {
 function comprobarServicio(projectId: string, s: PaqueteProyecto['servicios'][number]): void {
   const actual = getService(s.id);
   if (actual && actual.project_id !== projectId) throw new ErrorTraslado(`El servicio «${s.nombre}» ya existe aquí en otro proyecto.`);
+  if (!actual && nombreDockerOcupado(projectId, s.slug)) {
+    throw new ErrorTraslado(`«${s.nombre}» tendría aquí el mismo nombre en Docker que otro servicio: cambia el nombre de uno de los dos.`);
+  }
   const dominios = (s.config as { domains?: unknown }).domains;
   const conflicto = domainClaimError(Array.isArray(dominios) ? dominios.filter((d): d is string => typeof d === 'string') : [], {
     projectId,

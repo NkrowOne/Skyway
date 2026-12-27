@@ -12,9 +12,10 @@ import type { WorkspaceRow } from './types';
  * la quita al editar las etiquetas ni ocupa una de las diez. Retirarla exige
  * `PUT /api/workspaces/:id/offers`, a petición del cliente.
  *
- * Tres estados: `informado` (al aceptar un presupuesto leyó que puede oponerse:
- * se le puede recomendar), `sin_ofertas` (se ha opuesto) y `sin_informar`
- * (cuenta anterior, o aceptó la administración: solo si pregunta).
+ * Tres estados: `informado` (se le puede recomendar por correo: las activó en su
+ * Área de clientes o, antes, aceptó un presupuesto que le informaba de que podía
+ * oponerse), `sin_ofertas` (se ha opuesto) y `sin_informar` (no las ha activado:
+ * solo si pregunta).
  */
 export const ETIQUETA_SIN_OFERTAS = 'sin ofertas';
 

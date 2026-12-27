@@ -34,6 +34,18 @@
  *   `auto_renew` y `status`.
  * `renovaciones.ts` la enciende al cobrar y la vuelve a apagar al renovarse.
  *
+ * Traslados de entrada (en la API desde el 30-9-2026, beta; consultada el 27-12-2026):
+ * - `POST /accounts/{id}/registrar/domain-transfer-check` `{domains: [{domain_name, auth_code?}]}`
+ *   → `result.domains`, un objeto por nombre de dominio, con `transferable`,
+ *   `reasons[].code` y `pricing.{currency, transfer_cost}`. Solo lee: sin el
+ *   código dice lo demás que lo impide.
+ * - `POST …/registrations/{dominio}/transfer-in` → 202. La zona tiene que estar
+ *   activa. Se cobra al terminar y suma un año.
+ * - `GET …/registrations/{dominio}/transfer-in-status` → `state`: pending |
+ *   in_progress | action_required | blocked | succeeded | failed. `blocked` es lo
+ *   normal: espera a la empresa actual, hasta 5 días.
+ * El código de traslado viaja en base64.
+ *
  * El token solo viaja en la cabecera Authorization: nunca en un mensaje.
  */
 import { CLOUDFLARE_API } from '../cloudflare';
@@ -210,16 +222,32 @@ export async function caducidadCf(cred: CfCredenciales, dominio: string): Promis
 }
 
 /** Zona de un dominio en la cuenta, o null. */
-export async function buscarZonaCf(cred: CfCredenciales, dominio: string): Promise<{ id: string; nameServers: string[] } | null> {
+export async function buscarZonaCf(cred: CfCredenciales, dominio: string): Promise<{ id: string; nameServers: string[]; activa?: true } | null> {
   const q = new URLSearchParams({ name: dominio, 'account.id': cred.accountId });
   const { status, sobre } = await llamar<Record<string, any>[]>(cred, 'GET', `/zones?${q}`);
   if (status >= 400) throw new CfRegistrarError(mensajeDe(sobre, status), 'proveedor', status);
   const z = (sobre.result ?? []).find((x) => x?.name === dominio);
-  return z ? { id: String(z.id), nameServers: Array.isArray(z.name_servers) ? z.name_servers.map(String) : [] } : null;
+  return z ? { id: String(z.id), nameServers: Array.isArray(z.name_servers) ? z.name_servers.map(String) : [], ...(z.status === 'active' ? { activa: true as const } : {}) } : null;
 }
 
-/** Crea la zona (o devuelve la que ya hay) para que el DNS del dominio viva en Cloudflare. */
-export async function asegurarZonaCf(cred: CfCredenciales, dominio: string): Promise<{ id: string; nameServers: string[] }> {
+/** Pide a Cloudflare que mire ya si el dominio usa los servidores de la zona. */
+export async function comprobarActivacionCf(cred: CfCredenciales, zonaId: string): Promise<void> {
+  await llamar(cred, 'PUT', `/zones/${encodeURIComponent(zonaId)}/activation_check`);
+}
+
+/** Elimina una zona que nadie ha llegado a usar: con el nombre y el estado comprobados, nunca una activa. */
+export async function eliminarZonaPendienteCf(cred: CfCredenciales, dominio: string, zonaId: string): Promise<void> {
+  const ruta = `/zones/${encodeURIComponent(zonaId)}`;
+  const { status, sobre } = await llamar<Record<string, any>>(cred, 'GET', ruta);
+  if (status >= 400 || sobre.result?.name !== dominio || sobre.result?.status !== 'pending') return;
+  await llamar(cred, 'DELETE', ruta);
+}
+
+/**
+ * Crea la zona (o devuelve la que ya hay) para que el DNS del dominio viva en Cloudflare. Con `soloNueva`, un
+ * rechazo al crearla nunca devuelve la que haya creado otro.
+ */
+export async function asegurarZonaCf(cred: CfCredenciales, dominio: string, soloNueva = false): Promise<{ id: string; nameServers: string[] }> {
   const ya = await buscarZonaCf(cred, dominio);
   if (ya && ya.nameServers.length >= 2) return ya;
   if (!ya) {
@@ -233,7 +261,7 @@ export async function asegurarZonaCf(cred: CfCredenciales, dominio: string): Pro
       if (ns.length >= 2) return { id: String(sobre.result.id), nameServers: ns };
     } else if (status >= 400) {
       // Puede que otra pasada la haya creado entretanto: se vuelve a buscar abajo.
-      const otra = await buscarZonaCf(cred, dominio);
+      const otra = soloNueva ? null : await buscarZonaCf(cred, dominio);
       if (!otra) throw new CfRegistrarError(mensajeDe(sobre, status), 'proveedor', status);
       if (otra.nameServers.length >= 2) return otra;
     }
@@ -283,4 +311,58 @@ export async function cambiarDnssecCf(cred: CfCredenciales, zonaId: string, acti
   const { status, sobre } = await llamar<Record<string, any>>(cred, 'PATCH', `/zones/${encodeURIComponent(zonaId)}/dnssec`, { status: activo ? 'active' : 'disabled' });
   if (status >= 400 || sobre.success === false) throw new CfRegistrarError(mensajeDe(sobre, status), 'proveedor', status);
   return aDnssec(sobre.result);
+}
+
+export interface CfTrasladable {
+  trasladable: boolean;
+  /** Los códigos de Cloudflare de lo que lo impide (`domain_locked`, `invalid_auth_code`…). */
+  motivos: string[];
+  /** Lo que cuesta, en céntimos de USD. null si no lo da. */
+  precioUsdCents: number | null;
+}
+
+const codigoCf = (codigo: string): string => Buffer.from(codigo, 'utf8').toString('base64');
+const SOLO_CODIGO = /^[a-z0-9_]{1,60}$/;
+
+/** ¿Se puede trasladar aquí? Solo lee. Los mensajes de Cloudflare no salen de aquí: podrían repetir el código. */
+export async function comprobarTrasladoCf(cred: CfCredenciales, dominio: string, codigo?: string): Promise<CfTrasladable> {
+  const { status, sobre } = await llamar<{ domains?: Record<string, any> }>(cred, 'POST', `${cuenta(cred)}/registrar/domain-transfer-check`, {
+    domains: [{ domain_name: dominio, ...(codigo === undefined ? {} : { auth_code: codigoCf(codigo) }) }],
+  });
+  if (status >= 400) throw new CfRegistrarError(`Cloudflare no ha podido comprobar el traslado (${numeros(sobre, status)}).`, 'proveedor', status);
+  const d = sobre.result?.domains?.[dominio];
+  // Si falla solo ese dominio, la respuesta es correcta y no lo trae.
+  if (typeof d?.transferable !== 'boolean') throw new CfRegistrarError(`Cloudflare no ha contestado por este dominio (${numeros(sobre, status)}).`, 'red', status);
+  const motivos = (Array.isArray(d.reasons) ? d.reasons : []).map((r: any) => String(r?.code ?? '')).filter((c: string) => SOLO_CODIGO.test(c));
+  const enDolares = typeof d.pricing?.currency === 'string' && d.pricing.currency.toUpperCase() === 'USD';
+  return { trasladable: d.transferable, motivos, precioUsdCents: enDolares ? aCentimos(d.pricing.transfer_cost) : null };
+}
+
+const numeros = (sobre: Sobre<unknown>, status: number): string => {
+  const n = (sobre.errors ?? []).flatMap((e) => (typeof e.code === 'number' ? [e.code] : []));
+  return n.length > 0 ? `error ${n.slice(0, 3).join(', ')}` : `HTTP ${status}`;
+};
+
+/** Solicita el traslado a nombre del cliente. Un fallo de red no dice si ha llegado: se pregunta con `estadoTrasladoCf`. */
+export async function trasladarCf(cred: CfCredenciales, dominio: string, codigo: string, contacto: CfContacto): Promise<void> {
+  const { status, sobre } = await llamar(cred, 'POST', `${rutaRegistro(cred, dominio)}/transfer-in`, {
+    auth_code: codigoCf(codigo),
+    auto_renew: false,
+    privacy_mode: 'redaction',
+    contacts: { registrant: contacto },
+  });
+  if (status >= 400 || sobre.success === false) throw new CfRegistrarError(`Cloudflare no ha admitido el traslado (${numeros(sobre, status)}).`, 'proveedor', status);
+}
+
+export type CfEstadoTraslado = 'pending' | 'in_progress' | 'action_required' | 'blocked' | 'succeeded' | 'failed' | 'desconocido';
+const ESTADOS_TRASLADO = ['pending', 'in_progress', 'action_required', 'blocked', 'succeeded', 'failed'] as const;
+
+/** En qué punto está el traslado. null: Cloudflare no tiene ninguno de ese dominio. */
+export async function estadoTrasladoCf(cred: CfCredenciales, dominio: string): Promise<{ estado: CfEstadoTraslado; detalle: string } | null> {
+  const { status, sobre } = await llamar<Record<string, any>>(cred, 'GET', `${rutaRegistro(cred, dominio)}/transfer-in-status`);
+  if (status === 404) return null;
+  if (status >= 400 || sobre.success === false) throw new CfRegistrarError(`Cloudflare no ha dado el estado del traslado (${numeros(sobre, status)}).`, 'proveedor', status);
+  const r = sobre.result;
+  const detalle = [r?.error?.code, r?.context?.transfer_status].map((x) => String(x ?? '')).find((x) => SOLO_CODIGO.test(x)) ?? '';
+  return { estado: ESTADOS_TRASLADO.find((e) => e === r?.state) ?? 'desconocido', detalle };
 }

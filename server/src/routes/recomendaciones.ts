@@ -18,20 +18,23 @@ import {
   ajustesRecomendaciones,
   desvincularRecomendacion,
   facturaDelPremio,
-  premioUtilizado,
+  gastado,
   guardarAjustesRecomendaciones,
   programaActivo,
   recomendacionDePresupuesto,
   vincularRecomendacion,
+  vistaCliente,
 } from '../recomendaciones';
 import { negocioErrorHandler, parseBody } from './quotes';
 
-const ajustesSchema = z
+export const ajustesSchema = z
   .object({
     activo: z.boolean().optional(),
     productosWeb: z.array(z.string().trim().min(1).max(60)).max(100).optional(),
     productoRenovacion: z.string().trim().min(1).max(60).nullable().optional(),
     descuentoCents: z.number().int().min(100).max(100_000).optional(),
+    premios: z.record(z.string().trim().min(1).max(60), z.number().int().min(100).max(100_000)).optional(),
+    invitadoCents: z.number().int().min(0).max(100_000).optional(),
     condiciones: z
       .string()
       .trim()
@@ -42,15 +45,17 @@ const ajustesSchema = z
 
 function vista(r: RecomendacionRow) {
   const factura = r.estado === 'concedida' ? facturaDelPremio(r) : null;
+  const usado = r.estado === 'concedida' ? gastado(r) : 0;
   const q = r.quote_id ? getQuote(r.quote_id) : null;
   return {
     id: r.id,
-    estado: r.estado === 'concedida' && premioUtilizado(r) ? 'utilizada' : r.estado,
+    estado: r.estado === 'concedida' && usado >= r.descuento_cents ? 'utilizada' : r.estado,
     motivo: r.motivo ? (MOTIVOS[r.motivo] ?? null) : null,
     recomendador: { id: r.workspace_id, nombre: getWorkspace(r.workspace_id)?.name ?? '' },
     presupuesto: q ? { id: q.id, numero: q.number, cliente: q.customer_name } : null,
     condiciones: r.condiciones,
     descuentoCents: r.descuento_cents,
+    gastadoCents: Math.min(r.descuento_cents, usado),
     creadaEn: r.created_at,
     concedidaEn: r.concedida_at,
     facturaId: factura,
@@ -88,6 +93,17 @@ export async function recomendacionesRoutes(app: FastifyInstance): Promise<void>
     recomendaciones: negocioAll<RecomendacionRow>('SELECT * FROM recomendaciones ORDER BY created_at DESC LIMIT 200').map(vista),
   }));
 
+  // Lo de un cliente, para su ficha: su código, lo acumulado y cada invitación.
+  app.get('/api/workspaces/:id/recomendaciones', async (req) => {
+    const ws = getWorkspace((req.params as { id: string }).id);
+    if (!ws) throw new ErrorRecomendacion(404, 'workspace_not_found', 'La cuenta no existe.');
+    return {
+      enMarcha: programaActivo(),
+      cliente: vistaCliente(ws.id),
+      invitaciones: negocioAll<RecomendacionRow>('SELECT * FROM recomendaciones WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 100', ws.id).map(vista),
+    };
+  });
+
   app.put('/api/recomendaciones/ajustes', { preHandler: requireSession }, async (req) => {
     const a = guardarAjustesRecomendaciones(parseBody(ajustesSchema, req.body ?? {}));
     audit(req, 'recomendaciones_ajustes', { type: 'settings', id: 'recomendaciones', detail: `${a.activo ? 'activo' : 'apagado'} · condiciones ${a.condiciones}` });
@@ -112,7 +128,7 @@ export async function recomendacionesRoutes(app: FastifyInstance): Promise<void>
     if (q.status === 'accepted') throw new ErrorRecomendacion(409, 'aceptado', 'El código se indica antes de aceptar el presupuesto.');
     desvincularRecomendacion(q.id);
     if (codigo && !vincularRecomendacion(q.id, codigo)) {
-      throw new ErrorRecomendacion(400, 'codigo', programaActivo() ? 'El código no existe o su cliente no participa en el programa.' : 'El programa de recomendaciones no está activo.');
+      throw new ErrorRecomendacion(400, 'codigo', programaActivo() ? 'El código no existe o su cliente no participa en el programa.' : 'El programa de invitaciones no está activo.');
     }
     audit(req, 'recomendacion_codigo', { type: 'quote', id: q.id, detail: codigo ? 'código indicado' : 'código retirado' });
     const r = recomendacionDePresupuesto(q.id);

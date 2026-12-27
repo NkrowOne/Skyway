@@ -58,6 +58,8 @@ export interface DominioDeCuenta {
   id: string;
   dominio: string;
   dnssec: { activado: boolean; estado: 'activo' | 'activando' | 'desactivando' | 'desactivado' | 'no_disponible' };
+  /** Cuándo caduca. Falta si el registrador aún no lo ha dicho o si el dominio es de otra empresa. */
+  caduca?: number;
 }
 
 function vista(f: FilaDnssec): DominioDeCuenta {
@@ -72,11 +74,17 @@ function vista(f: FilaDnssec): DominioDeCuenta {
     : e === 'quitado'
       ? 'desactivado'
       : 'desactivando';
-  return { id: f.id, dominio: f.dominio, dnssec: { activado, estado } };
+  return { id: f.id, dominio: f.dominio, dnssec: { activado, estado }, ...(f.expira_at ? { caduca: f.expira_at } : {}) };
 }
 
 export function dominiosDeCuenta(workspaceId: string): DominioDeCuenta[] {
   return negocioAll<FilaDnssec>(`SELECT ${COLUMNAS} FROM registros_dominio WHERE workspace_id = ? AND ${VIGENTES} ORDER BY dominio`, workspaceId).map(vista);
+}
+
+/** Un dominio vigente de la cuenta, o undefined si no existe o es de otra. */
+export function dominioDeCuenta(workspaceId: string, id: string): DominioDeCuenta | undefined {
+  const f = negocioGet<FilaDnssec>(`SELECT ${COLUMNAS} FROM registros_dominio WHERE id = ? AND workspace_id = ? AND ${VIGENTES}`, id, workspaceId);
+  return f && vista(f);
 }
 
 /** Guarda lo que quiere el cliente; el cambio lo hace la tarea en el minuto siguiente. null = el dominio no es de la cuenta. */

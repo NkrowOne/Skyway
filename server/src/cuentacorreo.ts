@@ -13,6 +13,7 @@
  * devuelven una sola vez: nunca se guardan, se auditan ni se registran.
  */
 import crypto from 'crypto';
+import { marcarBuzonEnUso } from './buzonenuso';
 import { altaDeBuzonEnTurno, buzonesContratados, buzonesPorLlevar, llevarBuzonesContratados } from './buzonescontratados';
 import { getMailwayLink, listWorkspaceProjects, trasGuardar } from './db';
 import { finDeContrato } from './legal';
@@ -447,6 +448,7 @@ export async function nuevaContrasenaBuzon(ws: WorkspaceRow, mailboxId: string):
     () => mailwayFetch(`/api/mailboxes/${enc(m.id)}/password`, { method: 'POST', body: { password }, timeoutMs: WRITE_TIMEOUT_MS }),
     buzonNoEncontrado,
   );
+  marcarBuzonEnUso(m.id);
   olvidarCorreoCuenta(ws.id);
   return { email: m.email, password };
 }
@@ -517,6 +519,11 @@ export async function eliminarBuzon(ws: WorkspaceRow, mailboxId: string, confirm
   await llamar(() => mailwayFetch(`/api/mailboxes/${enc(m.id)}`, { method: 'DELETE', timeoutMs: WRITE_TIMEOUT_MS }), buzonNoEncontrado);
   olvidarCorreoCuenta(ws.id);
   return { email: m.email };
+}
+
+/** El buzón de una cuenta, leído ahora de Mailway. */
+export async function buzonActual(workspaceId: string, mailboxId: string): Promise<MailwayMailbox> {
+  return buzonDeCuenta((await contexto(workspaceId)).summary, mailboxId);
 }
 
 export async function crearAlias(

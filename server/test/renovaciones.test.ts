@@ -247,6 +247,39 @@ describe('recordatorio de la renovación anual', () => {
     expect(negocioAll('SELECT * FROM recordatorios_renovacion WHERE workspace_id = ?', ws.id)).toHaveLength(0);
   });
 
+  it('una reserva sin transporte se retoma; una aceptación anotada se concilia sin reenvío', async () => {
+    setBillingAutomation({ emailOnRenewal: true });
+    const ahora = Date.now();
+    const { ws } = cuentaConCuota('Recuperable renovacion', ahora + 24 * DAY);
+    const vence = proximasRenovaciones(ahora).find((r) => r.workspaceId === ws.id)!.venceMs;
+    const viejo = ahora - 10 * 60_000;
+    negocioRun("INSERT INTO recordatorios_renovacion (id, workspace_id, vence_at, dias, estado, created_at, updated_at, envio_iniciado_at) VALUES ('rren_recuperable', ?, ?, 30, 'enviando', ?, ?, NULL)", ws.id, vence, viejo, viejo);
+    await Promise.all([recordatoriosRenovacionTick(ahora), recordatoriosRenovacionTick(ahora)]);
+    expect(correosA(ws.billing_email!)).toHaveLength(1);
+    expect(negocioGet("SELECT estado FROM recordatorios_renovacion WHERE id = 'rren_recuperable'")).toMatchObject({ estado: 'enviado' });
+    expect(negocioGet("SELECT length(operacion_hash) AS longitud FROM mail_log WHERE workspace_id = ? AND kind = 'renewal_reminder' AND status = 'sent'", ws.id)).toMatchObject({ longitud: 64 });
+    // Caída justo después del recibo, antes del cambio de estado de la tarea.
+    negocioRun("UPDATE recordatorios_renovacion SET estado = 'enviando', envio_iniciado_at = ?, updated_at = ? WHERE id = 'rren_recuperable'", viejo, viejo);
+    await recordatoriosRenovacionTick(ahora);
+    expect(correosA(ws.billing_email!)).toHaveLength(1);
+    expect(negocioGet("SELECT estado FROM recordatorios_renovacion WHERE id = 'rren_recuperable'")).toMatchObject({ estado: 'enviado' });
+  });
+
+  it('reserva de transporte sin confirmación y registro antiguo requieren revisión, no otro envío', async () => {
+    setBillingAutomation({ emailOnRenewal: true });
+    const ahora = Date.now();
+    for (const [id, marca] of [['rren_incierto', ahora - 10 * 60_000], ['rren_legacy', -1]] as const) {
+      const { ws } = cuentaConCuota(id, ahora + 24 * DAY);
+      const vence = proximasRenovaciones(ahora).find((r) => r.workspaceId === ws.id)!.venceMs;
+      negocioRun("INSERT INTO recordatorios_renovacion (id, workspace_id, vence_at, dias, estado, created_at, updated_at, envio_iniciado_at) VALUES (?, ?, ?, 30, 'enviando', ?, ?, ?)", id, ws.id, vence, ahora, ahora - 10 * 60_000, marca);
+      await recordatoriosRenovacionTick(ahora);
+      await recordatoriosRenovacionTick(ahora);
+      expect(correosA(ws.billing_email!)).toHaveLength(0);
+      expect(negocioGet("SELECT estado, ultimo_error FROM recordatorios_renovacion WHERE id = ?", id)).toMatchObject({ estado: 'enviando', ultimo_error: expect.stringContaining('No hay confirmación') });
+      expect(negocioGet("SELECT count(*) AS n FROM alerts WHERE dedupe_key = ? AND resolved_at IS NULL", 'recordatorio_renovacion:' + id + ':incierto')).toMatchObject({ n: 1 });
+    }
+  });
+
   it('activado, avisa a los 30 y a los 7 días, una vez cada uno, de tú y con el importe', async () => {
     const r = await call('PUT', '/api/billing/automation', { emailOnRenewal: true });
     expect(r.status, JSON.stringify(r.json)).toBe(200);
@@ -364,7 +397,7 @@ describe('recordatorio de la renovación anual', () => {
       'Nubimio',
       null,
     );
-    expect(t.paragraphs[0]).toBe('Los servicios indicados en el resumen se renuevan por un año en la fecha de renovación.');
+    expect(t.paragraphs[0]).toContain('Los servicios del resumen se renuevan por un año el ');
     expect(t.details.slice(0, 2)).toEqual([
       { label: 'Servicios', value: 'Web y Correo' },
       { label: 'Fecha de renovación', value: '15 de enero de 2027' },
@@ -502,6 +535,40 @@ describe('vencimiento por impago: web y correo', () => {
       expect(listAudit({ limit: 50, action: 'reactivated_notice_sent' }).filter((a) => a.target_id === c.ws.id)).toHaveLength(1);
     } finally {
       mw.fallarSuspension = false;
+      setBillingAutomation({ emailOnOverdue: false });
+    }
+  });
+
+  it('si Mailway guarda la reactivación pero el motor sigue pendiente, no anuncia la entrega', async () => {
+    setBillingAutomation({ emailOnOverdue: true });
+    try {
+      const c = await suspenderYPagar('Tienda Norte', () => (mw.suspensionPendiente = true));
+      expect(deVuelta(c)).toHaveLength(0);
+      expect(negocioGet('SELECT 1 FROM cortes_impago WHERE workspace_id = ?', c.ws.id)).toBeTruthy();
+      mw.suspensionPendiente = false;
+      await asentarCortes();
+      await asentarCortes();
+      expect(deVuelta(c)).toHaveLength(1);
+      expect(negocioGet('SELECT 1 FROM cortes_impago WHERE workspace_id = ?', c.ws.id)).toBeUndefined();
+    } finally {
+      mw.suspensionPendiente = false;
+      setBillingAutomation({ emailOnOverdue: false });
+    }
+  });
+
+  it('la apertura de la recepción pendiente tampoco anuncia una reactivación prematura', async () => {
+    setBillingAutomation({ emailOnOverdue: true });
+    try {
+      const c = await suspenderYPagar('Tienda Recepción', () => (mw.fallarRecepcion = true));
+      expect(deVuelta(c)).toHaveLength(0);
+      expect(negocioGet<{ correo_hecho: number }>('SELECT correo_hecho FROM cortes_impago WHERE workspace_id = ?', c.ws.id)).toMatchObject({ correo_hecho: 0 });
+      mw.fallarRecepcion = false;
+      await asentarCortes();
+      await asentarCortes();
+      expect(deVuelta(c)).toHaveLength(1);
+      expect(negocioGet('SELECT 1 FROM cortes_impago WHERE workspace_id = ?', c.ws.id)).toBeUndefined();
+    } finally {
+      mw.fallarRecepcion = false;
       setBillingAutomation({ emailOnOverdue: false });
     }
   });

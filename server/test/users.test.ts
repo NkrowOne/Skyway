@@ -1,10 +1,10 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
-import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
-import { closeDb, createProject, createUser, createWorkspaceRow, getUser, initDb, insertApiToken, listUserProjectIds } from '../src/db';
+import { signToken } from '../src/auth';
+import { closeDb, createProject, createUser, createWorkspaceRow, getUser, initDb, listUserProjectIds } from '../src/db';
 import type { ProjectRow, WorkspaceRow } from '../src/types';
-import { hashPassword, randomToken } from '../src/util';
+import { hashPassword } from '../src/util';
 
 type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
@@ -34,9 +34,7 @@ beforeAll(async () => {
   initDb();
   const admin = createUser('admin@test.local', hashPassword('secreto123'), 'admin');
   adminId = admin.id;
-  const secret = `${API_TOKEN_PREFIX}${randomToken(24)}`;
-  insertApiToken({ user_id: admin.id, name: 'pruebas', token_hash: hashApiToken(secret), prefix: secret.slice(0, 12), expires_at: null });
-  headers = { authorization: `Bearer ${secret}` };
+  headers = { cookie: `skyway_token=${signToken(admin.id)}`, 'sec-fetch-site': 'same-origin' };
   app = buildApp();
   await app.ready();
 });

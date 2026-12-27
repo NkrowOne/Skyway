@@ -83,11 +83,11 @@ export default function FaseTerminada({
 
       <div className="flex flex-col-reverse gap-2 border-t border-line pt-4 sm:flex-row sm:justify-end">
         {m.redirecciones.length > 0 && (
-          <Button variant="danger" onClick={() => setQuitarAbierto(true)} className="max-sm:h-11">
+          <Button variant="danger" onClick={() => setQuitarAbierto(true)}>
             Retirar las redirecciones
           </Button>
         )}
-        <Button variant="secondary" onClick={onNuevo} className="max-sm:h-11">
+        <Button variant="secondary" onClick={onNuevo}>
           Iniciar otro cambio
         </Button>
       </div>

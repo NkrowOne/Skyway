@@ -307,7 +307,7 @@ export const hablaDeCodigo = (texto: string): boolean => CON_CODIGO.test(enLlano
 export function taparClaves(texto: string): string {
   return texto
     .replace(/-----BEGIN [^\n-]{0,60}-----[\s\S]*?(?:-----END [^\n-]{0,60}-----|$)/gi, '[oculto]')
-    .replace(/(?<![\p{L}\d])(?:sky_|ska_|skg_|skc_|ske_|skp_|skw_|skai_|mwt_|mw_|sk-|sk_|pk_|rk_|whsec_|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|re_|AKIA|ASIA|cfut_|cfat_|xox[a-z]-)[\w.-]{4,}/giu, '[oculto]');
+    .replace(/(?<![\p{L}\d])(?:sky_|ska_|skl_|skg_|skc_|ske_|skp_|skw_|skai_|mwt_|mw_|sk-|sk_|pk_|rk_|whsec_|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|re_|AKIA|ASIA|cfut_|cfat_|xox[a-z]-)[\w.-]{4,}/giu, '[oculto]');
 }
 
 function enlace(url: string): string {

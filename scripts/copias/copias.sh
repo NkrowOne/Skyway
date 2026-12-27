@@ -1003,8 +1003,9 @@ volumenes_excluidos() {
 # Volúmenes del docker-compose.yml de Skyway que no se copian nunca:
 # registro-visitas es el registro de accesos de las webs, en memoria, y Skyway lo
 # borra cada minuto (los totales van en skyway.db). escudo-clave es la clave entre
-# Traefik y CrowdSec: si falta, Traefik genera otra al arrancar.
-VOLUMENES_SIN_COPIAR='registro-visitas escudo-clave'
+# Traefik y CrowdSec: si falta, Traefik genera otra al arrancar. sftp-claves es la
+# identidad del servidor SFTP: si falta, se genera otra y FileZilla lo avisa.
+VOLUMENES_SIN_COPIAR='registro-visitas escudo-clave sftp-claves'
 
 plan_copia() {
   local alcance="$1"

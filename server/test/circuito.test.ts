@@ -372,6 +372,11 @@ describe('del negocio encontrado a la renovación', () => {
     await call('POST', `/api/portal/altas/${token}/aviso`, portal, { domicilio: 'Calle Mayor 1, 41001 Sevilla', regulada: false, autorizada: false });
     expect(await call('POST', `/api/portal/altas/${token}/comprobar`, portal, { nombre: DOMINIO })).toMatchObject({ libre: true, sobrecosteCents: 0 });
     await call('POST', `/api/portal/altas/${token}/elegir`, portal, { dominio: DOMINIO });
+    // Cobrada y sin revisar: el dominio se compra, pero la web no sale.
+    await vi.waitFor(() => expect(alta().estado, alta().ultimo_error ?? '').toBe('publicando'));
+    expect(alta().web_at).toBeNull();
+    expect(docker.desplegados).toEqual([]);
+    await call('POST', `/api/altas-web/${alta().id}/revisada`, admin, {});
     await vi.waitFor(() => expect(alta().estado, alta().ultimo_error ?? '').toBe('hecho'));
     expect(dd.comprados).toHaveLength(1);
     expect(dd.comprados[0]).toMatchObject({ domain: DOMINIO, ownerContactIdentNumber: '12345678Z', ownerContactEmail: EMAIL, nameservers: NS.join(',') });
@@ -387,7 +392,7 @@ describe('del negocio encontrado a la renovación', () => {
     expect(portada).not.toMatch(/noindex|nubimio:propuesta/);
     expect(cf.records.find((r) => r.name === DOMINIO)).toMatchObject({ type: 'A', content: IP });
     expect(mw.mailboxes.map((b) => b.email)).toEqual([`info@${DOMINIO}`]);
-    expect(correos().at(-1)!.html).toContain('/conectar/');
+    expect(correos().at(-1)!.html).toContain('Crear mi contraseña');
     // La maqueta ya no hace falta.
     await pasada();
     expect(docker.borrados).toEqual([`maqueta-${SLUG}`]);

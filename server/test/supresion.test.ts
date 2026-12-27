@@ -106,6 +106,9 @@ function cuenta(nombre: string, opciones: { factura?: 'paid' | 'issued'; correo?
     `346${Math.floor(Math.random() * 1e8)}`,
     ws.id,
   );
+  // Una nota sobre la cuenta en una conversación cuyo número ya no es suyo.
+  negocioRun("INSERT INTO whatsapp_conversations (id, wa_id, created_at, updated_at) VALUES (?, ?, 1, 1)", `wac_antes_${ws.slug}`, `347${Math.floor(Math.random() * 1e8)}`);
+  negocioRun("INSERT INTO whatsapp_notas (id, conversation_id, workspace_id, texto, autor, created_at) VALUES (?, ?, ?, 'Nota', 'admin@nubimio.test', 1)", `wan_${ws.slug}`, `wac_antes_${ws.slug}`, ws.id);
   negocioRun(
     "INSERT INTO requests (id, kind, status, source, workspace_id, name, email, message, created_at, updated_at) VALUES (?, 'support', 'new', 'portal', ?, 'Ana', 'ana@x.test', 'Mensaje con datos', 1, 1)",
     `req_${ws.slug}`,
@@ -465,6 +468,7 @@ describe('suprimir', () => {
     expect(w.status).toBe('suspended');
     expect(listWorkspaceUsers(ws.id)).toHaveLength(0);
     expect(negocioGet('SELECT id FROM whatsapp_conversations WHERE workspace_id = ?', ws.id)).toBeUndefined();
+    expect(negocioGet('SELECT id FROM whatsapp_notas WHERE workspace_id = ?', ws.id)).toBeUndefined();
     expect(negocioGet<{ message: string; email: string }>('SELECT message, email FROM requests WHERE id = ?', `req_${ws.slug}`)).toEqual({ message: '', email: '' });
     // Se conservan la factura (con su copia de los datos) y la aceptación del contrato.
     expect(negocioGet('SELECT id FROM workspace_invoices WHERE workspace_id = ?', ws.id)).toBeDefined();

@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import { BellRing, Globe } from 'lucide-react';
+import { Globe } from 'lucide-react';
 import { dominioPrincipal } from '../dominios';
 import { useRootDomain } from '../hooks';
 import { useServiceLive } from '../livemetrics';
@@ -8,7 +8,7 @@ import { cx, DEPLOY_STATUS_LABEL, fmtBytes, fmtCores, fmtMb, fmtNucleos, fmtNum,
 import { esWebSubida } from '../webEstatica';
 import { DeploySweep } from './DeployBadge';
 import { ModuleChip, moduleKind } from './ModuleIcon';
-import { Chip, StatusBadge } from './ui';
+import { StatusBadge } from './ui';
 
 const TEMPLATE_LABEL: Record<string, string> = {
   postgres: 'PostgreSQL',
@@ -80,9 +80,9 @@ const ServiceCard = memo(function ServiceCard({
       onClick={() => onSelect(service.id)}
       aria-pressed={selected}
       className={cx(
-        'group relative rounded-xl border p-4 text-left',
+        'group relative flex flex-col rounded-xl border px-4 py-3 text-left',
         selected
-          ? 'lit lit-bajo border-acc bg-surface2'
+          ? 'border-txt bg-surface ring-1 ring-txt'
           : cx(
               'card-hover lit lit-bajo bg-surface',
               /*
@@ -109,24 +109,27 @@ const ServiceCard = memo(function ServiceCard({
               de un barrido qué está en pie sin leer ninguna chapa. */}
           <ModuleChip kind={moduleKind(service)} size={36} className={cx(apagado && 'opacity-55 saturate-50')} />
           <div className="min-w-0">
-            <h3 className={cx('truncate text-sm font-semibold', apagado ? 'text-sub' : 'text-txt')}>{service.name}</h3>
-            <p className="truncate font-mono text-xs text-subtle">{subtitle}</p>
+            <h3 className={cx('truncate text-base font-semibold leading-5', apagado ? 'text-sub' : 'text-txt')}>{service.name}</h3>
+            <p className="truncate text-xs text-subtle">{subtitle}</p>
           </div>
         </div>
         {/* Las chapas ceden y se envuelven en vez de aplastar el nombre: en la
             columna más estrecha el título llegaba a quedarse en cuatro letras. */}
         <div className="flex flex-wrap items-center justify-end gap-1.5">
           {alertCount > 0 && (
-            <Chip tone="err" icon={<BellRing size={10} />} title={alertCount === 1 ? '1 alerta abierta' : `${alertCount} alertas abiertas`}>
-              {alertCount}
-            </Chip>
+            <StatusBadge
+              size="sm"
+              tone="err"
+              title={alertCount === 1 ? '1 alerta abierta' : `${alertCount} alertas abiertas`}
+              label={<><span className="tnum">{alertCount}</span> {alertCount === 1 ? 'alerta' : 'alertas'}</>}
+            />
           )}
           {/*
            * La fase del despliegue se suma al estado, no lo sustituye: mientras
            * sale una versión —que es justo cuando más importa— la tarjeta dejaba
            * de decir si el servicio seguía en pie.
            */}
-          {deploy && <Chip size="sm" tone="warn" dot pulse>{DEPLOY_STATUS_LABEL[deploy.status]}</Chip>}
+          {deploy && <StatusBadge size="sm" tone="info" pulse label={DEPLOY_STATUS_LABEL[deploy.status]} />}
           {/*
            * Cambios guardados (variables propias o compartidas, ajustes) que el
            * último despliegue no lleva. Tiene que verse en la rejilla: tras
@@ -134,18 +137,13 @@ const ServiceCard = memo(function ServiceCard({
            * Con un despliegue en marcha sobra: esos cambios ya van en él.
            */}
           {service.pendingChanges && !deploy && (
-            <Chip size="sm" tone="info" dot title="Hay cambios guardados que se aplicarán en el próximo despliegue">
-              Sin desplegar
-            </Chip>
+            <StatusBadge size="sm" tone="warn" title="Hay cambios guardados que se aplicarán en el próximo despliegue" label="Sin desplegar" />
           )}
           {/* El skyway.json pide algo que tiene que aprobar alguien (Variables → Integraciones). */}
           {(service.config.integrationsPending?.length ?? 0) > 0 && (
-            <Chip size="sm" tone="warn" title={`Cambios pendientes de aprobar: ${service.config.integrationsPending!.join(', ')}`}>
-              Pendiente de aprobar
-            </Chip>
+            <StatusBadge size="sm" tone="warn" title={`Cambios pendientes de aprobar: ${service.config.integrationsPending!.join(', ')}`} label="Pendiente de aprobar" />
           )}
           <StatusBadge
-            pill
             tone={status.tone}
             label={status.label}
             pulse={status.pulse}
@@ -161,7 +159,7 @@ const ServiceCard = memo(function ServiceCard({
         * en todas las tarjetas de la rejilla y se pueden comparar de un barrido,
         * en vez de bailar según lo largo que sea cada valor.
         */}
-      <div className="mt-3.5 grid grid-cols-2 gap-x-3 border-t border-line/70 pt-3 text-xs text-sub">
+      <div className="mt-3 grid grid-cols-2 gap-x-4 text-sm text-sub">
         {stats ? (
           <>
             <span
@@ -176,9 +174,9 @@ const ServiceCard = memo(function ServiceCard({
               {/* La barra solo aparece cuando hay un límite contra el que medir:
                   sin denominador honesto es un adorno que además mentía. */}
               {limiteCpu && (
-                <span className="inline-flex h-1 w-8 overflow-hidden rounded-full bg-surface3">
+                <span className="inline-flex h-1.5 w-10 overflow-hidden rounded-full bg-surface3">
                   <span
-                    className={cx('h-full w-full origin-left rounded-full transition-transform duration-[--dur-3]', cpuEnAviso ? 'bg-warn' : 'bg-acc-soft/70')}
+                    className={cx('h-full w-full origin-left rounded-full transition-transform duration-[--dur-3]', cpuEnAviso ? 'bg-warn' : 'bg-chart')}
                     style={{ transform: `scaleX(${Math.min(1, Math.max(0.08, stats.cpuPercent / 100 / limiteCpu))})` }}
                   />
                 </span>
@@ -215,9 +213,9 @@ const ServiceCard = memo(function ServiceCard({
       </div>
 
       {domain && (
-        <span className="mt-1.5 flex min-w-0 items-center gap-1 text-xs text-sub" title={`Dominio: ${domain}`}>
+        <span className="mt-3 flex min-w-0 items-center gap-1.5 border-t border-line pt-3 text-sm text-sub" title={`Dominio: ${domain}`}>
           <Globe size={11} className="shrink-0 text-subtle" aria-hidden />
-          <span className="truncate font-mono">{domain}</span>
+          <span className="truncate">{domain}</span>
         </span>
       )}
     </button>

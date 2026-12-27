@@ -7,7 +7,7 @@ import { actualizaUsuarioAlConectar, desplegarPorDefecto, tieneCredencialVigente
 import { Deployment, ProjectMailView, Service } from '../../types';
 import { avisoRenovacion } from '../../renovacion';
 import { cx, fmtDateTime } from '../../utils';
-import { Button, Chip, CopyButton, EmptyState, Field, Segmented, useToast } from '../ui';
+import { Button, Chip, CopyButton, EmptyState, Field, Segmented, StatusBadge, useToast } from '../ui';
 import { CredentialToRevoke, mailKey } from './comun';
 
 /** Pestaña para conectar los servicios con el correo, por SMTP o por la API de envío. */
@@ -351,7 +351,7 @@ export function ConnectTab({
           <p className="mt-1.5">
             Se conservan sin cambios: <span className="font-mono text-txt">{kept.join(', ')}</span>.
             {preview.data && !preview.data.secretPlaced && (
-              <span className="text-warn"> La credencial no cabe en ninguna variable: elimina o vacía la que tiene un valor configurado manualmente.</span>
+              <span className="text-warn"> La credencial no se puede guardar en ninguna variable: elimina o vacía la que tiene un valor configurado manualmente.</span>
             )}
           </p>
         )}
@@ -538,9 +538,7 @@ function CredentialRow({
           <Chip size="sm">{kind}</Chip>
           <span className="break-all font-mono text-xs text-txt">{name}</span>
           {invalidated && (
-            <Chip size="sm" tone="warn" dot title="Ha dejado de funcionar tras la actualización del servidor de correo.">
-              Invalidada
-            </Chip>
+            <StatusBadge size="sm" tone="warn" title="Ha dejado de funcionar tras la actualización del servidor de correo." label="Invalidada" />
           )}
         </p>
         <p className="mt-0.5 break-all text-xs text-subtle">

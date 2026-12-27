@@ -1,7 +1,7 @@
 # Actualizaciones de dependencias con Dependabot.
 #
 # Los parches (x.y.Z) de cada ecosistema llegan agrupados en un solo PR con un
-# grupo «parches-…», y las correcciones de seguridad de npm que son parche, en
+# grupo «parches-…», y las correcciones de seguridad de npm (parches y menores), en
 # el grupo «seguridad-npm». Esos PR se fusionan solos cuando la CI pasa entera
 # (.github/workflows/parches-automaticos.yml); el servidor los aplica esa noche
 # con `skyway update --auto`, que vuelve atrás si algo falla. Lo demás (versiones
@@ -43,7 +43,7 @@ updates:
         patterns: ["*"]
       seguridad-npm:
         applies-to: security-updates
-        update-types: [patch]
+        update-types: [minor, patch]
         patterns: ["*"]
     ignore:
       # Ninguna versión mayor llega por Dependabot (decisión del 12 de

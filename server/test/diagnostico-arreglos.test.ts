@@ -56,6 +56,14 @@ const LOG_PGVECTOR = registro([
 ]);
 
 describe('diagnose: el error real del contenedor', () => {
+  it('un primer despliegue que se cierra al arrancar tiene su diagnóstico', () => {
+    const id = (motivo: string) => diagnose(`La réplica 1/1 no se inició (${motivo}).`, '')!.id;
+    expect(id('estado restarting, código 1')).toBe('container-died');
+    expect(id('el proceso finalizó durante el arranque (código 1)')).toBe('container-died');
+    expect(id('estado exited, código 0')).toBe('exited-clean');
+    expect(id('no respondió 2xx en /health')).toBe('healthcheck-failed');
+  });
+
   it('rescata solo las líneas copiadas del contenedor', () => {
     const cola = colaDelContenedor(LOG_PGVECTOR);
     expect(cola[0]).toBe('Error: Database is uninitialized and superuser password is not specified.');

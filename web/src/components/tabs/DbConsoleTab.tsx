@@ -101,7 +101,7 @@ function ResultTable({ result }: { result: DbQueryResult }) {
           {rows.map((row, i) => (
             <tr key={i} className="odd:bg-bg even:bg-surface hover:bg-acc/[.06]">
               {row.map((cell, j) => (
-                <td key={j} className="max-w-[360px] truncate border-b border-line/60 px-3 py-1.5 font-mono text-xs text-txt" title={cell}>
+                <td key={j} className="max-w-[22.5rem] truncate border-b border-line/60 px-3 py-1.5 font-mono text-xs text-txt" title={cell}>
                   {cell === '' ? <span className="text-subtle">∅</span> : cell}
                 </td>
               ))}
@@ -371,7 +371,7 @@ export default function DbConsoleTab({ serviceId }: { serviceId: string }) {
                 <History size={12} /> Historial <ChevronDown size={11} />
               </button>
               {historyOpen && (
-                <div className="absolute right-0 top-9 z-20 max-h-64 w-[440px] max-w-[min(80vw,calc(100vw-2rem))] overflow-y-auto overscroll-contain rounded-xl border border-line bg-surface p-1.5 shadow-lvl3">
+                <div className="absolute right-0 top-9 z-20 max-h-64 w-[27.5rem] max-w-[min(80vw,calc(100vw-2rem))] overflow-y-auto overscroll-contain rounded-xl border border-line bg-surface p-1.5 shadow-lvl3">
                   {/* La consulta es única en el historial (se deduplica al guardar): sirve de clave. */}
                   {history.map((h) => (
                     <button

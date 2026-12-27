@@ -6,7 +6,7 @@ import { DisponibilidadDominio, RegistradorAjustesView } from '../types';
 import { cx } from '../utils';
 import { useSinGuardar } from './ajustes/PaginaPestanas';
 import { Pasos } from './ajustes/Seccion';
-import { Button, Chip, ConfirmModal, ErrorState, Field, Skeleton, useFlash, useToast } from './ui';
+import { Button, ConfirmModal, ErrorState, Field, Skeleton, StatusBadge, useFlash, useToast } from './ui';
 
 /**
  * Ajustes → Compra de dominios: compra automática de dominios tras el cobro (Cloudflare
@@ -85,11 +85,9 @@ function centsAEuros(cents: number): string {
 
 function Configurado({ si }: { si: boolean }) {
   return si ? (
-    <Chip size="sm" tone="ok" dot>
-      Configurado
-    </Chip>
+    <StatusBadge size="sm" tone="ok" label="Configurado" />
   ) : (
-    <Chip size="sm">Sin configurar</Chip>
+    <StatusBadge tone="neutral" size="sm" label="Sin configurar" />
   );
 }
 
@@ -458,7 +456,7 @@ export function ComprobarDominio() {
               className="input font-mono text-xs"
               autoComplete="off"
               spellCheck={false}
-              placeholder="negocio.es"
+              placeholder="Ej.: negocio.es"
               value={dominio}
               onChange={(e) => setDominio(e.target.value)}
             />

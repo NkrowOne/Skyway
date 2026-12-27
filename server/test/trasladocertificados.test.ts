@@ -8,7 +8,7 @@ import os from 'os';
 import path from 'path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ejecutarMudanza } from '../src/tools/mudanza';
-import { Acme, unirCertificados } from '../src/trasladocertificados';
+import { Acme, leerAcme, unirCertificados } from '../src/trasladocertificados';
 
 // Certificados autofirmados del 23-12-2026, sin su clave: web.prueba.test hasta el
 // 11-7-2027 y hasta el 27-1-2028, y uno con fija.prueba.test y www.prueba.test.
@@ -88,6 +88,12 @@ describe('mudanza certificados', () => {
     expect(fs.statSync(destino).mode & 0o777).toBe(0o600);
     expect(JSON.parse(fs.readFileSync(destino, 'utf8')).le.Certificates).toEqual([largo]);
     expect(JSON.parse((await orden(...base)).out).nuevos).toEqual([]);
+  });
+
+  it('conserva la lectura de un resolutor todavía sin cuenta ACME', () => {
+    const fichero = path.join(dir, 'sin-cuenta.json');
+    fs.writeFileSync(fichero, JSON.stringify({ le: { Certificates: [] } }));
+    expect(leerAcme(fichero)).toEqual({ le: { Certificates: [] } });
   });
 
   it('un fichero que no es de Traefik no se toca ni se enseña', async () => {

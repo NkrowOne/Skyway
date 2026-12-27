@@ -9,7 +9,7 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app';
-import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
+import { signToken } from '../src/auth';
 import {
   closeDb,
   createProject,
@@ -20,7 +20,6 @@ import {
   getMailwayLink,
   getSetting,
   initDb,
-  insertApiToken,
   listAudit,
   setSetting,
   setUserProjects,
@@ -30,7 +29,7 @@ import {
 import { resetMailwayCaches } from '../src/mailway';
 import { bridgeOptions, resetMailwayTraefikState, sanitizeTraefikConfig } from '../src/mailwaytraefik';
 import type { GitConfig, ProjectRow, ServiceRow, UserRow } from '../src/types';
-import { hashPassword, randomToken } from '../src/util';
+import { hashPassword } from '../src/util';
 import { MW_BASE, MW_TOKEN, fakeFetch, mw, registroPropiedad } from './mailwayfake';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
@@ -55,10 +54,8 @@ let svcB: ServiceRow;
 let domainA = '';
 let mailboxA = '';
 
-function bearerFor(user: UserRow): Record<string, string> {
-  const secret = `${API_TOKEN_PREFIX}${randomToken(24)}`;
-  insertApiToken({ user_id: user.id, name: 'pruebas', token_hash: hashApiToken(secret), prefix: secret.slice(0, 12), expires_at: null });
-  return { authorization: `Bearer ${secret}` };
+function sesionDe(user: UserRow): Record<string, string> {
+  return { cookie: `skyway_token=${signToken(user.id)}`, 'sec-fetch-site': 'same-origin' };
 }
 
 async function call(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, headers: Record<string, string>, body?: unknown) {
@@ -108,16 +105,16 @@ beforeAll(async () => {
   wsA = createWorkspaceRow('Cliente Correo', { cpu_cores: 64, memory_mb: 131072, modules_override: JSON.stringify(['mail', 'domains']) });
   projA = createProject('Tienda', 'tienda', null, wsA.id);
   svcA = createService(projA.id, 'API', 'api', 'git', gitCfg([], 3000));
-  ownerA = bearerFor(createUser('owner@example.com', hashPassword('contraseña1'), 'owner', wsA.id));
-  owner2A = bearerFor(createUser('owner2@example.com', hashPassword('contraseña1'), 'owner', wsA.id));
+  ownerA = sesionDe(createUser('owner@example.com', hashPassword('contraseña1'), 'owner', wsA.id));
+  owner2A = sesionDe(createUser('owner2@example.com', hashPassword('contraseña1'), 'owner', wsA.id));
   const member = createUser('member@example.com', hashPassword('contraseña1'), 'member', wsA.id);
   setUserProjects(member.id, [projA.id]);
-  memberA = bearerFor(member);
+  memberA = sesionDe(member);
 
   const wsB = createWorkspaceRow('Inquilino', { cpu_cores: 64, memory_mb: 131072, modules_override: JSON.stringify(['mail', 'domains']) });
   projB = createProject('Atacante', 'atacante', null, wsB.id);
   svcB = createService(projB.id, 'Web', 'web', 'git', gitCfg([], 3000));
-  ownerB = bearerFor(createUser('ownerb@example.com', hashPassword('contraseña1'), 'owner', wsB.id));
+  ownerB = sesionDe(createUser('ownerb@example.com', hashPassword('contraseña1'), 'owner', wsB.id));
 });
 
 afterAll(async () => {

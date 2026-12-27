@@ -130,6 +130,9 @@ nada: es lo que el panel enseña antes de confirmar.
 
 - **Núcleo·h**: 1 núcleo al 100 % durante 1 hora. **GB·h**: 1 GB de RAM ocupado
   durante 1 hora. Miden el uso para facturar; no son un límite.
+- La RAM ocupada se cuenta como en `docker stats`: sin la caché de ficheros
+  inactiva, que el kernel libera cuando hace falta. La usan también la alerta de
+  memoria alta y los paneles.
 - El monitor muestrea cada 30 s. Por cada réplica acumula en el cubo horario los
   **nanosegundos de CPU** entre dos lecturas del contador acumulado de Docker
   (`cpu_stats.cpu_usage.total_usage`) del mismo contenedor, y los **bytes ×

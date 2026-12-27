@@ -26,6 +26,7 @@ cat > "$T/imagen.yml" <<YML
 services:
   skyway: {image: "$IMAGEN", build: !reset null, labels: !reset null}
   medidor: {image: "$IMAGEN", build: !reset null}
+  sftp: {image: "$IMAGEN", build: !reset null}
   traefik: {ports: !override ["127.0.0.1::80", "127.0.0.1::443"]}
 YML
 componer() { docker compose -p "$PROYECTO" -f docker-compose.yml -f "$T/imagen.yml" "$@"; }

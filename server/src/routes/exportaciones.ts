@@ -91,7 +91,7 @@ export async function exportacionesRoutes(app: FastifyInstance): Promise<void> {
       const ex = getExportacion(id, exp);
       if (!ex) return reply.code(404).send({ error: 'La exportación no existe.', code: 'export_not_found' });
       const zip = await zipDisponible(ex);
-      if (!zip) return reply.code(410).send({ error: 'La exportación ya no está disponible. Pide otra.', code: 'export_gone' });
+      if (!zip) return reply.code(410).send({ error: 'La exportación ya no está disponible. Solicita otra.', code: 'export_gone' });
       audit(req, 'exportacion_descargada', { type: 'workspace', id, detail: 'administración' });
       return enviarZip(reply, ex, zip);
     });
@@ -123,7 +123,7 @@ export async function exportacionesRoutes(app: FastifyInstance): Promise<void> {
       const ex = getExportacion(ws.id, exp);
       if (!ex) return portalError(reply, 404, 'export_not_found', 'La exportación no existe.');
       const zip = await zipDisponible(ex);
-      if (!zip) return portalError(reply, 410, 'export_gone', 'La exportación ya no está disponible. Puedes pedir otra.');
+      if (!zip) return portalError(reply, 410, 'export_gone', 'La exportación ya no está disponible. Puedes solicitar otra.');
       // Se anota antes de enviar: la fila es la prueba de la entrega al cliente.
       marcarDescargada(ex);
       portalAudit(req, 'portal_exportacion_descargada', { type: 'workspace', id: ws.id });

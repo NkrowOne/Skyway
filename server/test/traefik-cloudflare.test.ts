@@ -43,7 +43,9 @@ describe('Traefik detrás del proxy de Cloudflare', () => {
   it('la entrada opcional por IPv6 publica los mismos puertos, con una red propia que da IPv6 solo a Traefik', () => {
     const ipv6 = fs.readFileSync(path.resolve(__dirname, '../../docker-compose.ipv6.yml'), 'utf8');
     const puertosDe = (texto: string, prefijo: string) => texto.split('\n').flatMap((l) => (l.includes(`- "${prefijo}`) ? [l.split(prefijo)[1].split('"')[0]] : []));
-    expect(puertosDe(ipv6, '[::]:')).toEqual(puertosDe(compose, '0.0.0.0:'));
+    // Solo la entrada de las webs: el SFTP (servicio «sftp») va por IPv4.
+    const entrada = compose.slice(compose.indexOf('\n  traefik:'));
+    expect(puertosDe(ipv6, '[::]:')).toEqual(puertosDe(entrada, '0.0.0.0:'));
     expect(ipv6).toContain('enable_ipv6: true');
     expect(ipv6.match(/^ {2}[\w-]+:$/gm)).toEqual(['  traefik:', '  skyway-ipv6:']);
     expect(compose).not.toContain('enable_ipv6');

@@ -4,17 +4,19 @@ import { Link } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, Circle, KeyRound, Plus, Send, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { PESTANAS_AREA_CLIENTES } from '../components/ajustes/pestanas';
-import { PaginaPestanas, PanelPestana, useSinGuardar } from '../components/ajustes/PaginaPestanas';
+import { PaginaPestanas, PanelPestana, useGuardarEnBarra, useSinGuardar } from '../components/ajustes/PaginaPestanas';
 import { Plegado } from '../components/ajustes/Seccion';
 import { CertificadosSupresion } from '../components/cuenta/CertificadosSupresion';
 import { CorreosNegocios } from '../components/cuenta/CorreosNegocios';
 import { ListaRobinson } from '../components/cuenta/ListaRobinson';
+import { VerificacionMovil } from '../components/cuenta/VerificacionMovil';
 import { FirmaAutomatica } from '../components/cuenta/FirmaAutomatica';
-import { Button, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Modal, Segmented, Skeleton, StatusBadge, Toggle, useFlash, useToast } from '../components/ui';
-import { INICIO_SERVICIOS, PortalKey, PortalSelfService, PortalSettings, QuoteSettings, RecurringStart, fecha, inicioServicios } from '../negocio';
+import { Button, Chip, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Modal, Segmented, Skeleton, StatusBadge, Toggle, useFlash, useToast } from '../components/ui';
+import { PortalKey, PortalSelfService, PortalSettings, TRASLADO_COM, TrasladoCom, fecha } from '../negocio';
+import { AjustesPresupuestos } from '../components/negocio/AjustesPresupuestos';
 import { AjustesRecomendaciones } from '../components/negocio/Recomendaciones';
 import { useAncla } from '../components/useAncla';
-import { BillingProfileResponse, MailwayConfigView } from '../types';
+import { BillingProfileResponse, MailwayConfigView, Workspace } from '../types';
 import { cx, timeAgo } from '../utils';
 import { EnLinea } from '../components/listas';
 
@@ -46,6 +48,7 @@ export default function AreaClientesPage() {
         />
         <AjustesPortal q={portal} />
         <Autoservicio q={portal} />
+        <VerificacionMovil />
       </PanelPestana>
 
       <PanelPestana clave="claves">
@@ -145,7 +148,7 @@ function Comprobacion({
     <section className="card">
       <div className={cx('flex flex-wrap items-center justify-between gap-2 px-4 py-3', !hecho && 'border-b border-line')}>
         <h2 className="text-base font-semibold">Lista de comprobación</h2>
-        {!cargando && <StatusBadge pill tone={pendientes === 0 ? 'ok' : 'warn'} label={pendientes === 0 ? 'Configuración completa' : `${pendientes} pendiente${pendientes === 1 ? '' : 's'}`} />}
+        {!cargando && <StatusBadge tone={pendientes === 0 ? 'ok' : 'warn'} label={pendientes === 0 ? 'Configuración completa' : `${pendientes} pendiente${pendientes === 1 ? '' : 's'}`} />}
       </div>
       {cargando ? (
         <div className="flex flex-col gap-3 p-4" aria-busy>
@@ -205,7 +208,7 @@ function LogoCorreos({ custom }: { custom: boolean }) {
   const subir = useMutation({
     mutationFn: async (fichero: File) => {
       if (fichero.type !== 'image/png') throw new Error('El logotipo debe ser una imagen PNG.');
-      if (fichero.size > 200 * 1024) throw new Error('El logotipo no puede pasar de 200 KB.');
+      if (fichero.size > 200 * 1024) throw new Error('El logotipo no puede superar los 200 KB.');
       const bytes = new Uint8Array(await fichero.arrayBuffer());
       let binario = '';
       for (let i = 0; i < bytes.length; i += 0x8000) binario += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -230,7 +233,7 @@ function LogoCorreos({ custom }: { custom: boolean }) {
       <div>
         <span className="block text-sm font-medium">Logotipo de los correos</span>
         <span className="block text-xs text-subtle">
-          PNG claro sobre fondo transparente, a doble tamaño (por ejemplo, 264 × 56 px), de 200 KB como máximo. Va incrustado en cada correo. {custom ? 'Logotipo actual: el que has subido.' : 'Logotipo actual: el de Nubimio.'}
+          PNG claro sobre fondo transparente, a doble tamaño (por ejemplo, 264 × 56 px), de 200 KB como máximo. Se incluye en cada correo. {custom ? 'Logotipo actual: el que has subido.' : 'Logotipo actual: el de Nubimio.'}
         </span>
       </div>
       <div className="flex flex-wrap items-center gap-3">
@@ -267,7 +270,6 @@ function AjustesPortal({ q }: { q: UseQueryResult<PortalSettings> }) {
   // Solo lo que se ha cambiado: «Gestiones disponibles para el cliente» guarda en los mismos ajustes y lo escrito aquí no se pierde.
   const [cambios, setCambios] = useState<Partial<PortalSettings>>({});
   const d = q.data ? { ...q.data, ...cambios } : null;
-  const [saved, flash] = useFlash();
 
   const esUrl = (v: string) => !v.trim() || /^https?:\/\/[^\s/]+[^\s]*$/.test(v.trim());
   const sinBarra = (v: string) => v.trim().replace(/\/+$/, '');
@@ -290,14 +292,13 @@ function AjustesPortal({ q }: { q: UseQueryResult<PortalSettings> }) {
       if (r && typeof r === 'object' && 'publicUrl' in r) queryClient.setQueryData(['portal-settings'], r);
       queryClient.invalidateQueries({ queryKey: ['portal-settings'] });
       setCambios({});
-      flash();
       toast('Ajustes del Área de clientes guardados', 'ok');
     },
     onError: (err: Error) => toast(err.message, 'err'),
   });
 
   const dirty = !!q.data && (Object.keys(cambios) as (keyof PortalSettings)[]).some((k) => (cambios[k] ?? '') !== (q.data[k] ?? ''));
-  useSinGuardar(dirty);
+  useGuardarEnBarra({ pendiente: dirty, valido: urlValida && panelValido, guardando: guardar.isPending, guardar: () => guardar.mutate(), descartar: () => setCambios({}) });
   const set = (patch: Partial<PortalSettings>) => setCambios((antes) => ({ ...antes, ...patch }));
 
   return (
@@ -369,16 +370,6 @@ function AjustesPortal({ q }: { q: UseQueryResult<PortalSettings> }) {
               <Toggle checked={d.ssoEnabled} onChange={(v) => set({ ssoEnabled: v })} label="Acceso directo a Skyway y al correo" />
             </label>
           </div>
-          <div className="flex justify-end gap-2">
-            {dirty && (
-              <Button variant="ghost" onClick={() => setCambios({})}>
-                Descartar
-              </Button>
-            )}
-            <Button onClick={() => guardar.mutate()} loading={guardar.isPending} success={saved && !dirty} disabled={!dirty || !urlValida || !panelValido}>
-              Guardar
-            </Button>
-          </div>
         </div>
       )}
     </section>
@@ -391,6 +382,11 @@ const AUTOSERVICIO: { key: keyof PortalSelfService; titulo: string; texto: strin
   { key: 'ai', titulo: 'IA', texto: 'Crear y revocar sus claves de IA.' },
   { key: 'mail', titulo: 'Correo', texto: 'Crear buzones y alias, cambiar contraseñas, suspender y eliminar buzones, dentro de su plan.' },
   { key: 'team', titulo: 'Equipo', texto: 'Añadir y retirar personas de su cuenta y enviarles el enlace de contraseña.' },
+  { key: 'hosting', titulo: 'Alojamiento', texto: 'Reiniciar sus webs, ver su registro y crear claves de alojamiento.' },
+  { key: 'files', titulo: 'Archivos de sus webs', texto: 'Ver y cambiar los archivos de sus webs subidas, desde el Área de clientes o con un programa SFTP (FileZilla).' },
+  { key: 'domains', titulo: 'DNS', texto: 'Añadir registros a sus dominios y eliminar los que haya añadido.' },
+  { key: 'transfers', titulo: 'Traslado automático de dominios .es', texto: 'Solicitar el traslado al registrador con el código del cliente. Desactivado, el traslado se solicita con un presupuesto.' },
+  { key: 'transfersCom', titulo: 'Traslado automático de dominios .com', texto: 'Solicitar el traslado con el código del cliente cuando ha pagado el presupuesto. Desactivado, cada dominio se autoriza antes aquí.' },
 ];
 
 function Autoservicio({ q }: { q: UseQueryResult<PortalSettings> }) {
@@ -426,12 +422,133 @@ function Autoservicio({ q }: { q: UseQueryResult<PortalSettings> }) {
                 <span className="block text-sm">{o.titulo}</span>
                 <span className="block text-xs text-subtle">{o.texto}</span>
               </span>
-              <Toggle checked={actual[o.key]} disabled={guardar.isPending} onChange={(v) => guardar.mutate({ [o.key]: v })} label={`${o.titulo}: ${o.texto}`} />
+              <Toggle checked={actual[o.key] ?? false} disabled={guardar.isPending} onChange={(v) => guardar.mutate({ [o.key]: v })} label={`${o.titulo}: ${o.texto}`} />
             </label>
           ))}
+          {!(actual.transfers && actual.transfersCom) && q.data?.transferDomains && <TrasladoDeUnDominio autorizados={q.data.transferDomains} />}
+          <TrasladosCom />
         </div>
       )}
     </section>
+  );
+}
+
+/** Para trasladar un dominio concreto de una cuenta sin activar el traslado automático para todas. */
+function TrasladoDeUnDominio({ autorizados }: { autorizados: NonNullable<PortalSettings['transferDomains']> }) {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const [dominio, setDominio] = useState('');
+  const [cuenta, setCuenta] = useState('');
+  const cuentas = useQuery({ queryKey: ['workspaces'], queryFn: () => api.get<{ workspaces: Workspace[] }>('/workspaces'), staleTime: 30_000 });
+  const listo = (ajustes: PortalSettings, mensaje: string) => {
+    queryClient.setQueryData(['portal-settings'], ajustes);
+    toast(mensaje, 'ok');
+  };
+  const autorizar = useMutation({
+    mutationFn: () => api.put<PortalSettings>('/portal-admin/transfer-domains', { dominio: dominio.trim().toLowerCase(), cuenta }),
+    onSuccess: (r) => {
+      setDominio('');
+      setCuenta('');
+      listo(r, 'Traslado autorizado');
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+  const quitar = useMutation({
+    mutationFn: (d: string) => api.del<PortalSettings>(`/portal-admin/transfer-domains/${encodeURIComponent(d)}`),
+    onSuccess: (r) => listo(r, 'Autorización retirada'),
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+  return (
+    <div className="flex flex-col gap-2 px-4 py-3">
+      <span className="min-w-0">
+        <span className="block text-sm">Traslado automático de un solo dominio</span>
+        <span className="block text-xs text-subtle">Autorización de un solo uso para una cuenta. Un .es sale de la lista al solicitarse su traslado; un .com, al terminar.</span>
+      </span>
+      {autorizados.map((t) => (
+        <div key={t.dominio} className="flex items-center justify-between gap-3">
+          <span className="min-w-0">
+            <span className="block truncate text-sm" translate="no">{t.dominio}</span>
+            <span className="block truncate text-xs text-subtle">{t.nombre}</span>
+          </span>
+          <Button variant="ghost" size="sm" disabled={quitar.isPending} onClick={() => quitar.mutate(t.dominio)} aria-label={`Quitar ${t.dominio}`}>
+            Quitar
+          </Button>
+        </div>
+      ))}
+      <form
+        className="flex flex-col gap-2 sm:flex-row sm:items-center"
+        onSubmit={(e) => {
+          e.preventDefault();
+          autorizar.mutate();
+        }}
+      >
+        <input className="input min-w-0 sm:flex-1" value={dominio} onChange={(e) => setDominio(e.target.value)} placeholder="tunegocio.com" aria-label="Dominio .es o .com" autoCapitalize="none" autoComplete="off" spellCheck={false} />
+        <select className="input min-w-0 sm:flex-1" value={cuenta} onChange={(e) => setCuenta(e.target.value)} aria-label="Cuenta del cliente">
+          <option value="">Selecciona la cuenta</option>
+          {cuentas.data?.workspaces.map((w) => (
+            <option key={w.id} value={w.id}>
+              {w.name}
+            </option>
+          ))}
+        </select>
+        <Button type="submit" variant="outline" loading={autorizar.isPending} disabled={!dominio.trim() || !cuenta}>
+          Autorizar
+        </Button>
+      </form>
+    </div>
+  );
+}
+
+/** Los .com que prepara o traslada cada cuenta, para cerrar el que no va a seguir. Sin ninguno, no ocupa sitio. */
+function TrasladosCom() {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const [cerrando, setCerrando] = useState<TrasladoCom | null>(null);
+  const q = useQuery({ queryKey: ['traslados-com'], queryFn: () => api.get<{ transfers: TrasladoCom[] }>('/portal-admin/transfers') });
+  const cerrar = useMutation({
+    mutationFn: (t: TrasladoCom) => api.post<{ transfers: TrasladoCom[] }>('/portal-admin/transfers/close', { dominio: t.dominio, cuenta: t.cuenta }),
+    onSuccess: (r) => {
+      queryClient.setQueryData(['traslados-com'], r);
+      // Cerrarlo le retira la autorización.
+      queryClient.invalidateQueries({ queryKey: ['portal-settings'] });
+      toast('Traslado cerrado', 'ok');
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+    onSettled: () => setCerrando(null),
+  });
+  if (q.isError) return <ErrorState compact title="No se han podido cargar los traslados" error={q.error} onRetry={() => q.refetch()} retrying={q.isFetching} />;
+  if (!q.data?.transfers.length) return null;
+  return (
+    <div className="flex flex-col gap-3 px-4 py-3">
+      <span className="min-w-0">
+        <span className="block text-sm">Traslados de dominios .com</span>
+        <span className="block text-xs text-subtle">Cierra los traslados que no vayan a continuar: el cliente no podrá solicitarlos con ese presupuesto.</span>
+      </span>
+      {q.data.transfers.map((t) => (
+        <div key={`${t.cuenta} ${t.dominio}`} className="flex items-center justify-between gap-3">
+          <span className="min-w-0">
+            <span className="block truncate text-sm" translate="no">{t.dominio}</span>
+            <span className="flex gap-1 text-xs text-subtle">
+              <span className="truncate">{t.nombre}</span>
+              <span className="shrink-0">· {fecha(t.desde)}</span>
+            </span>
+            <StatusBadge size="sm" className="mt-1" {...TRASLADO_COM[t.situacion]} />
+          </span>
+          <Button variant="ghost" size="sm" disabled={cerrar.isPending} onClick={() => setCerrando(t)} aria-label={`Cerrar el traslado de ${t.dominio}`}>
+            Cerrar
+          </Button>
+        </div>
+      ))}
+      <ConfirmModal
+        open={!!cerrando}
+        onClose={() => setCerrando(null)}
+        onConfirm={() => cerrando && cerrar.mutate(cerrando)}
+        title="Cerrar traslado"
+        message={`El traslado de ${cerrando?.dominio ?? ''} de la cuenta «${cerrando?.nombre ?? ''}» no continuará. Si el dominio ya usa los servidores DNS de Nubimio, sus registros se conservan. No se devuelve ningún pago.`}
+        confirmLabel="Cerrar traslado"
+        loading={cerrar.isPending}
+      />
+    </div>
   );
 }
 
@@ -730,7 +847,7 @@ interface CaptacionKey {
 
 const ESTADO_CLAVE_CAPTACION: Record<CaptacionKey['status'], { tone: 'ok' | 'neutral' | 'warn'; label: string }> = {
   active: { tone: 'ok', label: 'Activa' },
-  expired: { tone: 'warn', label: 'Caducada' },
+  expired: { tone: 'neutral', label: 'Caducada' },
   revoked: { tone: 'neutral', label: 'Revocada' },
 };
 
@@ -805,7 +922,7 @@ function ClavesCaptacion() {
                     <span className="min-w-0 break-words font-medium">{k.name}</span>
                     <span className="font-mono text-xs text-subtle">{k.prefix}…</span>
                     <StatusBadge tone={estado.tone} label={estado.label} />
-                    {k.readsReplies && <StatusBadge tone="neutral" label="Lee las respuestas" />}
+                    {k.readsReplies && <Chip size="sm">Lee las respuestas</Chip>}
                   </p>
                   <p className="text-xs text-subtle">
                     <EnLinea datos={[`Creada el ${fecha(k.createdAt)}`, `caduca el ${fecha(k.expiresAt)}`, k.lastUsedAt ? `último uso: ${timeAgo(k.lastUsedAt)}` : 'sin uso']} />
@@ -1066,230 +1183,10 @@ function FilaBuzon({ b }: { b: BuzonCaptacion }) {
   );
 }
 
-// ---------- Ajustes de presupuestos ----------
-
-const AL_ACEPTAR: { key: QuoteSettings['onAccept']; label: string; texto: string }[] = [
-  { key: 'draft', label: 'Crear borrador', texto: 'El sistema crea el borrador de la factura del pago al aceptar y te avisa. Tú revisas y emites la factura.' },
-  { key: 'issue', label: 'Emitir factura', texto: 'Se crea y se emite la factura (y se envía si el envío automático está activo). Si faltan datos fiscales, queda como borrador.' },
-  { key: 'none', label: 'No facturar', texto: 'No se crea factura en Skyway: el cliente solo ve las instrucciones de pago.' },
-];
-
-interface PresDraft {
-  validDays: string;
-  defaultIntro: string;
-  defaultTerms: string;
-  mailOnlyTerms: string;
-  mailDomainTerms: string;
-  mailTransferTerms: string;
-  domainTerms: string;
-  transferTerms: string;
-  onAccept: QuoteSettings['onAccept'];
-  reminderDays: string;
-  defaultStart: RecurringStart;
-  paymentReminderDays: string;
-  cancelUnpaidDays: string;
-  notifyEmail: string;
-  autoQuoteUpgrades: boolean;
-  acuseSolicitudes: boolean;
-}
-
-const aDraft = (s: QuoteSettings): PresDraft => ({
-  ...s,
-  validDays: String(s.validDays),
-  reminderDays: String(s.reminderDays),
-  defaultStart: s.defaultStart ?? 'on_payment',
-  paymentReminderDays: String(s.paymentReminderDays ?? 3),
-  cancelUnpaidDays: String(s.cancelUnpaidDays ?? 30),
-  autoQuoteUpgrades: s.autoQuoteUpgrades === true,
-  acuseSolicitudes: s.acuseSolicitudes === true,
-});
-
-function AjustesPresupuestos() {
-  const toast = useToast();
-  const queryClient = useQueryClient();
-  const q = useQuery({ queryKey: ['quote-settings'], queryFn: () => api.get<QuoteSettings>('/quotes/settings') });
-  const [d, setD] = useState<PresDraft | null>(null);
-  const [saved, flash] = useFlash();
-  useEffect(() => {
-    if (q.data) setD(aDraft(q.data));
-  }, [q.data]);
-
-  const validDays = Number(d?.validDays);
-  const reminderDays = Number(d?.reminderDays);
-  const paymentReminderDays = Number(d?.paymentReminderDays);
-  const cancelUnpaidDays = Number(d?.cancelUnpaidDays);
-  const errs = {
-    validDays: Number.isInteger(validDays) && validDays >= 1 && validDays <= 365 ? null : 'Entre 1 y 365',
-    reminderDays: Number.isInteger(reminderDays) && reminderDays >= 0 && reminderDays <= 60 ? null : 'Entre 0 y 60',
-    paymentReminderDays: Number.isInteger(paymentReminderDays) && paymentReminderDays >= 0 && paymentReminderDays <= 60 ? null : 'Entre 0 y 60',
-    cancelUnpaidDays: d?.cancelUnpaidDays.trim() && Number.isInteger(cancelUnpaidDays) && cancelUnpaidDays >= 0 && cancelUnpaidDays <= 365 ? null : 'Entre 0 y 365',
-    notifyEmail: !d?.notifyEmail.trim() || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.notifyEmail.trim()) ? null : 'Correo electrónico no válido',
-  };
-  const valido = !errs.validDays && !errs.reminderDays && !errs.paymentReminderDays && !errs.cancelUnpaidDays && !errs.notifyEmail;
-  const dirty = !!d && !!q.data && JSON.stringify(d) !== JSON.stringify(aDraft(q.data));
-  useSinGuardar(dirty);
-
-  const guardar = useMutation({
-    mutationFn: () =>
-      api.put<QuoteSettings>('/quotes/settings', {
-        validDays,
-        reminderDays,
-        defaultIntro: d!.defaultIntro,
-        defaultTerms: d!.defaultTerms,
-        mailOnlyTerms: d!.mailOnlyTerms,
-        mailDomainTerms: d!.mailDomainTerms,
-        mailTransferTerms: d!.mailTransferTerms,
-        domainTerms: d!.domainTerms,
-        transferTerms: d!.transferTerms,
-        onAccept: d!.onAccept,
-        defaultStart: d!.defaultStart,
-        paymentReminderDays,
-        cancelUnpaidDays,
-        notifyEmail: d!.notifyEmail.trim(),
-        autoQuoteUpgrades: d!.autoQuoteUpgrades,
-        acuseSolicitudes: d!.acuseSolicitudes,
-      }),
-    onSuccess: (r) => {
-      if (r && typeof r === 'object' && 'validDays' in r) queryClient.setQueryData(['quote-settings'], r);
-      queryClient.invalidateQueries({ queryKey: ['quote-settings'] });
-      flash();
-      toast('Ajustes de presupuestos guardados', 'ok');
-    },
-    onError: (err: Error) => toast(err.message, 'err'),
-  });
-  const set = (patch: Partial<PresDraft>) => setD((prev) => (prev ? { ...prev, ...patch } : prev));
-
-  return (
-    <section id="presupuestos" className="card scroll-mt-20">
-      <div className="border-b border-line px-4 py-3">
-        <h2 className="text-base font-semibold">Presupuestos</h2>
-        <p className="mt-0.5 text-xs text-subtle">Valores por defecto de los presupuestos nuevos.</p>
-      </div>
-      {q.isError ? (
-        <ErrorState compact title="No se han podido cargar los ajustes de presupuestos" error={q.error} onRetry={() => q.refetch()} retrying={q.isFetching} />
-      ) : !d ? (
-        <div className="p-4" aria-busy>
-          <Skeleton className="h-40 w-full" />
-        </div>
-      ) : (
-        <div className="flex flex-col gap-3.5 p-4">
-          <div className="grid gap-3 sm:grid-cols-3">
-            <Field label="Validez (días)" error={errs.validDays}>
-              <input className="input tnum" inputMode="numeric" value={d.validDays} onChange={(e) => set({ validDays: e.target.value })} aria-invalid={!!errs.validDays} />
-            </Field>
-            <Field label="Recordatorio (días antes)" error={errs.reminderDays} hint="0 = sin recordatorio">
-              <input className="input tnum" inputMode="numeric" value={d.reminderDays} onChange={(e) => set({ reminderDays: e.target.value })} aria-invalid={!!errs.reminderDays} />
-            </Field>
-            <Field label="Correo de avisos" error={errs.notifyEmail} hint="Vacío = el del perfil fiscal">
-              <input className="input" type="email" autoCapitalize="none" value={d.notifyEmail} onChange={(e) => set({ notifyEmail: e.target.value })} aria-invalid={!!errs.notifyEmail} />
-            </Field>
-          </div>
-          <Field label="Inicio de las cuotas y los servicios" group hint={`Para los presupuestos nuevos; cada uno puede cambiarlo. ${inicioServicios(d.defaultStart).texto}`}>
-            <Segmented
-              size="sm"
-              label="Inicio de las cuotas y los servicios"
-              value={d.defaultStart}
-              onChange={(k) => set({ defaultStart: k })}
-              options={INICIO_SERVICIOS.map((o) => ({ key: o.key, label: o.label }))}
-            />
-          </Field>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Recordar el pago (días)" error={errs.paymentReminderDays} hint="Días tras aceptar. El recordatorio se repite a la semana. 0 = sin recordatorio">
-              <input
-                className="input tnum"
-                inputMode="numeric"
-                value={d.paymentReminderDays}
-                onChange={(e) => set({ paymentReminderDays: e.target.value })}
-                aria-invalid={!!errs.paymentReminderDays}
-              />
-            </Field>
-            <Field
-              label="Cancelar el pedido sin pagar (días)"
-              error={errs.cancelUnpaidDays}
-              hint="Días tras aceptar. Debe coincidir con las condiciones del presupuesto. 0 = no cancelar."
-            >
-              <input
-                className="input tnum"
-                inputMode="numeric"
-                value={d.cancelUnpaidDays}
-                onChange={(e) => set({ cancelUnpaidDays: e.target.value })}
-                aria-invalid={!!errs.cancelUnpaidDays}
-              />
-            </Field>
-          </div>
-          <Field label="Al aceptar el cliente" group hint={AL_ACEPTAR.find((o) => o.key === d.onAccept)?.texto}>
-            <Segmented
-              size="sm"
-              label="Al aceptar el cliente"
-              value={d.onAccept}
-              onChange={(k) => set({ onAccept: k })}
-              options={AL_ACEPTAR.map((o) => ({ key: o.key, label: o.label }))}
-            />
-          </Field>
-          <label className="flex items-start justify-between gap-3 rounded-lg border border-line px-3 py-2.5">
-            <span className="min-w-0">
-              <span className="block text-sm">Preparar el presupuesto automáticamente cuando el cliente pide una ampliación</span>
-              <span className="block text-xs text-subtle">
-                Con los precios del catálogo. Sin este ajuste, la petición espera en «Solicitudes».
-              </span>
-            </span>
-            <Toggle checked={d.autoQuoteUpgrades} onChange={(v) => set({ autoQuoteUpgrades: v })} label="Preparar el presupuesto automáticamente cuando el cliente pide una ampliación" />
-          </label>
-          <label className="flex items-start justify-between gap-3 rounded-lg border border-line px-3 py-2.5">
-            <span className="min-w-0">
-              <span className="block text-sm">Confirmar por correo las solicitudes del formulario de la web</span>
-              <span className="block text-xs text-subtle">
-                Uno al día por dirección y 20 por hora, como máximo.
-              </span>
-            </span>
-            <Toggle checked={d.acuseSolicitudes} onChange={(v) => set({ acuseSolicitudes: v })} label="Confirmar por correo las solicitudes del formulario de la web" />
-          </label>
-          <Field label="Introducción por defecto">
-            <textarea className="input min-h-20" value={d.defaultIntro} onChange={(e) => set({ defaultIntro: e.target.value })} />
-          </Field>
-          <Field label="Condiciones por defecto">
-            <textarea className="input min-h-28" value={d.defaultTerms} onChange={(e) => set({ defaultTerms: e.target.value })} />
-          </Field>
-          <Plegado titulo="Condiciones de correo y de dominios">
-            <div className="flex flex-col gap-3.5">
-              <p className="text-xs text-subtle">Si dejas una vacía, se utiliza el texto predeterminado.</p>
-              <Field label="Condiciones de «Solo correo»" hint="En los presupuestos de correo sin web, en lugar de las condiciones por defecto.">
-                <textarea className="input min-h-28" value={d.mailOnlyTerms} onChange={(e) => set({ mailOnlyTerms: e.target.value })} />
-              </Field>
-              <Field label="Condiciones de «Solo correo» con dominio nuevo">
-                <textarea className="input min-h-28" value={d.mailDomainTerms} onChange={(e) => set({ mailDomainTerms: e.target.value })} />
-              </Field>
-              <Field label="Condiciones de «Solo correo» con traslado de dominio" hint="Para el cliente que traslada a Nubimio el dominio que ya tiene.">
-                <textarea className="input min-h-28" value={d.mailTransferTerms} onChange={(e) => set({ mailTransferTerms: e.target.value })} />
-              </Field>
-              <Field label="Condiciones de un dominio nuevo" hint="Para clientes que ya tienen la web o el correo y piden otro dominio.">
-                <textarea className="input min-h-28" value={d.domainTerms} onChange={(e) => set({ domainTerms: e.target.value })} />
-              </Field>
-              <Field label="Condiciones del traslado de un dominio" hint="Cuando el presupuesto solo lleva el traslado.">
-                <textarea className="input min-h-28" value={d.transferTerms} onChange={(e) => set({ transferTerms: e.target.value })} />
-              </Field>
-            </div>
-          </Plegado>
-          <div className="flex justify-end gap-2">
-            {dirty && (
-              <Button variant="ghost" onClick={() => setD(aDraft(q.data!))}>
-                Descartar
-              </Button>
-            )}
-            <Button onClick={() => guardar.mutate()} loading={guardar.isPending} success={saved && !dirty} disabled={!dirty || !valido}>
-              Guardar
-            </Button>
-          </div>
-        </div>
-      )}
-    </section>
-  );
-}
-
-// ---------- Contrato de encargo y condiciones de dominios ----------
+// ---------- Documentos que acepta el cliente ----------
 
 interface DocumentoLegal {
-  id: 'encargo' | 'dominios';
+  id: 'uso' | 'encargo' | 'dominios';
   titulo: string;
   version: string;
   url: string;
@@ -1322,7 +1219,7 @@ function DocumentosLegales() {
   return (
     <section id="documentos-legales" className="card scroll-mt-20">
       <div className="border-b border-line px-4 py-3">
-        <h2 className="text-base font-semibold">Contrato de encargo y condiciones de dominios</h2>
+        <h2 className="text-base font-semibold">Documentos que acepta el cliente</h2>
         <p className="mt-0.5 text-xs leading-5 text-subtle">
           El cliente los acepta con el presupuesto. Sin esa aceptación no se activan el correo, la web ni el dominio.
         </p>
@@ -1415,13 +1312,13 @@ function DocumentoLegalForm({ doc }: { doc: DocumentoLegal }) {
     onError: (err: Error) => toast(err.message, 'err'),
   });
 
-  const puedeAvisar = !!doc.version && doc.avisada?.version !== doc.version && !!doc.desde && doc.id === 'encargo';
+  const puedeAvisar = !!doc.version && doc.avisada?.version !== doc.version && !!doc.desde && doc.id !== 'dominios';
   return (
     <div className="rounded-lg border border-line p-3">
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="text-sm font-semibold">{doc.titulo}</h3>
         <span className="text-xs text-subtle">
-          {doc.desde ? `Versión ${doc.version} desde el ${fecha(doc.desde)}` : 'Sin configurar'}
+          {doc.desde ? `Versión ${doc.version} desde el ${fecha(doc.desde)}` : <StatusBadge size="sm" tone="warn" label="Falta configurar" />}
           {doc.avisada ? ` · Aviso de la versión ${doc.avisada.version} enviado el ${fecha(doc.avisada.at)}` : ''}
         </span>
       </div>
@@ -1446,7 +1343,7 @@ function DocumentoLegalForm({ doc }: { doc: DocumentoLegal }) {
       <Modal open={avisando} onClose={() => setAvisando(false)} title={`Avisar del cambio en «${doc.titulo}»`}>
         <div className="flex flex-col gap-3">
           <p className="text-sm text-subtle">
-            Se envía un correo a cada cliente que aceptó una versión anterior, con la dirección del texto nuevo. El cambio se aplica dentro de 30 días como mínimo, y el cliente puede oponerse hasta esa fecha. Solo se avisa una vez por versión.
+            Se envía un correo a cada cliente que aceptó una versión anterior, con la dirección del texto nuevo. El cambio se aplica dentro de 30 días como mínimo, y el cliente puede {doc.id === 'uso' ? 'darse de baja sin coste antes de' : 'oponerse hasta'} esa fecha. Solo se avisa una vez por versión.
           </p>
           <Field label="Cambios">
             <textarea className="input min-h-24" value={cambios} onChange={(e) => setCambios(e.target.value)} />

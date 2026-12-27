@@ -54,6 +54,8 @@ export interface FakeMailbox {
   createdAt?: number;
   usedBytes: number | null;
   configuredAt?: number | null;
+  /** La que ha elegido el cliente, para comprobar que llega entera y a su buzón. */
+  contrasena?: string;
   /**
    * Usuario del motor cuando NO coincide con la dirección (`usuario_motor` de
    * Mailway 1.3): tras pasar a un dominio nuevo, la dirección anterior hasta
@@ -178,12 +180,16 @@ export const mw = {
   role: 'admin' as 'admin' | 'client',
   /** El motor no aplica la suspensión a los buzones: Mailway responde con buzones fallidos. */
   fallarSuspension: false,
+  /** El nuevo Mailway ha guardado el estado pero el motor aún no lo aplica. */
+  suspensionPendiente: false,
   /** El Mailway conectado declara `features.receptionClosed`. false = uno anterior. */
   recepcionSoportada: true,
   /** Si es true, cerrar o abrir la recepción se guarda, pero el motor no lo aplica (`reception.applied: false`). */
   fallarRecepcion: false,
   traefikToken: TRAEFIK_TOKEN,
   down: false,
+  /** Cambia la contraseña del buzón y corta antes de contestar. */
+  cortarTrasContrasena: false,
   /** Rechaza los dominios y buzones que no caben en el plan, como Mailway. */
   exigirPlan: false,
   plans: PLANES,
@@ -212,6 +218,7 @@ export const mw = {
   cuentaNubimioObligatoria: false,
   /** Mailway con límite por buzones contratados (`features.buzonesContratados`). false = uno anterior, que ignora el dato. */
   contratadosSoportado: true,
+  contratadosEnAltaSoportado: false,
   /** Si es true, no se puede cambiar lo contratado: Mailway responde 502. */
   fallarContratados: false,
   /**
@@ -549,6 +556,7 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
         ...(mw.cambiosDeDominio ? { domainMigrations: true } : {}),
         ...(mw.recepcionSoportada ? { receptionClosed: true } : {}),
         ...(mw.contratadosSoportado ? { buzonesContratados: true } : {}),
+        ...(mw.contratadosEnAltaSoportado ? { buzonesContratadosEnAlta: true } : {}),
       },
       ...(mw.invalidacionSoportada ? { engine: { api: mw.motor } } : {}),
       traefik: admin ? { configPath: '/api/traefik/config', token: mw.traefikToken } : null,
@@ -579,6 +587,7 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
       suspended: false,
       planId: typeof b.planId === 'string' ? b.planId : 'pln_1',
       contactEmail: typeof b.contactEmail === 'string' ? b.contactEmail : '',
+      ...(mw.contratadosEnAltaSoportado && b.buzonesContratados !== undefined ? { buzonesContratados: b.buzonesContratados as number | null } : {}),
     };
     mw.clients.push(client);
     return json(200, { client, created: true });
@@ -666,6 +675,10 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
       // Como Mailway: suspender lleva el estado a los buzones del motor y responde cómo ha ido.
       if (b.suspended !== undefined) {
         if (typeof b.suspended !== 'boolean') return badRequest('Indica si el cliente debe quedar suspendido.');
+        if (mw.suspensionPendiente) {
+          client.suspended = b.suspended;
+          return json(200, { client: { ...client, suspensionPending: true }, suspension: { updated: 0, skipped: 0, failed: [] } });
+        }
         if (mw.fallarSuspension) {
           return json(200, { client: { ...client, contactEmail: client.contactEmail ?? '' }, suspension: { updated: 0, skipped: 0, failed: [{ email: 'buzon@example.com', error: 'motor' }] } });
         }
@@ -1114,7 +1127,13 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
       mw.mailboxes = mw.mailboxes.filter((x) => x.id !== box.id);
       return json(200, { ok: true });
     }
-    if (m[2] === '/password') return json(200, { ok: true, password: 'Contraseña-Nueva-2' });
+    if (m[2] === '/password') {
+      if (typeof b.password !== 'string') return json(200, { ok: true, password: 'Contraseña-Nueva-2' });
+      if (b.password.length < 10 || b.password.length > 200) return json(400, { error: 'La contraseña debe tener entre 10 y 200 caracteres.', code: 'validation' });
+      box.contrasena = b.password;
+      if (mw.cortarTrasContrasena) throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNRESET' } });
+      return json(200, { ok: true });
+    }
     if (m[2] === '/setup-links') {
       // Como Mailway: la contraseña solo va en el enlace si se indica la que se acaba de generar.
       if (b.includePassword && !b.password) {

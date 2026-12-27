@@ -28,7 +28,10 @@ function tiposCreados(): string[] {
   const vistos = new Set<string>();
   for (const f of readdirSync(raiz, { recursive: true, encoding: 'utf8' })) {
     if (!f.endsWith('.ts')) continue;
-    const lineas = readFileSync(resolve(raiz, f), 'utf8').split('\n');
+    const codigo = readFileSync(resolve(raiz, f), 'utf8');
+    // También los escritos en la misma línea que la llamada: `fireAlert({ severity, type: 'x', …`.
+    for (const m of codigo.matchAll(/\b(?:fireAlert|fireWorkspaceAlert|notifyAdmin)\(\{[^}]*?\btype:\s*'([a-z_]+)'/g)) vistos.add(m[1]);
+    const lineas = codigo.split('\n');
     lineas.forEach((linea, i) => {
       // Fuera los validadores de zod: enumeran lo que llega en una petición, no lo que se crea.
       const valores = /^\s*type: (?!z\.)(.*)/.exec(linea)?.[1].match(/(?<!\[|=== )'[a-z_]+'/g) ?? [];
@@ -43,8 +46,8 @@ const CON_FICHA = [
   'service_down', 'crash_loop', 'cpu_high', 'mem_high', 'deploy_failed', 'deploy_interrupted', 'autodeploy_failing', 'backup_failed', 'disk_quota', 'disk_quota_soon',
   'env_imported', 'mail_password_renewed', 'mail_password_renewal_failed', 'mail_login_deploy_failed', 'red_borde',
   'quote_accepted', 'quote_confirmation_failed', 'quote_rejected', 'quote_changes_requested', 'quote_transfer_notified', 'quote_paid', 'quote_provision_failed',
-  'quote_start_failed', 'quote_paid_invoice_mismatch', 'quote_alta_extra_tardio', 'quote_unpaid_cancelled', 'trabajo_pagado', 'recomendacion_anulada', 'request_new', 'encargo_web_bloqueado',
-  'alta_web', 'alta_contenidos', 'portal_invoice_transfer_notified', 'portal_document_review', 'portal_document_rejected', 'portal_document_copy_failed', 'portal_assistant_notice_failed',
+  'quote_start_failed', 'quote_paid_invoice_mismatch', 'quote_alta_extra_tardio', 'quote_unpaid_cancelled', 'trabajo_pagado', 'recomendacion_anulada', 'request_new', 'encargo_web_bloqueado', 'encargo_web_factura',
+  'alta_web', 'alta_contenidos', 'portal_invoice_transfer_notified', 'portal_document_review', 'portal_document_rejected', 'portal_document_link_blocked', 'portal_document_copy_failed', 'portal_assistant_notice_failed',
   'internal_document_expiring', 'invoice_auto_issued', 'invoice_email_failed', 'ws_invoice_overdue', 'ws_ai_suspended', 'ws_cancelled', 'ws_cancelled_paid', 'ws_reactivated',
   'overdue_held', 'overdue_notice_failed', 'overdue_unconfirmed', 'dunning_cut_failed', 'billing_plan_currency_mixed',
   // Los avisos sueltos de un cliente o de un precio.
@@ -78,6 +81,22 @@ describe('el nombre de cada tipo', () => {
     const creados = tiposCreados();
     expect(creados).toContain('overdue_held');
     expect(creados.filter((t) => !TIPOS.includes(t))).toEqual([]);
+  });
+});
+
+describe('el texto de cada alerta', () => {
+  /** Lo que el código escribe para sí: el disparador de un despliegue, una opción de Docker, una palabra en inglés. «Backups» es el nombre de una pestaña. */
+  const INTERNO = /(?<![«/])\bbackups?\b|\bpush\b|\brestart:|\bn\/a\b|\$\{\w+\.trigger\}/i;
+  const alertasDe = (codigo: string) => codigo.match(/\b(?:fireAlert|fireWorkspaceAlert|notifyAdmin)\(\{[\s\S]*?\n\s*\}\)/g) ?? [];
+  const textosDe = (bloque: string) => (bloque.replace(/^\s*\/\/.*$/gm, '').match(/'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g) ?? []).filter((t) => t.includes(' '));
+
+  it('no lleva palabras internas ni en inglés', () => {
+    const raiz = resolve(__dirname, '../src');
+    const textos = readdirSync(raiz, { recursive: true, encoding: 'utf8' })
+      .filter((f) => f.endsWith('.ts'))
+      .flatMap((f) => alertasDe(readFileSync(resolve(raiz, f), 'utf8')).flatMap(textosDe).map((t) => `${f}: ${t}`));
+    expect(textos.length).toBeGreaterThan(200);
+    expect(textos.filter((t) => INTERNO.test(t))).toEqual([]);
   });
 });
 

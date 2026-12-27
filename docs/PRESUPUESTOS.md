@@ -24,14 +24,15 @@ y trabajos) y `routes/portalservicios.ts` (ampliaciones del Área de clientes).
 | `requests` | Solicitudes (presupuesto, cambio, soporte, otra) de la web, del Área de clientes o del panel. |
 | `provision_jobs` | Un trabajo por línea que activa algo en la cuenta, con su estado, intentos y próximo intento (ver «Aprovisionamiento»). |
 
-**Recomendaciones de otros servicios** (LSSI, art. 21; `ofertas.ts`): la web
-muestra una nota al aceptar («Si prefieres no recibirlas, escríbenos…») y envía
-su versión en `offersNotice`, que queda en la prueba de la aceptación. La cuenta
-tiene tres estados (`offers.state`): `informado` (vio la nota: se le puede
+**Recomendaciones de otros servicios** (LSSI, art. 21; `ofertas.ts`): por correo
+están desactivadas y el cliente las activa en «Mis datos»
+(`PUT /api/portal/accounts/:ws/offers`; decisión de Legal, 25-12-2026). Una web
+anterior enseñaba una nota al aceptar y enviaba su versión en `offersNotice`,
+que sigue admitido y queda en la prueba de la aceptación. La cuenta tiene tres
+estados (`offers.state`): `informado` (las activó, o vio la nota: se le puede
 recomendar), `sin_ofertas` (se ha opuesto: se mantiene en todos sus
-presupuestos) y `sin_informar` (cuenta anterior, o aceptó la administración:
-solo si pregunta). Si un cliente pide no recibir propuestas de otros
-servicios, basta con añadir la etiqueta «sin ofertas». La cuenta guarda la fecha
+presupuestos) y `sin_informar` (no las ha activado: solo si pregunta). Si un
+cliente pide no recibir propuestas de otros servicios, basta con añadir la etiqueta «sin ofertas». La cuenta guarda la fecha
 (`offers_rejected_at`) y la etiqueta sale de ella: no ocupa una de las diez y no
 se quita al editarlas. Volver a admitirlas se anota en la cuenta, pestaña
 «Datos», con la sesión del navegador (`PUT /api/workspaces/:id/offers`). No
@@ -126,9 +127,12 @@ solicitud de origen como hecha.
 La confirmación es **un solo correo** (`correoaceptacion.ts`): el presupuesto aceptado
 en PDF, la versión de cada documento legal aceptado, cómo pagar, la factura en PDF (si
 se ha emitido y «Enviar al emitir» está activo) y el acceso al Área de clientes (si se
-creó el propietario). La factura sale en un correo aparte solo si la cuenta la recibe en
+creó el propietario). Si el contrato de protección de datos se firma solo al aceptar
+(firma automática), su copia y el justificante van también dentro: Skyway espera hasta
+20 segundos a generarlo. La factura sale en un correo aparte solo si la cuenta la recibe en
 otra dirección. Si el correo único no se puede enviar, la factura y el acceso se
-intentan por separado y cada fallo queda avisado.
+intentan por separado y cada fallo queda avisado. La copia del contrato, si no ha podido ir en
+la confirmación, sale en su propio correo como muy tarde una hora después.
 
 Lo que queda por hacer se apunta en la misma transacción que la aceptación
 (`aceptaciones_por_confirmar`, `confirmaciones.ts`) y se borra al terminar: un reinicio o un
@@ -194,10 +198,14 @@ Con «al cobrar» (`pagos.ts`, `quotes.ts`):
   de 24 horas sin leerse, queda la alerta `quote_unpaid_held`. Una factura ya
   emitida no se toca: la alerta pide rectificarla. Si el dinero llega después,
   salta la alerta `quote_paid_after_cancel` y no se activa nada.
-- **Si el inicio falla tras el cobro** (por ejemplo, la cuenta factura ya en otra
-  moneda), el cobro queda registrado, el historial lo anota («Cobro registrado,
-  servicios sin iniciar») y la administración recibe un aviso, una sola vez. Se
-  inicia a mano desde la ficha; el sistema no lo reintenta solo.
+- **Si el inicio falla tras el cobro**, el cobro permanece registrado y las
+  cuotas y trabajos de ese intento se deshacen juntos. Un fallo interno vuelve
+  a intentarse tras 1, 5, 15, 60 y 240 minutos, con la espera guardada en la
+  base de datos. Un conflicto de negocio (por ejemplo, otra moneda) o seis
+  intentos fallidos requieren revisión e inicio manual desde la ficha. La
+  administración recibe un aviso al primer fallo y, si procede, al agotarse
+  los reintentos; al conseguir el inicio, se cierra la alerta. Los fallos
+  históricos, cuya causa no se distinguía, conservan la revisión manual.
 - **Tras un reinicio**: la tarea periódica inicia lo que consta cobrado y sigue
   sin empezar.
 
@@ -226,9 +234,24 @@ Sirve para vender un alta que incluye el primer periodo: por ejemplo, un pago
 - Los presupuestos guardados antes de la 0.51 no llevan `firstYearOnAccept`: su
   anualidad sigue venciendo en el ciclo en que se contrata, como se aceptaron.
   Igual una suscripción anual dada de alta a mano en la cuenta.
+- **La web de una página lleva siempre su renovación.** Si el catálogo tiene la
+  renovación activa y aplazada, un presupuesto con la web (su producto, o una
+  línea que empiece igual) no se envía sin una línea anual de renovación con la
+  primera cuota aplazada: `409 falta_renovacion`. Así el cliente ve siempre lo
+  que pagará desde el segundo año.
 - En la ficha de la cuenta, la suscripción indica «primera cuota el…» y no suma
   al ingreso mensual recurrente hasta esa fecha. El Área de clientes recibe
   `firstChargeAt` en cada suscripción (`null` si ya se cobra).
+- Si alguna cuota mensual empieza el segundo año, los totales llevan
+  `monthlyFirstYear` (lo que se paga al mes durante el primero; a cero si son
+  todas) y, con una anual aplazada, `yearlyFromSecondYear: true`. El resumen
+  de la lista lleva `monthlyFromSecondYear` y `yearlyFromSecondYear`. Con ellos,
+  la web, los correos y el PDF dicen «desde el segundo año».
+- Las cuotas mensuales nacen con el cobro, después del permiso para guardar la
+  tarjeta: su precio se añade entonces a `cuota_precios`
+  (`anotarPreciosAutorizados`). Sin él, la primera factura no se cobraría.
+- Cancelar una cuota en pausa conserva `status_changed_at`: es el día en que
+  dejó de prestarse, y los días en pausa no se facturan.
 - Cambiar el dato en el catálogo no toca las suscripciones ni las versiones ya
   enviadas. La edición queda en la auditoría con el antes y el después
   (`product_updated`: «precio 30,00 EUR → 0,00 EUR · primera cuota 12 → 0
@@ -270,9 +293,9 @@ presupuesto para obtener uno nuevo.
 | `POST /api/quotes/:id/balance-invoice` | `{ quote, invoiceId, created }`. |
 | `POST /api/quotes/:id/activate-recurring` | `{ quote, activated }`. |
 | `POST /api/quotes/:id/paid` | Marcar pagado. Con `{ paidAt }` (ms), con la fecha real del cobro: ni futura ni anterior a la aceptación (400). Sin cuerpo, hoy. Si su factura no puede recoger el cobro, no se registra: `409 invoice_void` (anulada) o `409 nothing_due` (compensada entera por su rectificativa). |
-| `GET /api/quotes/:id/pdf` | PDF rotulado «Presupuesto», con el diseño de los documentos de Nubimio (`invoicepdf.ts` y `pdfbase.ts`: logotipo solo si el nombre comercial es «Nubimio») y con la advertencia de que no es una factura. |
+| `GET /api/quotes/:id/pdf` | PDF rotulado «Presupuesto», con el diseño de los documentos de Nubimio (`invoicepdf.ts` y `pdfbase.ts`: logotipo solo si el nombre comercial es «Nubimio») y con la advertencia de que no es una factura. Aceptado, se rotula «Presupuesto aceptado» y empieza por «Aceptación»: quién, cuándo, desde dónde y las versiones de los documentos legales, sin el NIF de quien acepta; si lo registra la administración, dice que lo registró Nubimio. |
 | `GET /api/requests?status=&kind=` | Solicitudes y `counts.new`. |
-| `GET/PATCH/DELETE /api/requests/:id` | Ver, cambiar estado o notas, borrar. |
+| `GET/PATCH/DELETE /api/requests/:id` | Ver, cambiar estado, notas o el número de cambios de una tienda, borrar. |
 | `POST /api/requests/:id/quote` | Presupuesto en borrador con sus datos; si ya tiene uno vivo, lo devuelve (`created: false`). |
 | `POST /api/clients/onboard` | Alta en un paso (ver abajo). |
 | `GET /api/launch/options` | Productos, planes, planes de correo y valores por defecto para «Lanzar cliente». |
@@ -323,6 +346,32 @@ clientes (`portal`).
 
 ## Solicitudes
 
+**Una sola lista para todos los canales**: la web, el Área de clientes, Nubi (el asistente
+del Área), WhatsApp y el panel crean la misma fila de `requests`. Cada una tiene:
+
+- `numero`: «SOL-7K4Q», o el código «CAMBIO-…» de sus fotografías si lo lleva. El cliente
+  lo ve en su Área y sirve para buscarla. No es correlativo. Las anteriores no tienen.
+- `canal`: `web`, `area`, `nubi`, `whatsapp` o `panel`. Sale de `source` y de `meta.canal`;
+  la web solo puede indicar `Nubi`. En WhatsApp crean solicitud los cambios de la web y las
+  contrataciones; una conversación derivada a una persona sigue en su propia lista.
+
+**Solicitud de llamada** (página «Contacto» de la web): `kind: other`, asunto «Solicitud de
+llamada» y `meta.respuesta` = «Llamada». Es la única que entra sin correo, con un teléfono de
+8 a 15 cifras: no recibe acuse ni se contesta por correo, y el presupuesto que se cree desde
+ella pide la dirección antes de enviarlo.
+
+**Correo al terminar** (`cierresolicitud.ts`): al marcar «Hecha» una solicitud del Área, de
+Nubi o de WhatsApp, el cliente recibe un correo con el número y el enlace a su Área. Sale
+a los 10 minutos, por si se marcó por error, una sola vez por solicitud. No se envía en
+las de presupuesto, en las gestiones del contrato ni si ya se contestó por correo en las
+últimas 24 horas. Si falla, se repite; pasadas 48 horas, no se envía.
+
+**Soporte prioritario** (`soporteprioritario.ts`): si la cuenta tiene al corriente la
+cuota «Soporte prioritario, cuota», el asunto de sus solicitudes (salvo las de
+presupuesto) empieza por «Prioritario · », igual que el aviso y el correo de aviso.
+Los correos que escriben desde una dirección de esa cuenta también se marcan en el
+aviso. La marca la pone Skyway: la que escriba quien envía se quita.
+
 `createRequest` (lo usa la API del portal) es idempotente por `externalId`
 (8–80 caracteres `[A-Za-z0-9._:-]`) dentro de la misma cuenta; un identificador
 ya usado por otra cuenta responde `409 conflict` sin datos. Límites: textos acotados (mensaje, 5000
@@ -331,7 +380,10 @@ listas de 20; lo que no cabe se rechaza con `validation`.
 Una solicitud de ampliación del Área de clientes lleva en `meta.items` una lista de
 JSON, uno por producto (`{"productId","name","qty"}`); al convertirla en
 presupuesto (`POST /api/requests/:id/quote`) esas líneas ya vienen rellenas con
-el precio del catálogo. Lo que ya no se puede presupuestar (archivado, sin precio
+el precio del catálogo. Un cambio (`kind: change`) de una cuenta lleva su primer tramo
+de 30 minutos de la hora de cambios, y al aceptarlo el cliente lo paga con tarjeta o por
+transferencia; si está incluido en su contrato no lleva línea y las notas internas dicen
+por qué. Sus tramos aceptados se descuentan de los que faltan por cobrar en la ficha. Lo que ya no se puede presupuestar (archivado, sin precio
 fijo o en otra moneda) se omite y queda anotado en las notas internas. Cada solicitud nueva
 crea una alerta en el panel; el correo a la administración sale como mucho uno
 cada 2 minutos y agrupa las que lleguen mientras tanto. `requests.aviso_at` dice
@@ -351,6 +403,60 @@ son varios, en un solo correo.
 `meta.recomendacion` lleva el código de quien recomienda, si el visitante lo ha
 indicado. Al crear el presupuesto se une a él; un código que no existe se ignora
 sin error ([RECOMENDACIONES.md](RECOMENDACIONES.md)).
+
+### Vista previa e imágenes
+
+Quien solicita una web en el formulario de Nubimio recibe siempre una vista previa
+de la suya con el presupuesto (decisión del usuario, 25-12-2026). La web lo indica
+con `meta.vistaPrevia` y de ahí salen dos cosas:
+
+- **El presupuesto no se envía sin ella.** `previewUrl` (https, columna
+  `quotes.preview_url`) forma parte del contenido: cambiarla crea otra versión. Sin
+  ella vale la maqueta publicada de `propuestaSlug`; sin ninguna de las dos,
+  `409 falta_vista_previa`. No se exige si solo se presupuesta correo o un dominio.
+  La ven el cliente (`previewUrl` en su presupuesto) y el correo de envío, y
+  `previewRequired` dice al panel si hace falta.
+- **Admite imágenes durante una hora** (`imagenessolicitud.ts`). La respuesta de
+  `POST /api/portal/requests` lleva `imagenes.permiso`, firmado por Skyway con la
+  solicitud, la finalidad y la caducidad. La web lo devuelve en
+  `POST /api/portal/requests/imagenes` (`{ permiso, datos }`, una imagen en base64):
+  `201 { total }`. Errores: `403 permiso_no_valido`, `413 imagen_grande`,
+  `415 imagen_no_valida`, `409 imagenes_tope`, `503 imagenes_cerrado` (tope del día
+  o del total) y `503 imagenes_ocupado` (`Retry-After`).
+
+El cambio que solicita un cliente desde su Área (`kind: change`, con cuenta) recibe el
+mismo permiso, con los mismos topes y plazos. Con «Gestión de tienda» en vigor
+(`gestiontienda.ts`), una solicitud de productos admite 20 imágenes y 40 MB:
+`imagenes.maximo` dice cuántas. La web la solicita con `meta.tienda` y Skyway solo la
+acepta tras comprobar la cuota; su presupuesto nace sin líneas, como incluida.
+
+#### Cambios de una tienda
+
+La cuota de la tienda online incluye 5 cambios al mes (`CAMBIOS_TIENDA`) y «Gestión de tienda», 30 por cuota (`CAMBIOS_MES`; sustituyen a los 5): productos nuevos,
+precios, retiradas, promociones u ofertas. Un cambio es una línea del mensaje. El precio de
+cada uno de más es el del producto de pago único a la venta con el servicio «Gestión de
+tienda»; sin él no se admiten de más.
+
+- **Al enviarla.** Si supera los que quedan, la web manda `store: { extra, extraCents }` con lo
+  que el cliente ha aceptado. Si no coincide con lo que cuenta Skyway, `409 store_extra`
+  (con `extra` y `changes`) y no se registra; sin precio en el catálogo, `409 store_no_price`.
+- **Al resolverla.** Los de más pasan a un cargo pendiente para la próxima factura, al precio
+  aceptado y nunca más de los aceptados. Si se reabre antes de facturarlo, se retira.
+- **El equipo** corrige el número con `PATCH /api/requests/:id` (`tiendaCambios`), con la sesión
+  del panel y antes de cobrarlos. Corregir al alza no cobra más.
+- Una solicitud archivada sin resolver no cuenta en el mes. El mes es el de Madrid.
+
+Con un token de API, resolver la solicitud de un cliente responde `403 approval_required`
+(`resolver_solicitud`): le envía un correo y puede cobrar, y eso lo aprueba una persona.
+
+Cada solicitud admite 5 imágenes JPG, PNG o WebP fijas, de 5 MB cada una y 10 MB en
+total; entre todas, 200 MB en 24 horas y 2 GB guardados. Se comprueban por su
+contenido, se guardan sin datos ocultos y cifradas en `DATA_DIR/solicitudes`
+(`solicitudes.key`), sin el nombre original y sin dirección pública. La clave de la
+web solo puede subir. Se ven en `GET /api/requests/:id` (`imagenes`) y se descargan
+en `GET /api/requests/:id/imagenes/:imagen`, auditado. Se eliminan con la solicitud y
+a los 90 días de recibirlas o, si se contrata, de aceptar el presupuesto. Mientras el alta
+de su web siga en curso se conservan, y se eliminan 90 días después de publicarla o de cancelarla.
 
 ## Lanzar cliente
 
@@ -379,6 +485,18 @@ cliente necesita un correo de contacto (`400 validation`). Si enviar o activar
 falla, el presupuesto no se pierde: queda creado y el motivo va en `warnings`.
 
 ## Aprovisionamiento
+
+Para una cuenta con buzones contratados por unidades, Skyway fija el límite
+en la creación idempotente de su cliente de Mailway si este anuncia
+`buzonesContratadosEnAlta`. Si ya existe, se comprueba su límite real y se
+reconcilia con el pago; si la versión admite solo actualizarlo, se usa ese
+camino y no se confirma la entrega mientras no lo confirme Mailway. Las
+cuentas sin cuotas de buzones conservan la configuración de su plan.
+Una cuenta gestionada por unidades no se da por entregada si Mailway no puede
+aplicar el límite o su plan no admite todos los buzones pagados.
+La reactivación de un cliente suspendido tampoco se anuncia como terminada
+mientras Mailway indique `suspensionPending`.
+
 
 Qué activa cada tipo de producto lo fija el catálogo (`provision` del producto):
 

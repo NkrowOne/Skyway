@@ -18,6 +18,7 @@ import {
   setSetting,
   workspaceAiSaleMicrosSince,
 } from './db';
+import { claveAdmite, preciosRespetados } from './aialias';
 import { cacheWriteFallback, getProviderApiKey, getProviderBaseUrl, providerOf, setProviderApiKey, setProviderBaseUrl } from './aiproviders';
 import type { AiProvider } from './aiproviders';
 import { getBillingProfile } from './company';
@@ -81,8 +82,7 @@ export function setAllowedModels(models: string[]): void {
 export function isModelAllowed(model: string, keyAllowed: string[]): boolean {
   const global = getAllowedModels();
   if (!global.includes(model)) return false;
-  if (keyAllowed.length > 0 && !keyAllowed.includes(model)) return false;
-  return true;
+  return claveAdmite(keyAllowed, model);
 }
 
 export interface TokenBreakdown {
@@ -389,6 +389,8 @@ export interface MeasuredAiRequest {
   keyId: string;
   provider: AiProvider;
   model: string;
+  /** El que pidió el cliente, si lo ha atendido su sustituto (`aialias.ts`). */
+  pedido?: string;
   /** Una entrada por llamada al modelo (varias con `usage.iterations`). */
   segments: AiUsage[];
   requestId: string;
@@ -413,6 +415,11 @@ export function recordAiRequest(m: MeasuredAiRequest): { recorded: boolean; cost
   let currency: string;
   if (m.via === 'cost_plus') {
     sale = row ? saleFromCost(cost, row.margin_pct) : 0;
+    // Una subida por cambio de modelo no se cobra hasta que pasa su plazo de aviso.
+    for (const respetado of preciosRespetados(m.workspace.id, m.pedido ?? m.model, m.model)) {
+      const anterior = costPlusPrice(respetado);
+      if (anterior && anterior.currency === row?.currency) sale = Math.min(sale, saleFromCost(providerCostMicros(anterior, m.segments), anterior.margin_pct));
+    }
     currency = row?.currency ?? getBillingProfile().currency;
   } else {
     sale = estimateBudgetCostCents(m.workspace.id, { in: t.in + t.cacheWrite5m + t.cacheWrite1h, cacheIn: t.cacheRead, out: t.out, total: 0 }) * 1e6;

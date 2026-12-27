@@ -33,6 +33,8 @@ function trabajoPorHacer(q: QuoteRow): string[] {
 /** Aviso a la administración de un presupuesto cobrado sin que interviniera nadie. Nunca lanza. */
 export function avisarPagoRecibido(q: QuoteRow, medio: 'tarjeta' | 'transferencia'): void {
   const c = acceptedContent(q);
+  const inv = q.deposit_invoice_id ? getInvoice(q.deposit_invoice_id) : undefined;
+  if (!q.paid_at || (inv && inv.currency.toUpperCase() !== c.currency.toUpperCase())) return;
   const importe = fmtEur(computeQuoteTotals(c.lines, c.discountPct, c.depositPct, q.number).dueOnAccept.totalCents, q.currency);
   const factura = q.deposit_invoice_id ? getInvoice(q.deposit_invoice_id)?.number : null;
   const como = medio === 'tarjeta' ? 'con tarjeta' : 'por transferencia';

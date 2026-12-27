@@ -209,6 +209,35 @@ export interface Respuesta {
 const MAX_CUERPO = 200_000;
 
 /**
+ * La versión en texto de una plantilla puede traer sus comentarios
+ * («<!--[if !mso]><!-->») y, con ellos, los mismos párrafos dos veces: se quitan
+ * los comentarios y las repeticiones. Un comentario sin cerrar se queda.
+ */
+export function sinPlantilla(texto: string): string {
+  if (!texto.includes('<!--')) return texto;
+  let limpio = '';
+  let desde = 0;
+  // De una pasada: una expresión hasta el cierre recorrería el resto del correo desde cada apertura sin cerrar.
+  for (let abre = texto.indexOf('<!--'); abre >= 0; abre = texto.indexOf('<!--', desde)) {
+    const cierre = texto.indexOf('-->', abre + 4);
+    if (cierre < 0) break;
+    limpio += texto.slice(desde, abre);
+    desde = cierre + 3;
+  }
+  limpio += texto.slice(desde);
+  const vistos = new Set<string>();
+  return limpio
+    .split(/\n[ \t]*\n/)
+    .filter((p) => {
+      const clave = p.replace(/\s+/g, ' ').trim();
+      if (!clave || vistos.has(clave)) return false;
+      vistos.add(clave);
+      return true;
+    })
+    .join('\n\n');
+}
+
+/**
  * Lo que escribió el cliente, sin la cita del mensaje original: se corta en
  * la primera línea citada («>») o en la cabecera de la cita («El … escribió:»,
  * «On … wrote:», «-----Mensaje original-----», «De: …»).
@@ -244,7 +273,7 @@ export function respuestaDeJmap(e: any, sessionUrl: string): Respuesta {
   const plano = valoresDe(lista(e.textBody).filter((p: any) => p?.type !== 'text/html')).join('\n');
   const html = plano.trim() ? '' : valoresDe(lista(e.htmlBody)).join('\n');
   // Sin la marca de las listas: «· No me interesa» no se reconocería como un «no».
-  const texto = quitarCita(plano.trim() ? plano.slice(0, MAX_CUERPO) : textoVisible(html.slice(0, MAX_CUERPO), true).replace(/^· /gm, ''));
+  const texto = quitarCita(plano.trim() ? sinPlantilla(plano.slice(0, MAX_CUERPO).replace(/\r\n?/g, '\n')) : textoVisible(html.slice(0, MAX_CUERPO), true).replace(/^· /gm, ''));
   const de = direccionDe(e);
   const t = Date.parse(e.receivedAt);
   // La cabecera `From` se puede falsificar: solo cuenta si el servidor que lo
@@ -269,13 +298,25 @@ export function respuestaDeJmap(e: any, sessionUrl: string): Respuesta {
  * lo escribe quien envía y podría decir «dmarc=pass».
  */
 export function dmarcCorrecto(cabeceras: unknown, sessionUrl: string, dominio: string): boolean {
+  const dmarc = dmarcNuestro(cabeceras, sessionUrl);
+  if (!dominio || !dmarc || !/^dmarc\s*=\s*pass\b/i.test(dmarc)) return false;
+  const de = /\bheader\.from\s*=\s*([^\s;]+)/i.exec(dmarc)?.[1].toLowerCase().split('@').pop();
+  return de === undefined || de === dominio || dominio.endsWith(`.${de}`) || de.endsWith(`.${dominio}`);
+}
+
+/**
+ * ¿Dice nuestro servidor que el remitente es falso? Solo `dmarc=fail`: quien no tiene DMARC o DKIM no se puede
+ * comprobar, pero eso no lo hace falso, y muchos negocios pequeños no los tienen.
+ */
+export const dmarcFalso = (cabeceras: unknown, sessionUrl: string): boolean => /^dmarc\s*=\s*fail\b/i.test(dmarcNuestro(cabeceras, sessionUrl) ?? '');
+
+/** El resultado de DMARC que puso nuestro servidor; null si no hay, o si hay más de uno. */
+function dmarcNuestro(cabeceras: unknown, sessionUrl: string): string | null {
   const primera = Array.isArray(cabeceras) && typeof cabeceras[0] === 'string' ? cabeceras[0] : '';
   const [quien, ...partes] = primera.replace(/"(?:[^"\\]|\\.)*"/g, '').replace(/\([^()]*\)/g, '').split(';');
-  if (!dominio || quien.trim().split(/\s+/, 1)[0].toLowerCase().replace(/\.$/, '') !== new URL(sessionUrl).hostname) return false;
+  if (quien.trim().split(/\s+/, 1)[0].toLowerCase().replace(/\.$/, '') !== new URL(sessionUrl).hostname) return null;
   const dmarc = partes.map((p) => p.trim()).filter((p) => /^dmarc\s*=/i.test(p));
-  if (dmarc.length !== 1 || !/^dmarc\s*=\s*pass\b/i.test(dmarc[0])) return false;
-  const de = /\bheader\.from\s*=\s*([^\s;]+)/i.exec(dmarc[0])?.[1].toLowerCase().split('@').pop();
-  return de === undefined || de === dominio || dominio.endsWith(`.${de}`) || de.endsWith(`.${dominio}`);
+  return dmarc.length === 1 ? dmarc[0] : null;
 }
 
 /** Correos sin leer del buzón de entrada, del más antiguo al más reciente. */

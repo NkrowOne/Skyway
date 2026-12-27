@@ -158,7 +158,9 @@ export interface PlanResource {
   status: PlanStatus;
   reason: string | null;
   evidence: string | null;
-  /** Quien mira puede aprobarlo: las bases, cualquiera con acceso al proyecto; el correo, quien lo gestiona. */
+  /** Solo en `volumes`: carpetas que faltan por conservar. */
+  folders?: string[];
+  /** Quien mira puede aprobarlo: las bases y las carpetas, cualquiera con acceso al proyecto; el correo, quien lo gestiona. */
   canApprove: boolean;
   /** Lo que hay que confirmar expresamente para aprobarlo (reutilizar un buzón que ya existe), o null. */
   confirmation: string | null;
@@ -357,6 +359,7 @@ export interface Workspace {
   ai_suspended: number;
   /** Cuenta exenta del corte automático por impago. */
   dunning_exempt?: number;
+  billing_exempt?: number;
   /** El aviso de impago ha vuelto sin entregar y el paso siguiente espera (solo para la administración). */
   overdue_notice_issue?: 'devuelto' | 'buzon_cerrado' | null;
   /** Fin del contrato: ya terminado o con fecha. */
@@ -472,8 +475,10 @@ export interface InvoiceLine {
   chargeId?: string;
   /** Anualidad que cobra la línea (suscripción y vencimiento): constancia de que ya está facturada. */
   annualFee?: { subscriptionId: string; dueAt: number; domain?: boolean };
-  /** Premio de una recomendación que descuenta la línea: constancia de que ya está utilizado. */
+  /** Premio de una invitación que gasta la línea: constancia de lo utilizado. */
   recomendacionId?: string;
+  /** Descuento de bienvenida de una invitación. */
+  invitacionId?: string;
 }
 
 export interface TaxBreakdownEntry {
@@ -501,6 +506,8 @@ export interface Invoice {
   number: string | null;
   invoice_type: InvoiceType;
   rectifies_invoice_id: string | null;
+  /** Borrador que calcula el ciclo: al eliminarlo se puede dejar su periodo sin facturar. */
+  cycle_draft?: boolean;
   rectify_reason: string | null;
   /** Causa para el libro registro: devolución o descuento, impagada o error en los datos. */
   rectify_cause: 'R1' | 'R3' | 'R4' | null;
@@ -520,6 +527,9 @@ export interface Invoice {
   total_cents: number;
   /** Lo que queda por cobrar tras sus rectificativas. */
   pending_cents?: number;
+  /** Solo en la lista de una cuenta: vencimiento que cuenta y si ya pasó. */
+  effective_due_at?: number | null;
+  overdue?: boolean;
   lines: InvoiceLine[];
   plan_name: string | null;
   issuer_snapshot: IssuerSnapshot | null;
@@ -559,8 +569,21 @@ export interface BillingProfile {
   footer: string;
 }
 
+/** Periodo que se decidió no facturar al eliminar su borrador. */
+export interface PeriodoSinFacturar {
+  start: number;
+  end: number;
+  reason: string;
+  reason_text: string;
+  base_cents: number;
+  currency: string;
+  created_by: string;
+  created_at: number;
+}
+
 export interface InvoicesResponse {
   invoices: Invoice[];
+  skipped?: PeriodoSinFacturar[];
   issuer: BillingProfile;
   client: { name: string; billing_email: string | null; billing_tax_id: string | null; billing_address: string | null; billing_country?: string };
   stripeEnabled: boolean;
@@ -659,6 +682,12 @@ export interface BillingAutomation {
   /** Confirmar al cliente cada pago recibido, con su factura. */
   emailOnPaid: boolean;
   emailOnMailboxFull: boolean;
+  /** Ofrecer guardar la tarjeta y cobrar con ella las renovaciones anuales. Requiere correo saliente y Stripe. */
+  cardRenewal: boolean;
+  /** Cobrar cada factura mensual en la tarjeta guardada, 5 días después de enviarla. Requiere `cardRenewal`. */
+  monthlyAutopay: boolean;
+  /** Ofrecer también la domiciliación bancaria. Requiere `monthlyAutopay` y activarla antes en Stripe. */
+  directDebit: boolean;
 }
 
 // ---------- catálogo multimodular ----------
@@ -926,6 +955,16 @@ export interface SiteState {
   limits: { siteBytes: number; fileBytes: number; zipBytes: number; files: number };
   /** Credenciales propias de la web, si las tiene (la contraseña no se puede consultar). */
   access: { username: string; createdAt: number; lastUsedAt: number | null } | null;
+  /** Dónde conecta FileZilla, la clave temporal del equipo y el último cambio del cliente. */
+  sftp: { servidor: string; puerto: number; huella: string | null };
+  /** Archivos que no se pueden cambiar (textos legales). */
+  protected: string[];
+  /** Aviso de riesgo que acepta un cliente antes de crear su contraseña. */
+  notice: { accepted: boolean; text: string; box: string } | null;
+  /** Por qué ahora un cliente no puede cambiar nada. */
+  blocked: string | null;
+  teamAccess: { username: string; expiresAt: number; lastUsedAt: number | null } | null;
+  clientChangedAt: number | null;
   endpoints: { dav: string; deploy: string };
 }
 
@@ -1228,8 +1267,12 @@ export interface Alert {
   read_at: number | null;
   /** Despliegue fallido o interrumpido que volvía a una versión: el despliegue correcto al que volver. */
   rollback_to?: string | null;
+  /** `false` cuando reintentar no sirve: el fallo es del servidor y lo revisa la administración. */
+  reintentable?: boolean;
   /** Pantalla del panel donde se arregla; null si es algo del servidor. */
   enlace?: string | null;
+  /** Si se resuelve en el panel de Nubimio, su dirección allí. */
+  enNubimio?: string | null;
   /** El tipo en palabras; null en uno sin nombre. */
   nombre?: string | null;
 }
@@ -1509,6 +1552,8 @@ export interface WebsiteEntry {
   hostPort: number | null;
   state: ContainerState;
   startedAt: string | null;
+  stoppedAt?: number | null;
+  exitCode?: number | null;
   replicas: { running: number; total: number };
   alerts: number;
   lastDeploy: { status: DeploymentStatus; created_at: number; finished_at: number | null } | null;

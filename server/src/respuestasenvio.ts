@@ -9,7 +9,7 @@
  */
 import crypto from 'crypto';
 import { normalizarCorreo, motivosDeBaja } from './captacionbajas';
-import { FilaRespuesta, atenderRespuesta, correosDe, envioDeBuzon, type Correo } from './captacionrespuestas';
+import { FilaRespuesta, atenderRespuesta, correosDe, envioDeBuzon, sinRespuestaPosible, type Correo } from './captacionrespuestas';
 import { montarBrandMail } from './brandmail';
 import { enviarConClaveDeBuzon } from './correo';
 import { getCaptacionOportunidad, negocioRun } from './db';
@@ -85,13 +85,14 @@ export async function contestarRespuesta(f: FilaRespuesta, texto: string, { remi
   try {
     const c = (await correosDe(f.uso, [f])).get(f.id);
     if (!c) throw new EnvioRespuestaError('sin_correo', 'El mensaje ya no está en el buzón.');
+    if (sinRespuestaPosible(c)) throw new EnvioRespuestaError('automatico', 'Es un correo automático y no admite respuesta.');
     if (!c.autenticado && !remitenteComprobado) {
       throw new EnvioRespuestaError('sin_comprobar', 'No se ha podido comprobar que el remitente sea quien dice. Compruébalo por otra vía y marca la casilla.');
     }
     const m = cuerpo(c, listo, envio.buzon);
     const deBaja = estaDeBaja(f, m.to);
     if (f.uso === 'captacion' && !excepcionBaja && deBaja) {
-      throw new EnvioRespuestaError('baja', 'Está de baja: no se le escribe. Solo se le contesta si pide una confirmación, pregunta por sus datos, se queja o ha vuelto a escribir.');
+      throw new EnvioRespuestaError('baja', 'Está de baja: no se le escribe. Solo se le contesta si solicita una confirmación, pregunta por sus datos, se queja o ha vuelto a escribir.');
     }
     // Antes de enviar: el enlace tiene que abrirse en cuanto llegue.
     const previo = activarPresupuesto(listo, f.slug, { huella: presupuesto, deBaja: deBaja || excepcionBaja, actor });

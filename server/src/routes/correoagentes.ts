@@ -9,7 +9,7 @@ import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { audit } from '../audit';
 import { requireAdminSinGestion, requireSession } from '../auth';
-import { CATEGORIAS, LecturaError, MOTIVOS_APERTURA, abrirMensaje, atenderMensaje, clasificarMensaje, filaDe, guardarLecturaActiva, lecturaActiva, pruebaCopia, listarMensajes } from '../correoagentes';
+import { CATEGORIAS_DE_AGENTES, LecturaError, MOTIVOS_APERTURA, abrirMensaje, atenderMensaje, clasificarMensaje, filaDe, guardarLecturaActiva, lecturaActiva, pruebaCopia, listarMensajes } from '../correoagentes';
 import { abrirCambio, abrirImagen, cambioDe, pruebaImagenes, pruebaTextos } from '../cambiosweb';
 import type { PruebaIa } from '../pruebaia';
 import { RespuestasError } from '../respuestascorreo';
@@ -65,7 +65,7 @@ export async function correoAgentesRoutes(app: FastifyInstance): Promise<void> {
 
     api.post('/api/agentes/correo/:id/clasificar', async (req) => {
       const { id } = validar(conId, req.params);
-      const { categoria } = validar(z.object({ categoria: z.enum(CATEGORIAS) }).strict(), req.body);
+      const { categoria } = validar(z.object({ categoria: z.enum(CATEGORIAS_DE_AGENTES) }).strict(), req.body);
       return cambiar(req, id, `categoría: ${categoria}`, async () => clasificarMensaje(filaDe(id), categoria));
     });
 

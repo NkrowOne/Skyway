@@ -11,6 +11,10 @@ const PAR_RE = /0x([0-9a-f]{1,16}):0x([0-9a-f]{1,16})/gi;
 
 const MAX_SALTOS = 6;
 const ESPERA_MS = 6_000;
+/** Entre todos los saltos: el Área de clientes espera 20 s, y detrás queda rehacer el aviso de cookies. */
+let esperaTotalMs = 10_000;
+/** Solo para las pruebas. */
+export const usarEsperaTotal = (ms = 10_000): void => { esperaTotalMs = ms; };
 
 /**
  * Únicos nombres a los que se conecta Skyway: el enlace lo escribe el cliente.
@@ -84,6 +88,7 @@ export async function placeIdDeEnlace(enlace: string): Promise<ResultadoEnlace> 
   const trozo = /https?:\/\/\S+/i.exec(enlace)?.[0] ?? enlace.trim();
   let url = direccionDeGoogle(/^https?:/i.test(trozo) ? trozo : `https://${trozo}`);
   if (!url) return { fallo: 'no_es_google' };
+  const total = AbortSignal.timeout(esperaTotalMs);
   for (let salto = 0; salto < MAX_SALTOS; salto++) {
     const placeId = placeIdEnUrl(url);
     if (placeId) return { placeId };
@@ -91,7 +96,7 @@ export async function placeIdDeEnlace(enlace: string): Promise<ResultadoEnlace> 
     try {
       const res = await pedir(url, {
         redirect: 'manual',
-        signal: AbortSignal.timeout(ESPERA_MS),
+        signal: AbortSignal.any([total, AbortSignal.timeout(ESPERA_MS)]),
         headers: { 'user-agent': `Skyway/${config.version}` },
       });
       void res.body?.cancel().catch(() => undefined);

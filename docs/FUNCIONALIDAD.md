@@ -8,7 +8,7 @@
 > repos de GitHub y bases de datos sobre Docker, en un único servidor, con panel
 > web, métricas en vivo, dominios con TLS, backups y alertas.
 >
-> Versión de este documento: 0.85.0. Si el código y este documento discrepan,
+> Versión de este documento: 0.87.0. Si el código y este documento discrepan,
 > gana el código (`server/src/`).
 
 ---
@@ -105,6 +105,7 @@ server/src/
   pedidosimpagados.ts   cancela los pedidos aceptados sin pagar a los `cancelUnpaidDays` días y avisa a la administración
   corteimpago.ts        corte de la web y el correo por impago o por fin de contrato: para los servicios y suspende el
                         cliente de Mailway, y deshace solo eso al pagar o al anular el fin (en segundo plano y con reintentos)
+  cuentapropia.ts       qué cuenta y qué proyectos son de la empresa y no de un cliente
   cortado.ts            «este servicio está cortado» y por qué: la comprobación única de despliegues, Iniciar y Reiniciar
   direccionaviso.ts     a qué dirección se escribe a un cliente cuyos buzones están cerrados o se van a cerrar (§3.3)
   fincontrato.ts        fin del contrato: con fecha o en el momento, qué retira, sus avisos y cómo se deshace (§3.3)
@@ -116,6 +117,14 @@ server/src/
   avisosbuzon.ts        aviso al cliente con un buzón al 80 % y al 95 % (opt-in `emailOnMailboxFull`)
   renovaciones.ts       renovaciones anuales: recordatorio al cliente 30 y 7 días antes (opt-in `emailOnRenewal`)
                         y renovación del dominio comprado solo tras cobrarla (§6.11.1)
+  tarjetaguardada.ts    tarjeta que el cliente guarda para las renovaciones: permiso, qué tarjeta es y cómo se quita (§6.11.2)
+  avisorenovacion.ts    correo 30 días antes de cobrar una renovación o de subir su precio (§6.11.2)
+  cuotascobrables.ts    qué cuotas anuales se van a renovar, cuándo y por cuánto
+  cuotavigente.ts       el precio que conoce el cliente: una subida sin avisar a tiempo no se cobra ese año
+  cobroprevisto.ts      ¿se cobrará esta factura con la tarjeta guardada? La única comprobación
+  cargocuota.ts         el cargo de la factura de cada mes: día, aviso y por qué no se cobraría (§6.11.2)
+  cobrotarjeta.ts       el cobro, una sola vez por factura, y qué pasa si no sale
+  condicionesrenovacion.ts  cláusulas de cobro automático (remite a `/condiciones-cobro`) y de cambios de precio de todos los presupuestos (Legal)
   avisosdecuenta.ts     avisos de la administración que nombran a una cuenta sin llevar su identificador: se borran al suprimirla (§3.3)
   titulardominio.ts     dominios de cuentas suprimidas: a quién avisar antes de caducar y cuándo se borra (§3.3)
   resumenservicios.ts   webs y buzones activos y visitas del año, para el recordatorio de 30 días (§6.11.1)
@@ -159,9 +168,9 @@ server/src/
                         sube a las copias externas con bloqueo (docs/COPIAS.md)
   libroregistro.ts      libro registro de facturas emitidas en CSV (`facturasDelLibro`, `libroRegistroCsv`),
                         común a `GET /accounting/export.csv` y al paquete anual de facturas
-  recomendaciones.ts    recomendaciones entre clientes: ajustes, código de cada cuenta, unión con el presupuesto y
-                        descuento pendiente o utilizado (`docs/RECOMENDACIONES.md`); esquema en `recomendacionesesquema.ts`
-  premiosrecomendacion.ts cuándo se concede, se descarta o se anula el descuento: al cobrar y en cada pasada del planificador
+  recomendaciones.ts    invitaciones entre clientes: ajustes, código de cada cuenta, unión con el presupuesto, saldo
+                        y descuento del invitado (`docs/RECOMENDACIONES.md`); esquema en `recomendacionesesquema.ts`
+  premiosrecomendacion.ts cuándo se concede, se descarta o se anula el premio: al cobrar y en cada pasada del planificador
   librosregistro.ts     libros registro de emitidas y recibidas en el Excel oficial de la Agencia Tributaria,
                         con sus sumas y comprobaciones (§7.2.1). El fichero lo escribe `xlsx.ts`, sobre `zip.ts`
   plazosfiscales.ts     calendario fiscal con avisos en «Pendiente» (§7.2.1); fechas y tabla en
@@ -248,7 +257,8 @@ server/src/
   quotes.ts             presupuestos: numeración, versiones, totales, enlace público, aceptación, facturas y PDF (§6.2)
   confirmaciones.ts     lo que falta tras aceptar un presupuesto (factura, confirmación y aviso): se repite hasta terminar (§6.2)
   correoaceptacion.ts   confirmación de un presupuesto aceptado en un solo correo: PDF, versiones legales, pago, factura y acceso (§6.2)
-  requests.ts           solicitudes de presupuesto que llegan de la web pública (§6.2)
+  requests.ts           solicitudes de todos los canales: web, Área, Nubi, WhatsApp y panel (§6.2)
+  cierresolicitud.ts    correo al cliente cuando su solicitud está hecha
   avisospropios.ts      reconoce los avisos internos de Skyway que llegan a un buzón que él mismo lee
   correoagentes.ts      lectura de los buzones propios por los agentes: avisos sin accesos y copias sin datos personales
   textocorreo.ts        texto visible de un correo, y lo que se tapa antes de entregarlo
@@ -1228,7 +1238,7 @@ nunca aplica cambios, y se guarda en el despliegue para no pagarla dos veces.
 | `provision_jobs` | trabajos de aprovisionamiento (§6.4): `id`, `workspace_id`, `quote_id`, `line_id` (único con `quote_id`: encolar dos veces no duplica), `kind` (`hosting_plan`/`resources`/`ai`/`mail`), `payload` (JSON: `provision`, `qty`, `label`), `status` (`pending`/`done`/`failed`/`cancelled`), `attempts`, `last_error`, `result` (JSON de lo aplicado), `created_at`, `updated_at`, `done_at`, `next_attempt_at` |
 | `quotes` (inicio «al cobrar») | `recurring_start` admite `on_payment` (además de `on_accept` y `manual`); `payment_reminders` y `payment_reminder_at`: cuántos recordatorios de pago se han enviado y cuándo el último. Una base creada con la restricción anterior se rehace al arrancar (`ensureQuoteStartSchema`), sin perder filas |
 | `quotes` (aprovisionamiento) | `provision_notified_at`: el correo «Tus servicios están activos» ya se ha enviado o descartado (se marca al terminar: si Skyway se reinicia a mitad, el aviso sale en la tarea periódica, hasta 3 días después). Las líneas del presupuesto llevan además `provision`, la instantánea de lo que activa el producto, congelada en la versión enviada |
-| `mail_log` | un registro por correo enviado o fallido por `deliverMail` (§6.5): `id`, `ts`, `workspace_id`, `kind` (`quote`, `quote_accepted`, `quote_reminder`, `quote_payment_reminder`, `welcome`, `portal_access`, `invoice`, `admin_notice`, `request_reply`, `services_active`, `ai_key`, `invite`, `password`, `test`; `brand` si el envío no indica tipo), `to_addr`, `subject`, `transport` (`smtp`/`mailway`), `status` (`sent`/`failed`), `error`, `message_id`. Nunca guarda el cuerpo ni secretos; se borra a los 12 meses y el asunto se vacía a los 30 días (`plazos.ts`) |
+| `mail_log` | un registro por correo enviado o fallido por `deliverMail` (§6.5): `id`, `ts`, `workspace_id`, `kind` (`quote`, `quote_accepted`, `quote_reminder`, `quote_payment_reminder`, `welcome`, `portal_access`, `invoice`, `admin_notice`, `request_reply`, `services_active`, `ai_key`, `invite`, `password`, `test`; `brand` si el envío no indica tipo), `to_addr`, `subject`, `transport` (`smtp`/`mailway`), `status` (`sent`/`failed`), `error`, `message_id`, `cuerpo` (copia del texto, sin claves, códigos, contraseñas ni la parte secreta de los enlaces: `copiacorreo.ts`; se ve en `GET /api/mail/log/:id`, con sesión o panel, nunca con un token; los avisos a la administración no dejan copia). No guarda HTML, adjuntos ni secretos; la fila se borra a los 12 meses y el asunto y la copia se vacían a los 30 días (`plazos.ts`) |
 | `password_links` | enlaces de un solo uso para crear o restablecer la contraseña del panel (§4): `id`, `user_id` (cae en cascada con el usuario), `token_hash` (único; el token nunca se guarda), `purpose` (`invite`/`reset`), `created_by`, `created_at`, `expires_at`, `used_at` |
 | `recovery_codes` | códigos de recuperación de la cuenta (§4): `id`, `user_id` (cae en cascada con el usuario), `code_hash` (único; el código nunca se guarda), `created_at`, `used_at`. Generar una tanda nueva sustituye la anterior; `revocarCredencialesDeUsuario` los borra junto con los tokens y las llaves de acceso |
 | `servers` | red de servidores (§6.8): `id`, `name`, `kind` (`skyway`/`mailway`), `base_url`, `token_enc` (token cifrado; no sale por la API), `region`, `notes`, `is_local` (la fila `srv_local`, «Este servidor», se crea sola), `status` (`ok`/`down`/`unknown`), `last_checked_at`, `last_ok_at`, `last_error`, `version`, `stats` (JSON), `created_at` |
@@ -1365,16 +1375,19 @@ en la actividad `plazos_purgados` si borró algo.
 | Plazo | Tabla | Conservación |
 |---|---|---|
 | `actividad` | `audit_log` | 12 meses. Con una alerta crítica abierta, desde 30 días antes de que empezara |
-| `correo_enviado` | `mail_log` | 12 meses; el asunto se vacía a los 30 días |
+| `correo_enviado` | `mail_log` | 12 meses; el asunto y la copia del texto se vacían a los 30 días |
 | (sin fila propia) | `correos_preparados` | el texto y el PDF, 30 días; la fila, 12 meses, como `mail_log` |
+| (sin fila propia) | `aprobaciones` | 30 días desde que se decide o caduca |
 | `captacion` | `captacion_oportunidades` | 12 meses desde el último cambio, salvo las `aceptada`. `captacion_bajas` nunca se borra |
 | `encargos` | `encargos_web_eventos` | 12 meses, solo de los encargos cerrados. El resto del encargo dura lo que su presupuesto |
 | `minutos` | `minutos_trabajo` | 24 meses. Sin datos del cliente |
 | `respuestas` | `captacion_respuestas`, `captacion_envio` y `envio_comercial_permisos` | 12 meses desde que se recibió el correo. Sin su texto ni su remitente, que no se guardan. El borrador, cifrado, se borra al atenderla |
-| `lista_robinson` | `lista_robinson` | 3 años desde la consulta. Sin la dirección: su huella, el resultado y el comprobante cifrado |
+| `lista_robinson` y `lista_robinson_sin_envio` | `lista_robinson` | 37 meses desde la consulta si después se dio permiso para escribir a esa dirección (`usada_at`); si no, un mes. Sin la dirección: su huella, el resultado y el comprobante cifrado |
 | `aceptaciones` | `aceptaciones_legales` | 5 años desde el fin del contrato (`contratos_fin`, al eliminar la cuenta) |
 | `declaraciones` | `declaraciones_contenidos` | Los permisos de las fotografías del cliente: 5 años desde el fin del contrato, como las aceptaciones |
 | (90 días) | `alta_contenidos` y sus ficheros | Fotografías y textos del cliente: 90 días desde que se publica la web o se cancela el alta (`contenidos.ts`) |
+| (90 días) | `solicitud_imagenes` y sus ficheros | Logotipo y fotografías de una solicitud de presupuesto: 90 días desde que se reciben o, si se contrata, desde que se acepta (`imagenessolicitud.ts`) |
+| (30 días) | `whatsapp_archivos` y sus ficheros | Imágenes, stickers y audios recibidos por WhatsApp: 30 días desde que llegan, o antes si se elimina la conversación (`whatsapparchivos.ts`) |
 | `documentos` | `documentos` y sus PDF | 5 años desde el fin del contrato, como las aceptaciones. Con una reclamación abierta (`conservar`) no se borran; los propios de Nubimio, tampoco |
 | `facturas` | `workspace_invoices` | Nunca se borran solas: a los 6 años de su emisión se abre un aviso |
 | `visitas` | `visitas_dia` | 25 meses |
@@ -1905,6 +1918,14 @@ Ver el informe **[AUDITORIA.md](AUDITORIA.md)** para el detalle de hallazgos.
 Los tres tipos se editan con `PATCH /api/services/:id` (campo `config`). Cambiar
 un campo de *redeploy* marca `needsRedeploy: true`; los recursos (CPU/RAM) se
 aplican **en caliente**.
+
+Una base de MySQL con un límite de hasta 1024 MB arranca sin `performance_schema`
+(`--performance-schema=OFF`, `templates.ts`): con la configuración de serie ocupa
+unos 235 MB. Hasta 512 MB, además, arranca sin el protocolo X y con memorias
+pequeñas (búfer de InnoDB de un octavo del límite, 400 tablas abiertas y 60
+conexiones a la vez): con la tienda de muestra pasó de unos 470 MB a unos 160, con
+la misma velocidad. Se aplica al desplegarla. Si una aplicación necesita más
+conexiones, hay que subir el límite por encima de 512 MB y desplegar la base.
 
 | Opción | git | image | database | Notas |
 | --- | --- | --- | --- | --- |
@@ -2842,6 +2863,12 @@ publicar hasta pulsar «Publicar».
     (`alertasnombre.ts`): un tipo nuevo se apunta en los dos
     (`server/test/alertas-destino.test.ts`). `GET /api/alerts` los envía como
     `enlace` y `nombre`; `null` si no hay pantalla o nombre.
+    Lo que se resuelve en el panel de Nubimio (los mensajes de los buzones y el envío de
+    propuestas) lleva además `enNubimio`, su dirección allí, y el panel abre esa; igual en
+    `/api/pendientes` (`enlacenubimio.ts`). `enlace` no cambia: lo convierte la web de Nubimio.
+  - **Su texto dice qué ha pasado y qué hacer**, en español y sin palabras internas (opciones de
+    Docker, códigos de red, disparadores): lo exige la misma prueba. Lo que solo sirve para
+    buscar, como la sesión de Stripe, va al final de la explicación.
   - **Incidencias del correo** (`correo_incidencia`, `incidenciascorreo.ts`): cada dos
     minutos Skyway lee las abiertas de Mailway (`GET /api/alerts`, con el token de
     gestión) y mantiene una alerta por cada una, que se cierra con la suya. No avisa
@@ -3462,8 +3489,9 @@ Fases: **Qué cambia → Preparar → En transición → Terminado**
 
 Referencia completa en **[PRESUPUESTOS.md](PRESUPUESTOS.md)**. En resumen:
 
-- **Solicitudes** (`requests.ts`): lo que llega del formulario de la web pública.
-  Se convierten en presupuesto con un clic.
+- **Solicitudes** (`requests.ts`): una sola lista para la web, el Área de clientes, Nubi,
+  WhatsApp y el panel, con número y canal. Se convierten en presupuesto con un clic y, al
+  terminar una del Área, el cliente recibe un correo (`cierresolicitud.ts`).
 - **Presupuestos** (`quotes.ts`): `PRE-<año>-<nnnn>`, con versiones (el cliente
   ve la última enviada), líneas de pago único y de cuota (al mes o al año),
   descuento, IVA e IRPF, anticipo (`depositPct`) y caducidad. Estados: borrador,
@@ -3486,9 +3514,9 @@ Referencia completa en **[PRESUPUESTOS.md](PRESUPUESTOS.md)**. En resumen:
   qué productos del catálogo lleva el cliente, se crea el presupuesto y, al
   aceptarse, Skyway activa lo contratado (plan, recursos, IA, correo).
 
-- **Recomendaciones de clientes** (`recomendaciones.ts`), apagadas por defecto:
-  quien trae a un cliente nuevo con su código obtiene 20 € de descuento en su
-  próxima renovación anual o contratación. Reglas, activación y API en
+- **Invitaciones entre clientes** (`recomendaciones.ts`), apagadas por defecto:
+  quien trae a un cliente nuevo con su código acumula saldo, según la web que
+  contrate, y el invitado tiene un descuento en su primer pago. Reglas, activación y API en
   **[RECOMENDACIONES.md](RECOMENDACIONES.md)**.
 
 ### 6.3 Área de clientes (API del portal)
@@ -3644,7 +3672,7 @@ la prueba de Ajustes) pasa por `deliverMail`. Nunca lanza y deja una fila en
 - **Idempotencia**: cada envío lleva `Idempotency-Key`. Los que pueden repetirse
   traen una clave determinista (la factura, `invoice:<id>:<número>`, no se duplica
   en Mailway en 24 h; un reenvío manual usa otra) y el resto, una aleatoria.
-- **Límites de Mailway**: hasta 5 adjuntos, 10 MB en total y tipos admitidos
+- **Límites de Mailway**: hasta 8 adjuntos, 10 MB en total y tipos admitidos
   (PDF, calendario, texto, CSV, JSON, PNG, JPEG, GIF y WebP); fuera de eso,
   Mailway no se usa y se pasa al SMTP si procede.
 - **Tipos de correo** (`mail_log.kind`): `quote`, `quote_accepted`,
@@ -3671,7 +3699,8 @@ la prueba de Ajustes) pasa por `deliverMail`. Nunca lanza y deja una fila en
     al descartar o a los 30 días, y la auditoría solo guarda el id y el principio de la huella.
 - **Registro**: `GET /api/mail/log` (filtros `workspaceId`, `status`, `limit` hasta
   500). Sin cuerpos ni claves; el error de un envío fallido se guarda con lo que
-  parezca una clave tachado. Los plazos de conservación (`plazos.ts`) borran lo
+  parezca una clave tachado. Se muestra el motivo en español (`motivoDeEnvio`) y, al
+  situar el cursor sobre él, el texto del servidor de correo. Los plazos de conservación (`plazos.ts`) borran lo
   de más de 12 meses y vacían el asunto a los 30 días, una vez al día.
 - **Disponibilidad** (`mailReady`): con `mailway`, hay clave legible, Mailway
   conectado y dirección del panel (o, si no, SMTP permitido y configurado); con
@@ -3966,11 +3995,12 @@ no tenga que guardar un token `sky_` de administrador, que lo puede todo
 | Facturas | listar, generar y crear en una cuenta; `PATCH`/`DELETE /api/invoices/:id`, su PDF, enviarla por correo y rectificarla. Sin el enlace de pago de Stripe. |
 | Contabilidad | `GET`/`PUT /api/billing/profile` (con el límite de arriba), `GET`/`PUT /api/billing/automation`, `GET /api/accounting/summary`, `…/invoices` y `…/export.csv`. |
 | Presupuestos | todo su ciclo (`/api/quotes*`: crear, previsualizar, ajustes, cambiar, enviar, duplicar, cancelar, aceptar, factura del resto, activar lo recurrente, registrar el pago y PDF). |
-| Solicitudes | `GET /api/requests`, `GET`/`PATCH`/`DELETE /api/requests/:id`, `POST /api/requests/:id/quote` y, para contestarla por correo con la plantilla de Nubimio (`respuestasolicitud.ts`), `POST /api/requests/:id/vista` (`{ texto? }` → `{ html }`, no envía nada) y `POST /api/requests/:id/responder` (`{ texto }`): solo una persona con su sesión y solo a la dirección de la solicitud. `respondidaAt` dice cuándo se contestó por última vez. |
+| Solicitudes | `GET /api/requests`, `GET`/`PATCH`/`DELETE /api/requests/:id`, `POST /api/requests/:id/quote`, `GET /api/requests/:id/imagenes/:imagen` (el logotipo y las fotografías que añadió, como descarga) y, para contestarla por correo con la plantilla de Nubimio (`respuestasolicitud.ts`), `POST /api/requests/:id/vista` (`{ texto? }` → `{ html }`, no envía nada) y `POST /api/requests/:id/responder` (`{ texto }`): solo una persona con su sesión y solo a la dirección de la solicitud. `respondidaAt` dice cuándo se contestó por última vez. |
 | Altas | `POST /api/clients/onboard` (sin `ai`), `GET /api/launch/options`, `POST /api/launch` y los trabajos de aprovisionamiento (listar, reintentar, cancelar). |
 | Catálogo y precios | productos y planes (`GET`, `POST`, `PATCH`, `DELETE`), suscripciones de una cuenta y cargos puntuales. |
 | IA | claves de una cuenta (ver, cambiar límites, bloquear, desbloquear y revocar; **no crear**), `GET /api/ai/gateway/config` (solo dice si hay claves de proveedor), tarifas (`GET`, `PUT …/prices/config` sin `url`, `PUT`/`DELETE …/prices/:model`), ajustes de IA de una cuenta y consumo. |
 | Avisos y «Pendiente» | `GET /api/alerts`, `POST /api/alerts/read-all`, `POST /api/alerts/:id/resolve` y las cinco rutas de `/api/pendientes*`. |
+| WhatsApp | `GET /api/whatsapp/conversaciones`: solo cuántas conversaciones hay en cada montón (§6.13). Sin nombres, teléfonos ni mensajes, que se leen y se contestan en la bandeja de Skyway. |
 | Conexiones | `GET /api/conexiones` (§6.10.1): el estado de cada una, sin ninguna clave. Sin volver a comprobarlas y sin cambiarlas. |
 | Área de clientes | `GET`/`PUT /api/portal-admin/settings` (sin las direcciones). |
 | Correo | `GET /api/mailway/status`, `GET /api/mailway/plans`, el correo de una cuenta (`GET …/mail`, `POST …/mail/enable`, `GET …/mail/activity`, suspender y activar un buzón), `GET /api/mail/settings` y `GET /api/mail/log`. Sin la conexión con Mailway y sin altas de buzones (entregan una contraseña). |
@@ -4033,7 +4063,7 @@ no le vale `skg_` (exige la sesión de una persona) y no debe tener un token
 | `POST /api/captacion/bajas` | Registra una baja: `{ slug?, correos?, dominios?, motivo? }`. Marca la oportunidad (`noContactar`, `descartada`) y guarda solo la huella de cada correo y dominio normalizados: HMAC-SHA-256 con un secreto del servidor, creado la primera vez y guardado cifrado en los ajustes (`captacion_bajas_hmac`). |
 | `POST /api/captacion/bajas/consulta` | `{ slug?, correos?, dominios? }` → `{ deBaja, motivos }`. POST para que los correos no queden en la URL. |
 | `POST /api/captacion/dominios` | `{ dominios }`, de uno a diez → `{ resultados: [{ dominio, libre }] }`. Pregunta al registrador si se pueden registrar ahora, para proponer uno a un negocio sin web. No compra nada ni devuelve el precio. `libre: null` si no se ha podido saber; uno de precio especial sale como no libre. |
-| `POST /api/captacion/lista-robinson` | `{ correos }`, de una a cien → `{ resultados: [{ correo, inscrito, fecha }], error }`. Si esas direcciones están en la Lista Robinson (ver abajo). `inscrito: null` si no se sabe, con el motivo en `error` (`sin_configurar`, `tope`, `clave_rechazada`, `sin_respuesta`): no se escribe. |
+| `POST /api/captacion/lista-robinson` | `{ correos }`, de una a cien → `{ resultados: [{ correo, inscrito, fecha }], error }`. Si esas direcciones están en la Lista Robinson (ver abajo). `inscrito: null` si no se sabe, con el motivo en `error` (`sin_configurar`, `tope`, `tope_anual`, `clave_rechazada`, `sin_respuesta`): no se escribe. |
 
 Una baja no se borra ni se lista: no hay ruta para ello, tampoco para un
 administrador. Solo sirve para bloquear envíos (condición de Ciberseguridad).
@@ -4055,13 +4085,17 @@ la Lista Robinson de Adigital (Ley Orgánica 3/2018, art. 23.4).
   acepta y `502 sin_respuesta` si no contesta: en los dos casos siguen las anteriores.
 - Al servicio solo le llega una huella SHA-256 de la dirección, normalizada como
   dice su reglamento, en una petición firmada con AWS Signature V4.
-- **Cada dirección consultada se cobra**, y comprobar las claves cuenta como una: por
-  eso no se repite una consulta en treinta días (`DIAS_VALIDEZ`), hay un tope de 200
-  al día (`TOPE_DIARIO`) y «Conexiones» enseña lo último que respondió sin preguntar.
+- **Cada dirección consultada cuenta para la tarifa**, que es la gratuita, y comprobar
+  las claves cuenta como una: por eso no se repite una consulta en 28 días
+  (`DIAS_VALIDEZ`), hay un tope de 200 al día (`TOPE_DIARIO`) y de 30.000 por año
+  natural (`TOPE_ANUAL`), y «Conexiones» enseña lo último que respondió sin preguntar.
+  Cuentan también las que no contesta; no las que rechaza por las claves.
 - Falla cerrado: sin claves, sin respuesta, sin comprobante o con una respuesta que
   no dice sí ni no, `inscrito` es `null` y no se escribe. Nunca se reintenta.
 - `lista_robinson` guarda la huella de la dirección (HMAC, como las bajas), el
-  resultado, la fecha y el comprobante, cifrado, que demuestra la consulta.
+  resultado, la fecha y el comprobante, cifrado, que demuestra la consulta. El permiso
+  de envío anota `usada_at` en la de los correos de esa oportunidad: es la que se
+  conserva como prueba; las demás se eliminan al mes.
 - Auditoría: `lista_robinson_consultada` (solo cuántas), `lista_robinson_conectada` y
   `lista_robinson_quitada`. Pruebas: `server/test/lista-robinson.test.ts`, con los
   ejemplos de la documentación oficial (1.3.1).
@@ -4108,16 +4142,57 @@ esa copia nace atendida (`esCopiaDeCaptacion`), porque ya se trata en captación
   asunto, el texto y el HTML son los mismos. Si algo falla, quedan pendientes.
   Solo se marcan los que envían `soloSkyway: true`, que **nunca** se pone en un
   aviso con texto o nombre de otra persona («Solicitud nueva», un motivo de rechazo…).
-- Lo demás que venga de una dirección nuestra queda pendiente y con su alerta,
-  pero sin correo: si el aviso llega al mismo buzón, no acabaría nunca.
+- El resto de correos nuestros también nace atendido, en «Automáticas»: no lo lee
+  la IA, no avisa y no abre ningún plazo (`correoDeLaCasa`; Eduardo, 27-12-2026).
+  Es nuestro si viene de una dirección nuestra, o de cualquiera de nuestro dominio
+  o sus subdominios, y nuestro servidor lo ha comprobado
+  (DMARC) o ha nacido en él: el «De» solo no basta. Uno sin comprobar queda
+  pendiente y con su alerta, pero sin correo. Si trae el texto de otra persona
+  (un reenvío, o la copia de un formulario que pide contestar fuera) con una
+  petición de datos o una reclamación, sigue pendiente.
+- Quien dice ser un banco u otra empresa conocida, escribe desde otro dominio y
+  pide actuar va a «Spam», sin IA ni plazo, salvo que ya tenga relación con la
+  casa (`suplantacion.ts`; las marcas son las de Mailway). Se puede recuperar.
 - Si un buzón lleva más de una hora sin poder leerse, se abre la alerta
   `captacion_buzon_sin_leer`, que se cierra con la primera lectura correcta.
 - Cada respuesta se une a su oportunidad por el correo del negocio o, si
   contesta otra persona, por su dominio propio. Si encajan varias o ninguna,
   queda `sin_identificar` y una persona indica en el panel de qué negocio es.
   Un aviso automático no cuenta como respuesta: se reconoce por
-  `Auto-Submitted`, `Precedence: auto_reply`, `X-Autoreply`, `X-Autorespond` o
-  por un asunto de ausencia.
+  `Auto-Submitted`, `Precedence: auto_reply`, `X-Autoreply`, `X-Autorespond`,
+  un asunto de ausencia o una dirección de envío automático (`no-reply`,
+  `notifications`, `mailer-daemon`, `postmaster`…, `correosmaquina.ts`).
+- Lo que no espera respuesta queda como `automatica`: cerrado, sin plazo, sin
+  aviso y a la vista en el panel, en «Automáticas». Entran los avisos de un
+  programa, los boletines (`List-Unsubscribe`, `Precedence: bulk`), lo que llega
+  por una lista sin ser respuesta y, en el buzón de captación, lo de una
+  dirección que no consta que no responde a un correo nuestro, no nombra la
+  propuesta y no pide nada sobre sus datos. No se ofrece contestar a un envío
+  automático ni a un boletín.
+- Nunca se apartan así una solicitud sobre datos personales de una persona, lo
+  dirigido a `privacidad@`, `abuse@`, `security@` o `seguridad@`, una respuesta a
+  un correo nuestro ni, en los buzones de soporte, una devolución. Las bajas se
+  registran igual que antes.
+- Al actualizar, lo automático que estuviera pendiente se aparta una sola vez, sin
+  borrarlo ni contestarlo; queda la cifra en la actividad y en un aviso.
+- El spam se aparta en «Spam» del panel: cerrado, con su motivo en `resumen` y sin
+  aviso. Nunca se elimina ni se mueve en el buzón. Llega por dos vías: lo que el
+  servidor de correo dejó en su carpeta de spam (`leerSpam`, los últimos 30 días, sin
+  pasar por la IA) y lo que la IA clasifica como `spam`. En la duda no se aparta
+  (`puedeSerSpam`): un negocio con propuesta, un cliente, una administración, un
+  proveedor, una respuesta a un correo nuestro, lo que dice ser una respuesta
+  («Re:»), lo que lleva el código de una solicitud y lo dirigido a `privacidad@` o
+  `abuse@` siguen pendientes, con la nota «Puede ser publicidad no solicitada». De
+  lo que apartó el servidor vuelve a los pendientes (`tratarSpam`) lo de alguien
+  conocido, lo dirigido a esos buzones, una solicitud sobre datos, una reclamación, una
+  baja y una respuesta a un correo nuestro. Un remitente es falso solo con `dmarc=fail`
+  (`remitenteFalso`), nunca por no poder comprobarlo: entonces no basta con parecer
+  conocido, y lo demás queda pendiente sin registrar ninguna baja. Si falla la lectura
+  de esa carpeta, la bandeja de entrada consta como leída y se avisa a la hora.
+- «No es spam» lo dice solo una persona (`…/no-spam`): el mensaje vuelve a los
+  pendientes y se guarda la huella de quien escribe (`no_spam`, HMAC), para que lo
+  siguiente que envíe no se aparte. Al recuperarlo se repiten las comprobaciones de la
+  llegada (datos, reclamación y baja) y lo lee la IA, que ya no puede apartarlo. Un agente no puede poner esa categoría ni quitarla.
 - Una baja inequívoca (el asunto «baja» o una de las tres primeras frases que lo
   pide, o un rechazo sin nada más: «no me interesa») se registra sola, aunque no se
   pueda comprobar el remitente: ante la duda no se le vuelve a escribir. Si no se
@@ -4199,6 +4274,7 @@ sesiones de agente no pueden ver datos personales de los clientes:
 | `POST /api/captacion-admin/respuestas/:id/vista` | Una persona: `{ texto? }` → `{ html }`, el correo como lo recibirá. Sin `texto`, el de la respuesta sugerida. No envía nada. |
 | `POST /api/captacion-admin/respuestas/:id/enviar` | Una persona: `{ texto, remitenteComprobado?, excepcionBaja?, presupuesto? }`. Activa el presupuesto que lleva el texto (`presupuesto`, su huella), la contesta en su hilo y la da por atendida. |
 | `POST /api/captacion-admin/respuestas/:id/atendida`, `…/baja` | Una persona: la cierra sin contestar o registra la baja de quien escribió. |
+| `POST /api/captacion-admin/respuestas/:id/no-spam` | Una persona: la saca de «Spam» y la deja pendiente. `409 no_es_spam` si no estaba ahí. |
 | `POST /api/captacion-admin/respuestas/:id/negocio` | Una persona: `{ slug }` dice de quién es una sin identificar. Si era una baja, queda de baja el negocio; si no, cuenta como que respondió. |
 | `POST /api/captacion/respuestas/:id/atendida` | La da por atendida. Con `{ slug }` dice de quién era una sin identificar. Si el mensaje es reservado, `423`: lo cierra una persona con la ruta de arriba. |
 | `POST /api/captacion/oportunidades/:slug/respondio` | Apunta a mano que respondió (por teléfono o WhatsApp). |
@@ -4211,8 +4287,8 @@ envía las propuestas. Se conecta igual que los otros dos y no tiene clave para
 contestar. La orden de envío de Nubimio pregunta antes de cada correo: un rebote
 definitivo detiene el día. Un aviso de retraso no lo detiene; en la duda, cuenta
 como definitivo. Si alguien escribe a ese buzón, sale un aviso, y
-si pide la baja, se registra. Mientras el aviso siga abierto no sale ningún correo
-a negocios: ese buzón no lo lee la IA. `captacion_envio` guarda el tipo, el negocio y la
+si pide la baja, se registra. El aviso queda abierto hasta que una persona lo lee;
+los envíos a los demás negocios continúan. `captacion_envio` guarda el tipo, el negocio y la
 fecha, nunca el texto ni la dirección.
 
 Los correos a clientes vuelven al buzón de soporte, su remitente
@@ -4238,12 +4314,12 @@ donde están los clientes, y el aparte. Lo que detiene a uno detiene a los dos.
 - Entre dos correos del mismo servidor pasan tres minutos (`ENTRE_CORREOS_MS`), y como
   mucho la mitad del día va al mismo servicio de correo (Google, Microsoft…), que sale
   del registro MX del dominio de quien lo recibe.
-- Tampoco sale ninguno con un mensaje sin leer (`mensajesSinLeer`): lo que llega a
-  respuestas o a soporte espera a la IA o a una persona, y lo del buzón de envío, a
-  que se cierre su aviso. Una baja que dice algo más (`diceAlgoMas`: ni la baja, ni un
-  saludo, ni las gracias) se registra igual y espera a que se lea, porque puede ser una
-  queja sin ninguna palabra conocida (Auditoría, A-34). A soporte también escriben los
-  clientes: lo que la IA deja a una persona solo cuenta si es de un negocio con propuesta.
+- Tampoco sale ninguno mientras haya un mensaje de respuestas o de soporte que la IA
+  todavía no ha leído (`mensajesSinLeer`): puede ser una queja sin ninguna palabra
+  conocida (Auditoría, A-34). Lo que ya ha leído o ha dejado para una persona, y lo
+  del buzón de envío, no detiene a los demás: una respuesta solo detiene los envíos
+  a su negocio, que además recibe un único correo (Eduardo, 27-12-2026). Una queja
+  detiene todo por su parada.
 - Los topes van en el código, con las fechas de Ventas. Por encima de `TOTAL_CONFORME`
   (20 a la semana) no se activa ningún paso: subir esa cifra es lo que lo hace, en
   un PR con las condiciones de Legal y de Ciberseguridad cumplidas. Un tope no
@@ -4327,7 +4403,7 @@ token `sky_` de un administrador; ninguna otra clave la abre.
 |---|---|
 | `GET /api/agentes/correo?pendientes=1&antes=` | Lista, de 50 en 50: buzón, fecha, categoría, resumen, automático, adjuntos, si está reservado y `solicitud` (la petición del cliente, por el código del asunto). Sin remitente ni asunto |
 | `GET /api/agentes/correo/:id?motivo=` | Abre uno. `motivo`: `resumen_insuficiente`, `incidencia`, `seguridad` o `peticion_de_eduardo` |
-| `POST /api/agentes/correo/:id/clasificar` | `{ categoria }`, de la lista de `respuestasia.ts`. `datos` lo reserva |
+| `POST /api/agentes/correo/:id/clasificar` | `{ categoria }`, de `CATEGORIAS_DE_AGENTES` (sin `spam`; un mensaje que ya está en «Spam», `409 es_spam`). `datos` lo reserva |
 | `POST /api/agentes/correo/:id/atendido` | `{ atendido }`, por defecto `true`. Solo avisos automáticos |
 | `GET /api/agentes/solicitudes/:id/cambio` y `…/imagenes/:numero` | Un cambio de la web y sus fotografías (§6.13, «Fotografías de un cambio»). Mismo interruptor y mismos topes |
 | `GET` y `PUT /api/correo-agentes` | Interruptor `{ activa }`. Nace activo; volver a activarlo exige la sesión del navegador |
@@ -4391,6 +4467,20 @@ nombre, precio y cobro se leen de `quotes`. El
 título lo escribe la administración, lo ven los agentes y el cliente, y no debe
 llevar datos personales. Este módulo no publica, no cobra y no escribe al
 cliente: registra.
+
+El encargo lo abre el planificador, como mucho diez minutos después de aceptarse
+un presupuesto que lo espera (`abrirEncargosPendientes`). Toma el tipo según lo
+comprado y lleva siempre `datos_personales`, de modo que Ciberseguridad y Legal
+lo revisan salvo que la administración quite el rasgo. Una web de una página no
+abre encargo, y tampoco una línea sin producto del catálogo. El planificador solo
+abre los cobrados, aceptados desde el 25-12-2026, sin entregar (ni resto facturado
+ni cuotas de inicio manual) y de una cuenta activa, con contrato y sin supresión.
+
+Al pasar a `entregado` se crea el borrador de la factura del resto (la factura no
+se emite ni se envía por este paso) y, si el presupuesto tiene inicio manual, se
+inician las cuotas y los servicios (`facturarEntrega`). Solo ocurre en ese cambio
+de etapa y con la cuenta activa, con contrato y sin supresión. Si algo no se puede preparar, la entrega se mantiene y queda el aviso
+«Web entregada sin facturación preparada».
 
 | Etapa | Para entrar en ella |
 |---|---|
@@ -4506,6 +4596,30 @@ de encargos. 90 días y sin rol. Las rutas, sus clases, los datos que pueden dar
 | `POST /api/agentes-admin/keys` | Sesión del navegador de un administrador: `{ name, projectId?, dominio?, sustituye? }`; la clave sale una vez. `sustituye` es un token `sky_` suyo, que caduca a los 7 días |
 | `DELETE /api/agentes-admin/keys/:id` | Sesión del navegador de un administrador |
 
+#### 6.9.6 «Ver como el cliente» (`vistacliente.ts`, `routes/vistacliente.ts`)
+
+La cuenta como la ve su propietario en el Área de clientes, para la administración y solo para mirar. Está en
+`/workspaces/:id/vista`, y se abre desde la ficha de la cuenta y desde «Proyectos por cliente». Reutiliza lo que
+el Área calcula para él (`facturasDelCliente`, `cuotasDelCliente`, `portalQuoteSummaries`…), con sus rótulos.
+
+| Ruta | Devuelve |
+|---|---|
+| `GET /api/admin/vista/:ws/resumen` | Situación de la cuenta, lo pendiente de pago, puesta en marcha, servicios, dominios, cuotas, facturas, presupuestos y solicitudes |
+| `GET /api/admin/vista/:ws/actividad?before=` | Su Actividad: los títulos que lee él y, solo en facturación, servicios y solicitudes, el detalle |
+
+- **No se actúa por el cliente**: no hay sesión suya ni cabecera que cambie las rutas del portal. Solo hay `GET`, y
+  ninguno escribe, envía un correo ni crea un enlace, un código o un salto.
+- **Quién**: `requireAdmin` y `requireSession`. Un token `sky_`, una clave (`skg_`, `skp_`, `ska_`…) o la sesión de
+  un cliente no entran, y las rutas no están en ninguna lista cerrada.
+- **Qué no sale**: buzones, mensajes y conversaciones, documentos, equipo, claves, teléfonos, tarjeta guardada y
+  enlaces de pago. Los datos se copian campo a campo: uno nuevo del Área no aparece aquí hasta que se añade. En la
+  Actividad tampoco salen direcciones de buzón, personas del equipo, asuntos de correos ni comentarios (`CON_DETALLE`).
+  Mostrar correo, mensajes o conversaciones necesita antes el visto de Legal.
+- **Constancia**: cada apertura, también la de la Actividad, se anota en la auditoría interna (`vista_cliente`: quién, qué cuenta y cuándo), que se
+  conserva 12 meses (`plazos.ts`). El cliente no la ve en su Actividad.
+- Lo vigila `server/test/vistacliente.test.ts`, que recorre todas las rutas de este apartado: una nueva se comprueba
+  sin añadirla.
+
 ### 6.10 «Pendiente»: la bandeja del propietario (`pendientes.ts`, `resumendiario.ts`)
 
 Lo primero que ve un administrador en la página de inicio: una sola lista con lo
@@ -4538,8 +4652,11 @@ cubre y lo que queda fuera, está en [PANEL-PENDIENTES.md](PANEL-PENDIENTES.md).
   comprueba, por lotes de 12 y sin esperar a que terminen, el DNS (`checkDomain`,
   con la API de Cloudflare si el nombre pasa por su proxy) y el certificado que
   sirve Traefik (`sondearTlsLocal`) de cada dominio de un servicio en marcha de
-  una cuenta activa: cada 6 horas si está bien y a los 30 minutos si falló. La
-  bandeja lee solo la tabla. Avisa, tras dos comprobaciones malas seguidas, de
+  una cuenta activa: cada 6 horas si está bien y a los 30 minutos si falló, y
+  en cuanto termina el traslado de su dominio. Un DNS que parece malo se
+  confirma antes con los servidores DNS del dominio, sin caché: el resolutor
+  puede guardar hasta un día los del proveedor anterior. La bandeja lee solo la
+  tabla. Avisa, tras dos comprobaciones malas seguidas, de
   un dominio que **apuntaba aquí y ha dejado de hacerlo** (urgente), de un
   certificado al que le quedan menos de 14 días (atención; urgente a 3 o
   caducado) y de un nombre sin certificado válido (urgente si antes lo tenía;
@@ -4687,14 +4804,17 @@ seguir: repetir no duplica nada.
   mensajes. `preparar`: el cliente recibe los registros de la web y el TXT de
   propiedad (nunca el MX), con el aviso, e indica las direcciones que utiliza.
   Con las dos cosas se crean esos buzones y empieza `cambiar`: recibe el MX, el
-  SPF (si ya tiene uno, el que lo sustituye), los demás registros y el enlace de
-  configuración de cada buzón. Si utiliza más direcciones de las contratadas, el
+  SPF (si ya tiene uno, el que lo sustituye) y los demás registros, y crea la
+  contraseña de cada buzón. Si utiliza más direcciones de las contratadas, el
   alta pasa a `atencion` y sigue sola al cobrar las que faltan.
 - **«Solo correo»** (`tipo = 'correo'`): lo inicia la línea `mailboxes`. Igual,
   sin web y sin registros A ni CNAME.
-- **Enlaces de configuración**: llevan la contraseña, valen 14 días, se guardan
-  cifrados solo hasta terminar o cancelar el alta y solo salen en el correo al
-  cliente, nunca por la API.
+- **Contraseña de los buzones** (`altaactivar.ts`): la crea el cliente en su página
+  (`POST …/contrasena`), una sola vez por buzón. Va directa a Mailway: Skyway no la
+  guarda, no la registra y no la devuelve, y ningún correo la lleva. No se admite en
+  un buzón que ya utilizaba o que ya ha configurado. Los correos llevan un solo botón,
+  a esa página. Para cada dispositivo, `POST …/dispositivos` crea en ese momento un
+  enlace de Mailway sin contraseña, válido 24 horas.
 - **Publicar**: proyecto «Web de X» en la cuenta del cliente, servicio de web
   estática con los ficheros de la maqueta (`maqueta-<propuestaSlug>`) sin las
   partes de la propuesta (`<!--nubimio:propuesta-->`, páginas con
@@ -4714,6 +4834,10 @@ seguir: repetir no duplica nada.
   administración los descarga desde el alta (`GET
   /api/altas-web/:id/contenidos/:contenido`, auditado) y el cliente puede
   eliminarlos en el enlace o en su cuenta. Un aviso interno dice que han llegado.
+  Lo que ya envió no se le vuelve a pedir: la ficha lleva `imagenes` (las de la
+  solicitud de su presupuesto y las de sus cambios, que se descargan con la ruta de la
+  solicitud) y `contenidosDonde`, lo que anota una persona cuando llegan por correo o por
+  WhatsApp (`POST /api/altas-web/:id/contenidos-recibidos` `{ donde }`; vacío, lo quita).
   Si Skyway se detiene durante una subida, la limpieza diaria borra, pasado un
   día, los ficheros que quedaron sin apuntar.
 - **Aviso legal** (`avisoweb.ts`, texto según el modelo de Legal): ninguna web se
@@ -4743,22 +4867,53 @@ seguir: repetir no duplica nada.
   dice el commit y la huella de cada copia) y se cambian allí, con el visto bueno de
   Legal. Una herramienta sin comprobar (`COMPROBADAS`) deja el alta en `atencion`.
   Si el cambio se corta a la mitad (`cookies_pendiente`), lo termina la siguiente pasada.
+- **Revisión antes de publicar**: la maqueta que se envía a un negocio solo pasa por
+  diseño y por las comprobaciones automáticas, así que un alta cobrada **no publica la
+  web** hasta que consta su revisión completa (`POST /api/altas-web/:id/revisada`,
+  panel o token de administración). El dominio, el DNS, los buzones y los correos al
+  cliente no esperan; su página dice que la web está en preparación (`enRevision`).
+  La ficha del alta da `maquetaHuella`; si la marca la envía (`{huella}`) y la maqueta
+  ya es otra, se rechaza con `maqueta_cambiada`. Queda registrado quién la marcó (la
+  persona o el token).
+  La marca va atada a los ficheros de la maqueta (`revisada_huella`): si cambian antes
+  de publicar, se borra y hay que revisarla otra vez. Se avisa a la administración al
+  cobrar, al cambiar la maqueta y, una vez, a las 24 horas; nunca se publica por el
+  plazo. La espera no cuenta como retraso.
+- **Maqueta del alta** (`POST /api/altas-web/:id/maqueta` `{ slug }`, panel o token de
+  administración): un presupuesto aceptado ya no se edita, así que la maqueta que falta o
+  está mal se asigna en la ficha mientras la web no esté publicada. Solo vale una
+  maqueta publicada del proyecto «Maquetas» (`maqueta-<slug>`, web estática) que no sea
+  la de un alta o la de un presupuesto vivo de otra cuenta. Borra la
+  revisión (hay que revisar la nueva), retira lo que se copió a medias, queda en el
+  historial y en la auditoría con quién lo hizo, y continúa sola un alta parada por la
+  maqueta. Sin maqueta, el aviso del cobro y el de las 24 horas lo dicen. La ficha da
+  `faltaMaqueta`, `puedeAsignarMaqueta`, `propuestaSlug` y `maquetas`.
 - **Respuestas por correo** (`respuestascorreo.ts`, JMAP): solo cuentan las del
   correo del cliente, con DMARC (o DKIM y SPF) aprobado en
   la `Authentication-Results` de nuestro servidor (la primera y con el nombre del
   host de la sesión JMAP), y solo si eligen una de las opciones propuestas.
   Lo demás pasa a una persona.
 - **Recordatorios**: a los 3 y 7 días; a los 14, `atencion`. Cada fase
-  del dominio propio empieza su propia cuenta.
+  del dominio propio empieza su propia cuenta. Un alta parada así continúa sin
+  intervención cuando el cliente vuelve: su página enseña las mismas opciones
+  y lo que haga (en la web, por correo o por WhatsApp) la reanuda. También
+  continúa si añade sus registros en su proveedor o completa sus datos en su
+  perfil (se mira cada 6 horas). Abrir la página no cambia nada. «Reintentar» le escribe
+  otra vez y le da otros 14 días. El dominio no se compra con la cuenta suspendida ni con
+  la factura de la contratación o la del coste adicional anulada, devuelta o rectificada. Si
+  se detuvo al registrar por falta de teléfono o domicilio y esos datos se completan
+  fuera del alta («Mis datos» o la cuenta en el panel), continúa en la siguiente pasada,
+  dentro de los 90 días del enlace.
 - **Respuestas en otras fases** (ajustes de la web, dudas, o después de terminar):
   no cambian nada; llegan enteras a la administración, también las que envía otra
   dirección, con ese aviso.
 - **Correo de primeros pasos** (`correobienvenida.ts`): uno por cuenta, a los 7 días de
-  terminar el alta. Solo nombra los buzones sin configurar (`configuredAt` de Mailway).
+  terminar el alta, y solo si queda algún buzón sin configurar (`configuredAt` de
+  Mailway): con todos configurados no se envía. Nombra los que faltan.
   Con la cuenta suspendida o Mailway sin responder se repite cada 6 horas durante 3
   días; después, o con el contrato terminado, no se envía. Si el cliente no lo quiere:
   `POST /api/altas-web/:id/primeros-pasos` `{ enviar: false }` (`primeros_pasos`).
-- **Enlace del cliente**: cada acción vale una vez (después el alta cambia de estado) y el enlace caduca a los 7 días de cerrar el alta y, en cualquier caso, a los 90 días de crearla (`enlaceCaducado`).
+- **Enlace del cliente**: cada acción vale una vez (después el alta cambia de estado) y el enlace caduca a los 14 días de terminar el alta, a los 7 de cancelarla y, en cualquier caso, a los 90 días de crearla (`enlaceCaducado`).
 - **Ajustes** (Ajustes → Compra de dominios): token y cuenta de Cloudflare, usuario y clave
   de Dondominio, buzón de respuestas, tope y cambio USD/EUR. Los secretos se
   guardan cifrados y no se devuelven. El tope (1–50 €) y el cambio (0,80–1,20)
@@ -4777,7 +4932,7 @@ seguir: repetir no duplica nada.
   no se escriben en el registro de peticiones (`ocultarTokensDeRuta`).
 
 Rutas: `GET /api/altas-web`, `GET /api/altas-web/:id`, `POST
-/api/altas-web/:id/reintentar|cancelar|codigo-traslado|primeros-pasos` (administración y clave
+/api/altas-web/:id/maqueta|revisada|reintentar|cancelar|codigo-traslado|primeros-pasos` (administración y clave
 de gestión), `GET|PATCH /api/registrador/ajustes`, `POST
 /api/registrador/respuestas/conectar`, `POST /api/registrador/comprobar` y las del portal (`docs/AREA-CLIENTES.md`).
 
@@ -4804,6 +4959,8 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
   aviso; reservada antes de enviar). Uno que no sale se reintenta hasta 5 veces,
   como mucho cada hora, con alerta interna. Si el de 30 días no llegó a salir
   (ajuste activado tarde), no se manda con retraso. Cuentas canceladas, no.
+  Con el cargo en la tarjeta ya anunciado, estos dos no salen: en su lugar va uno
+  solo antes del cargo (§6.11.2).
 - **Vencimiento**: la factura de la renovación sigue las etapas de impago
   normales (§ facturación): a los `dunningGraceDays` se paran la web y el correo.
   La del dominio, no.
@@ -4817,6 +4974,8 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
   - Cada caducidad la paga una sola anualidad (`anualidadDeCaducidad`), aunque la
     caducidad y el aniversario de la cuota no coincidan: facturada por la caducidad,
     el aniversario siguiente no emite otra.
+  - Con la cuenta suspendida por impago la factura del dominio sale igual, con sus avisos de
+    caducidad: el dominio caduca aunque el servicio esté parado (Legal, 26-12-2026).
   - Una factura que solo cobra dominios (`esFacturaSoloDeDominio`) no cuenta para
     la morosidad: su impago no suspende la web ni el correo. Si lleva algo más,
     sigue las reglas de lo demás.
@@ -4855,6 +5014,25 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     código de traslado y cuando la cuenta se queda sin servicios, porque con él
     puesto el dominio no funcionaría en otro proveedor. El token de Cloudflare del
     registrador necesita «Zone → DNS → Edit».
+  - Correo del titular (`verificaciontitular.ts`): el registrador puede pedirle que lo
+    confirme y suspender el dominio si no lo hace. Dondominio da el estado
+    (`domain/getinfo` con `infoType: contact`): se mira cada hora el primer día y
+    después cada día. Mientras falte, el cliente recibe hasta tres avisos, separados
+    cuatro días, y desde el segundo se pide a Dondominio que repita su mensaje
+    (`domain/resendverificationmail`): tres veces como mucho y una cada cuatro días,
+    aunque el aviso al cliente no salga, y ninguna si no hay a quién escribir. Con la confirmación caducada o tras el tercer
+    aviso, se avisa a la administración cada semana. Los dominios de una cuenta que piden
+    el mismo aviso a la vez van en un solo correo. Si consta como confirmado o no
+    aplica, no se escribe a nadie. La API de Cloudflare no da ese estado: el cliente
+    recibe un aviso al registrar el dominio y otro a los siete días, y cada día se
+    comprueba que el dominio conserva sus servidores DNS, porque Cloudflare los
+    cambia a los 15 días sin confirmar. Si faltan en dos lecturas seguidas y el dominio
+    sigue en la cuenta de Cloudflare, se avisa al cliente y a la administración; un DNS
+    que no contesta no cuenta como lectura. El plazo de 15 días solo se nombra si la
+    petición es de ese día. Los avisos no dan la dirección del remitente:
+    ninguno de los dos la documenta para estos dominios. Al traer un dominio, el correo
+    del titular nunca es de ese mismo dominio (`409 transfer_holder_email`): suspendido,
+    no podría leer el mensaje.
   - Servidores de nombres: un dominio de Dondominio se compra ya con los de su
     zona de Cloudflare, y el mismo ciclo lo comprueba (`domain/getinfo` con
     `infoType: nameservers`). Si no coinciden, los pone (`domain/update` con
@@ -4905,7 +5083,8 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     día se pregunta al registrador: tras 3 días seguidos sin estar en la cuenta, el
     dominio consta como trasladado (`trasladado_at`), no hay más avisos y la
     administración lo sabe, por si no fuera un traslado. Se sigue preguntando 30
-    días: si vuelve a aparecer, el traslado se anula y continúan los avisos.
+    días: si vuelve a aparecer y es el mismo registro, el traslado se anula y continúan
+    los avisos; si puede haberlo traído otra cuenta, lo decide una persona.
   - Una renovación `fallida` se resuelve a mano en el panel del registrador. Con el
     periodo abierto se pregunta la caducidad cada 6 horas, hasta 60 días después
     de caducar: si ya ha avanzado, se guarda y el año siguiente sigue vigilado.
@@ -4915,13 +5094,15 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     `server/test/ciclo-anual.test.ts`.
 
 - **Dominio trasladado a Nubimio** (`dominiotrasladado.ts`): el que ya tenía el
-  cliente paga la misma cuota anual. El traslado se hace a mano en el registrador
-  y después `POST /workspaces/:id/dominios-trasladados` lo añade: lee la caducidad
+  cliente paga la misma cuota anual. Un traslado que solicita el cliente es automático cuando se puede
+  (`docs/AREA-CLIENTES.md`, «Traer un dominio» y «Traer un .com»); los demás se hacen a mano en el registrador
+  y después `POST /workspaces/:id/dominios-trasladados` los añade: lee la caducidad
   real (Dondominio, `domain/getinfo`; Cloudflare, `GET …/registrations/:dominio`),
   lo guarda en `registros_dominio` y crea la cuota del producto `.es` o `.com` con
   inicio en esa fecha. No compra, traslada ni renueva. Exige el contrato y las
   condiciones de dominios aceptados, el traslado terminado y más de 31 días hasta
-  la caducidad. Sus servidores de nombres no se tocan. El año que paga Nubimio al
+  la caducidad (con 10 basta en uno solicitado con margen desde el Área de clientes: `docs/AREA-CLIENTES.md`,
+  «Traer un dominio»). Sus servidores de nombres no se tocan. El año que paga Nubimio al
   trasladar un `.com` se cobra antes, con un presupuesto de pago único y sin el
   producto de dominio, que compraría uno nuevo.
 
@@ -4929,6 +5110,105 @@ Auditoría: `renewal_reminder_sent|failed`, `domain_autorenew_off|on`, `domain_t
 `domain_renewed`, `domain_fee_ended`, `domain_renewal_unpaid`, `domain_renewal_failed`,
 `dunning_mail_suspended|resumed`, `dunning_service_stopped|started|recreated`,
 `dunning_cut_failed`.
+
+#### 6.11.2 Renovación con la tarjeta guardada (`tarjetaguardada.ts`, `avisorenovacion.ts`, `cobrotarjeta.ts`)
+
+Decisión de Eduardo y textos de Legal del 25-12-2026. Sin suscripciones de
+Stripe: Skyway sigue siendo quien factura, y solo pide el cobro. Ajuste
+`billing.cardRenewal`, apagado de fábrica; pide correo saliente, Stripe y un buzón de clientes conectado.
+Contrato con la web, en [AREA-CLIENTES.md](AREA-CLIENTES.md), «Tarjeta guardada».
+
+1. **Permiso.** Lo da al aceptar un presupuesto con la cláusula «Cobro automático» y pagarlo con
+   tarjeta (Eduardo, 25-12-2026), sin casilla ni aviso al pagar: Stripe enseña el suyo en su página, y no se oculta. Solo en la
+   factura que se paga al aceptar y si lo aceptó el cliente, no la administración. Si algo de la cuenta se contrató sin
+   esa cláusula o a mano, o si ha quitado una tarjeta después de aceptarla, se le pregunta con la casilla
+   (`cobroAceptado`, en `quotes.ts`), como en su Área. Un enlace de pago que guarda la tarjeta no se envía ni se
+   enseña (`enlaceSinGuardar`): quien lo abriera guardaría la suya con el permiso de otra persona. La domiciliación lleva siempre su orden SEPA. En
+   `tarjetas_guardadas` quedan el texto exacto, su versión y la de las condiciones que enlaza
+   (`CONDICIONES_COBRO`; su texto, en la web, `/condiciones-cobro`: tiene que estar publicada
+   antes de activar el ajuste, y si cambia se sube la versión en los dos sitios), la fecha, la IP y la
+   persona; de la tarjeta, la marca, las cuatro últimas cifras y la caducidad. La
+   constancia se conserva al quitarla. En Stripe se elimina al quitarla, al
+   cambiarla y al terminar el contrato. Quitarla anula también la que se estuviera
+   guardando en ese momento. El alcance del permiso (`solo_dominios`) se guarda con él.
+2. **Aviso** (`avisos_renovacion`), entre 45 y 30 días antes: importe con IVA,
+   día del cargo, tarjeta y cómo darse de baja. Sale aunque «Recordar las
+   renovaciones anuales» esté apagado, porque es una condición del contrato. Uno
+   por fecha y tarjeta; el dominio, aparte. Un correo sin confirmar o devuelto
+   cuenta como no enviado: el devuelto se repite cuando cambia la dirección de
+   facturación. Si el cliente cambia de tarjeta, la nueva lleva su propio aviso,
+   también con 30 días. Si sale tarde, el cargo se retrasa hasta 20 días para respetar los
+   30, la factura vence ese día y la baja se admite hasta él; si haría falta más, ese año se paga con el
+   enlace.
+   Unos 14 días antes del cargo sale un único recordatorio con el importe y cómo
+   darse de baja (norma de las marcas de tarjeta: entre 7 y 30 días antes), también
+   con «Recordar las renovaciones anuales» apagado. No sale si hay baja, si el
+   primer aviso ha vuelto, o si la factura ya está pagada o no se va a cobrar. Un
+   servicio dado de baja no se nombra ni se suma, y con la cuota del mes se dice
+   que se cobra junto a ella. Se anota al empezar a enviar: si la respuesta del
+   servidor de correo se pierde, no se repite.
+3. **Precio** (`cuotas_vigentes`). Una subida solo se aplica con su aviso
+   enviado 30 días antes, haya tarjeta o no. Sin él, ese año se factura el precio
+   anterior y se avisa a la administración. Una rebaja se aplica siempre.
+4. **Cobro** (`cobros_tarjeta`), a las 10:00 del día avisado y una sola vez por
+   factura. Solo si cada línea es una renovación avisada y el importe no supera
+   el del aviso, a esa misma tarjeta y dentro de lo que autorizó; si no, se retiene
+   y el cliente recibe cómo pagarla. Con una baja pedida o la cuota cancelada
+   también se retiene, y lo mira una persona: al cliente no se le escribe. Cuenta lo
+   que el cliente envía en «Gestionar mi contrato» desde ese momento, sin esperar a que
+   se tramite: finalizar; no renovar esa cuota; no renovar el plan, el correo o la IA (toda
+   la cuenta); y trasladar un dominio (sus dominios). También si la solicitud está ya
+   cerrada y la cuota sigue activa: cerrarla no prueba que haya cambiado de idea. Solo las
+   del último año. Con una pedida antes del aviso, no se anuncia el cobro. El cobro
+   **espera** mientras haya una transferencia sin resolver, el banco sin leer, un correo de
+   esa cuenta sin atender (el aviso se contesta al buzón de clientes, y `cuentas` dice de
+   quién es) o ese buzón lleve dos horas sin leerse; a los 15 días de la fecha
+   avisada ya no se cobra. Quien conteste desde una dirección que no consta en la cuenta
+   no se reconoce: ese mensaje lo ve una persona como cualquier otro. El intento se
+   guarda antes de pedirlo: tras un reinicio se pregunta a Stripe y solo se repite
+   si no lo tiene y todo sigue como cuando se avisó. Mientras no se sepa el resultado no se ofrece otro pago con tarjeta.
+5. **Si el banco lo rechaza o pide confirmarlo**, no se insiste: sale un correo
+   con el enlace al Área de clientes y la regla de impago espera 7 días.
+
+Sin el ajuste siguiente, en una cuenta con cuota mensual o plan solo se cobra así el
+dominio, que tiene factura propia: la renovación va en la factura del mes, y el
+permiso de las renovaciones no incluye consumos (Legal).
+
+**Factura de cada mes** (`cargocuota.ts`; `billing.monthlyAutopay` y
+`billing.directDebit`, apagados de fábrica y cada uno dependiente del anterior). El
+cliente autoriza con otra casilla su tarjeta o una domiciliación bancaria (adeudo SEPA
+de Stripe, con la orden que Stripe enseña y registra), y solo una a la vez. Cubre la
+factura entera.
+
+- **El aviso es la factura.** Al emitirla se decide el día (`cargos_cuota`) y su correo
+  lo dice, con el importe y la forma de pago. El cargo espera 5 días completos desde
+  que consta el envío. Si el correo tarda, el día se recalcula antes de enviarlo; si no
+  sale o vuelve, no se cobra. La factura vence ese mismo día.
+- **No se cobra**, y se paga con el enlace: una cuota que ha subido respecto a la última
+  factura mensual pagada o al permiso, una renovación anual sin su aviso de 30 días, la
+  anualidad de un plan, un importe mayor que el anunciado, o si la forma de pago ha cambiado.
+  Tampoco lo que no conste que el cliente ha aceptado (`noAceptada`): un cargo puesto por la
+  administración, una línea añadida o encarecida al editar el borrador (`lineaseditadas.ts`) y
+  una cuota posterior al permiso, hasta que la paga una vez. La subida se mira en lo que se
+  paga, con su cantidad y su descuento. Con la cuenta suspendida, el contrato terminado o la
+  baja pedida, nada. Suspendida incluye el impago (`suspendidaPorImpago`): ni cuotas nuevas ni
+  renovaciones avisadas, y ningún aviso ni pantalla anuncia un cargo. El cliente paga con el enlace o por transferencia y, al pagar, se reactiva. El cargo
+  retenido de una factura no se retoma aunque se reactive ese mismo día: esa la paga el cliente.
+- **Con el cobro en trámite**, la factura no se anula, no se marca como pagada ni se rectifica
+  (`409 cobro_en_curso`): se podría cobrar dos veces.
+- **Recibo rechazado o devuelto.** Se elimina la domiciliación guardada: para volver a cobrar así
+  hace falta un permiso nuevo.
+- **Activar** cualquiera de los tres ajustes exige la sesión del navegador (`403`); desactivarlos
+  puede hacerlo también un token. Cada cambio queda en la auditoría.
+- **Domiciliación.** Tarda unos 6 días hábiles: mientras tanto, la factura está en curso, no
+  se ofrece otro pago ni cuenta como impago. A los 14 días sin respuesta se avisa a la
+  administración. El cliente puede devolver el recibo durante 8 semanas y no se puede
+  recurrir: Stripe envía una disputa y la administración registra el cobro retirado.
+- No hay eventos nuevos en el aviso de Stripe: el resultado se pregunta en cada pasada.
+
+Auditoría: `portal_card_link`, `portal_card_removed`, `card_saved`,
+`card_removed`, `renewal_notice_sent|failed`, `card_charged`,
+`card_charge_failed`, `card_charge_held`, `card_charge_error`.
 
 **Buzones casi llenos** (`avisosbuzon.ts`, `billing.emailOnMailboxFull`, apagado
 por defecto; Contabilidad → Ajustes → «Avisar de los buzones casi llenos»). Cada
@@ -5008,7 +5288,7 @@ cuadran solos.
   (`qonto_id` único) con su resultado. Si un ingreso falla, la posición de
   lectura no avanza y se reintenta en la siguiente vuelta.
 
-### 6.13 WhatsApp de Nubimio: clave `skw_`, bandeja y avisos (`whatsappauth.ts`, `whatsapp.ts`, `whatsappservicios.ts`, `whatsappavisos.ts`, `routes/whatsapp.ts`)
+### 6.13 WhatsApp de Nubimio: clave `skw_`, bandeja y avisos (`whatsappauth.ts`, `whatsapp.ts`, `whatsappservicios.ts`, `whatsappgestiones.ts`, `whatsappavisos.ts`, `routes/whatsapp.ts`)
 
 Los clientes hablan con Nubimio por WhatsApp. El bot (un servicio aparte,
 desplegado en Skyway, que recibe el webhook de Meta y llama a la IA) no guarda
@@ -5031,16 +5311,27 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
 
 - Ningún cuerpo de la API del bot lleva el id de la cuenta: la cuenta sale del
   `waId` verificado (`400` si llega `workspaceId`).
+- **Sin teléfono** (`whatsappidentidad.ts`): quien elige un nombre de usuario en WhatsApp puede
+  ocultar su número, y Meta manda entonces solo su identificador (`from_user_id`, `ES.` y cifras).
+  `waId` y las columnas `wa_id` admiten los dos: nunca supongas que son cifras. Si un teléfono
+  llega con otro identificador, lo tiene otra persona: `whatsapptraspaso.ts` le quita la cuenta y
+  cierra lo hablado. `whatsapp_usuarios`
+  guarda qué teléfono es de cada identificador, solo a partir de avisos firmados: quien ya se
+  conocía conserva su cuenta, su conversación, sus topes y su baja, y lo de quien no se conocía
+  pasa a su teléfono cuando llega. A quien no lo enseña se le identifica con el código por correo.
+  En la bandeja, `numero` y `telefono` son entonces `@usuario` o «Sin teléfono visible»; en un
+  correo, «usuario ···1234». Se elimina con la conversación y va en la exportación de la cuenta.
 - Verificar un número exige una prueba: el teléfono de la ficha igual al `waId`
   o un código de 6 cifras enviado al correo de facturación (10 minutos, un
   uso). Hasta 3 números por cuenta; un número habla por una sola cuenta.
-  La respuesta es la misma exista o no el código de cliente.
+  La respuesta es la misma exista o no el código de cliente. Un teléfono que ha cambiado de manos
+  deja de valer como prueba para las cuentas que lo tienen en su ficha: el código va al correo.
 - Topes: 5 intentos por `waId` y hora → 24 h de bloqueo y aviso a la
   administración; 3 códigos por cuenta y día; 30 códigos por hora en total;
   acciones por día (`topeAccionesDiario`, `429 tope_acciones`).
 - **Prueba firmada de Meta** (`whatsappprueba.ts`): la clave sola no actúa en
   nombre de ningún número. Toda ruta que lo hace (entrada, verificar,
-  confirmar el código, ficha, historial, servicios, visitas, documento, IA,
+  confirmar el código, ficha, historial, servicios, visitas, estado de la web, documento, IA,
   proponer y confirmar acciones, derivar,
   avisos y todas las `/admin/*`) lleva `{ waId, wamid, prueba: { cuerpo,
   firma } }`: el cuerpo crudo del webhook en base64 y su
@@ -5060,7 +5351,7 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
   La prueba nunca se guarda ni se registra (puede llevar el PIN).
 - Acciones (`enlace_pago`, `elegir_dominio`,
   `dominio_propio`, `crear_buzon`, `crear_alias`, `reenviar_configuracion`,
-  `contratar`, `cambio_web`, `aviso_transferencia`):
+  `contratar`, `cambio_web`, `aviso_transferencia`, `soporte`, `cambio_tienda`, `baja`):
   se guardan en el servidor y el botón lleva un id de un solo uso que caduca a
   los 10 minutos (`410 accion_caducada`). Sus `params` se validan con zod
   estricto (`.strict()`, dominio por etiquetas, parte local sin puntos
@@ -5078,10 +5369,30 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
   origen WhatsApp. Si todos se ofrecen en el Área y los presupuestos
   automáticos están activados, devuelve el enlace del presupuesto; si no, lo
   prepara una persona. `cambio_web {texto}` registra una solicitud de cambio
-  con las palabras del cliente. Entre las dos, 5 confirmadas por cuenta y día
-  (`409 tope_solicitudes`). `aviso_transferencia {facturaId}` es el «Ya he
+  con las palabras del cliente. Entre estas, `soporte` y `cambio_tienda`, 5 confirmadas por
+  cuenta y día (`409 tope_solicitudes`). `aviso_transferencia {facturaId}` es el «Ya he
   hecho la transferencia» del Área (`avisotransferencia.ts`): la factura sigue
   pendiente hasta que llega el ingreso.
+- **Más gestiones** (`whatsappgestiones.ts`). `gestion`, en la ficha del bot: cuotas, facturas que
+  se cobrarán con la forma de pago guardada, minutos de cambios, tienda, traslados, fin del contrato y si
+  la baja está solicitada. `POST /estado-web` dice si responden las webs de la cuenta, hasta 5 y
+  6 veces por hora: solo sus dominios, a nuestro Traefik y sin el detalle del fallo. Ninguna de estas
+  acciones ejecuta nada, y todas acaban en una persona:
+  - `soporte {texto}`: una solicitud de ayuda.
+  - `cambio_tienda {texto}`: solo con la cuota de la tienda online o «Gestión de tienda» en vigor. Cuenta los cambios como el Área y
+    enseña el precio de los que superan los incluidos; `aceptado` lo pone Skyway. Si al confirmar la
+    cuenta o el precio son otros, no se registra.
+  - `baja {}`: la misma gestión que en el Área (`gestionPortal: 'finalizar'`), con el texto de Legal y
+    sin el tope de solicitudes. No interrumpe nada; sí detiene los cobros automáticos.
+  - De cada solicitud, y de `cambio_web`, se avisa al correo de la cuenta (`request_whatsapp`), sin el
+    texto: si alguien usa el teléfono del titular, se entera.
+- **Vigencia del número**: el que se vinculó por ser el teléfono de la ficha deja de valer en cuanto
+  ese teléfono cambia (`sigueVinculado`); el vinculado con el código del correo, no. El planificador lo
+  retira con lo que tuviera en la cola, y lo que habló la cuenta no lo lee quien use después el número
+  (`historial_desde`).
+- **Sin cuenta**: la IA también contesta, con otro tope (10 por número y 100 entre todos al día,
+  `sin:` en `whatsapp_ia_usos`) y sin ningún dato de una cuenta. La conversación de quien nunca ha sido
+  cliente ni es un negocio con propuesta se elimina a los 30 días de su último mensaje.
 - **Fotografías de un cambio**: el mensaje que se confirma en `cambio_web` termina
   con la declaración de derechos de Legal (`declaracioncambio.ts`): si no cabe, se
   recorta el cambio. Al confirmar, y no antes, el cliente recibe un código
@@ -5128,7 +5439,11 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
 - **Servicios** (`SERVICIOS_CHAT`): la lista cerrada de lo que se ofrece, por
   el `slug` de sus productos. El precio sale siempre del catálogo; si falta un
   producto o está inactivo, el servicio no se ofrece. Es lo único que se
-  responde a un número sin cuenta: son precios públicos.
+  responde a un número sin cuenta: son precios públicos. Primero van la web y la
+  tienda online, y después los extras (Eduardo, 27-12-2026). Quien no tiene web, sea
+  cliente o no, ve las webs y la tienda; quien ya la tiene, el módulo de tienda y los
+  extras. Tiene web quien paga la cuota de una o tiene alguna publicada. El precio se dice
+  como en la web: la cuota anual que empieza en el segundo año, por meses.
 - **Lo que no pasa por Meta** (Legal, 23-12-2026; `whatsappprivacidad.ts`): su
   norma no admite documentos de identidad, tarjetas ni cuentas completas. Ni el
   PDF de una factura o de un presupuesto ni el IBAN salen por el chat: la
@@ -5149,7 +5464,7 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
   la cuenta). Si da un motivo, responde `motivo: 'persona'`, no gasta un uso y el
   bot deriva la conversación.
 - **Historial** para la IA: los 10 últimos mensajes de las últimas 24 horas y
-  posteriores a la vinculación del número, sin los que solo llevan cifras
+  posteriores a la vinculación del número (o, sin cuenta, a la última que tuvo), sin los que solo llevan cifras
   (códigos).
 - **Visitas**: totales de 30 días de las webs de la cuenta que miden visitas;
   nunca direcciones ni nada de una persona.
@@ -5157,7 +5472,7 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
   Madrid (`topeIaPorNumero`, 30 por defecto) y entre todos
   (`topeIaDiario`, 500), en `whatsapp_ia_usos`; con 0, sin IA. Responde
   `{ permitido, texto }` (`texto`, el mensaje que puede leer la IA) o `{ permitido:
-  false, motivo }` (`numero`, `global`, `no_verificado` o `persona`); al
+  false, motivo }` (`numero`, `global` o `persona`); al
   agotar el global, un aviso a la administración al día.
 - PIN de la administración: nunca en claro. El bot envía a `entrada` el texto
   redactado («pin ······») y Skyway redacta además cualquier texto del número
@@ -5166,13 +5481,119 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
 - Administración: el número de la administración (Ajustes) y un PIN (scrypt,
   6–12 cifras; 5 fallos → 1 h de bloqueo y aviso; vale 12 h) para consultar,
   responder y cerrar desde WhatsApp; cada orden, con la prueba firmada de su
-  mensaje.
+  mensaje. Si falta el PIN, la prueba no se gasta: la misma petición vale después de escribirlo.
+  Su menú está en `whatsappadmin.ts`: cada consulta devuelve `texto` y el siguiente paso
+  (`filas`, `enlace` a la pantalla de Nubimio o `botones`). El mensaje firmado tiene que traer el
+  identificador exacto de lo que se consulta (`admin:<consulta>[:<valor>]`) o, si es texto, contener
+  lo que se busca. Sin PIN solo salen `resumen` (recuentos, sin nombres ni importes) y `pendientes`.
+  `conversacion` pone los últimos mensajes en la cola (`encolado: true`), para poder contestar citándolos.
 - Cola de salida: el bot recoge los mensajes (`GET salida`, con reserva de
-  2 minutos) y marca cada uno; fuera de la ventana de 24 h sale la plantilla
-  `aviso_nubimio`; los avisos no urgentes esperan al fin del silencio.
-- Mensajes purgados a los 12 meses. Teléfonos en E.164 sin `+` (España por
+  2 minutos) y marca cada uno. Los avisos no urgentes esperan al fin del
+  silencio. Cada mensaje lleva `texto` y, aparte, `pie`: la nota que WhatsApp enseña en letra pequeña.
+- **Formato** (Eduardo, 27-12-2026; `whatsappformato.ts`): título en negrita, un dato por línea y un hueco
+  entre bloques. Un emoji por mensaje como norma, delante del título; ninguno en una baja, una queja, un problema
+  o una factura vencida. En los avisos a la administración, el título dice quién escribe.
+- **La respuesta de una persona desde WhatsApp** lleva su propio mensaje (`acuse_wamid`): cuando sale, el bot
+  le pone un ✅ (`reaccion`). Si Meta la rechaza, no se puede confirmar o caduca su reserva, se le dice con un
+  aviso, nunca con el ✅.
+- **«Finalizar chat»** (`finalizarDesdeWhatsapp`): la conversación vuelve al asistente y el cliente recibe una
+  despedida (`tipo = 'despedida'`, 10 minutos como mucho en la cola). No se envía pasadas 24 horas, a quien
+  ha dicho que no se le escriba, a un negocio con propuesta (queda cerrada) ni dos veces; `motivo` lo dice.
+- **Plantillas** (`whatsappplantillas.ts`, `whatsappmeta.ts`): fuera de la ventana de 24 h, Meta
+  solo admite una plantilla aprobada, y cobra más por las que considera publicidad. El texto va
+  cerrado y dice de qué es (solo cambia el nombre del negocio, nunca su código: con el teléfono de la ficha basta para vincularse): uno que sea casi todo variable,
+  Meta lo trata como publicidad. `vigilarPlantillas` las lee cada hora y crea una vez las que faltan;
+  solo se utilizan las aprobadas como de servicio (`plantillaUtil`), y lo que no se sabe es un «no».
+  Meta no deja cambiar la categoría de una aprobada: un texto nuevo es una plantilla con otro nombre,
+  siempre con «nubimio» (es como se buscan).
+  - A un cliente, las de `PLANTILLAS_MENSAJE`; lo que contesta una persona, en `respuesta_nubimio`,
+    en una sola línea (Meta rechaza los saltos) y hasta 900 caracteres: una más larga no se corta, se
+    rechaza (`400 demasiado_largo`). Sin plantilla, `409 sin_plantilla`: por correo.
+  - A la administración se la llama con `nubimio_alerta_cuenta` (cuándo y cuántos), una para todos los avisos
+    que esperan y como mucho cada 4 horas. Mientras Meta no la admita como de servicio y haya un cliente
+    esperando, sale una alerta por los canales de Skyway (`whatsapp_avisos_en_espera`), sin sus datos; se
+    resuelve cuando la administración escribe al número. Al pulsar «Ver los avisos» se abre el chat y salen como mensajes
+    normales, sin coste. Esperan 30 como mucho, y lo que nadie ha podido leer en 7 días ya no sale.
+- **Aviso de una derivación** (Eduardo, 27-12-2026): dice quién es, el motivo y qué necesita, con
+  los botones «Ver la conversación» (con su PIN) y «Finalizar chat». El de un cliente entra en la cola retenido 45 segundos
+  (`ESPERA_RESUMEN_MS`) mientras la IA interna hace su resumen (`resumirParaAviso`, el mismo que se ve en la
+  bandeja y con sus mismas reglas). Si no llega, o es de quien no tiene cuenta, sale con sus tres
+  últimos mensajes; de lo reservado, solo que lo es, igual que si algún mensaje nombra una
+  contraseña (`nombraClave`). Los códigos y las claves que queden se ocultan (`sinAccesos`).
+- **Conversación con una persona**: cada mensaje del cliente se reenvía al número de la
+  administración, que contesta citándolo. Freno por hora: 2 avisos de derivación y 20
+  mensajes por conversación, y 40 entre todos los números sin cuenta. De noche solo suena
+  por un cliente. Vuelve al asistente tras 24 horas sin mensajes si nadie ha contestado
+  (con un aviso) y tras 48 si sí; cuenta también una respuesta que espera en la cola. Sin
+  atender (`sin_atender`), sigue «por responder» en la bandeja y en el menú de la administración
+  hasta que una persona la conteste, la resuelva o la devuelva al asistente (Legal, 27-12-2026).
+- **Quien no tiene cuenta** (`whatsappnegocios.ts`): los negocios con una propuesta
+  enviada se reconocen por el teléfono de su ficha o de su web y los atiende siempre una
+  persona; el bot no les escribe. Su «no» registra la baja sin contestar, con las mismas
+  reglas que el correo (`esBaja`); una queja, una pregunta por sus datos o cualquier duda
+  la lee una persona. Un número que no consta va también a una persona si menciona la
+  propuesta, rechaza de entrada o pregunta por sus datos. Solo le atiende el bot si lo
+  elige («menú») o da su código de cliente.
+- Mensajes purgados a los 12 meses (los de quien nunca ha sido cliente, a los 30 días, con sus notas; una petición sobre sus datos o una reclamación, cuando una persona la resuelve). Teléfonos en E.164 sin `+` (España por
   defecto). Secretos comparados en tiempo constante. Todo lo que cambia algo
   queda en la auditoría (`whatsapp_*`).
+
+**Bandeja** (`whatsappbandeja.ts`, `whatsappbandejaajustes.ts`, `whatsappresumen.ts`,
+`routes/whatsappbandeja.ts`). Lo que añade a cada conversación va en `whatsapp_bandeja` y
+`whatsapp_notas`, que se borran con ella y salen en la exportación de la cuenta. Cada nota es
+de la cuenta que tenía entonces el número: si pasa a otra, ni se ve ni se entrega con ella, y
+las etiquetas, el tema y el resumen se vacían.
+
+- **Montones**: `por_responder` (el cliente ha escrito después de lo último que hizo el
+  equipo), `en_espera`, `asistente` y `resueltas`. Se calculan con los mensajes, no se
+  guardan. Una respuesta en la cola cuenta como contestada; si Meta la rechaza, la
+  conversación vuelve a `por_responder`. Atenderla sin escribir no cuenta: el cliente sigue
+  esperando y no se cierra. Orden: lo prioritario (reclamaciones y derechos sobre
+  los datos) y después quien más tiempo espera.
+- **Pantalla** (`web/src/components/whatsapp/`): lista, conversación y ficha del cliente; en el
+  móvil, una cada vez. El montón, la búsqueda y la conversación abierta van en la dirección
+  (`?monton=&id=`). En la lista, `ultimoTexto` es lo último que se han dicho el cliente y
+  Nubimio, nunca lo que anota Skyway («Derivada a una persona»). En rojo, lo prioritario y lo
+  que espera más de una hora. Los ajustes, en `?ver=ajustes`. El menú se queda como lo tenga
+  cada persona, igual que en las demás páginas.
+- **Recordatorio y cierre** (`bandejaTick`, solo en el servidor activo): únicamente si lo
+  último es nuestro y la atiende una persona. Un recordatorio a las 20 h del último mensaje del
+  cliente, dentro de las 24 h de Meta, fuera del silencio y no antes de 4 h desde la respuesta;
+  se anota antes de encolarlo, así que nunca se repite. `tomarSalida` lo cancela si el
+  cliente ya ha escrito o han pasado las 24 h: no sale como plantilla de pago. El cierre, a las
+  48 h de la respuesta y sin enviar nada. Las horas y el texto están en los ajustes; el texto
+  lo revisa Legal.
+- **Sin recordatorio** (condición de Legal): lo reservado (`motivoReservado`) y quien ha pedido que
+  no se le escriba. Tampoco se cierran automáticamente, ni vuelven al asistente si el cliente
+  escribe, las reclamaciones y las peticiones sobre datos: la marca se guarda al llegar el
+  mensaje (`prioritaria_at`) y solo se quita al resolver la conversación. A los 3, 14 y 25 días
+  sin resolver sale una alerta (`whatsapp_peticion`): el plazo para contestar es de un mes. Ni se cierran las de un negocio con propuesta ni las marcadas «Mantener abierta».
+  Cerrar una conversación no cierra su solicitud.
+- **Escribir primero** (`escribirPrimero`): solo a un cliente que acepta los avisos, con un
+  texto de `PLANTILLAS_MENSAJE` (avisos de su servicio, nunca una oferta). El número sale de la
+  conversación. 20 al día y 2 por persona, una vez por `Idempotency-Key`, y el permiso se comprueba otra
+  vez al enviar.
+- **Retirar el permiso** (`retiraElPermiso`): si un cliente escribe que no se le escriba o que se
+  opone, se desactivan sus avisos, se cancela lo que esperaba en la cola y queda anotado
+  (`baja_at`) hasta que vuelva a aceptarlos. Se lee del texto firmado por Meta, no del que
+  envía el bot. Un simple «No, gracias» no lo retira, pero en los 30 días siguientes tampoco
+  se le escribe primero ni se le recuerda nada.
+- **Resumen y tema**: con la IA interna, para las que esperan una persona, con las reglas y los
+  topes de la IA del bot (`usarIa`): número con cuenta, diez mensajes, 24 horas y nada
+  reservado. Uno por mensaje del cliente, también si falla. El tema sale de una lista cerrada. No
+  cambian el estado ni envían nada.
+- **Imágenes, stickers y audios** (`whatsapparchivos.ts`, `audiocomprobado.ts`): cada mensaje lleva
+  `archivo` con su `clase`, `estado` (`pendiente`, `guardado`, `solo_nombre`, `no_disponible` o
+  `eliminado`) y `motivo` (`formato`, `tamano`, `tope`, `sin_sitio` o `descarga`). Los descarga
+  Skyway con el identificador del mensaje firmado, después de contestar al bot, y repite hasta
+  cuatro veces si Meta falla. El token solo se envía a `HOSTS_META`, sin seguir redirecciones. El tipo
+  sale del contenido: JPEG, PNG y WebP (5 MB; un sticker, 500 KB), y OGG con Opus, MP3, AAC y
+  MP4 de audio (16 MB, 20 audios o 50 MB por número y día). De un número se guardan a la vez 200 MB
+  como mucho y entre todos 2 GB, y se comprueba antes de pedir nada a Meta. Sin sitio (`sin_sitio`), sigue
+  `pendiente` y se repite cada 3 horas durante 6 días. Un vídeo o un documento, solo tipo y
+  nombre. Se guardan cifrados en `DATA_DIR/whatsapp` (`whatsapp-archivos.key`), sin los datos
+  ocultos de las fotografías, y se eliminan a los 30 días, con la conversación o cuando lo decide
+  la administración. Nunca van a la IA, a un correo ni a un aviso; sí a la exportación de la cuenta.
 
 **Avisos a la administración** (`avisarAdminWhatsapp`, sin repetir por
 clave): derivaciones, bloqueos, pagos recibidos, altas que piden atención y
@@ -5195,28 +5616,41 @@ clave, con las reglas de `managedenv`: una variable puesta a mano gana):
 |---|---|
 | `GET /config` | Activo, número de la administración, silencio y topes (`topeIaDiario`, `topeIaPorNumero`, `topeAccionesDiario`), la dirección de la web (`webUrl`) y el correo de ayuda (`correoAyuda`). |
 | `POST /entrada` | Con prueba. Registra un mensaje entrante (idempotente por `wamid`) y devuelve la identidad del número. |
-| `POST /salida-registro` | Registra un mensaje que el bot ha enviado en la conversación. |
+| `POST /salida-registro` | Registra un mensaje que el bot ha enviado en la conversación. `forma`, opcional: su imagen (por su nombre), botones, lista o tarjetas, para enseñarlo como lo ve el cliente. Sin direcciones: `whatsappforma.ts`. |
 | `POST /verificar` | Con prueba. `{ codigoCliente }`: vincula por teléfono o envía el código al correo. |
 | `POST /confirmar-codigo` | Con prueba. `{ codigo }`. |
-| `POST /ficha` | Con prueba. Ficha común de la cuenta: datos, facturas, presupuestos enviados, servicios, documentos por firmar, solicitudes, altas, dominios, correo. |
-| `POST /historial` | Con prueba. `{ mensajes: [{ autor, texto }] }`, para la IA. |
+| `POST /ficha` | Con prueba. Ficha común de la cuenta: datos, facturas, presupuestos enviados, servicios, documentos por firmar, solicitudes, altas, dominios, correo y `gestion`. |
+| `POST /historial` | Con prueba; también sin cuenta. `{ mensajes: [{ autor, texto }] }`, para la IA. |
 | `POST /servicios` | Con prueba; también sin cuenta. `{ servicios: [{ clave, titulo, descripcion, precio }] }`. |
 | `POST /visitas` | Con prueba. `{ dias, midiendo, webs: [{ dominio, desde, visitas, paginas, anteriores, movil, porDia: [{ dia, visitas }], masVistas }] }`. |
+| `POST /estado-web` | Con prueba, una vez por mensaje. `{ webs: [{ dominio, estado: 'responde'\|'no_responde'\|'sin_comprobar' }] }`; `409 tope_estado_web`. |
 | `POST /documento` | Con prueba, una vez por mensaje. `{ tipo: 'factura'\|'presupuesto', como: 'correo'\|'enlace', id }` → `{ texto, url?, boton? }`. |
 | `POST /ia` | Con prueba (un texto). Cuenta un uso de la IA si quedan: `{ permitido, texto?, motivo? }`. |
 | `POST /acciones` | Con prueba. `{ tipo, params }`: propone una acción; devuelve su id y el resumen a confirmar. |
 | `POST /acciones/:id/confirmar` | Con prueba del botón `acc:<id>`: la ejecuta una vez: `{ resultado, texto, url?, boton? }` (`boton`, el título del botón que abre `url`). |
-| `POST /derivar` | Con prueba. `{ motivo }`: pasa a atención personal y avisa a la administración. |
+| `POST /derivar` | Con prueba. `{ motivo }`: pasa a atención personal y avisa a la administración, con un resumen si es de un cliente. |
+| `POST /volver` | Con prueba: el propio cliente escribe «menú» o pulsa «Volver al asistente». La conversación vuelve a `bot`. `entrada` avisa con `conversacion.pendiente` si nadie ha contestado en 30 minutos. |
 | `POST /avisos` | Con prueba. `{ activar }`: avisos de la cuenta por WhatsApp. |
 | `GET /salida`, `POST /salida/:id` | Cola de salida y su resultado (`enviado`/`fallido`). |
-| `POST /admin/pin`, `POST /admin/consulta`, `POST /admin/responder`, `POST /admin/cerrar` | Con prueba. Solo el número de la administración (si no, `404`); consulta, responder y cerrar piden el PIN vigente (`403 pin_requerido`). Una respuesta con un IBAN, una tarjeta o un DNI no se envía (`400 dato_reservado`), tampoco desde el panel. |
+| `POST /admin/pin`, `POST /admin/consulta`, `POST /admin/responder`, `POST /admin/cerrar` | Con prueba. Solo el número de la administración (si no, `404`); consulta (`{ que, codigo? }`), responder y cerrar piden el PIN vigente (`403 pin_requerido`). `responder` devuelve `acuse: true` (el ✅ llega por la cola) y `cerrar`, `{ despedida, motivo? }` (`ventana`, `no_escribir`, `negocio` o `ya_finalizada`). Una respuesta con un IBAN, una tarjeta o un DNI no se envía (`400 dato_reservado`), tampoco desde el panel. |
 
 | Ruta del panel (administrador) | Qué hace |
 |---|---|
 | `GET/PUT /api/whatsapp/ajustes` | Ajustes; el `PUT` exige sesión del navegador. `token` y `appSecret` solo se escriben (cifrados); vacío los borra. |
+| `GET /api/whatsapp/meta` | Comprueba en Meta el token, el secreto, el número, si Meta limita o bloquea sus envíos (`health_status`), si su nombre se ve ya en los chats (`name_status`) y el límite de mensajes, el almacenamiento, los avisos y las plantillas. Solo lee y no devuelve secretos. |
+| `POST /api/whatsapp/meta/preparar` | Configura en Meta la dirección de los avisos, la suscripción de la cuenta y las plantillas que falten (sesión del navegador; se puede repetir). |
+| `POST /api/whatsapp/meta/registrar` | Registra un número nuevo con su PIN de 6 cifras (sesión del navegador). Fija antes el almacenamiento en Alemania y, si Meta no lo confirma, no registra. Un número ya registrado no se toca; uno retirado (`DISCONNECTED`) se puede registrar otra vez. Si tenía otro PIN, se cambia por el escrito. |
+| `POST /api/whatsapp/meta/retirar` | Retira el número de Meta para volver a la aplicación del móvil (sesión del navegador). El asistente deja de atender al momento; el número y su historial siguen en Meta. |
 | `PUT /api/whatsapp/pin` | PIN de la administración (sesión del navegador). |
 | `POST/DELETE /api/whatsapp/clave` | Emite (o renueva) y revoca la clave `skw_` (sesión del navegador; `409 sin_servicio` sin servicio del bot). |
-| `GET /api/whatsapp/conversaciones[?estado=]`, `GET /:id`, `POST /:id/responder`, `POST /:id/cerrar` | Bandeja: derivadas primero. Estas cuatro están también en `RUTAS_GESTION`. |
+| `GET /api/whatsapp/conversaciones[?estado=]`, `GET /:id`, `POST /:id/responder`, `POST /:id/cerrar` | Bandeja: derivadas primero, con `recuento` (cuántas hay en cada montón). De las cuatro, solo la primera está en `RUTAS_GESTION`, y a la clave del panel de Nubimio le devuelve únicamente las cifras (`recuento`, `pendientes` y `salidasSinConfirmar`), sin ninguna conversación; con un token de API, `403 session_required`. |
+| `GET /api/whatsapp/bandeja[?monton=&buscar=&etiqueta=]` | Un montón (o todos), hasta 100, con `recuento`, `etiquetas` en uso y `hayMas`. Esta y las siguientes, solo con la sesión del navegador. |
+| `GET /api/whatsapp/bandeja/:id`, `GET /:id/ficha` | Conversación con sus mensajes, notas, resumen y `envios` (lo que espera en la cola o no ha salido); y su teléfono y ficha común. |
+| `POST /:id/leida`, `POST /:id/estado`, `PUT /:id/mantener-abierta`, `PUT /:id/etiquetas` | `{ leida }`, `{ estado: 'resuelta'\|'asistente'\|'persona' }`, `{ activa }`, `{ etiquetas }` (8 como máximo). |
+| `POST /:id/notas`, `DELETE /:id/notas/:notaId` | Notas internas. Se les retiran los números de documentos, tarjetas y cuentas. |
+| `GET/POST /api/whatsapp/mensajes-nuevos` | Escribir primero: destinatarios con su `impedimento`, plantillas y cuántos quedan hoy; y `{ conversacionId, plantilla }` con `Idempotency-Key` (un UUID). |
+| `GET/DELETE /api/whatsapp/bandeja/:id/archivos/:archivo` | Una imagen, un sticker o un audio, para verlo en la conversación (admite tramos con `Range`), o eliminarlo antes de su plazo. |
+| `GET/PUT /api/whatsapp/bandeja-ajustes`, `PUT /api/whatsapp/respuestas-rapidas` | Cierre, recordatorio, resumen y respuestas rápidas. |
 | `GET /api/workspaces/:id/whatsapp`, `DELETE /api/workspaces/:id/whatsapp/numeros/:numeroId` | Código de cliente y números vinculados. |
 | `GET /api/workspaces/:id/ficha` | La misma ficha común que ve el bot. |
 | `GET /api/portal/accounts/:ws/whatsapp`, `DELETE /api/portal/accounts/:ws/whatsapp/numeros/:id` | Área de clientes (`requirePortalOwner`): código, número público, enlace `wa.me` y números vinculados. |
@@ -5258,9 +5692,9 @@ Los cuerpos son JSON salvo indicación; la subida de archivos es binaria.
 | POST | `/tokens` | session | crea token (`{name, expiresDays?}`) → devuelve el valor una vez |
 | DELETE | `/tokens/:id` | session | revoca un token (solo desde el navegador: un token no puede revocar a otros) |
 | GET | `/users` | admin | lista usuarios |
-| POST | `/users` | admin | crea usuario (`{email, password, role, projectIds, workspaceId?}`): un miembro puede nacer dentro de una cuenta de cliente (sus proyectos deben ser de esa cuenta; cuenta la cuota de usuarios); un administrador no admite cuenta (400) |
-| PATCH | `/users/:id` | admin | cambia rol / proyectos / contraseña / **cuenta** (`workspaceId`, `null` = sin cuenta). Es la única vía para mover un usuario de cuenta: se retiran sus proyectos salvo que lleguen los de la cuenta nueva en la misma petición; respeta la cuota de destino (409); un propietario no puede quedar sin cuenta; nadie cambia la suya propia. Auditado como `user_workspace_changed` |
-| DELETE | `/users/:id` | admin | elimina usuario (deja ≥1 admin) |
+| POST | `/users` | admin (session) | crea usuario (`{email, password, role, projectIds, workspaceId?}`): un miembro puede nacer dentro de una cuenta de cliente (sus proyectos deben ser de esa cuenta; cuenta la cuota de usuarios); un administrador no admite cuenta (400) |
+| PATCH | `/users/:id` | admin (session) | cambia rol / proyectos / contraseña / **cuenta** (`workspaceId`, `null` = sin cuenta). Es la única vía para mover un usuario de cuenta: se retiran sus proyectos salvo que lleguen los de la cuenta nueva en la misma petición; respeta la cuota de destino (409); un propietario no puede quedar sin cuenta; nadie cambia la suya propia. Auditado como `user_workspace_changed` |
+| DELETE | `/users/:id` | admin (session) | elimina usuario (deja ≥1 admin) |
 | POST | `/users/:id/password-link` | admin | envía por correo un enlace de restablecimiento a un usuario de cliente → `{ok, sent}`; nunca a un administrador (403 `forbidden`); `404 not_found`, `409 panel_url_missing` |
 
 Desde la terminal del servidor, `tools/token.js` crea tokens iguales a los de `POST /tokens` (de un
@@ -5275,7 +5709,7 @@ Niveles: **manage** = admin o propietario del workspace del recurso; **admin** =
 | GET | `/workspaces` | auth | admin: todas; propietario: la suya; miembro: ninguna. Incluye cuota, asignación (lo **reservado**: suma de límites), `consumption` (modo de consumo, techos y `cap`, el tope real), `contracted` (servicios con una cuota sin cancelar: `[{service, category}]`, cada uno una vez) y módulos. Para el administrador, además, lo interno: notas, `tags` (etiquetas con las que clasifica a sus clientes), `ai_enabled`, exención de morosidad y servidor |
 | POST | `/workspaces` | admin | crea una cuenta (`{name, planId?, billingEmail?, billingDay?}`); un plan archivado no se contrata (400), aquí ni en el PATCH |
 | GET | `/workspaces/:id` | manage | cuenta + proyectos + sub-usuarios + `planHistory` (tramos de plan con su tarifa y sus fechas) |
-| PATCH | `/workspaces/:id` | admin | **live resize**: cuota, plan, concesión de módulos, estado (suspender), facturación. **Modo de consumo**: `consumptionMode` (`cerrado`/`ampliable`/`sin_tope`/`null` = hereda), `cpuCeiling`, `memoryCeilingMb` y `forzar`; si el cambio pone o mueve el tope, reparte límites entre los servicios sin él y los aplica en caliente, o responde 409 `cap_conflict`/`cap_ram_risk` con el `reparto` y sin cambiar nada, o 409 `overage_product_required` ([CONSUMO-CUENTAS.md](CONSUMO-CUENTAS.md)). Cambiar de plan cierra el tramo vigente del historial y abre otro en la misma transacción. Cambiar el nombre renombra también, en segundo plano, el cliente de correo de la cuenta en Mailway (`PATCH /api/clients/:id`), si lo tiene; un fallo no deshace nada y se audita (`mailway_client_rename_failed`) `tags` (hasta 10 etiquetas de 30 caracteres; la lista entera sustituye a la anterior y `[]` las quita) se guarda sin repetidas aunque cambien las mayúsculas o las tildes; el propietario nunca las ve |
+| PATCH | `/workspaces/:id` | admin | **live resize**: cuota, plan, concesión de módulos, estado (suspender), facturación. **Modo de consumo**: `consumptionMode` (`cerrado`/`ampliable`/`sin_tope`/`null` = hereda), `cpuCeiling`, `memoryCeilingMb` y `forzar`; si el cambio pone o mueve el tope, reparte límites entre los servicios sin él y los aplica en caliente, o responde 409 `cap_conflict`/`cap_ram_risk` con el `reparto` y sin cambiar nada, o 409 `overage_product_required` ([CONSUMO-CUENTAS.md](CONSUMO-CUENTAS.md)). Cambiar de plan cierra el tramo vigente del historial y abre otro en la misma transacción. Cambiar el nombre renombra también, en segundo plano, el cliente de correo de la cuenta en Mailway (`PATCH /api/clients/:id`), si lo tiene; un fallo no deshace nada y se audita (`mailway_client_rename_failed`) `tags` (hasta 10 etiquetas de 30 caracteres; la lista entera sustituye a la anterior y `[]` las quita) se guarda sin repetidas aunque cambien las mayúsculas o las tildes; el propietario nunca las ve. **Sin facturación**: `billingExempt` (cuentas propias o personales) deja de generar facturas automáticas (ciclo, renovaciones de dominio y avisos de renovación), incluidos los periodos pasados, sin tocar plan, límites ni servicios; al quitarlo se factura desde ese día (un periodo ya facturado por delante se respeta) y el tramo eximido queda en «Periodos sin facturar». Aceptar un presupuesto con cuotas en una cuenta así avisa a la administración. Los dominios con cuota siguen pidiendo una factura pagada para renovarse |
 | POST | `/workspaces/:id/overdue-notice/confirm` | admin (sesión) | Confirma que el cliente está avisado del impago por otra vía cuando su correo devolvió el aviso o es uno de los buzones suspendidos (`overdue_notice_issue` en la cuenta: `devuelto`, `buzon_cerrado` o `null`). `409 nothing_to_confirm` si no hay nada que confirmar |
 | PUT | `/workspaces/:id/offers` | admin (sesión) | Anota que el cliente ha pedido dejar de recibir ofertas de otros servicios, o volver a recibirlas: `{ rejected, request }`, donde `request` dice cuándo y cómo lo pidió (queda en la auditoría). El estado se lee en `offers` de la cuenta ([PRESUPUESTOS.md](PRESUPUESTOS.md)) |
 | DELETE | `/workspaces/:id` | admin | elimina la cuenta y sus sub-usuarios; sus proyectos quedan sin asignar. En segundo plano suelta en Mailway la referencia `skyway:workspace:<id>` de su cliente de correo, solo si todavía la lleva (el cliente y sus buzones siguen en Mailway) |
@@ -5285,7 +5719,7 @@ Niveles: **manage** = admin o propietario del workspace del recurso; **admin** =
 | GET | `/workspaces/:id/usage/now` | manage | uso real de este momento: `{available, cpuCores, memoryMb, running}` (suma de los contenedores en marcha). Es otra cosa que lo reservado (`allocation`, la suma de límites) |
 | GET | `/workspaces/:id/usage/series?days=` | manage | serie temporal de uso por cubos (para gráficas) + top de proyectos por consumo |
 | POST | `/workspaces/:id/members` | manage (session) | crea un sub-usuario del workspace (el propietario solo crea miembros) |
-| PATCH | `/workspaces/:id/members/:userId` | manage | cambia rol/proyectos/contraseña de un sub-usuario |
+| PATCH | `/workspaces/:id/members/:userId` | manage | cambia rol/proyectos/contraseña de un sub-usuario; el rol y la contraseña, solo con la sesión del navegador |
 | DELETE | `/workspaces/:id/members/:userId` | manage | elimina un sub-usuario del workspace |
 | POST | `/workspaces/:id/members/:userId/password-link` | manage | envía por correo al miembro un enlace de restablecimiento → `{ok, sent}` (`sent: false` sin correo configurado); 5 por persona y hora (`429 rate_limited`); `404 member_not_found` (otra cuenta o administrador), `403 forbidden` (un propietario no gestiona a otro), `409 panel_url_missing` |
 | GET | `/workspaces/:id/services` | manage | «qué tiene» la cuenta (§6.4): `account`, `quota`, `usage`, `subscriptions`, `mrrCents`, `currency`, `mail`, `ai` (precio de venta), `openQuotes` y `pendingJobs`; un propietario no ve presupuestos en borrador |
@@ -5305,7 +5739,7 @@ Niveles: **manage** = admin o propietario del workspace del recurso; **admin** =
 | POST | `/workspaces/:id/mail/mailboxes` | manage (session) | `{domainId, localPart, displayName?, quotaMb?}` → `201 {mailbox, password}` (la contraseña, una sola vez); `404 domain_not_found`, `409 mail_limit`/`mail_exists`/`mail_reserved`/`mail_domain_not_ready` |
 | POST | `/workspaces/:id/mail/mailboxes/:mailboxId/password` | manage (session) | genera una contraseña nueva → `{password}` (una sola vez); `404 mailbox_not_found` |
 | POST | `/workspaces/:id/mail/mailboxes/:mailboxId/suspend` · `…/activate` | manage | → `{mailbox}` |
-| POST | `/workspaces/:id/mail/mailboxes/:mailboxId/setup-link` | manage | enlace de configuración del titular → `{url, expiresAt}` |
+| POST | `/workspaces/:id/mail/mailboxes/:mailboxId/setup-link` | manage (session) | enlace de configuración del titular → `{url, expiresAt}` |
 | DELETE | `/workspaces/:id/mail/mailboxes/:mailboxId` | manage | `{confirm}` con la dirección completa → `{ok}`; `400 confirm_mismatch`, `409 mail_in_use` |
 | POST | `/workspaces/:id/mail/aliases` | manage | `{domainId, localPart, destinations[1..20]}` → `201 {alias}` |
 | DELETE | `/workspaces/:id/mail/aliases/:aliasId` | manage | → `{ok}`; `404 alias_not_found` |
@@ -5318,10 +5752,11 @@ con el contrato `{error, code}` de §6.6.
 | PATCH | `/plans/:id` | admin | edita un plan (409 al cambiar la moneda de uno contratado) |
 | DELETE | `/plans/:id` | admin | borra un plan (bloqueado si alguna cuenta lo usa) |
 | GET | `/workspaces/:id/invoices` | manage | facturas de la cuenta (con `due_at`, el vencimiento congelado; `emailed_at`, el último envío por correo al cliente que salió bien, o `null`; y `quote`, `{id, number}` del presupuesto del que nace, o `null`) + datos del emisor (perfil fiscal), del cliente y si Stripe está activo |
-| POST | `/workspaces/:id/invoices/generate` | admin | genera la factura del ciclo (plan + uso) con el IVA del perfil |
+| POST | `/workspaces/:id/invoices/generate` | admin | genera la factura del ciclo (plan + uso) con el IVA del perfil. 409 si la cuenta está «Sin facturación» o el periodo se dejó sin facturar |
 | POST | `/workspaces/:id/invoices` | admin | crea un borrador a medida (`{lines[], periodStart?, periodEnd?, taxRate?, irpfRate?, vatRegime?, operationDate?, notes?}`); cada línea admite su propio `taxRate`. Sin periodo es una factura **puntual** (fecha de hoy; no mueve el ancla ni cuenta como la factura del ciclo); con periodo, 400 si `periodEnd ≤ periodStart` |
 | PATCH | `/invoices/:id` | admin | edita el borrador o transiciona el estado. **El contenido fiscal solo es editable en borrador**; una factura emitida es inmutable (409). Al emitir (`issued`/`paid`) congela emisor y destinatario, asigna nº de serie del ejercicio y bloquea (`locked`). Transiciones válidas: `draft→issued→paid`, `→void`; nunca vuelve a borrador. Anular una factura con rectificativa viva → 409 (sería un doble abono). Anular una de un trimestre ya terminado → 409 `closed_quarter`: puede estar declarada, y se corrige con una rectificativa. Al pasar a `paid` admite `paidAt` (ms): la fecha real del cobro, para registrar hoy una transferencia que llegó otro día; ni futura ni anterior a la emisión (400), y 409 si no es un paso a cobrada. Sin ella, hoy. Con la factura rectificada, `paidCents` dice qué importe se cobró (§6.13, «Cobro a mano»). |
-| DELETE | `/invoices/:id` | admin | **solo borradores**; una factura emitida se conserva (409): debe anularse o rectificarse, nunca borrarse |
+| DELETE | `/invoices/:id` | admin | **solo borradores**; una factura emitida se conserva (409): debe anularse o rectificarse, nunca borrarse. Un borrador del ciclo (`cycle_draft`) se vuelve a calcular salvo con `?periodo=no_facturar&motivo=mes_regalo\|no_prestado\|error\|personal`, que deja ese periodo sin facturar y anota quién, cuándo, la base y el motivo (no quita el IVA de un servicio prestado y ya exigible). Los pagos sueltos quedan pendientes |
+| DELETE | `/workspaces/:id/skipped-periods/:start` | admin | deshace lo anterior: el ciclo vuelve a calcular el borrador. Responde `warning` si el trimestre del periodo ya ha terminado. La lista está en `skipped` de `GET /workspaces/:id/invoices` |
 | POST | `/invoices/:id/rectify` | admin | crea una **factura rectificativa** (borrador, serie REC) que corrige una emitida (`{reason, cause?, lines?, operationDate?}`; `cause` es la del libro registro: `R1` devolución, baja o descuento, por defecto; `R3` impagada; `R4` error en los datos); sin `lines` es anulación total, con `lines` correctas factura la diferencia; enlaza por `rectifies_invoice_id`. Una factura admite varias: cada una revierte lo que dejó la anterior, que tiene que estar emitida (409 si sigue en borrador), y 409 si ya está abonada por completo |
 | POST | `/invoices/:id/stripe-link` | admin | emite la factura (alta antes del cobro) y crea/reutiliza el enlace de pago Stripe; 400 si el total es ≤ 0 (antes de emitir), 409 si ya se está generando; el enlace guardado se renueva solo si Stripe lo da por caducado (`reused: true` solo si sigue abierto); si Stripe la da por cerrada y cobrada, concilia el cobro como el webhook y responde 400 «ya está pagada»; cerrada con el cobro en curso, 409 sin crear otra. Con URL pública del Área de clientes, la vuelta es su `/clientes/facturas` (nunca el panel). La misma lógica (`enlaceStripeFactura`) la usa el Área de clientes (§6.3), que no emite borradores y crea sesiones solo con tarjeta |
 | POST | `/invoices/:id/withdrawn-payment` | admin (sesión) | el banco ha devuelto al cliente el dinero de una factura pagada (`{reason: 'reclamacion'\|'transferencia_devuelta', amountCents, withdrawnOn: 'AAAA-MM-DD'}`): vuelve a estar pendiente con siete días de plazo (ver «Cobro retirado»). 409 si no está pagada (`invoice_not_paid`), es una rectificativa (`not_applicable`), se cobró de otra forma (`payment_method_mismatch`) o el importe no es el cobro entero (`amount_mismatch`); 400 con una fecha futura o anterior al cobro. Repetir la misma petición no hace nada más. Ni un token de API ni la clave de gestión la abren |
@@ -5489,7 +5924,7 @@ y el servicio del original.
 | DELETE | `/products/:id` | admin | borra el producto; si está contratado se **archiva** (conserva el histórico) |
 | GET | `/workspaces/:id/subscriptions` | manage | suscripciones y cargos pendientes de la cuenta, con el tipo (`category`) y el servicio (`service_group`) de su producto |
 | POST | `/workspaces/:id/subscriptions` | admin | suscribe la cuenta a un producto recurrente/por uso (`{productId, qty?, unitCents?, firstChargeMonths?}`; sin `firstChargeMonths` se aplican los meses del producto, y la suscripción nace con `started_at` en la fecha de la primera cuota); **rechaza los de pago único** (`flat_one_off`), que se añaden como cargo |
-| POST | `/workspaces/:id/dominios-trasladados` | admin | añade un dominio ya trasladado a Nubimio y su cuota anual (`{dominio, unitCents?}`; 0 = incluido en un plan). Solo lee el registrador. 409 con `sin_contrato`, `sin_producto`, `moneda`, `dominio_existente`, `no_trasladado`, `traslado_en_curso`, `caducidad_proxima` o `cuotas_sin_cuadrar`; 502 `registrador_*` si no contesta |
+| POST | `/workspaces/:id/dominios-trasladados` | admin | añade un dominio ya trasladado a Nubimio y su cuota anual (`{dominio, unitCents?}`; 0 = incluido en un plan). Solo lee el registrador. 409 con `sin_contrato`, `sin_producto`, `moneda`, `dominio_existente`, `no_trasladado`, `traslado_en_curso`, `caducidad_proxima`, `sin_renovar` (ya pagó el año y el registrador no lo ha renovado) o `cuotas_sin_cuadrar`; 502 `registrador_*` si no contesta |
 | PATCH | `/subscriptions/:subId` | admin | cambia cantidad/precio/estado (pausar, cancelar). La que cobra el exceso de una cuenta `ampliable` con el techo sobre la cuota no se pausa, cancela ni elimina (409 `overage_product_required`) |
 | DELETE | `/subscriptions/:subId` | admin | elimina la suscripción |
 | GET | `/workspaces/:id/minutos` | admin | minutos de cambios y soporte por mes (`incluidos`, `gastados`, `sinCobro`, `deMas`, `tramosPorCobrar`), precio del tramo y anotaciones |
@@ -5933,6 +6368,107 @@ variables de entorno en cada despliegue (§5.5) y mide su consumo aparte: el del
 proyecto es el de sus claves, también las revocadas, dentro del ciclo de facturación
 de la cuenta, que es quien lo paga.
 
+**Sin la sesión de una persona.** En los proyectos de la empresa (`esProyectoPropio`), el token
+`sky_` de un administrador también activa la IA y cambia su presupuesto:
+
+- Siempre incluida (`409 included_only`: no se factura) y con presupuesto (`400 budget_required`).
+- Hasta 30 € al mes entre toda la IA de la empresa (`TOPE_SIN_SESION_CENTS`, `409 budget_over_cap`).
+  Cuentan las claves creadas con sesión y lo gastado este mes por las revocadas; una clave sin
+  presupuesto ocupa el tope entero. Subirlo es un cambio de código que revisa Ciberseguridad.
+- La respuesta no lleva el secreto (`key: null`) y la administración recibe un aviso cada vez.
+- Con un token, una clave (`PATCH /workspaces/:id/keys/:keyId`) solo se restringe: menos modelos,
+  menos ritmo o antes su caducidad. Su presupuesto se sube solo en la cuenta de la empresa y dentro
+  del tope. Tampoco amplía `PUT /workspaces/:id/ai/settings` ni cambia el modo de cobro
+  (`403 session_required`), y en la cuenta de un cliente no desbloquea una clave ni activa la IA.
+  Cada cambio queda en auditoría y en un aviso con el valor anterior y el nuevo.
+- `PUT /ai/gateway/config` exige la sesión para las claves de los proveedores, `baseUrl`,
+  `topeTotalCents`, `accountDefaults`, `billingMode` y `anthropicBetas`. Con un token,
+  `allowedModels` solo quita modelos.
+- Lo que decide cuánto cuenta cada petición no se cambia con un token: costes, margen, cambio del
+  dólar, moneda y fuente (`/ai/gateway/prices/*`, salvo `prices/sync`), la moneda de la empresa ni
+  el día de facturación de una cuenta, que pone el gasto a cero.
+- La cuenta de la empresa está fijada en el ajuste `cuentaPropia` (`cuentapropia.ts`): se anota una
+  vez, al arrancar con la primera versión que lo tiene, y después solo cuando una persona cambia
+  con su sesión la dirección de la web en Área de clientes. Un token no cambia esa dirección ni la
+  del panel. Sin cuenta fijada, ninguna es de la empresa.
+
+En los proyectos de clientes, y para renovar la clave, sigue haciendo falta la sesión.
+
+**Otros ajustes que admite un token (`sinsesion.ts`).** Solo lo que se deshace, no lleva claves y
+no mueve dinero. Cada cambio avisa a la administración (`cambio_sin_sesion`) con el valor anterior
+y el nuevo; lo demás de cada ruta responde `403 session_required`:
+
+| Ruta | Con un token |
+|---|---|
+| `PUT /accounting/actividad`, `/accounting/plazos/:id`, `/accounting/regimen-iva` | todo |
+| `PUT /legal/web` | activar la lectura; desactivarla o escribir un documento legal, no |
+| `PUT /whatsapp/ajustes` | silencio, versión de la API y topes a la baja |
+| `PATCH /registrador/ajustes`, `PUT /registrador/limites` | bajar el tope de compra |
+| `PUT /workspaces/:id/offers` | anotar un rechazo, no retirarlo |
+| `PUT /quotes/settings` | todo |
+| `PATCH /servers/:id` | el nombre |
+| `GET /system/registros`, `POST /system/registros/contar`, `GET /system/orphans` | consultar |
+| `POST`, `DELETE /projects/:id/asistente`, `PUT …/tope` | en proyectos de la empresa, si su IA cabe en los 30 € |
+| `POST /workspaces/:id/mail/mailboxes` | en la cuenta de la empresa; Mailway envía la configuración al administrador dueño del token y la respuesta no lleva la contraseña |
+
+Con un token, un presupuesto para una cuenta sin propietario responde `403 session_required`: al
+aceptarlo, su correo recibiría acceso a la cuenta.
+
+Lo que un token no puede hacer aunque sea de un administrador: crear, cambiar o eliminar usuarios
+(con otro administrador se abriría una sesión sin estos límites), cambiar los canales y los umbrales
+de las alertas, cerrar los avisos de lo que él mismo ha hecho, ni obtener la contraseña o el enlace
+de configuración de un buzón. Los valores de las variables que lee van tapados salvo los de una
+lista corta de nombres de ajuste (`NODE_ENV`, `PORT`, `*_URL`…), y los que salen de una referencia,
+siempre (`valorestapados.ts`); también en el plan de un cambio de dominio.
+
+**«Por aprobar» (`aprobaciones.ts`, página `/approvals`).** Lo que necesita el sí de una persona lo
+prepara un agente con su token, y la persona lo lee y pulsa **Aprobar**. Entonces lo hace Skyway.
+
+- **Lista cerrada** (`ACCIONES`, en `aprobacionesacciones.ts`): enviar un correo preparado, publicar
+  una web a medida, cambiar un documento legal y avisar a los clientes, activar la IA de un proyecto
+  o el asistente de una web, subir su tope, subir el máximo por dominio, confirmar que un cliente está
+  avisado de un impago, registrar un cobro devuelto, cambiar las recomendaciones, activar el recorte de
+  registros, cambiar la contraseña de un buzón, borrar los restos de servicios eliminados y lo que un
+  token de administrador no puede hacer. El token de un cliente sigue valiendo para lo suyo.
+- **Con un token de administrador, `403 approval_required`** con la acción que hay que pedir
+  (`borradosintoken.ts`): borrar un proyecto, un servicio, una cuenta, un buzón, una solicitud, archivos de
+  una web, una copia de una base o una de Skyway; restaurar una copia; cambiar un proyecto de cuenta;
+  dar de baja el dominio anterior en un cambio de dominio, y quitar de un servicio direcciones,
+  carpetas de datos o copias guardadas (`quitar_de_servicio`).
+- **Con un token de administrador, `403 session_required`**: eliminar a un usuario de una cuenta, copiar
+  datos sobre una base en uso (la dirección de origen lleva una contraseña y no puede quedar guardada)
+  y crear, enviar o aceptar un presupuesto de una cuenta sin propietario. Al aceptarlo por el enlace,
+  una cuenta que ya existía solo da acceso al correo si una persona envió ese presupuesto con su sesión
+  (`quotes.acceso_confirmado`); si no, se acepta igual y la administración recibe el aviso.
+- **Webs de prueba de la empresa**: se borran y se cambian con el token, con aviso. Solo webs subidas, en el
+  proyecto sin cuenta que tiene asignado una clave de agentes o que se anotó al arrancar, con al
+  menos una dirección y ninguna fuera del dominio base.
+- **Siguen abiertos con el token**: ejecutar una orden en un contenedor, la consola SQL, los ficheros de un
+  servicio y subir una versión de una web. Son el trabajo diario de mantenimiento: sin ellos no se
+  puede arreglar una web ni una base. Con ellos se pueden borrar datos dentro de un servicio, así que
+  «Por aprobar» no protege de un token robado: evita los errores y deja constancia. Cada uso queda en la
+  actividad con el nombre del token.
+- **Lo que se lee lo escribe Skyway** con lo que tiene guardado: qué va a pasar, a quién afecta, cuánto
+  cuesta y si se puede deshacer. La nota del agente va aparte y nunca se mezcla con ello. Un nombre lo
+  puede cambiar o repetir un token: la ficha lleva también el identificador, la fecha de alta y el
+  correo del propietario, y se le quitan los caracteres invisibles.
+- **La huella** cubre todo lo que se lee y la petición exacta (en un correo, destinatario, asunto y
+  cuerpo). Se calcula otra vez al abrir y al aprobar: si algo ha cambiado, `409 changed` y no se hace.
+- **Una sola vez.** Al aprobar se marca antes de ejecutar; si Skyway se apaga en medio queda «Sin
+  confirmar» y no se repite. Caduca a las 72 horas y hay 20 pendientes como mucho.
+- **Solo con la sesión del navegador.** El aviso (`por_aprobar`) lleva a la página y no aprueba. La
+  acción pasa por la misma ruta que usa el panel, con la sesión de quien aprueba y todos sus controles.
+- Lo que solo se puede ver una vez, como una contraseña nueva, sale en esa respuesta y no se guarda.
+
+| Método | Ruta | Nivel | Descripción |
+| --- | --- | --- | --- |
+| GET | `/aprobaciones` | admin | `{pendientes, decididas, acciones}` |
+| POST | `/aprobaciones` | admin | `{accion, datos, nota?}` → 201 con su `id`. 400 `unknown_action` o `validation`, 409 `duplicate` |
+| GET | `/aprobaciones/:id` | admin | la ficha y la `huella` (null y `motivo` si ya no se puede aprobar) |
+| POST | `/aprobaciones/:id/aprobar` | admin (session) | `{huella}` → el resultado. 409 `changed` o `already_decided`, 410 `expired` |
+| POST | `/aprobaciones/:id/rechazar` | admin (session) | la cierra sin hacer nada |
+| DELETE | `/aprobaciones/:id` | admin | la retira quien la preparó |
+
 - **Quién**: quien gestiona el proyecto. Emitir o renovar la clave exige **sesión de
   navegador** (crea una credencial); desactivar también vale con un token. Un
   propietario necesita la IA activada en su cuenta, el autoservicio de IA abierto y la
@@ -5973,9 +6509,9 @@ de la cuenta, que es quien lo paga.
 | Método | Ruta | Nivel | Descripción |
 | --- | --- | --- | --- |
 | GET | `/ai/availability?workspaceId=` | auth | si se puede ofrecer la IA al crear un proyecto → `{available, canActivate, reason, reasonText}` |
-| PATCH | `/projects/:id/ai` | admin (session) | `{ included, budgetCentsMonth? }`: marca el consumo del proyecto como incluido en el servicio o como facturado. 409 `included_needs_budget` si queda sin presupuesto mensual. No está abierta a la clave de gestión |
+| PATCH | `/projects/:id/ai` | admin (session; en un proyecto de la empresa, también con token) | `{ included, budgetCentsMonth? }`: marca el consumo del proyecto como incluido en el servicio o como facturado. 409 `included_needs_budget` si queda sin presupuesto mensual. No está abierta a la clave de gestión |
 | GET | `/projects/:id/ai` | +access | estado de la IA del proyecto: `enabled`, `canManage`, `canActivate`, `reason`, `account`, `key` (prefijo, estado, presupuesto, gasto; nunca el secreto), `variables` (la clave sale con `value: null`), `endpoints`, `providers`, `prices` (venta por modelo), `services` (`deployed`, `pending`) y `usage` del ciclo (`byModel`, `byDay`; `costCents` solo para la administración) |
-| POST | `/projects/:id/ai` | manage (session) | activa la IA: `{budgetCentsMonth?, rateLimitRpm?, redeploy?}` (los límites, solo la administración: `403 ai_key_limits_admin_only`) → 201 `{key, notices, redeployed, ai}`; `key` es el secreto, **una sola vez**. 409 `already_enabled` si ya tiene clave |
+| POST | `/projects/:id/ai` | manage (session; en un proyecto de la empresa, también un token de administrador) | activa la IA: `{budgetCentsMonth?, rateLimitRpm?, redeploy?}` (los límites, solo la administración: `403 ai_key_limits_admin_only`) → 201 `{key, notices, redeployed, ai}`; `key` es el secreto, **una sola vez**. 409 `already_enabled` si ya tiene clave |
 | POST | `/projects/:id/ai/rotate` | manage (session) | renueva la clave: `{redeploy?}` → `{key, redeployed, ai}` |
 | DELETE | `/projects/:id/ai` | manage | desactiva la IA: revoca la clave → `{ok, redeployed, ai}` |
 
@@ -5999,7 +6535,7 @@ como línea negativa; una factura emitida es inmutable y conserva su descuento.
 | PATCH | `/projects/:id` | manage | renombra; el admin además reasigna de workspace (la IA del proyecto se desactiva: su clave era de la cuenta anterior) |
 | DELETE | `/projects/:id?confirm=<nombre>` | manage | elimina el proyecto con **todos sus datos** (§3.1): contenedores, volúmenes de todos sus servicios, imágenes construidas, copias de seguridad, red y alertas abiertas; libera sus reservas de dominio. `confirm` es el nombre visible exacto o el slug; sin él o si no coincide, 400 sin borrar nada. Sin Docker, 503 sin borrar nada; 409 si ya se está borrando; 409 `migration_open` con un cambio de dominio abierto que incluye el correo (§6.1); y 409 con `{error, warnings}` sin borrar volúmenes ni filas si un contenedor no se pudo retirar o un despliegue no terminó de cancelarse (reintentar es seguro). Lo que no se pudo retirar después va en `warnings` → `{ok, warnings, removed: {services, volumes[], images, backups}}`. Ya no existe la opción `volumes` |
 | POST | `/projects/:id/deploy-all` | +access | despliega repos e imágenes del proyecto |
-| GET | `/projects/:id/vars` | +access | variables compartidas |
+| GET | `/projects/:id/vars` | +access | variables compartidas; sin la sesión del navegador, los secretos van tapados con `•••` |
 | PUT | `/projects/:id/vars` | +access | reemplaza variables compartidas; responde `affected` |
 | PATCH | `/projects/:id/vars` | +access | aplica solo los cambios `{set, unset}` sobre las actuales (lo que usa el panel); responde `{vars, needsRedeploy, affected}` con los servicios que hay que volver a desplegar (cada uno con su `type`: el panel ofrece desplegar las apps y deja las bases de datos aparte, sin marcar, porque reiniciarlas corta el servicio y las variables compartidas rara vez les afectan) |
 | GET | `/projects/:id/connectors` | +access | conectores del proyecto (sin tokens) + `hasGlobalToken` |
@@ -6049,18 +6585,18 @@ devuelve, y solo se usa para listar repos y clonar. Todo queda auditado
 | POST | `/railway-templates/preview` | auth | vista previa de una plantilla pública de Railway: `{template, prefix?}` → `{plan}` (no crea nada); 20 por minuto y usuario, después 429 |
 | POST | `/projects/:projectId/railway-templates` | +access | instala la plantilla en el proyecto: `{template, prefix?, domain?}` (§5.2); mismas garantías que las pilas, también `dns?` |
 | POST | `/projects/:projectId/services` | +access | crea servicio (git/database/image, o `static`: una web estática subida a Skyway, §5.8 y §7.15, con `{name, domains?, spa?, cleanUrls?, deploy?, autoDomain?}`; `deploy: false` la crea sin desplegar y responde `deployment: null`, y `autoDomain: true` sin `domains` le da `<slug>.<dominio raíz>`); cada dominio debe ser un nombre de host válido (RFC 1123, se guarda en minúsculas y en el orden del dominio principal, §5.5), aquí y en el PATCH; se admiten acentos y «ñ» (se guardan en ASCII, *punycode*: `panadería.es` → `xn--panadera-i2a.es`, como en Mailway) y la URL pegada (se quitan esquema, ruta, puerto y punto final); cada dominio registrable o con www se guarda con su pareja con o sin www salvo los de `dominiosSinPareja` (opcional, máx. 200; la pareja que no se puede asignar se omite sin error, §5.5), y **no puede estar asignado a otro servicio** ni ser el del panel (`SKYWAY_DOMAIN`); fuera del proyecto de Mailway y salvo para el admin, tampoco uno de Mailway (su URL pública, panel, webmail, servidor de correo, los de las rutas de Traefik de sus contenedores, los que fueron suyos y el administrador no ha liberado, un dominio que publica en Traefik o un nombre de marca blanca de cualquier cliente, también esperando DNS) → 409 (`domainguard.ts`); en `git`, `env` opcional: variables con las que nace, antes del primer despliegue (§5.5), y `plan: {skip?, expect?, confirmMailboxAccess?}` opcional: aplica el plan de integraciones del repositorio antes del primer despliegue (§5.7; `skip` ⊂ `postgres`, `redis`, `mysql`, `mongo`, `minio`, `mail`, `empty`, validado antes de crear nada; `expect` es la huella del plan de `github/needs`: sin ella, o si el repositorio ya pide otra cosa, lo privilegiado queda pendiente) y la respuesta añade `plan: {result, plan, error}`. Para un administrador con el token de Cloudflare configurado, la respuesta añade `dns` con el resultado del DNS automático de cada dominio (§7.13). El nombre (aquí y en el PATCH, como el del proyecto) no admite saltos de línea ni caracteres de control → 400 |
-| GET | `/services/:id` | +access | servicio + runtime + último deploy; conserva `webhookSecret`, los valores de `buildArgs` salen tapados (`•••`). Añade `pendingChanges`, `autoDeploy` (servicios git con auto-deploy: `{pollSeconds, checkedAt, okAt, error, failingSince, lastSeenSha}`), `webhook` (`{url, coveredByApp}`: URL del webhook manual con el dominio del panel y si ya lo cubre la GitHub App) y `deploy` (`ServiceDeployInfo`: `{strategy: 'overlap'\|'recreate', reason: 'elegida'\|'base_de_datos'\|'estado'\|'sin_trafico'\|'con_trafico', automatic, calledByOthers, stopGraceSeconds, stopGraceSource: 'servicio'\|'railway'\|'defecto'}`: estrategia efectiva y su motivo, si otro servicio lo llama por la red interna y la gracia de parada efectiva con su origen, calculada con el entorno resuelto; §2) |
+| GET | `/services/:id` | +access | servicio + runtime + último deploy; `webhookSecret`, solo con la sesión del navegador; los valores de `buildArgs` salen tapados (`•••`). Añade `pendingChanges`, `autoDeploy` (servicios git con auto-deploy: `{pollSeconds, checkedAt, okAt, error, failingSince, lastSeenSha}`), `webhook` (`{url, coveredByApp}`: URL del webhook manual con el dominio del panel y si ya lo cubre la GitHub App) y `deploy` (`ServiceDeployInfo`: `{strategy: 'overlap'\|'recreate', reason: 'elegida'\|'base_de_datos'\|'estado'\|'sin_trafico'\|'con_trafico', automatic, calledByOthers, stopGraceSeconds, stopGraceSource: 'servicio'\|'railway'\|'defecto'}`: estrategia efectiva y su motivo, si otro servicio lo llama por la red interna y la gracia de parada efectiva con su origen, calculada con el entorno resuelto; §2) |
 | PATCH | `/services/:id` | +access | edita `name`/`config` (recursos en caliente, en todas las réplicas); cada dominio **nuevo** registrable o con www llega con su pareja con o sin www salvo que esté en `config.dominiosSinPareja` (§5.5; la lista de renuncias se guarda limpia y, enviada sin `domains`, solo se filtra contra los actuales); los dominios **nuevos** pasan la misma comprobación que al crear (409), los que ya tenía el servicio se conservan; `domainsBase` opcional (lista de los dominios de los que parte quien edita): si no coincide con los actuales, unos `config.domains` iguales a la base se ignoran (se conservan los actuales) y unos distintos dan 409 («han cambiado mientras los editabas»); solo los nuevos pasan por el DNS automático, y solo con `domainsBase` (`dns`, §7.13, solo admin); la lista se guarda en el orden del dominio principal (§5.5), y un cambio solo de orden no cuenta como dominio nuevo (ni pide volver a desplegar si, ordenada, la lista queda igual); responde con `buildArgs` tapados, y un valor `•••` recibido conserva el build arg que ya había. `config` admite además `deployStrategy` (`'auto'`\|`'overlap'`\|`'recreate'`; `'auto'` lo deja sin fijar; se ignora en bases de datos), `stopGraceSeconds` (entero 0–600, también como cifras en texto; `null` o `""` lo dejan sin fijar; otro tipo da 400; en una base de datos, de 10 a 600: un valor menor da 400) y `stopCommand` (texto de hasta 1000 caracteres o `null`; vacío o `null` lo quita; se ignora en bases de datos; guardar uno nuevo exige el módulo «Terminal de comandos» y un workspace no suspendido, 403 si no, salvo a la administración, y queda en la auditoría como `service_stop_command` con los primeros 120 caracteres): ninguno pide volver a desplegar (la estrategia vale desde el siguiente despliegue y las paradas leen siempre la configuración actual). Al guardar `domains` o `port`, los demás servicios del proyecto cuyo entorno resuelto cambia (los que lo referencian con `${{<servicio>.PUBLIC_URL}}`, `INTERNAL_URL`…) quedan con cambios sin desplegar (`bumpConfigRev`) |
 | DELETE | `/services/:id?confirm=<nombre>` | +access | elimina el servicio con **todos sus datos** (§3.1), salvo los volúmenes que comparta con otro servicio del proyecto; `confirm` (nombre o slug), 503 y los dos 409 como en proyectos → `{ok, warnings, removed: {volumes[], images, backups}}` |
 | POST | `/services/:id/deploy` | +access | dispara despliegue manual (`{force: true}` recompila sin reutilizar imagen; `{commit: <SHA de 40>}` reconstruye ese commit, solo git); 409 `suspended_for_nonpayment` si la cuenta está suspendida por impago |
 | POST | `/services/:id/{start,stop,restart}` | +access | acciones sobre el contenedor. Si el servicio no tiene un despliegue en cola o en marcha, antes retiran (o devuelven a su nombre) los restos de intercambios `--next`/`--prev` con parada limpia (un error ahí se registra y no impide la acción). `stop` detiene todas las réplicas en paralelo con parada limpia (comando al parar, SIGTERM y la gracia, después SIGKILL; §2), archiva su registro después de pararlas y responde además `forced: string[]`, las copias que no terminaron con SIGTERM a tiempo y se detuvieron con SIGKILL (el panel lo avisa). `restart` detiene a la vez todas las copias con la misma parada limpia y vuelve a arrancar cada contenedor (el mismo: conserva su identidad, §2), y también responde `forced`. Las dos responden además `initOnRedeploy: boolean`: alguna copia forzada se creó sin el init que llevan las nuevas (§2), y el panel pide volver a desplegar una vez en lugar de cambiar la aplicación. Tras «Reiniciar», el panel avisa «Servicio reiniciado» (el estado que se ve no cambia). Las dos responden cuando termina la parada: con un comando al parar y una gracia largos puede tardar hasta el doble de la gracia. Si un proxy corta antes la conexión (el de Cloudflare espera 100 s), la parada sigue en el servidor hasta el final; el estado se ve al recargar |
-| GET | `/services/:id/env` | +access | variables (crudas, resueltas, referencias con `vars`/`auto`/`connect`) y propuestas de la detección de dependencias (`needs`, `suggestions`, `missing`, `mail`, `manifest`, §5.5), más `repoPending`: lo que el `.env` del repositorio dejó sin valor en el último despliegue y sigue sin cubrir (sin lo definido en el servicio o compartido, lo que Skyway pone a ese servicio y lo que proponen el manifiesto o, sin él, el correo). El asistente de ayuda (`env:pending`) usa la misma lista |
+| GET | `/services/:id/env` | +access | (sin la sesión del navegador, los secretos van tapados con `•••`, `valorestapados.ts`) variables (crudas, resueltas, referencias con `vars`/`auto`/`connect`) y propuestas de la detección de dependencias (`needs`, `suggestions`, `missing`, `mail`, `manifest`, §5.5), más `repoPending`: lo que el `.env` del repositorio dejó sin valor en el último despliegue y sigue sin cubrir (sin lo definido en el servicio o compartido, lo que Skyway pone a ese servicio y lo que proponen el manifiesto o, sin él, el correo). El asistente de ayuda (`env:pending`) usa la misma lista |
 | GET | `/services/:id/shares` | +access | compartir con otros proyectos (§5.5) → `{alias, port, reference, canManage, projects: [{id, name, slug, shared}]}`: los demás proyectos de la misma empresa a los que el usuario tiene acceso |
 | PUT | `/services/:id/shares` | **manage** | `{projectIds}` deja el servicio compartido exactamente con esos proyectos → `{ok, shared, warnings}`. **manage** también sobre cada destino; 400 `invalid_project` si no existe, es el propio o es de otra empresa. Conecta o desconecta las copias en marcha (sin Docker queda para el próximo despliegue). Audita `service_shares_updated` |
 | GET | `/services/:id/integrations` | +access | plan de integraciones del servicio sin efectos (§5.7) → `{plan, pending}`; `plan` null si no es de repositorio. `plan.fingerprint` es la huella que exige aprobar; cada recurso trae `canApprove` y `confirmation` |
 | POST | `/services/:id/integrations/apply` | +access | `{skip?, expect?, confirmMailboxAccess?, redeploy?}` → `{result: {applied, pending, kept, blocked, created, errors}, plan, needsRedeploy, deploymentId}`. Lo inofensivo lo aplica cualquiera con acceso; las bases también; el correo solo **manage** (si no, `pending`). Lo privilegiado exige `expect` = `plan.fingerprint` del plan revisado (sin él, `pending`; si no coincide, **409** `{error, plan}` sin aplicar nada); reutilizar en SMTP un buzón existente exige además `confirmMailboxAccess`. Nunca pisa variables puestas a mano. 409 si ya se está aplicando. 10/min. Audita `service_integrations_applied` (nombres, nunca valores) |
 | PUT | `/services/:id/env` | +access | reemplaza variables del servicio (la lista entera) |
-| PATCH | `/services/:id/env` | +access | aplica solo los cambios `{set, unset}` sobre las variables actuales: lo que otro haya escrito entretanto (importación del `.env`, secretos del manifiesto, credenciales de Correo) se conserva. 400 `invalid_key` con un nombre no válido; responde `{vars, needsRedeploy}` |
+| PATCH | `/services/:id/env` | +access | aplica solo los cambios `{set, unset}` sobre las variables actuales: lo que otro haya escrito entretanto (importación del `.env`, secretos del manifiesto, credenciales de Correo) se conserva. 400 `invalid_key` con un nombre no válido; un valor `•••` conserva el guardado, también en el PUT (400 `masked_value` si la variable no existe); responde `{vars, needsRedeploy}`, con los secretos tapados sin la sesión del navegador |
 | POST | `/services/:id/env/import-repo` | +access | importa el `.env`/`.env.example` del repositorio de GitHub sin clonar: `{apply?: boolean}`; sin `apply` es vista previa (`report.imported[].value` relleno, nada se escribe); con `apply: true` crea las variables válidas, persiste el informe sin valores en `config.envImport` y devuelve `needsRedeploy`. Solo servicios git de GitHub (400 en el resto); 10 por minuto y usuario; auditado como `service_env_imported` |
 
 ### 7.5 Despliegues (logs por SSE)
@@ -6153,7 +6689,7 @@ distroless), el explorador lo indica y no está disponible.
 | GET | `/services/:id/backups` | +access | lista backups |
 | POST | `/services/:id/backups` | +access | crea backup (dump dentro del contenedor) |
 | GET | `/services/:id/backups/:file/download` | +access | descarga un backup |
-| POST | `/services/:id/backups/:file/restore` | +access | restaura (`{confirm:true}`) |
+| POST | `/services/:id/backups/:file/restore` | +access | restaura (`{confirm:true}`). Con el token de un administrador, 403 `approval_required` |
 | DELETE | `/services/:id/backups/:file` | +access | borra un backup |
 | GET | `/health` | público | `{ok, version, instancia, enEspera}`: `instancia` cambia en cada arranque y dice qué servidor contesta (§9.3) |
 | GET | `/espera` | admin | servidor en espera (§9.3): `{espera: {motivo, desde, copia} \| null, dominio, atiende: {quien: 'este'\|'otro'\|'desconocido'\|'sin_nombre'}, impedimento}` |
@@ -6181,8 +6717,8 @@ distroless), el explorador lo indica y no está disponible.
 | POST | `/system/copias-externas/segunda-contrasena` | admin + session | `{operacion: 'anadir'\|'cambiar', contrasena, etiqueta, actual}` o `{operacion: 'quitar', actual}` → 202 `{ok, peticion}`: otra contraseña que abre las mismas copias (docs/COPIAS.md §9.4). `actual` es la de la cuenta de quien lo pide; `contrasena`, de 20 a 128 caracteres, viaja cifrada para el host, que no la guarda. El resultado, en `estado.segundaContrasena` (`{otras, etiqueta, desde}`) y en `estado.ultimaPeticion`. Límite de 10 cada 15 minutos. 400 `peticion_no_valida` o `invalid_password`; 409 `segunda_contrasena` (ya hay una, o no hay ninguna), `copias_no_instaladas`, `copias_no_preparadas` o `copias_ocupadas`. Audita `copias_externas_segunda_contrasena` (o `…_segunda_rechazada`) y crea la alerta `copias_externas_contrasena` |
 | PUT | `/system/copias-externas/repositorios` | admin + session | `{repositorios: ['propietario/repositorio', …]}` (20 como máximo) → `{ok, repositorios}`: los que guarda la copia diaria además de los que se despliegan (docs/COPIAS.md §2.4). Los nuevos se comprueban con la conexión de GitHub del operador. 400 `repositorios_no_validos` o `repositorio_sin_acceso`. Audita `copias_externas_repositorios` |
 | DELETE | `/system/copias-externas/kit` | admin | borra el kit y `kit.json` (si el nombre de `kit.json` no es válido, solo `kit.json`). 404 `kit_no_disponible`, 409 `kit_en_preparacion`, 500 `kit_no_eliminado`. Audita `copias_externas_kit_eliminado` |
-| GET | `/settings` | admin | ajustes (secretos como booleanos) + `traefikAcme: {status: ok/missing/invalid/unknown, email}` (correo real de Traefik) + `defaults.keepImages` |
-| PUT | `/settings` | admin | guarda ajustes (dominio, TLS, token GitHub, alertas, `keepImages` 1–50 o vacío → 400 `invalid_keep_images`); `rootDomain` debe ser un nombre de host válido o vacío; `serverIpv6`, una IPv6 sin identificador de zona (`fe80::1%eth0` da 400: ningún DNS la publica) o vacía |
+| GET | `/settings` | admin | ajustes (secretos como booleanos; sin la sesión del navegador, las direcciones del webhook y de Discord, tapadas) + `traefikAcme: {status: ok/missing/invalid/unknown, email}` (correo real de Traefik) + `defaults.keepImages` |
+| PUT | `/settings` | admin | guarda ajustes (dominio, TLS, token GitHub, alertas, `keepImages` 1–50 o vacío → 400 `invalid_keep_images`); con un token, ningún `alert*` (403 `session_required`); `rootDomain` debe ser un nombre de host válido o vacío; `serverIpv6`, una IPv6 sin identificador de zona (`fe80::1%eth0` da 400: ningún DNS la publica) o vacía |
 | POST | `/settings/github/test` | admin | valida el token de GitHub |
 | DELETE | `/settings/github` | admin | borra el token de GitHub |
 | POST | `/settings/alerts/test` | admin | envía notificación de prueba |
@@ -6194,8 +6730,8 @@ distroless), el explorador lo indica y no está disponible.
 | GET | `/audit` | admin | registro de auditoría (`?limit=&action=`, `action` de hasta 80 caracteres) |
 | POST | `/security/rotate-sessions` | admin | invalida todas las sesiones |
 | GET | `/alerts` | auth | alertas del ámbito del usuario (`?open=&limit=`); `enlace` es la pantalla del panel donde se arregla cada una, o `null` |
-| POST | `/alerts/read-all` | auth | marca todas como leídas |
-| POST | `/alerts/:id/resolve` | auth | resuelve una alerta accesible |
+| POST | `/alerts/read-all` | auth | marca todas como leídas; con un token, salvo los avisos de lo hecho con un token. `unread` no cuenta las resueltas. Un `cambio_sin_sesion` idéntico al último abierto con su título no crea otro: sube ese y vuelve a contar como no leído |
+| POST | `/alerts/:id/resolve` | auth | resuelve una alerta accesible; los avisos de lo hecho con un token (`AVISOS_DE_TOKEN`), solo con la sesión del navegador |
 | GET | `/monitor/overview` | auth | todos los servicios accesibles con estado/consumo |
 | GET | `/monitor/logs/search` | auth | busca texto en logs (`?q=&tail=&projectId=`); 4 contenedores a la vez y 15 s en total (`timedOut`, `truncated`); 10 por minuto y usuario, después 429 |
 | GET | `/monitor/disk` | auth | disco por servicio (+ host/Docker si admin) |
@@ -6279,9 +6815,9 @@ traspasan). «manage» = administrador o propietario de la cuenta del proyecto.
 | POST | `/projects/:id/mail/invites` | manage | `{email, name?(≤80), ttlHours?(1-720, 168 por defecto)}` → 201 `{invite:{id, url, email, name, expiresAt, existingUser}}`: enlace de bienvenida de la persona de contacto (crea su acceso al panel de Mailway y entra en la puesta en marcha); sirve una vez y sustituye al pendiente de ese correo. La URL se devuelve aquí y nunca se audita. 403 con la cuenta suspendida; 409 con el cliente suspendido o si el correo ya es de otra cuenta de Mailway (`user_exists`, sin decir de cuál), y 409 si Mailway exige la cuenta Nubimio a quien administra ese cliente (su `nubimio_account_required`: no hay acceso que crear). Audita `mailway_invite_created`. 10/min |
 | GET | `/projects/:id/mail/invites/:inviteId/url` | manage | `{invite:{id, url, email, name, expiresAt, existingUser:null}}` de un enlace pendiente; 404 si ya no es válido (`invite_invalid`), 409 si Mailway ya no conserva la URL (`invite_not_recoverable`). Audita `mailway_invite_viewed`. 20/min |
 | DELETE | `/projects/:id/mail/invites/:inviteId` | manage | revoca un enlace pendiente → `{ok, revoked:true}`; uno caducado o ya revocado → `{ok, revoked:false}` sin llamar a Mailway; uno aceptado → 409. Audita `mailway_invite_revoked` |
-| POST | `/projects/:id/mail/mailboxes` | manage | `{domainId, localPart, displayName?(≤80)}` → `{mailbox, password}` (la contraseña, **una sola vez**). `localPart` como en Mailway: `a-z0-9._-`, sin `+`. Los nombres reservados (abuse, admin, administrator, hostmaster, postmaster, root, security, ssladmin, webmaster) solo los crea un admin (403) |
-| POST | `/projects/:id/mail/mailboxes/:mailboxId/password` | manage | nueva contraseña (una vez); los dispositivos deben reconfigurarse |
-| POST | `/projects/:id/mail/mailboxes/:mailboxId/setup-link` | auth + access | `{includePassword?, password?}` → `{url, expiresAt, hasPassword}`; la contraseña solo se incluye si se aporta, y entonces exige **manage** y un tope de 5 cada 10 min por usuario (Mailway la comprueba). La URL no se audita |
+| POST | `/projects/:id/mail/mailboxes` | manage (session) | `{domainId, localPart, displayName?(≤80)}` → `{mailbox, password}` (la contraseña, **una sola vez**). `localPart` como en Mailway: `a-z0-9._-`, sin `+`. Los nombres reservados (abuse, admin, administrator, hostmaster, postmaster, root, security, ssladmin, webmaster) solo los crea un admin (403) |
+| POST | `/projects/:id/mail/mailboxes/:mailboxId/password` | manage (session) | nueva contraseña (una vez); los dispositivos deben reconfigurarse |
+| POST | `/projects/:id/mail/mailboxes/:mailboxId/setup-link` | access (session) | `{includePassword?, password?}` → `{url, expiresAt, hasPassword}`; la contraseña solo se incluye si se aporta, y entonces exige **manage** y un tope de 5 cada 10 min por usuario (Mailway la comprueba). La URL no se audita |
 | DELETE | `/projects/:id/mail/mailboxes/:mailboxId` | manage | revoca antes las claves de API `Skyway · …` con ese buzón como remitente y elimina el buzón → `{ok, revokedApiKeys}`; si queda otra clave activa, 409 de Mailway |
 | DELETE | `/projects/:id/mail/app-passwords/:appId` | manage | revoca una contraseña de aplicación del cliente (404 si no es suya). Audita `mailway_app_password_revoked` |
 | DELETE | `/projects/:id/mail/api-keys/:keyId` | manage | revoca una clave de API del cliente (404 si no es suya). Audita `mailway_api_key_revoked` |
@@ -6431,7 +6967,7 @@ desplegar: 409 `migration_services_pending`.
 | Método | Ruta | Descripción |
 | --- | --- | --- |
 | POST | `/plan` | `{fromDomain, toDomain, soloWeb?, hosts?, excluidas?}` → `PlanSkyway {hosts[{serviceId, from, to, modo, serviceName, error}], dnsWeb, correoDisponible: si/no_vinculado/sin_dominio/mailway_antiguo, correo, variables{cambios, notas, wordpress, huella}, servicios[{serviceId, nombre, reinicio, motivos}], webhooks, avisos, bloqueos, expect}`. `motivos` ⊂ `dominios`, `variables`, `compartidas`, `remitente`, `referencias`; `reinicio` = se despliega con una sola copia. `webhooks` = `WebhookEnRiesgo[]` (`{serviceId, serviceName, proveedores, evidencias, hosts[{serviceId, from, to}]}`; proveedores `telegram`, `discord`, `slack`, `whatsapp`, `twilio`, `stripe` o `webhook`): servicios con webhooks en nombres que redirigen; «Servir también» vuelve a pedir el plan con esos nombres en `hosts` con `modo: 'servir'`. Con un Mailway que lo informa, cada buzón de `correo` trae `appsManuales`. Sin efectos. 30/min |
-| POST | `/projects/:id/domain-migrations` | `{fromDomain, toDomain, soloWeb?, hosts, excluidas, expect}` → 201 `MigracionSkyway` (+ `dns` del DNS automático), o 200 si ya estaba abierto con el mismo origen y destino. 409 `plan_changed` si `expect` no es la huella del plan, `migration_blocked` con el primer bloqueo, `migration_exists` con otro cambio abierto (también si Mailway devuelve uno que no abrió este proyecto) |
+| POST | `/projects/:id/domain-migrations` | (sin la sesión del navegador, `antes` y `despues` de cada variable van tapados como en `/env`) `{fromDomain, toDomain, soloWeb?, hosts, excluidas, expect}` → 201 `MigracionSkyway` (+ `dns` del DNS automático), o 200 si ya estaba abierto con el mismo origen y destino. 409 `plan_changed` si `expect` no es la huella del plan, `migration_blocked` con el primer bloqueo, `migration_exists` con otro cambio abierto (también si Mailway devuelve uno que no abrió este proyecto) |
 | GET | `/projects/:id/domain-migrations` | `{abierta, anteriores (últimas 5), dominios}`; `?ligera=1` sin consultar a Mailway (el aviso de la página del proyecto) |
 | GET | `/:mid` | `MigracionSkyway {estado, paso, error, hosts[{…, dns, certificado}], compuertas[dns_web, certificados, correo], servicios[{despliegue, estado, error}], redirecciones, correo (vista de Mailway en vivo, caché de 10 s), variables (antes de pasar), alPasar (con `motivos`), webhooks, usuariosSinGestionar, appsManuales, ipServidor, avisos, puede*, fechas}`. `webhooks` como en el plan (en `preparando` y `lista`; en `pasada`, solo los nombres que siguen redirigiendo). `usuariosSinGestionar` (en `pasada` y `dando_de_baja`; vacío en el resto) = `[{mailboxId, email, login, pendiente, usos[{ambito: 'service'\|'project', serviceId, serviceName, key, usuario, estado: 'cambiara'\|'no_entra'}]}]`. `appsManuales` = `[{mailboxId, email, apps, usadoEnProyecto}]`: buzones pendientes con contraseñas de aplicación creadas a mano; `usadoEnProyecto` si además lo usa algún servicio del proyecto (§6.1). El error de un servicio cuyo despliegue de correo ha fallado dos veces lo explica (alerta `mail_login_deploy_failed`) |
 | POST | `/:mid/check` | vuelve a medir (DNS, certificados y correo) y deja `lista` o `preparando`; con un alta en Mailway sin confirmar, la busca y la vincula. 60/min |
@@ -6525,7 +7061,7 @@ Rutas de `routes/correo.ts`. Todas **admin**; conectar y desconectar exigen adem
 | POST | `/mail/mailway/connect` | admin + session | `{clientId, mailboxId}`: comprueba que el buzón es de ese cliente y está activo, crea la clave de envío, la guarda cifrada y pasa el transporte a `mailway` → igual que el GET de ajustes; `404 mailbox_not_found`, `409 mailbox_suspended`, `409 conflict` (ya hay una conexión en curso), `409 mailway_not_configured`, `500 secret_store_failed`, `502 mailway_error` |
 | POST | `/mail/mailway/disconnect` | admin + session | revoca la clave en Mailway, borra la conexión y vuelve a `smtp` → ajustes y `revoked` |
 | POST | `/mail/test` | admin | `{to?}` (por defecto, el correo de quien lo pide): correo de prueba → `{ok: true, to, transport}`; si falla, también `200` con `{ok: false, to, error}` |
-| GET | `/mail/log?workspaceId=&status=&limit=` | admin | `{items: [{id, ts, workspaceId, workspaceName, kind, to, subject, transport, status, error}]}`, los más recientes primero; `status`: `sent` o `failed`; `limit` 1 a 500 (100 por defecto) |
+| GET | `/mail/log?workspaceId=&status=&limit=` | admin | `{items: [{id, ts, workspaceId, workspaceName, kind, to, subject, transport, status, error, errorOriginal}]}`, los más recientes primero; `error`, el motivo en español, y `errorOriginal`, el texto del servidor de correo; `status`: `sent` o `failed`; `limit` 1 a 500 (100 por defecto) |
 | GET | `/mail/preparados` | admin | `{items: [{id, estado, para, huella, adjunto, creadoAt, enviadoAt, error, messageId, disponible}]}`, los 20 últimos; `estado`: `borrador`, `enviando`, `enviado`, `fallido` o `descartado` |
 | POST | `/mail/preparados` | admin | `{para, asunto, titulo, parrafos[], etiqueta?, resumen?, sinFirma?, pieBreve?, adjunto?: {nombre, contenido (base64)}}` → `201` con el borrador; no envía nada. `409 mailway_not_connected`, `409 duplicate`, `400 invalid_pdf` |
 | GET | `/mail/preparados/:id` | admin | el borrador con `de`, `asunto`, `html` (imágenes incluidas) y `texto`, tal como sale; `410 expired` si ya se ha borrado |
@@ -6615,7 +7151,7 @@ abren `/gestion/*`. Todas las respuestas de `/gestion/*` llevan
 | POST | `/gestion/acceso` | gestión (sin persona) | `{ticket}` → `{user: {id, email, name}, epoch, session, sessionExpiresAt}` (`session`: `sgs_` + 64 hex, 12 h, se muestra solo aquí); `401 invalid_ticket` (no existe, caducado, ya usado o la persona ya no es administradora); 30/min por clave. Audita `login_gestion` |
 | POST | `/gestion/salir` | gestión | cierra la sesión del panel con la que llega la petición → `{ok: true}` |
 | GET | `/gestion/ping` | gestión | `{ok: true, version, brand, user: {id, email, name}, urls: {skyway, mailway}, features: {mailway, ai, mail}}`. `urls.*` es la dirección pública de cada panel o `null`; `features`: Mailway conectado, alguna clave de proveedor de IA y correo saliente listo |
-| GET | `/gestion/resumen` | gestión | `{accounts: {total, suspended}, quotes: {draft, sent, accepted, awaitingPaymentCents}, invoices: {draft, issuedUnpaid: {count, cents}, overdue: {count, cents}, toRefund: {count, cents}, paidThisMonthCents}, requests: {new}, currency}`. Los importes son de la moneda del perfil fiscal; lo que está en otra divisa cuenta en su número, no en la suma. Con `?cuadro=1` añade el cuadro de mando (`cuadro.ts`): `cuadro: {dinero: {cobradoAnioCents, gastadoMesCents, gastadoAnioCents}, captacion: {presentadas, respondieron, aceptadas, sinAtender}, altas: {enCurso, atencion}, renovaciones: {dias, total, importeCents, proxima: {workspaceId, nombre, venceMs}\|null}, servicios: {activos, caidos, servidoresCaidos}, copias: {estado: 'al_dia'\|'atrasada'\|'fallida'\|'sin_configurar'\|'sin_datos', ultimaAt}}`. `cobradoAnioCents` suma solo facturas pagadas, por su fecha de cobro; lo gastado es base más IVA, sin restar la retención de IRPF. `issuedUnpaid`, `overdue` y `toRefund` salen de `saldofacturas.ts`, como Contabilidad. Un bloque que no se puede leer vale `null` |
+| GET | `/gestion/resumen` | gestión | `{accounts: {total, suspended}, quotes: {draft, sent, accepted, awaitingPaymentCents}, invoices: {draft, issuedUnpaid: {count, cents}, overdue: {count, cents}, toRefund: {count, cents}, paidThisMonthCents}, requests: {new}, currency}`. Los importes son de la moneda del perfil fiscal; lo que está en otra divisa cuenta en su número, no en la suma. Con `?cuadro=1` añade el cuadro de mando (`cuadro.ts`): `cuadro: {dinero: {cobradoAnioCents, gastadoMesCents, gastadoAnioCents}, captacion: {presentadas, respondieron, aceptadas, sinAtender}, altas: {enCurso, atencion}, renovaciones: {dias, total, importeCents, proxima: {workspaceId, nombre, venceMs}\|null}, servicios: {activos, caidos, sinPublicar, servidoresCaidos}, copias: {estado: 'al_dia'\|'atrasada'\|'fallida'\|'sin_configurar'\|'sin_datos', ultimaAt}}`. `cobradoAnioCents` suma solo facturas pagadas, por su fecha de cobro; lo gastado es base más IVA, sin restar la retención de IRPF. `sinAtender` cuenta lo mismo que Captación → Respuestas del panel: los mensajes automáticos no esperan respuesta. En `servicios`, `activos` son los publicados alguna vez y sin parar; `sinPublicar`, los que solo tienen publicaciones fallidas. `issuedUnpaid`, `overdue` y `toRefund` salen de `saldofacturas.ts`, como Contabilidad. Un bloque que no se puede leer vale `null` |
 | GET | `/gestion/correo` | gestión | `{configured, status: 'ok'\|'not_configured'\|'unavailable', error?, plans: [{id, name, maxDomains, maxMailboxes, maxAliases, mailboxQuotaMb}], accounts: [{workspaceId, workspaceName, clientId, plan: {id, name}\|null, suspended, domains, mailboxes, aliases, messagesLast30d}], unlinked}`. Siempre `200`: sin Mailway o si no responde en 6 s, listas vacías y el estado (`error` solo con `unavailable`). `unlinked`: clientes de Mailway que no son de ninguna cuenta |
 | GET | `/gestion/alojamiento` | gestión | `{accounts: [{workspaceId, workspaceName, status, plan: {id, name, contracted, priceCents, currency, interval}\|null, quota, usage, over, projects: [{id, name, services: [{id, name, type: 'web'\|'app'\|'database', status: 'running'\|'stopped'\|'failed'\|'deploying'\|'unknown', domains}]}]}], unassigned: [{id, name, services}]}`. `quota`: `{cpuCores, memoryMb, diskMb, maxProjects, maxServices, maxMembers}`; cada cuenta lleva además `consumption` (modo de consumo, techos y `cap`, [CONSUMO-CUENTAS.md](CONSUMO-CUENTAS.md) §6); `usage`: `{cpuCores, memoryMb, diskMb, projects, services, members}` (lo reservado por sus servicios); `over`: `{cpu, memory, disk, projects, services, members}`, qué supera la cuota. `plan.contracted` es `false` cuando la cuenta no tiene plan y el que sale es el predeterminado, que solo pone los límites. `unassigned`: proyectos sin cuenta. Solo metadatos: nunca variables, tokens, cadenas de conexión ni rutas de ficheros |
 
@@ -7029,9 +7565,9 @@ misma vuelta atrás. Dependabot (`.github/dependabot.yml`) abre cada semana, por
 ecosistema, un PR con los parches (`x.y.Z`) agrupados (`parches-npm`,
 `parches-imagenes` del `Dockerfile`, `parches-compose` de `docker-compose.yml`,
 `parches-acciones`) y, con las alertas de seguridad de npm, otro con las
-correcciones que son parche (`seguridad-npm`). Cada ecosistema tiene su día
+correcciones que son parche o versión menor (`seguridad-npm`). Cada ecosistema tiene su día
 (de lunes a jueves, a las 04:00, hora de Madrid), para que no haya dos PR de
-parches abiertos a la vez. Las versiones menores y mayores llegan en PR sueltos
+parches abiertos a la vez. Las demás versiones menores llegan en PR sueltos
 que revisa una persona; un salto mayor de las imágenes (Node 24, Traefik 4) ni
 siquiera se propone. Las imágenes llevan versión exacta
 (`node:22.24.0-alpine` en las tres etapas del `Dockerfile`, `traefik:v3.7.20`
@@ -7043,8 +7579,9 @@ sería sin pasar por la CI.
 la CI de un PR (`workflow_run`) cuya rama empieza por `dependabot/`, el flujo,
 solo con `gh` y sin descargar ni ejecutar el código del PR, busca el único PR
 abierto desde esa rama en el propio repositorio y exige: que su autor sea
-Dependabot (`app/dependabot`), que vaya contra la rama principal y que su
-último commit sea el que probó la CI; que el título sea de un grupo
+Dependabot (`app/dependabot`), que vaya contra la rama principal, que su
+último commit sea el que probó la CI y que todos sus commits sean de Dependabot
+y estén firmados por GitHub; que el título sea de un grupo
 `parches-…` o `seguridad-…` y que no modifique `.github/workflows` (GitHub no
 deja que el token de un flujo lo haga, así que los parches de las acciones de
 la CI, que no llegan al servidor, los fusiona una persona); que todas las

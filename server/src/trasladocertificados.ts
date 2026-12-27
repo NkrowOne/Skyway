@@ -20,7 +20,7 @@ const RESOLUTOR = 'le';
 const certificadoSchema = z
   .object({ domain: z.object({ main: z.string(), sans: z.array(z.string()).nullish() }).passthrough(), certificate: z.string(), key: z.string() })
   .passthrough();
-const resolutorSchema = z.object({ Account: z.unknown(), Certificates: z.array(certificadoSchema).nullish() }).passthrough();
+const resolutorSchema = z.object({ Account: z.unknown().optional(), Certificates: z.array(certificadoSchema).nullish() }).passthrough();
 const acmeSchema = z.record(z.string(), resolutorSchema.nullable());
 
 export type Acme = z.infer<typeof acmeSchema>;
