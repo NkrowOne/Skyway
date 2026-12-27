@@ -40,6 +40,8 @@ export async function vistaClienteRoutes(app: FastifyInstance): Promise<void> {
     if (!q.success) return reply.code(400).send({ error: 'Revisa los parámetros de la consulta.', code: 'validation' });
     const ws = cuentaDe(req, reply);
     if (!ws) return reply;
+    // Quien solo consulta la actividad también abre la vista; pasar de página, no.
+    if (!q.data.before) audit(req, 'vista_cliente', { type: 'workspace', id: ws.id, detail: 'Actividad' });
     return actividadDelCliente(ws, q.data.before);
   });
 }

@@ -22,6 +22,7 @@ import { buildApp } from '../src/app';
 import { hashApiToken } from '../src/auth';
 import { closeDb, createProject, createUser, createWorkspaceRow, initDb, insertApiToken } from '../src/db';
 import { RUTAS_GESTION } from '../src/gestionauth';
+import { workspaceTimeline } from '../src/timeline';
 import { hashPassword } from '../src/util';
 
 type Cabeceras = Record<string, string>;
@@ -173,6 +174,28 @@ it('cada apertura queda en la auditoría interna y no en la Actividad del client
   expect(cuantas()).toBe(antes + 1);
   const actividad = (await pedir('GET', de('/api/admin/vista/:ws/actividad', 'alfa7'), admin)).body;
   expect(actividad).not.toContain('como la ve el cliente');
+  expect(cuantas()).toBe(antes + 2);
+  await pedir('GET', de(`/api/admin/vista/:ws/actividad?before=${T}`, 'alfa7'), admin);
   expect((await pedir('GET', '/api/admin/vista/no-existe/resumen', admin)).statusCode).toBe(404);
-  expect(cuantas()).toBe(antes + 1);
+  expect(cuantas()).toBe(antes + 2);
+});
+
+it('la Actividad cuenta qué ha pasado, sin buzones, personas, asuntos, claves ni comentarios', async () => {
+  const { ws, owner } = cuentas.alfa7!;
+  const anotar = (id: string, action: string, detail: string | null, target_id: string | null = null) =>
+    insertar('audit_log', { id, ts: T, actor: owner.id, action, target_type: target_id ? 'user' : null, target_id, detail, ip: null, workspace_id: ws.id });
+  anotar('a1', 'portal_mailbox_created', 'reservado@alfa7.test (nota)');
+  anotar('a2', 'workspace_member_updated', null, owner.id);
+  anotar('a3', 'portal_ai_key_created', 'clave-reservada');
+  anotar('a4', 'subscription_created', 'cuota-visible');
+  insertar('quote_events', { id: 'e1', ts: T, quote_id: 'alfa7_pre', type: 'comment', actor: 'cliente', message: 'comentario-reservado' });
+  insertar('mail_log', { id: 'm1', ts: T, workspace_id: ws.id, kind: 'invoice', to_addr: 'reservado@alfa7.test', subject: 'asunto-reservado', status: 'sent', error: null });
+  // El propietario sí lo ve en su Área: aquí se comprueba que es la vista quien lo retira.
+  const suya = JSON.stringify(workspaceTimeline(ws.id, { audience: 'client' }));
+  for (const d of ['reservado@alfa7.test', 'owner@alfa7.test', 'clave-reservada', 'comentario-reservado', 'asunto-reservado']) expect(suya).toContain(d);
+  const r = await pedir('GET', de('/api/admin/vista/:ws/actividad', 'alfa7'), admin);
+  expect(r.body).not.toMatch(/reservad|@/);
+  const titulos = r.json().items.map((i: any) => i.title);
+  expect(titulos).toEqual(expect.arrayContaining(['Buzón creado', 'Clave de IA creada', 'Comentario en el presupuesto PRE-alfa7', 'Te hemos enviado un correo']));
+  expect(r.json().items.find((i: any) => i.title === 'Cuota añadida').detail).toBe('cuota-visible');
 });
