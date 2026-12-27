@@ -5490,7 +5490,7 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
   2 minutos) y marca cada uno. Los avisos no urgentes esperan al fin del
   silencio. Cada mensaje lleva `texto` y, aparte, `pie`: la nota que WhatsApp enseña en letra pequeña.
 - **Formato** (Eduardo, 27-12-2026; `whatsappformato.ts`): título en negrita, un dato por línea y un hueco
-  entre bloques. Un emoji por mensaje como norma, en el título; ninguno en una baja, una queja, un problema
+  entre bloques. Un emoji por mensaje como norma, delante del título; ninguno en una baja, una queja, un problema
   o una factura vencida. En los avisos a la administración, el título dice quién escribe.
 - **La respuesta de una persona desde WhatsApp** lleva su propio mensaje (`acuse_wamid`): cuando sale, el bot
   le pone un ✅ (`reaccion`). Si Meta la rechaza, no se puede confirmar o caduca su reserva, se le dice con un

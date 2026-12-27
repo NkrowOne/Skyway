@@ -186,7 +186,7 @@ export async function documentoDeCuenta(ws: WorkspaceRow, tipo: 'factura' | 'pre
     const url = inv ? (base ? `${base}/clientes/facturas` : null) : quotePublicUrl(q!);
     if (!url) throw new WhatsappError(409, 'sin_enlace', 'Disculpa, en este momento no puedo abrir esa página. Vuelve a intentarlo más tarde.');
     if (inv) return { texto: mensaje(`*${nombre}*`, [], 'Puedes verla en tu Área de clientes, en «Facturas»:'), url, boton: 'Ver factura' };
-    return { texto: mensaje(`*${nombre}* 📄`, [], q!.status === 'sent' ? 'Puedes revisarlo y aceptarlo aquí:' : 'Puedes verlo aquí:'), url, boton: 'Ver presupuesto' };
+    return { texto: mensaje(`📄 *${nombre}*`, [], q!.status === 'sent' ? 'Puedes revisarlo y aceptarlo aquí:' : 'Puedes verlo aquí:'), url, boton: 'Ver presupuesto' };
   }
   const destino = (inv ? ws.billing_email : q!.email)?.trim();
   if (!destino) throw new WhatsappError(409, 'sin_correo', 'Tu cuenta no tiene un correo al que enviar el documento. Puedes verlo en tu Área de clientes.');
@@ -196,7 +196,7 @@ export async function documentoDeCuenta(ws: WorkspaceRow, tipo: 'factura' | 'pre
   registrarIntento('documento', ws.id);
   const r = inv ? await sendInvoiceEmail(inv, { manual: true }) : await reenviarPresupuesto(q!);
   if (!r.ok) throw new WhatsappError(409, 'correo_no_enviado', 'Disculpa, no he podido enviarte el correo. Puedes ver el documento en tu Área de clientes.');
-  return { texto: mensaje(`*${nombre}* 📧`, [], `Te he enviado el PDF a ${correoEnmascarado(destino)}.`) };
+  return { texto: mensaje(`📧 *${nombre}*`, [], `Te he enviado el PDF a ${correoEnmascarado(destino)}.`) };
 }
 
 // ---------- visitas ----------

@@ -160,7 +160,7 @@ export function prepararGestion(ws: WorkspaceRow, tipo: TipoGestion, texto: stri
         : n > 0
           ? `${n === 1 ? 'Este cambio está incluido' : `Estos ${n} cambios están incluidos`} en la gestión de tu tienda.`
           : 'Estos cambios están incluidos en la gestión de tu tienda.';
-    return { inicio: '*Solicitar cambios en tu tienda* 🛍️\n\nEnviaré estos cambios al equipo de Nubimio:', final: cuenta, aceptado: { extra, extraCents } };
+    return { inicio: '🛍️ *Solicitar cambios en tu tienda*\n\nEnviaré estos cambios al equipo de Nubimio:', final: cuenta, aceptado: { extra, extraCents } };
   }
   const fin = finParaCliente(ws.id);
   if (fin) throw new WhatsappError(409, 'baja_con_fecha', fin.ended ? `Tu contrato terminó el ${fecha(fin.at)}.` : `Tu contrato ya tiene fecha de finalización: el ${fecha(fin.at)}.`);
@@ -213,7 +213,7 @@ export function registrarGestion(o: {
 
 export const TEXTO_HECHA: Record<TipoGestion, (numero: string | null) => string> = {
   soporte: (n) => mensaje('*Consulta recibida*', [['Número', n]], '¡Gracias! El equipo de Nubimio la revisará y te responderá por correo.'),
-  cambio_tienda: (n) => mensaje('*Cambios recibidos* ✅', [['Número', n]], '¡Gracias! El equipo de Nubimio los revisará y te avisaremos por correo cuando estén realizados.'),
+  cambio_tienda: (n) => mensaje('✅ *Cambios recibidos*', [['Número', n]], '¡Gracias! El equipo de Nubimio los revisará y te avisaremos por correo cuando estén realizados.'),
   baja: (n) =>
     mensaje('*Solicitud de baja recibida*', [['Número', n]], `Cuenta desde hoy, ${fecha(Date.now())}. El equipo te escribirá con la fecha en la que termina cada servicio.`, 'De momento no se interrumpe ningún servicio.'),
 };

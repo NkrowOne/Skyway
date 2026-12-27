@@ -589,7 +589,7 @@ describe('ficha común y acciones', () => {
     });
     expect(a.status, a.raw).toBe(200);
     const hecho = await call('POST', `/api/whatsapp/bot/acciones/${a.json.id}/confirmar`, bot(), mensaje('34600112233', { boton: `acc:${a.json.id}` }));
-    expect(hecho.json.texto).toBe('*Alias creado* ✅\n\n*Alias:* pedidos@ruiz.test\n*Sus mensajes llegarán a:* tienda@ruiz.test');
+    expect(hecho.json.texto).toBe('✅ *Alias creado*\n\n*Alias:* pedidos@ruiz.test\n*Sus mensajes llegarán a:* tienda@ruiz.test');
     expect(escrituras('/api/aliases')[0].body).toEqual({ domainId: 'dom_a', localPart: 'pedidos', destinations: ['tienda@ruiz.test'] });
   });
 
@@ -1248,7 +1248,7 @@ describe('servicios, documentos y solicitudes', () => {
     expect(p.json.resumen).toContain('190\u00a0€ de alta');
     expect(solicitudes(wsA)).toHaveLength(0);
     const ok = await confirmar(p.json.id);
-    expect(ok.json, ok.raw).toMatchObject({ resultado: 'hecho', texto: expect.stringMatching(/^\*Solicitud recibida\* ✅\n\n\*Servicio:\* Reserva de citas\n\n/) });
+    expect(ok.json, ok.raw).toMatchObject({ resultado: 'hecho', texto: expect.stringMatching(/^✅ \*Solicitud recibida\*\n\n\*Servicio:\* Reserva de citas\n\n/) });
     const [s] = solicitudes(wsA);
     expect(s.message).toContain('1 × Reserva de citas, alta');
     expect(s.meta).toContain('WhatsApp');
@@ -1285,7 +1285,7 @@ describe('servicios, documentos y solicitudes', () => {
     expect(p.raw).not.toMatch(/CAMBIO-|fotografías, envíalas/);
     expect(p.json.resumen.endsWith(DECLARACION_CAMBIO.texto)).toBe(true);
     const ok = await confirmar(p.json.id);
-    expect(ok.json.texto).toContain('*Petición de cambio recibida* ✅');
+    expect(ok.json.texto).toContain('✅ *Petición de cambio recibida*');
     const codigo = /en el asunto: \*(CAMBIO-\w{4})\*/.exec(ok.json.texto)![1];
     expect(ok.json.texto).toContain('No envíes documentos de identidad, datos de salud');
     const cambio = negocioGet<{ id: string; referencia: string }>("SELECT id, referencia FROM requests WHERE kind = 'change' ORDER BY created_at DESC, rowid DESC")!;
@@ -1325,7 +1325,7 @@ describe('servicios, documentos y solicitudes', () => {
     const cuerpo = { ...mensaje(WA), tipo: 'factura', como: 'correo', id: mia.id };
     const r = await call('POST', '/api/whatsapp/bot/documento', bot(), cuerpo);
     expect(r.status, r.raw.slice(0, 200)).toBe(200);
-    expect(r.json).toEqual({ texto: '*Factura FAC-2027-0099* 📧\n\nTe he enviado el PDF a ma···@ruiz.test.' });
+    expect(r.json).toEqual({ texto: '📧 *Factura FAC-2027-0099*\n\nTe he enviado el PDF a ma···@ruiz.test.' });
     expect(correo.enviados).toHaveLength(1);
     expect(correo.enviados[0]).toMatchObject({ to: 'maria@ruiz.test' });
     expect((await call('POST', '/api/whatsapp/bot/documento', bot(), cuerpo)).status).toBe(409);
@@ -1344,10 +1344,10 @@ describe('servicios, documentos y solicitudes', () => {
     const q = (await sendQuote(createQuote(datos, 'admin'), { sendEmail: false }, 'admin')).quote;
     const sinEnviar = createQuote(datos, 'admin');
     const ver = await pedir('documento', { tipo: 'presupuesto', como: 'enlace', id: q.id });
-    expect(ver.json, ver.raw).toMatchObject({ boton: 'Ver presupuesto', texto: `*Presupuesto ${q.number}* 📄\n\nPuedes revisarlo y aceptarlo aquí:` });
+    expect(ver.json, ver.raw).toMatchObject({ boton: 'Ver presupuesto', texto: `📄 *Presupuesto ${q.number}*\n\nPuedes revisarlo y aceptarlo aquí:` });
     expect((await pedir('documento', { tipo: 'presupuesto', como: 'enlace', id: sinEnviar.id })).status).toBe(404);
     const porCorreo = await pedir('documento', { tipo: 'presupuesto', como: 'correo', id: q.id });
-    expect(porCorreo.json, porCorreo.raw).toEqual({ texto: `*Presupuesto ${q.number}* 📧\n\nTe he enviado el PDF a ma···@ruiz.test.` });
+    expect(porCorreo.json, porCorreo.raw).toEqual({ texto: `📧 *Presupuesto ${q.number}*\n\nTe he enviado el PDF a ma···@ruiz.test.` });
     expect(getQuote(q.id)).toMatchObject({ status: 'sent', version: q.version });
     // Un tope al día por cuenta: el correo no se puede usar para llenar un buzón.
     for (let i = 2; i < 10; i++) expect((await pedir('documento', { tipo: 'factura', como: 'correo', id: mia.id })).status, String(i)).toBe(200);

@@ -1118,7 +1118,7 @@ function datosDeFactura(inv: InvoiceRow): Dato[] {
 }
 
 /** El título de lo que trata de una factura: con una vencida, sin emoji. */
-const tituloDeFactura = (inv: InvoiceRow, titulo: string, emoji: string): string => `*${titulo}*${(venceDe(inv) ?? Infinity) < Date.now() ? '' : ` ${emoji}`}`;
+const tituloDeFactura = (inv: InvoiceRow, titulo: string, emoji: string): string => `${(venceDe(inv) ?? Infinity) < Date.now() ? '' : `${emoji} `}*${titulo}*`;
 
 /**
  * Valida la acción y comprueba que todo es de la cuenta, sin efecto. El
@@ -1137,7 +1137,7 @@ async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record
       // Por WhatsApp, como por correo, solo una de las opciones propuestas: un nombre escrito a mano se elige en la web.
       if (a.estado !== 'esperando_dominio' || a.modo !== 'nuevo' || a.dominio || !opcion) throw noEncontrado();
       return mensaje(
-        '*Elegir el dominio de tu web y tu correo* 🌐',
+        '🌐 *Elegir el dominio de tu web y tu correo*',
         [['Dominio', opcion.dominio], ['Coste adicional', opcion.sobrecosteCents > 0 && euros(opcion.sobrecosteCents)]],
         `${opcion.sobrecosteCents > 0 ? 'Antes te enviaré el presupuesto.' : 'El dominio quedará registrado a tu nombre.'} ¿Lo confirmas?`,
       );
@@ -1145,7 +1145,7 @@ async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record
     case 'dominio_propio': {
       const a = comoLaVeElCliente(altaDeCuenta(ws, String(params.altaId)));
       if (a.estado !== 'esperando_dominio' || a.modo === 'nuevo') throw noEncontrado();
-      return mensaje('*Utilizar tu dominio actual* 🌐', [['Dominio', String(params.dominio)]], 'Después te explicaremos qué registros DNS debes configurar. ¿Lo confirmas?');
+      return mensaje('🌐 *Utilizar tu dominio actual*', [['Dominio', String(params.dominio)]], 'Después te explicaremos qué registros DNS debes configurar. ¿Lo confirmas?');
     }
     case 'crear_buzon': {
       const v = await correoDeLaCuenta(ws);
@@ -1154,7 +1154,7 @@ async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record
       if (v.usage.mailboxes >= v.limits.maxMailboxes) throw new WhatsappError(409, 'limite_plan', sinMasBuzones(ws, v.usage.mailboxes));
       const correo = correoDeCuenta(ws);
       if (!correo) throw new WhatsappError(409, 'sin_correo', 'La cuenta no tiene un correo al que enviar la configuración.');
-      return mensaje('*Crear un buzón* 📧', [['Buzón', `${String(params.usuario)}@${d.domain}`], ['Enlace de configuración', `se enviará a ${correoEnmascarado(correo)}`]], '¿Lo confirmas?');
+      return mensaje('📧 *Crear un buzón*', [['Buzón', `${String(params.usuario)}@${d.domain}`], ['Enlace de configuración', `se enviará a ${correoEnmascarado(correo)}`]], '¿Lo confirmas?');
     }
     case 'crear_alias': {
       const v = await correoDeLaCuenta(ws);
@@ -1164,7 +1164,7 @@ async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record
       if (v.limits.maxAliases > 0 && v.usage.aliases >= v.limits.maxAliases) {
         throw new WhatsappError(409, 'limite_plan', 'Tu plan de correo no admite más alias.');
       }
-      return mensaje('*Crear un alias* 📧', [['Alias', `${String(params.alias)}@${d.domain}`], ['Sus mensajes llegarán a', destino.email]], '¿Lo confirmas?');
+      return mensaje('📧 *Crear un alias*', [['Alias', `${String(params.alias)}@${d.domain}`], ['Sus mensajes llegarán a', destino.email]], '¿Lo confirmas?');
     }
     case 'reenviar_configuracion': {
       const v = await correoDeLaCuenta(ws);
@@ -1172,13 +1172,13 @@ async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record
       if (!m) throw noEncontrado();
       const correo = correoDeCuenta(ws);
       if (!correo || correo === m.email.toLowerCase()) throw new WhatsappError(409, 'sin_correo', 'La cuenta no tiene otro correo al que enviar el enlace.');
-      return mensaje('*Enviar el enlace de configuración* 📧', [['Buzón', m.email], ['Se enviará a', correoEnmascarado(correo)]], '¿Lo confirmas?');
+      return mensaje('📧 *Enviar el enlace de configuración*', [['Buzón', m.email], ['Se enviará a', correoEnmascarado(correo)]], '¿Lo confirmas?');
     }
     case 'contratar': {
       const s = servicioOfrecido(ws, String(params.servicio));
       if (!s) throw noEncontrado();
       exigirSolicitud(ws);
-      return mensaje('*Solicitar un presupuesto* 📄', [['Servicio', s.titulo], ['Precio', s.precio]], 'Solo contratas y pagas si después aceptas el presupuesto. ¿Quieres que lo preparemos?');
+      return mensaje('📄 *Solicitar un presupuesto*', [['Servicio', s.titulo], ['Precio', s.precio]], 'Solo contratas y pagas si después aceptas el presupuesto. ¿Quieres que lo preparemos?');
     }
     case 'cambio_web': {
       exigirSolicitud(ws);
@@ -1221,7 +1221,7 @@ function resumenConTexto(inicio: string, texto: string, final: string[]): string
 
 /** El texto es de Legal. El código para las fotografías se da después, a quien ya ha aceptado la declaración. */
 const resumenCambio = (cambio: string): string =>
-  resumenConTexto('*Solicitar un cambio en tu web* ✏️\n\nEnviaré esta petición al equipo de Nubimio:', cambio, ['Si el cambio tiene un coste adicional, recibirás antes el presupuesto.', DECLARACION_CAMBIO.texto]);
+  resumenConTexto('✏️ *Solicitar un cambio en tu web*\n\nEnviaré esta petición al equipo de Nubimio:', cambio, ['Si el cambio tiene un coste adicional, recibirás antes el presupuesto.', DECLARACION_CAMBIO.texto]);
 
 /** Solicitudes confirmadas por WhatsApp que admite una cuenta al día: cada una llega a una persona. */
 export const SOLICITUDES_POR_CUENTA_Y_DIA = 5;
@@ -1366,14 +1366,14 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
         return { resultado: 'no_disponible', texto: '*Faltan algunos datos*\n\nLos necesitamos para registrar el dominio a tu nombre. Puedes completarlos y confirmar tu elección en esta página:', url, boton: 'Completar datos' };
       }
       return r.presupuestoUrl
-        ? { resultado: 'hecho', texto: mensaje('*Dominio elegido* ✅', [['Dominio', String(p.dominio)]], 'Para continuar, acepta y paga el presupuesto del coste adicional:'), url: r.presupuestoUrl, boton: 'Ver presupuesto' }
-        : { resultado: 'hecho', texto: mensaje('*Dominio elegido* ✅', [['Dominio', String(p.dominio)]], 'Lo registraremos a tu nombre y te avisaremos cuando tu web y tu correo estén preparados.') };
+        ? { resultado: 'hecho', texto: mensaje('✅ *Dominio elegido*', [['Dominio', String(p.dominio)]], 'Para continuar, acepta y paga el presupuesto del coste adicional:'), url: r.presupuestoUrl, boton: 'Ver presupuesto' }
+        : { resultado: 'hecho', texto: mensaje('✅ *Dominio elegido*', [['Dominio', String(p.dominio)]], 'Lo registraremos a tu nombre y te avisaremos cuando tu web y tu correo estén preparados.') };
     }
     case 'dominio_propio': {
       const a = altaDeCuenta(ws, String(p.altaId));
       const alta = await indicarDominioPropio(a, String(p.dominio));
       const url = enlaceAlta(alta);
-      return { resultado: 'hecho', texto: mensaje('*Dominio elegido* ✅', [['Dominio', alta.dominio ?? String(p.dominio)]], 'Sigue en orden los pasos de esta página:'), ...(url ? { url, boton: 'Ver los pasos' } : {}) };
+      return { resultado: 'hecho', texto: mensaje('✅ *Dominio elegido*', [['Dominio', alta.dominio ?? String(p.dominio)]], 'Sigue en orden los pasos de esta página:'), ...(url ? { url, boton: 'Ver los pasos' } : {}) };
     }
     case 'crear_buzon': {
       const v = await correoDeLaCuenta(ws);
@@ -1383,7 +1383,7 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
       // La contraseña que devuelve el alta no sale de aquí: el titular la recibe dentro del enlace.
       const { mailbox } = await crearBuzon(ws, { domainId: d.id, localPart: String(p.usuario), ...(p.nombre ? { displayName: String(p.nombre) } : {}) });
       await enviarConfiguracionBuzon(ws, mailbox.id, { to: correo, includePassword: true });
-      return { resultado: 'hecho', texto: mensaje('*Buzón creado* ✅', [['Buzón', mailbox.email], ['Enlace de configuración', `enviado a ${correoEnmascarado(correo)}`]]) };
+      return { resultado: 'hecho', texto: mensaje('✅ *Buzón creado*', [['Buzón', mailbox.email], ['Enlace de configuración', `enviado a ${correoEnmascarado(correo)}`]]) };
     }
     case 'crear_alias': {
       const v = await correoDeLaCuenta(ws);
@@ -1391,7 +1391,7 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
       const destino = v.mailboxes.find((m) => m.email.toLowerCase() === p.destino);
       if (!d || !d.canCreate || !destino) throw noEncontrado();
       const alias = await crearAlias(ws, { domainId: d.id, localPart: String(p.alias), destinations: [destino.email] });
-      return { resultado: 'hecho', texto: mensaje('*Alias creado* ✅', [['Alias', alias.address], ['Sus mensajes llegarán a', destino.email]]) };
+      return { resultado: 'hecho', texto: mensaje('✅ *Alias creado*', [['Alias', alias.address], ['Sus mensajes llegarán a', destino.email]]) };
     }
     case 'reenviar_configuracion': {
       const correo = correoDeCuenta(ws);
@@ -1401,7 +1401,7 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
       if (!correo || !m) throw noEncontrado();
       // Nunca con contraseña: el enlace de configuración, tal cual.
       const r = await enviarConfiguracionBuzon(ws, m.id, { to: correo, includePassword: false });
-      return { resultado: 'hecho', texto: mensaje('*Enlace de configuración enviado* ✅', [['Buzón', r.email], ['Enviado a', correoEnmascarado(correo)]]) };
+      return { resultado: 'hecho', texto: mensaje('✅ *Enlace de configuración enviado*', [['Buzón', r.email], ['Enviado a', correoEnmascarado(correo)]]) };
     }
     case 'contratar': {
       const s = servicioOfrecido(ws, String(p.servicio));
@@ -1423,8 +1423,8 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
       const q = r.quote ? getQuote(r.quote.id) : null;
       const url = q ? quotePublicUrl(q) : null;
       return url
-        ? { resultado: 'hecho', texto: mensaje('*Tu presupuesto ya está disponible* 📄', [['Servicio', s.titulo], ['Presupuesto', r.quote!.number]], 'Puedes revisarlo y aceptarlo aquí:'), url, boton: 'Ver presupuesto' }
-        : { resultado: 'hecho', texto: mensaje('*Solicitud recibida* ✅', [['Servicio', s.titulo]], `¡Gracias! Prepararemos el presupuesto y lo recibirás en ${correoEnmascarado(correo)}.`) };
+        ? { resultado: 'hecho', texto: mensaje('📄 *Tu presupuesto ya está disponible*', [['Servicio', s.titulo], ['Presupuesto', r.quote!.number]], 'Puedes revisarlo y aceptarlo aquí:'), url, boton: 'Ver presupuesto' }
+        : { resultado: 'hecho', texto: mensaje('✅ *Solicitud recibida*', [['Servicio', s.titulo]], `¡Gracias! Prepararemos el presupuesto y lo recibirás en ${correoEnmascarado(correo)}.`) };
     }
     case 'cambio_web': {
       const correo = exigirSolicitud(ws);
@@ -1452,7 +1452,7 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
         : '';
       return {
         resultado: 'hecho',
-        texto: `*Petición de cambio recibida* ✅\n\n¡Gracias! El equipo de Nubimio la revisará y te responderá por correo.${fotografias}`,
+        texto: `✅ *Petición de cambio recibida*\n\n¡Gracias! El equipo de Nubimio la revisará y te responderá por correo.${fotografias}`,
         ...(base ? { url: `${base}/clientes/solicitudes`, boton: 'Ver mis solicitudes' } : {}),
       };
     }
