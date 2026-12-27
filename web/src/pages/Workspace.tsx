@@ -22,6 +22,7 @@ import {
   Play,
   Plus,
   Receipt,
+  Eye,
   Rocket,
   Send,
   TrendingDown,
@@ -2424,6 +2425,9 @@ export default function WorkspacePage() {
           <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" onClick={() => navigate(`/launch?workspace=${encodeURIComponent(ws.id)}`)}>
               <Rocket size={13} /> Ampliar servicios
+            </Button>
+            <Button size="sm" variant="secondary" onClick={() => navigate(`/workspaces/${encodeURIComponent(ws.id)}/vista`)}>
+              <Eye size={13} /> Ver como el cliente
             </Button>
             {suspended && (
               <Button size="sm" variant="secondary" onClick={() => setStatus.mutate('active')} loading={setStatus.isPending}>

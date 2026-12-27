@@ -206,6 +206,9 @@ identificador nuevo se apunta en `SEGMENTOS`.
   notas internas: el consumo de IA sale a precio de venta (`portalai.ts`) y los
   avisos internos se filtran con `esAvisoInterno`. Los saltos al panel
   (`sso.ts`) son de un solo uso y nunca para un administrador.
+- **Ver como el cliente** (`vistacliente.ts`, [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.9.6):
+  solo `GET`, solo un administrador con la sesión del navegador, y nunca en nombre del cliente. Cada dato se copia
+  campo a campo; correo, mensajes, documentos, enlaces y claves no salen. Ampliarlo pasa por Ciberseguridad y Legal.
 - **Control del cliente** (`routes/portalcontrol.ts`, `alojamientocliente.ts`,
   `dnscliente.ts`, `codigotraslado.ts`, [docs/AREA-CLIENTES.md](docs/AREA-CLIENTES.md),
   «El control del cliente»): la clave `skl_` que crea un cliente solo abre

@@ -25,6 +25,7 @@ const SitesPage = lazy(() => import('./pages/Sites'));
 const UsersPage = lazy(() => import('./pages/Users'));
 const WorkspacesPage = lazy(() => import('./pages/Workspaces'));
 const WorkspacePage = lazy(() => import('./pages/Workspace'));
+const VistaClientePage = lazy(() => import('./pages/VistaCliente'));
 const PlansPage = lazy(() => import('./pages/Plans'));
 const CatalogPage = lazy(() => import('./pages/Catalog'));
 const ConexionesPage = lazy(() => import('./pages/Conexiones'));
@@ -76,6 +77,7 @@ const PRECARGAS: [RegExp, () => Promise<unknown>][] = [
   [/^\/alerts$/, () => import('./pages/Alerts')],
   [/^\/help$/, () => import('./pages/Help')],
   [/^\/workspaces$/, () => import('./pages/Workspaces')],
+  [/^\/workspaces\/[^/]+\/vista$/, () => import('./pages/VistaCliente')],
   [/^\/workspaces\//, () => import('./pages/Workspace')],
   [/^\/plans$/, () => import('./pages/Plans')],
   [/^\/catalog$/, () => import('./pages/Catalog')],
@@ -201,6 +203,7 @@ export default function App() {
           {user?.role === 'admin' && (
             <>
               <Route path="/projects" element={<ProyectosPage />} />
+              <Route path="/workspaces/:id/vista" element={<VistaClientePage />} />
               <Route path="/plans" element={<PlansPage />} />
               <Route path="/catalog" element={<CatalogPage />} />
               <Route path="/accounting" element={<AccountingPage />} />

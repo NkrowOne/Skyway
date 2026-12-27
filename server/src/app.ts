@@ -99,6 +99,7 @@ import { alojamientoRoutes } from './routes/alojamiento';
 import { encargosWebRoutes } from './routes/encargosweb';
 import { minutosRoutes } from './routes/minutos';
 import { whatsappRoutes } from './routes/whatsapp';
+import { vistaClienteRoutes } from './routes/vistacliente';
 import { whatsappBandejaRoutes } from './routes/whatsappbandeja';
 import { smsRoutes } from './routes/sms';
 import { documentosRoutes } from './routes/documentos';
@@ -541,6 +542,8 @@ export function buildApp(): FastifyInstance {
   // WhatsApp de Nubimio: API del bot (claves skw_), bandeja y ajustes.
   app.register(whatsappRoutes);
   app.register(whatsappBandejaRoutes);
+  // La cuenta como la ve el cliente: solo lectura y solo la administración con su sesión.
+  app.register(vistaClienteRoutes);
   app.register(smsRoutes);
   app.register(legalRoutes);
   // Recomendaciones entre clientes: ajustes y premios.

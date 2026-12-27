@@ -601,6 +601,7 @@ export const TITULOS_ADMIN: Record<string, string> = {
   whatsapp_key_created: 'Clave del bot de WhatsApp emitida',
   whatsapp_key_revoked: 'Clave del bot de WhatsApp revocada',
   sms_ajustes: 'Ajustes de la verificación por SMS modificados',
+  vista_cliente: 'Cuenta abierta como la ve el cliente',
   whatsapp_responder: 'Respuesta enviada por WhatsApp',
   whatsapp_cerrar: 'Conversación de WhatsApp cerrada',
   whatsapp_estado: 'Conversación de WhatsApp: estado cambiado',
