@@ -632,8 +632,12 @@ export const botonFinalizar = (conv: ConversacionRow): Boton => ({ id: `cerrar:$
 
 /** Lo que cabe del mensaje de un cliente en un aviso con botones, que admite 1.024 caracteres con su título y sus notas. */
 const MAX_MENSAJE_EN_AVISO = 700;
-const mensajeEnAviso = (texto: string): string =>
-  !texto ? SIN_TEXTO : texto.length > MAX_MENSAJE_EN_AVISO ? `${recortado(texto, MAX_MENSAJE_EN_AVISO)}\n\n_El mensaje completo se encuentra en la bandeja de WhatsApp de Skyway._` : texto;
+/** Sin su negrita: lo que escribe el cliente no puede parecer una línea nuestra. «∗» se ve igual que el asterisco y no da formato. */
+function mensajeEnAviso(original: string): string {
+  const texto = original.replace(/\*/g, '∗');
+  if (!texto) return SIN_TEXTO;
+  return texto.length > MAX_MENSAJE_EN_AVISO ? `${recortado(texto, MAX_MENSAJE_EN_AVISO)}\n\n_El mensaje completo se encuentra en la bandeja de WhatsApp de Skyway._` : texto;
+}
 
 /**
  * Aviso a la administración sobre una conversación, con freno por hora. De noche

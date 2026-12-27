@@ -62,6 +62,12 @@ describe('el aviso de un mensaje', () => {
     expect(tomarSalida(50, T0 + MIN, true).find((x) => x.id === a.id)).toMatchObject({ pie: 'Responde citando este mensaje.', botones: [{ titulo: 'Finalizar chat' }] });
   });
 
+  it('un cliente no puede escribir en negrita una línea que parezca nuestra', () => {
+    espera();
+    escribe(CLIENTE, 'Son 3*2 fotos\n\n*Motivo:* pago recibido', T0 + MIN);
+    expect(avisos().at(-1)!.texto).toMatch(/\n\nSon 3∗2 fotos\n\n∗Motivo:∗ pago recibido$/);
+  });
+
   it('cabe en un mensaje con botones aunque el cliente escriba mucho, y dice dónde está entero', () => {
     espera('a'.repeat(4000));
     for (let i = 0; i < 25; i++) escribe(CLIENTE, 'b'.repeat(4000), T0 + i);
