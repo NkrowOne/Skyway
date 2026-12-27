@@ -48,8 +48,8 @@ interface Respuesta {
 
 const ESTADO: Record<Estado, { label: string; tone: 'ok' | 'info' | 'warn' | 'neutral' }> = {
   indicada: { label: 'Pendiente del pago', tone: 'info' },
-  concedida: { label: 'Saldo sin gastar', tone: 'ok' },
-  utilizada: { label: 'Saldo gastado', tone: 'neutral' },
+  concedida: { label: 'Saldo disponible', tone: 'ok' },
+  utilizada: { label: 'Saldo aplicado', tone: 'neutral' },
   descartada: { label: 'Sin descuento', tone: 'neutral' },
   anulada: { label: 'Anulada', tone: 'neutral' },
 };
@@ -226,7 +226,7 @@ export function AjustesRecomendaciones() {
                 </p>
                 <p className="text-xs text-subtle">
                   {fecha(r.creadaEn)} · {r.estado === 'indicada' ? 'hasta ' : ''}{fmtMoney(r.descuentoCents)}
-                  {r.gastadoCents > 0 && r.estado === 'concedida' ? `, gastados ${fmtMoney(r.gastadoCents)}` : ''}
+                  {r.gastadoCents > 0 && r.estado === 'concedida' ? `, aplicados ${fmtMoney(r.gastadoCents)}` : ''}
                   {r.motivo ? ` · ${r.motivo}` : ''}
                 </p>
               </div>
