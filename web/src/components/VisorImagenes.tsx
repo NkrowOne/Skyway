@@ -114,7 +114,7 @@ export function VisorImagenes({
           </a>
         )}
         {onEliminar && (
-          <button type="button" className={cx(BOTON, '!text-red-300')} onClick={onEliminar} aria-label="Eliminar">
+          <button type="button" className={cx(BOTON, '!text-[#fca5a5]')} onClick={onEliminar} aria-label="Eliminar">
             <Trash2 size={16} aria-hidden /> <span className="max-sm:hidden">Eliminar</span>
           </button>
         )}
