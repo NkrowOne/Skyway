@@ -13,7 +13,7 @@
 import { portalPublicUrl } from './brandmail';
 import { buzonesContratados, ofertaBuzonAdicional } from './buzonescontratados';
 import { getBillingProfile } from './company';
-import { getInvoice, listProducts, listSubscriptions, listWorkspaceProjects, negocioAll, negocioGet } from './db';
+import { getInvoice, getProduct, listProducts, listSubscriptions, listWorkspaceProjects, negocioAll, negocioGet } from './db';
 import { getPortalQuoteForWorkspace, quotePublicUrl, reenviarPresupuesto } from './quotes';
 import { sendInvoiceEmail } from './routes/billing';
 import { accountCurrency, quotableProduct } from './routes/launch';
@@ -41,28 +41,37 @@ interface ServicioChat {
   desdeSegundoAno?: boolean;
   /** Con dominio, que se paga aparte. */
   dominioAparte?: boolean;
-  /** A quién se ofrece: quien ya es cliente, quien todavía no, o ambos. */
-  para: 'cliente' | 'nuevo' | 'todos';
+  /** Con alguno de estos ya contratado (por su `slug`), no tiene sentido ofrecerlo. */
+  salvoCon?: readonly string[];
+  /** A quién se ofrece: a quien ya tiene una web en Nubimio, a quien no la tiene (sea cliente o no), o a todos. */
+  para: 'con_web' | 'sin_web' | 'todos';
 }
 
 /** El buzón adicional de cada cuenta lo decide `ofertaBuzonAdicional`, no una lista. */
 const CLAVE_BUZON = 'buzon-adicional';
 
+const CUOTAS_TIENDA = ['tienda-online-cuota', 'modulo-de-tienda-cuota'] as const;
+
 /**
- * Orden de la lista del chat. Como mucho ocho para clientes (con el buzón
+ * Orden de la lista del chat: primero la web y la tienda, que son lo principal, y
+ * después los extras (Eduardo, 27-12-2026). Como mucho ocho para cada uno (con el buzón
  * adicional y «Hablar con una persona», las diez filas que admite WhatsApp).
  */
 export const SERVICIOS_CHAT: readonly ServicioChat[] = [
-  { clave: 'web-una-pagina', titulo: 'Web de una página', descripcion: 'Tu negocio en internet, en una sola página', alta: 'pack-arranque', cuota: 'renovacion-pack-arranque', desdeSegundoAno: true, dominioAparte: true, para: 'nuevo' },
-  { clave: 'web-esencial', titulo: 'Web Esencial', descripcion: 'Página web con cuota mensual o anual', alta: 'web-esencial-alta', cuota: 'web-esencial-cuota', alternativa: 'web-esencial-cuota-anual', para: 'nuevo' },
+  { clave: 'web-una-pagina', titulo: 'Web de una página', descripcion: 'Tu negocio en internet, en una sola página', alta: 'pack-arranque', cuota: 'renovacion-pack-arranque', desdeSegundoAno: true, dominioAparte: true, para: 'sin_web' },
+  { clave: 'tienda', titulo: 'Tienda online', descripcion: 'Solo la tienda: catálogo, cesta y pedidos', alta: 'tienda-online-alta', cuota: 'tienda-online-cuota', desdeSegundoAno: true, para: 'sin_web' },
+  { clave: 'modulo-tienda', titulo: 'Módulo de tienda', descripcion: 'Catálogo, cesta y pedidos en tu página web', alta: 'modulo-de-tienda-alta', cuota: 'modulo-de-tienda-cuota', salvoCon: CUOTAS_TIENDA, para: 'con_web' },
+  { clave: 'web-esencial', titulo: 'Web Esencial', descripcion: 'Página web con cuota mensual o anual', alta: 'web-esencial-alta', cuota: 'web-esencial-cuota', alternativa: 'web-esencial-cuota-anual', para: 'sin_web' },
   { clave: 'web-profesional', titulo: 'Web Profesional', descripcion: 'Página web más completa, con cuota mensual o anual', alta: 'web-profesional-alta', cuota: 'web-profesional-cuota', alternativa: 'web-profesional-cuota-anual', para: 'todos' },
+  { clave: 'correo', titulo: 'Correo profesional', descripcion: 'Direcciones de correo con el dominio de tu negocio', alta: 'solo-correo-alta', cuota: 'solo-correo-buzon-al-ano', dominioAparte: true, para: 'todos' },
   { clave: 'asistente', titulo: 'Asistente con IA', descripcion: 'Atiende en tu web las preguntas de tus clientes', alta: 'asistente-con-ia-alta', cuota: 'asistente-con-ia-cuota', para: 'todos' },
   { clave: 'reservas', titulo: 'Reserva de citas', descripcion: 'Tus clientes reservan desde la página web', alta: 'reserva-de-citas-alta', cuota: 'reserva-de-citas-cuota', para: 'todos' },
-  { clave: 'correo', titulo: 'Correo profesional', descripcion: 'Direcciones de correo con el dominio de tu negocio', alta: 'solo-correo-alta', cuota: 'solo-correo-buzon-al-ano', dominioAparte: true, para: 'todos' },
-  { clave: 'idiomas', titulo: 'Web en dos idiomas', descripcion: 'Tu página web, también en otro idioma', alta: 'dos-idiomas-alta', cuota: 'dos-idiomas-cuota', para: 'cliente' },
-  { clave: 'blog', titulo: 'Blog', descripcion: 'Un apartado de artículos en tu página web', alta: 'blog-alta', para: 'cliente' },
-  { clave: 'pagina', titulo: 'Página adicional', descripcion: 'Una página más en tu web', alta: 'pagina-adicional', para: 'cliente' },
+  { clave: 'idiomas', titulo: 'Web en dos idiomas', descripcion: 'Tu página web, también en otro idioma', alta: 'dos-idiomas-alta', cuota: 'dos-idiomas-cuota', para: 'con_web' },
+  { clave: 'blog', titulo: 'Blog', descripcion: 'Un apartado de artículos en tu página web', alta: 'blog-alta', para: 'con_web' },
+  { clave: 'pagina', titulo: 'Página adicional', descripcion: 'Una página más en tu web', alta: 'pagina-adicional', para: 'con_web' },
 ];
+/** Las cuotas de una web: quien paga una ya la tiene, aunque todavía no esté publicada. */
+const CUOTA_DE_WEB = /^(?:web-|renovacion-pack-arranque|tienda-online)/;
 
 export interface ServicioOfrecido {
   clave: string;
@@ -84,34 +93,43 @@ function porPeriodo(p: ProductRow): string {
   return `${euros(p.price_cents)} al ${p.interval === 'yearly' ? 'año' : 'mes'}${p.unit ? ` por ${p.unit}` : ''}`;
 }
 
+/** La cuota que empieza en el segundo año, como en la web: la anual, por meses (Eduardo, 25-12-2026). El total va en el presupuesto. */
+function desdeElSegundo(p: ProductRow): string {
+  return p.interval === 'yearly' && p.price_cents % 12 === 0 ? `${euros(p.price_cents / 12)} al mes desde el segundo, facturado anualmente` : `${porPeriodo(p)} desde el segundo`;
+}
+
 function textoPrecio(alta?: ProductRow, cuota?: ProductRow, alternativa?: ProductRow, s: Pick<ServicioChat, 'desdeSegundoAno' | 'dominioAparte'> = {}): string {
   const partes: string[] = [];
-  if (alta) partes.push(cuota && !s.desdeSegundoAno ? `${euros(alta.price_cents)} de alta` : euros(alta.price_cents));
-  if (cuota) partes.push(`${porPeriodo(cuota)}${s.desdeSegundoAno ? ' a partir del segundo año' : ''}${alternativa ? ` (o ${porPeriodo(alternativa)})` : ''}`);
+  if (alta) partes.push(`${euros(alta.price_cents)}${!cuota ? '' : s.desdeSegundoAno ? ' el primer año' : ' de alta'}`);
+  if (cuota) partes.push(s.desdeSegundoAno ? desdeElSegundo(cuota) : `${porPeriodo(cuota)}${alternativa ? ` (o ${porPeriodo(alternativa)})` : ''}`);
   const exento = [alta, cuota, alternativa].every((p) => !p || p.tax_exempt);
   return `${partes.join(' y ')}${exento ? '' : ', más IVA'}${s.dominioAparte ? '. El dominio se paga aparte' : ''}`;
 }
 
-/** Los servicios que se ofrecen a esta cuenta o, sin cuenta, a quien todavía no es cliente. */
+/** Los servicios que se ofrecen a esta cuenta o, sin cuenta, a quien todavía no es cliente. Un cliente sin web ve las mismas webs que quien no lo es. */
 function serviciosPara(ws: WorkspaceRow | null): ServicioConProductos[] {
   const moneda = (ws ? accountCurrency(ws) : getBillingProfile().currency).toUpperCase();
   const vendibles = listProducts(false).filter((p) => quotableProduct(p) && p.currency.toUpperCase() === moneda);
   const porSlug = new Map(vendibles.map((p) => [p.slug, p]));
   const contratados = new Set(ws ? listSubscriptions(ws.id).filter((s) => s.status !== 'cancelled').map((s) => s.product_id) : []);
+  const slugsContratados = [...contratados].flatMap((id) => (id ? (getProduct(id)?.slug ?? []) : []));
+  const conWeb = !!ws && (slugsContratados.some((slug) => CUOTA_DE_WEB.test(slug)) || websQueMiden(listWorkspaceProjects(ws.id)).length > 0);
   const salida: ServicioConProductos[] = [];
 
   const buzon = ws ? ofertaBuzonAdicional(ws.id, moneda) : null;
-  if (buzon) {
-    salida.push({
-      clave: CLAVE_BUZON,
-      titulo: 'Buzón adicional',
-      descripcion: 'Una dirección de correo más para tu cuenta',
-      precio: textoPrecio(undefined, { ...buzon.product, unit: '' }),
-      productos: [buzon.product],
-    });
-  }
   for (const s of SERVICIOS_CHAT) {
-    if (s.para !== 'todos' && s.para !== (ws ? 'cliente' : 'nuevo')) continue;
+    // Detrás de las webs y la tienda, y el primero de los extras.
+    if (s.clave === 'correo' && buzon) {
+      salida.push({
+        clave: CLAVE_BUZON,
+        titulo: 'Buzón adicional',
+        descripcion: 'Una dirección de correo más para tu cuenta',
+        precio: textoPrecio(undefined, { ...buzon.product, unit: '' }),
+        productos: [buzon.product],
+      });
+    }
+    if (s.para !== 'todos' && s.para !== (conWeb ? 'con_web' : 'sin_web')) continue;
+    if (s.salvoCon?.some((slug) => slugsContratados.includes(slug))) continue;
     const alta = s.alta ? porSlug.get(s.alta) : undefined;
     const cuota = s.cuota ? porSlug.get(s.cuota) : undefined;
     // Sin alguno de sus productos no se sabe el precio completo: no se ofrece.

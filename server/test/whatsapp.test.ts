@@ -49,6 +49,7 @@ import {
   closeDb,
   createInvoice,
   createProduct,
+  createSubscription,
   createProject,
   createService,
   createUser,
@@ -1170,6 +1171,8 @@ describe('servicios, documentos y solicitudes', () => {
   const solicitudes = (ws: WorkspaceRow) =>
     negocioAll<{ subject: string; message: string; meta: string; email: string; quote_id: string | null }>('SELECT * FROM requests WHERE workspace_id = ? ORDER BY created_at, rowid', ws.id);
   let alta: { id: string };
+  let tienda: { id: string };
+  let modulo: { id: string };
 
   beforeAll(() => {
     alta = createProduct({ name: 'Reserva de citas, alta', price_cents: 19000, billing_model: 'flat_one_off', interval: 'one_off' });
@@ -1178,6 +1181,10 @@ describe('servicios, documentos y solicitudes', () => {
     createProduct({ name: 'Asistente con IA, alta', price_cents: 19000, billing_model: 'flat_one_off', interval: 'one_off' });
     createProduct({ name: 'Pack Arranque', price_cents: 20000, billing_model: 'flat_one_off', interval: 'one_off' });
     createProduct({ name: 'Renovación Pack Arranque', price_cents: 3900, billing_model: 'subscription', interval: 'yearly' });
+    createProduct({ name: 'Tienda online, alta', price_cents: 49900, billing_model: 'flat_one_off', interval: 'one_off' });
+    tienda = createProduct({ name: 'Tienda online, cuota', price_cents: 1990, billing_model: 'subscription', interval: 'monthly' });
+    createProduct({ name: 'Módulo de tienda, alta', price_cents: 29900, billing_model: 'flat_one_off', interval: 'one_off' });
+    modulo = createProduct({ name: 'Módulo de tienda, cuota', price_cents: 1990, billing_model: 'subscription', interval: 'monthly' });
   });
 
   it('las filas caben en una lista de WhatsApp', () => {
@@ -1186,19 +1193,41 @@ describe('servicios, documentos y solicitudes', () => {
       expect(s.descripcion.length, s.clave).toBeLessThanOrEqual(72);
     }
     // Con el buzón adicional y «Hablar con una persona», diez filas como mucho.
-    expect(SERVICIOS_CHAT.filter((s) => s.para !== 'nuevo').length).toBeLessThanOrEqual(8);
-    expect(SERVICIOS_CHAT.filter((s) => s.para !== 'cliente').length).toBeLessThanOrEqual(8);
+    expect(SERVICIOS_CHAT.filter((s) => s.para !== 'sin_web').length).toBeLessThanOrEqual(8);
+    expect(SERVICIOS_CHAT.filter((s) => s.para !== 'con_web').length).toBeLessThanOrEqual(8);
+    // Lo principal, primero: la web y la tienda.
+    expect(SERVICIOS_CHAT.filter((s) => s.para !== 'con_web').map((s) => s.clave).slice(0, 4)).toEqual(['web-una-pagina', 'tienda', 'web-esencial', 'web-profesional']);
+    expect(SERVICIOS_CHAT.filter((s) => s.para !== 'sin_web').map((s) => s.clave).slice(0, 2)).toEqual(['modulo-tienda', 'web-profesional']);
   });
 
   it('los servicios salen con el precio del catálogo; un producto inactivo o que falta no se ofrece', async () => {
     const r = await pedir('servicios');
     expect(r.status, r.raw).toBe(200);
-    expect(r.json.servicios).toEqual([{ clave: 'reservas', titulo: 'Reserva de citas', descripcion: expect.any(String), precio: '190\u00a0€ de alta y 10,50\u00a0€ al mes, más IVA' }]);
+    expect(r.json.servicios.at(-1)).toEqual({ clave: 'reservas', titulo: 'Reserva de citas', descripcion: expect.any(String), precio: '190\u00a0€ de alta y 10,50\u00a0€ al mes, más IVA' });
     expect(r.raw).not.toContain('prd_');
-    // Quien no es cliente ve los servicios para empezar.
+    // Quien no es cliente ve los servicios para empezar, y un cliente sin web, los mismos: la web y la tienda, primero.
     const nuevo = await pedir('servicios', {}, '34655000111');
-    expect(nuevo.json.servicios.map((s: Json) => s.clave)).toEqual(['web-una-pagina', 'reservas']);
-    expect(nuevo.json.servicios[0].precio).toBe('200\u00a0€ y 39\u00a0€ al año a partir del segundo año, más IVA. El dominio se paga aparte');
+    expect(nuevo.json.servicios.map((s: Json) => s.clave)).toEqual(['web-una-pagina', 'tienda', 'reservas']);
+    expect(r.json.servicios).toEqual(nuevo.json.servicios);
+    // Lo mismo que publica la web: la cuota anual, por meses, y la tienda, con su primer año.
+    expect(nuevo.json.servicios[0].precio).toBe('200\u00a0€ el primer año y 3,25\u00a0€ al mes desde el segundo, facturado anualmente, más IVA. El dominio se paga aparte');
+    expect(nuevo.json.servicios[1].precio).toBe('499\u00a0€ el primer año y 19,90\u00a0€ al mes desde el segundo, más IVA');
+  });
+
+  it('a quien ya tiene una web se le ofrece el módulo de tienda, y a quien ya tiene tienda, ninguna otra', async () => {
+    const ofrecidos = async () => (await pedir('servicios')).json.servicios.map((s: Json) => s.clave);
+    const contrata = (product_id: string) =>
+      createSubscription({ workspace_id: wsA.id, product_id, service_id: null, qty: 1, unit_cents: null, currency: 'EUR', interval: 'monthly', status: 'active', anchor_day: 1, started_at: Date.now(), cancelled_at: null }).id;
+    const deja = (id: string) => negocioRun('DELETE FROM workspace_subscriptions WHERE id = ?', id);
+    const web = contrata(createProduct({ name: 'Web Esencial, cuota', price_cents: 1990, billing_model: 'subscription', interval: 'monthly' }).id);
+    expect(await ofrecidos()).toEqual(['modulo-tienda', 'reservas']);
+    const conModulo = contrata(modulo.id);
+    expect(await ofrecidos()).toEqual(['reservas']);
+    deja(conModulo);
+    deja(web);
+    const conTienda = contrata(tienda.id);
+    expect(await ofrecidos()).toEqual(['reservas']);
+    deja(conTienda);
   });
 
   it('contratar: al confirmar queda la solicitud con sus productos, sin presupuesto ni cobro, una sola vez', async () => {
@@ -1233,7 +1262,7 @@ describe('servicios, documentos y solicitudes', () => {
   });
 
   it('un servicio que no se ofrece a la cuenta no se puede pedir', async () => {
-    for (const servicio of ['web-una-pagina', 'asistente', 'inventado', alta.id]) expect((await proponer('contratar', { servicio })).status, servicio).toBe(404);
+    for (const servicio of ['modulo-tienda', 'asistente', 'inventado', alta.id]) expect((await proponer('contratar', { servicio })).status, servicio).toBe(404);
     expect((await proponer('contratar', { servicio: 'reservas', precio: 1 })).status).toBe(400);
   });
 
