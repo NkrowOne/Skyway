@@ -50,10 +50,12 @@ import {
   negocioGet,
   negocioRun,
   resolveAlertsByDedupe,
+  ultimaAlertaAt,
   transaction,
   vaciarBandejaWhatsapp,
 } from './db';
 import { documentosDeCliente } from './documentos';
+import { fechaYHoraMadrid } from './fechamadrid';
 import { contratoPorFirmar } from './legal';
 import { alCobrarFactura } from './pagos';
 import { QuoteError, QuoteStatus, getQuote, portalQuoteSummaries, quotePublicUrl } from './quotes';
@@ -1504,14 +1506,14 @@ const FIRMA = /^Equipo de Nubimio:\s*/i;
  * La plantilla con la que sale un mensaje fuera de la ventana, o null si Meta no
  * tiene ninguna de servicio para él: entonces espera a que esa persona escriba.
  */
-function plantillaDe(f: Pick<SalidaRow, 'tipo' | 'texto' | 'wa_id' | 'dedupe_key'>): { nombre: string; idioma: 'es'; variables: string[] } | null {
+function plantillaDe(f: Pick<SalidaRow, 'tipo' | 'texto' | 'wa_id' | 'dedupe_key' | 'created_at'>): { nombre: string; idioma: 'es'; variables: string[] } | null {
   const usar = (nombre: string, variables: string[]) => (plantillaUtil(nombre) ? { nombre, idioma: 'es' as const, variables } : null);
   if (f.tipo === 'respuesta') {
     const linea = enUnaLinea(f.texto.replace(FIRMA, ''));
     return usar(PLANTILLA_RESPUESTA, [linea.length > MAX_PLANTILLA ? `${linea.slice(0, MAX_PLANTILLA - 1)}…` : linea]);
   }
   // A la administración solo se le llama: los avisos salen cuando abre el chat.
-  if (f.tipo === 'aviso_admin') return f.dedupe_key?.startsWith(LLAMADA) ? usar(PLANTILLA_ADMINISTRACION, []) : null;
+  if (f.tipo === 'aviso_admin') return f.dedupe_key?.startsWith(LLAMADA) ? usar(PLANTILLA_ADMINISTRACION, [fechaYHoraMadrid(f.created_at), String(avisosEnEspera(f.wa_id, f.created_at))]) : null;
   const p = f.tipo === 'aviso_cliente' ? plantillaDeTexto(f.texto) : null;
   return p ? usar(p.nombre, [p.negocio]) : null;
 }
@@ -1520,23 +1522,52 @@ function plantillaDe(f: Pick<SalidaRow, 'tipo' | 'texto' | 'wa_id' | 'dedupe_key
 const LLAMADA = 'llamada:';
 const ENTRE_LLAMADAS_MS = 4 * HORA;
 const MAX_AVISOS_EN_ESPERA = 30;
+const ALERTA_AVISOS_EN_ESPERA = 'whatsapp:avisos_en_espera';
+
+/** Los avisos que ya podrían salir, sin contar la propia llamada. */
+function avisosEnEspera(admin: string, ahora: number, soloDeClientes = false, desde = 0): number {
+  return negocioGet<{ n: number }>(
+    `SELECT COUNT(*) AS n FROM whatsapp_salida WHERE wa_id = ? AND tipo = 'aviso_admin' AND estado = 'pendiente' AND dedupe_key IS NULL AND no_antes_de <= ? AND created_at > ?${soloDeClientes ? ' AND conversation_id IS NOT NULL' : ''}`,
+    admin, ahora, desde,
+  )!.n;
+}
+
+/**
+ * Meta no admite hoy la llamada y hay un cliente esperando: se avisa por los canales
+ * de Skyway, sin decir quién es. Otra vez solo si llegan más pasadas unas horas.
+ */
+function avisarPorOtraVia(admin: string, ahora: number): void {
+  const ultima = ultimaAlertaAt(ALERTA_AVISOS_EN_ESPERA);
+  if (ahora - ultima < ENTRE_LLAMADAS_MS || !avisosEnEspera(admin, ahora, true, ultima)) return;
+  const n = avisosEnEspera(admin, ahora, true);
+  resolveAlertsByDedupe(ALERTA_AVISOS_EN_ESPERA);
+  fireAlert({
+    severity: 'warning',
+    type: 'whatsapp_avisos_en_espera',
+    title: 'WhatsApp: hay clientes pendientes de una respuesta',
+    message: `${n === 1 ? 'Hay un aviso que no se ha podido entregar' : `Hay ${n} avisos que no se han podido entregar`} en tu WhatsApp: han pasado más de 24 horas desde tu último mensaje al asistente.`,
+    explanation: 'Para recibirlos, escribe cualquier mensaje al número de la empresa. También puedes contestar desde la bandeja de WhatsApp de Skyway.',
+    dedupeKey: ALERTA_AVISOS_EN_ESPERA,
+  });
+}
 
 /**
  * La administración no ha escrito en 24 horas y tiene avisos esperando: una sola
  * plantilla para todos, y otra solo si llegan más avisos pasadas unas horas.
  */
 function llamarAdministracion(admin: string, ahora: number): void {
-  if (!admin || enVentana(conversacionDe(admin), ahora)) return;
+  if (!admin) return;
+  if (enVentana(conversacionDe(admin), ahora)) return void resolveAlertsByDedupe(ALERTA_AVISOS_EN_ESPERA);
   // Al volver no recibe cientos de avisos: los anteriores siguen en la bandeja y en su menú.
   negocioRun(
     `UPDATE whatsapp_salida SET estado = 'fallido', error = ?, updated_at = ? WHERE id IN (
        SELECT id FROM whatsapp_salida WHERE wa_id = ? AND tipo = 'aviso_admin' AND estado = 'pendiente' ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?)`,
     SALIDA_CANCELADA, ahora, admin, MAX_AVISOS_EN_ESPERA,
   );
-  if (!plantillaUtil(PLANTILLA_ADMINISTRACION)) return;
+  if (!plantillaUtil(PLANTILLA_ADMINISTRACION)) return avisarPorOtraVia(admin, ahora);
   const ultima = negocioGet<{ at: number | null }>("SELECT MAX(created_at) AS at FROM whatsapp_salida WHERE wa_id = ? AND dedupe_key LIKE 'llamada:%'", admin)?.at ?? 0;
   if (ahora - ultima < ENTRE_LLAMADAS_MS) return;
-  if (!negocioGet("SELECT 1 FROM whatsapp_salida WHERE wa_id = ? AND tipo = 'aviso_admin' AND estado = 'pendiente' AND dedupe_key IS NULL AND no_antes_de <= ? AND created_at > ?", admin, ahora, ultima)) return;
+  if (!avisosEnEspera(admin, ahora, false, ultima)) return;
   encolarSalida({ waId: admin, texto: 'Tienes avisos pendientes de revisar.', tipo: 'aviso_admin', urgente: true }, `${LLAMADA}${ahora}`, ahora);
 }
 /** Lo que nadie ha podido leer en este tiempo ya no sale. */

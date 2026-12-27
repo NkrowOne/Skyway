@@ -4087,6 +4087,9 @@ export function insertAlert(alert: {
 /** ¿Se ha avisado ya de esto, aunque la alerta esté resuelta? Para las tareas periódicas: `dedupe_key` solo evita la alerta, no el correo. */
 export const yaAvisado = (clave: string): boolean => !!stmt('SELECT 1 FROM alerts WHERE dedupe_key = ? LIMIT 1').get(clave);
 
+/** Cuándo salió la última alerta de esa clave, siga abierta o no; 0 si nunca. */
+export const ultimaAlertaAt = (clave: string): number => (stmt('SELECT MAX(ts) AS at FROM alerts WHERE dedupe_key = ?').get(clave) as { at: number | null }).at ?? 0;
+
 /** ¿Sigue abierta la alerta de esa clave? Para lo que se comprueba cada poco y puede volver: un correo por incidencia. */
 export const alertaAbierta = (clave: string): boolean => !!stmt('SELECT 1 FROM alerts WHERE dedupe_key = ? AND resolved_at IS NULL LIMIT 1').get(clave);
 

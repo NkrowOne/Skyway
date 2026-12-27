@@ -13,7 +13,7 @@ const SECRETO = 'secreto-de-la-app';
 const APP = '111';
 const NUMERO = '222';
 const CUENTA = '333';
-const TODAS = ['respuesta_nubimio', 'nubimio_avisos', 'nubimio_consulta', 'nubimio_falta_dato', 'nubimio_cambio_terminado'];
+const TODAS = ['respuesta_nubimio', 'nubimio_alerta_cuenta', 'nubimio_consulta', 'nubimio_falta_dato', 'nubimio_cambio_terminado'];
 const URL_BOT = 'https://bot.ejemplo.test/webhook';
 
 let app: FastifyInstance;
@@ -226,10 +226,10 @@ describe('WhatsApp en Meta', () => {
   });
 
   it('una plantilla rechazada no se vuelve a enviar; la que falta, sí se crea', async () => {
-    meta.plantillas = { nubimio_avisos: 'REJECTED' };
+    meta.plantillas = { nubimio_alerta_cuenta: 'REJECTED' };
     const r = await call('POST', '/api/whatsapp/meta/preparar', sesion());
     expect(estados(r.json).plantilla).toBe('falta');
-    expect(escrituras.filter((e) => e.camino.endsWith('message_templates')).map((e) => e.cuerpo.name)).toEqual(TODAS.filter((n) => n !== 'nubimio_avisos'));
+    expect(escrituras.filter((e) => e.camino.endsWith('message_templates')).map((e) => e.cuerpo.name)).toEqual(TODAS.filter((n) => n !== 'nubimio_alerta_cuenta'));
   });
 
   it('cada hora crea las que faltan, una sola vez, y solo utiliza las aprobadas como de servicio', async () => {
@@ -240,26 +240,28 @@ describe('WhatsApp en Meta', () => {
     expect(fetch).not.toHaveBeenCalled();
 
     guardarAjustesWhatsapp(ajustes);
-    guardarEstadoPlantillas({ revisado: 0, utiles: ['nubimio_avisos'], creadas: [], fallos: {} });
+    guardarEstadoPlantillas({ revisado: 0, utiles: ['nubimio_alerta_cuenta'], creadas: [], fallos: {} });
     meta.plantillas = { respuesta_nubimio: 'APPROVED' };
     await vigilarPlantillas(T);
     expect(creadas()).toEqual(TODAS.slice(1).map((n) => [`${CUENTA}/message_templates`, n]));
     // Todas de servicio, sin nada que ocupe solo una variable.
     for (const e of escrituras) {
       expect(e.cuerpo.category).toBe('UTILITY');
-      const cuerpo = (e.cuerpo.components as { type: string; text: string; example?: unknown }[])[0];
-      expect(!!cuerpo.example).toBe(cuerpo.text.includes('{{1}}'));
+      const cuerpo = (e.cuerpo.components as { type: string; text: string; example?: { body_text: string[][] } }[])[0];
+      // Meta exige un ejemplo por variable, y ninguna al principio ni al final del texto.
+      expect(cuerpo.example?.body_text[0].length ?? 0).toBe(new Set(cuerpo.text.match(/\{\{\d\}\}/g)).size);
+      expect(cuerpo.text).not.toMatch(/^\{\{|\}\}$/);
     }
     expect(estadoPlantillas().utiles).toEqual(['respuesta_nubimio']);
 
     // Meta rechaza una y la elimina una persona: no vuelve a crearse. Otra pasa a ser publicidad.
-    meta.plantillas = { respuesta_nubimio: 'APPROVED', nubimio_avisos: 'APPROVED', nubimio_consulta: 'PENDING' };
+    meta.plantillas = { respuesta_nubimio: 'APPROVED', nubimio_alerta_cuenta: 'APPROVED', nubimio_consulta: 'PENDING' };
     meta.publicidad = ['respuesta_nubimio'];
     guardarEstadoPlantillas({ ...estadoPlantillas(), revisado: 0 });
     escrituras = [];
     await vigilarPlantillas(T);
     expect(escrituras).toEqual([]);
-    expect(estadoPlantillas().utiles).toEqual(['nubimio_avisos']);
+    expect(estadoPlantillas().utiles).toEqual(['nubimio_alerta_cuenta']);
 
     // Antes de una hora no vuelve a preguntar; si Meta falla, se queda con lo último que dijo.
     vi.mocked(fetch).mockClear();
@@ -267,13 +269,13 @@ describe('WhatsApp en Meta', () => {
     expect(fetch).not.toHaveBeenCalled();
     guardarSecretoWhatsapp('token', 'otro');
     await vigilarPlantillas(T);
-    expect(estadoPlantillas().utiles).toEqual(['nubimio_avisos']);
+    expect(estadoPlantillas().utiles).toEqual(['nubimio_alerta_cuenta']);
   });
 
   it('dice qué plantilla no admite Meta y con qué error; la que se queda sin respuesta se vuelve a crear', async () => {
     guardarAjustesWhatsapp({ ...leerAjustesWhatsapp(), activo: true });
     guardarEstadoPlantillas({ revisado: 0, utiles: [], creadas: [], fallos: {} });
-    const [avisos, consulta] = ['nubimio_avisos', 'nubimio_consulta'];
+    const [avisos, consulta] = ['nubimio_alerta_cuenta', 'nubimio_consulta'];
     vi.stubGlobal('fetch', vi.fn(async (input: string, init: RequestInit = {}) => {
       const nombre = init.method === 'POST' ? JSON.parse(String(init.body)).name : '';
       if (nombre === avisos) return new Response(JSON.stringify({ error: { code: 100, message: 'texto de Meta' } }), { status: 400 });
@@ -283,7 +285,7 @@ describe('WhatsApp en Meta', () => {
     const T = Date.now() + 40 * 24 * 3_600_000;
     await vigilarPlantillas(T);
     const detalle = async () => (await call('GET', '/api/whatsapp/meta', sesion())).json.puntos.find((p: { id: string }) => p.id === 'plantilla').detalle;
-    expect(await detalle()).toBe('Falta crear nubimio_avisos (error 100 de Meta), nubimio_consulta.');
+    expect(await detalle()).toBe('Falta crear nubimio_alerta_cuenta (error 100 de Meta), nubimio_consulta.');
 
     // Comprobar no retrasa la siguiente revisión: la rechazada espera a una persona y la otra se crea.
     vi.stubGlobal('fetch', vi.fn(fetchMeta));
@@ -299,6 +301,9 @@ describe('WhatsApp en Meta', () => {
     meta.publicidad = ['nubimio_consulta'];
     const punto = async (id: string) => (await call('GET', '/api/whatsapp/meta', sesion())).json.puntos.find((p: { id: string }) => p.id === id);
     expect(await punto('plantilla')).toMatchObject({ estado: 'aviso', detalle: 'Meta considera publicidad nubimio_consulta. Skyway no la envía.' });
+    meta.plantillas.nubimio_falta_dato = 'PENDING';
+    expect((await punto('plantilla')).detalle).toBe('Meta considera publicidad nubimio_consulta. Skyway no la envía. En revisión por Meta: nubimio_falta_dato.');
+    meta.plantillas.nubimio_falta_dato = 'APPROVED';
     meta.publicidad = [];
     expect(await punto('plantilla')).toMatchObject({ estado: 'bien' });
     expect(await punto('nombre')).toMatchObject({ estado: 'aviso', detalle: 'Meta todavía no lo ha aprobado (estado: PENDING_REVIEW). Mientras tanto, se muestra el teléfono. Límite actual: 250 clientes nuevos al día.' });

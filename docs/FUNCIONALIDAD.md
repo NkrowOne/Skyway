@@ -5469,8 +5469,10 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
   - A un cliente, las de `PLANTILLAS_MENSAJE`; lo que contesta una persona, en `respuesta_nubimio`,
     en una sola línea (Meta rechaza los saltos) y hasta 900 caracteres: una más larga no se corta, se
     rechaza (`400 demasiado_largo`). Sin plantilla, `409 sin_plantilla`: por correo.
-  - A la administración se la llama con `nubimio_avisos`, una para todos los avisos que esperan y
-    como mucho cada 4 horas. Al pulsar «Ver los avisos» se abre el chat y salen como mensajes
+  - A la administración se la llama con `nubimio_alerta_cuenta` (cuándo y cuántos), una para todos los avisos
+    que esperan y como mucho cada 4 horas. Mientras Meta no la admita como de servicio y haya un cliente
+    esperando, sale una alerta por los canales de Skyway (`whatsapp_avisos_en_espera`), sin sus datos; se
+    resuelve cuando la administración escribe al número. Al pulsar «Ver los avisos» se abre el chat y salen como mensajes
     normales, sin coste. Esperan 30 como mucho, y lo que nadie ha podido leer en 7 días ya no sale.
 - **Aviso de una derivación** (Eduardo, 27-12-2026): dice quién es, el motivo y qué necesita, con
   los botones «Ver la conversación» (con su PIN) y «Volver al asistente». El de un cliente entra en la cola retenido 45 segundos
