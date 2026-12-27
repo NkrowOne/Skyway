@@ -125,7 +125,7 @@ function serviciosPara(ws: WorkspaceRow | null): ServicioConProductos[] {
       clave: s.clave,
       titulo: s.titulo,
       descripcion: s.descripcion,
-      precio: `${textoPrecio(alta, cuota, alternativa, s)}${s.sinWeb && !ws ? '. No necesitas tener una web' : ''}`,
+      precio: `${textoPrecio(alta, cuota, alternativa, s)}${s.sinWeb && !ws ? '. No es necesario tener una web' : ''}`,
       productos: [alta, cuota].filter((p): p is ProductRow => !!p),
     });
   }
