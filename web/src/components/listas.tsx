@@ -175,6 +175,7 @@ export function SelectorFiltro({
   valor,
   opciones,
   onChange,
+  className,
 }: {
   /** El dato por el que se filtra («Tipo»): el botón del móvil cuando no hay nada elegido. */
   nombre: string;
@@ -183,9 +184,11 @@ export function SelectorFiltro({
   valor: string;
   opciones: readonly { valor: string; texto: string }[];
   onChange: (valor: string) => void;
+  className?: string;
 }) {
   return (
     <Desplegable
+      className={className}
       etiqueta={`Filtrar por ${nombre.toLowerCase()}`}
       boton={opciones.find((o) => o.valor === valor)?.texto ?? nombre}
       icono={<ListFilter size={14} />}

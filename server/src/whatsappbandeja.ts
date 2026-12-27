@@ -266,6 +266,15 @@ function purgarBandeja(ahora: number): void {
 
 const etiquetasDe = (f: Pick<BandejaRow, 'etiquetas'>): string[] => safeParse<string[]>(f.etiquetas, []);
 
+/**
+ * Lo último que se han dicho. Lo que anota Skyway («Derivada a una persona…») llega siempre
+ * después del mensaje del cliente, y en la lista taparía lo que pide.
+ */
+function loUltimo(id: string) {
+  const m = negocioGet<{ texto: string; autor: string }>("SELECT texto, autor FROM whatsapp_messages WHERE conversation_id = ? AND autor <> 'sistema' ORDER BY created_at DESC LIMIT 1", id);
+  return m ? { ultimoTexto: m.texto.slice(0, 200), ultimoAutor: m.autor } : {};
+}
+
 function vistaFila(f: Fila, a: AjustesBandeja, silencio: Silencio, ahora: number) {
   const monton = montonDe(f);
   const plazos = plazosDe(f, a, silencio, ahora);
@@ -276,6 +285,7 @@ function vistaFila(f: Fila, a: AjustesBandeja, silencio: Silencio, ahora: number
       : null;
   return {
     ...vistaConversacion(f),
+    ...loUltimo(f.id),
     monton,
     prioritaria: esPrioritaria(f, ahora),
     /** Desde cuándo espera el cliente una respuesta. */

@@ -47,6 +47,7 @@ import {
 import { createPortal } from 'react-dom';
 import { api, listarProyectos } from '../api';
 import { RUTA_SALTO_CORREO, urlDePanel } from '../cuentanubimio';
+import type { Lista } from './whatsapp/datos';
 import { isEditableTarget, useMediaQuery, usePresence } from '../hooks';
 import { Alert, Me, Project, Service, SystemInfo } from '../types';
 import { CMD_K_LABEL, cx, fmtBytes, fmtNum, SEVERITY_LABEL, SEVERITY_TONE, timeAgo } from '../utils';
@@ -699,6 +700,16 @@ function useMenu(isAdmin: boolean, isManager: boolean, unread: number) {
     retry: false,
   });
   const nuevas = solicitudes.data?.counts?.new ?? 0;
+  // Clientes que esperan respuesta en WhatsApp. La misma consulta que abre la bandeja.
+  const whatsapp = useQuery({
+    queryKey: ['whatsapp', 'bandeja', 'monton=por_responder'],
+    queryFn: () => api.get<Lista>('/whatsapp/bandeja?monton=por_responder'),
+    enabled: isAdmin,
+    refetchInterval: 60_000,
+    staleTime: 10_000,
+    retry: false,
+  });
+  const porResponder = whatsapp.data?.recuento.por_responder ?? 0;
   // «Pendiente»: lo urgente y lo que requiere atención (la puesta en marcha no
   // cuenta: no es trabajo de hoy). Misma consulta que la página de inicio.
   const pendientes = usePendientes(isAdmin);
@@ -734,7 +745,12 @@ function useMenu(isAdmin: boolean, isManager: boolean, unread: number) {
           label: 'Por aprobar',
           meta: porAprobar > 0 ? <Contador n={porAprobar} tone="warn" /> : undefined,
         },
-        { to: '/whatsapp', icon: <MessageCircle size={16} />, label: 'WhatsApp' },
+        {
+          to: '/whatsapp',
+          icon: <MessageCircle size={16} />,
+          label: 'WhatsApp',
+          meta: porResponder > 0 ? <Contador n={porResponder} tone={whatsapp.data?.conversaciones.some((c) => c.prioritaria) ? 'err' : 'warn'} /> : undefined,
+        },
       ],
     });
   groups.push(
@@ -1158,7 +1174,7 @@ export default function Layout() {
   const [scrolled, setScrolled] = useState(false);
   const pendingG = useRef<number | null>(null);
   // WhatsApp necesita todo el ancho: allí el menú empieza recogido.
-  const aLoAncho = location.pathname === '/whatsapp';
+  const aLoAncho = location.pathname === '/whatsapp' && !location.search.includes('ver=ajustes');
   const [plegado, setPlegado] = useState(() => localStorage.getItem(CLAVE_PLEGADO) === '1');
   const [plegadoAqui, setPlegadoAqui] = useState<boolean | null>(null);
   // En un portátil pequeño o una tableta apaisada, el menú entero dejaría sin sitio a las tablas.

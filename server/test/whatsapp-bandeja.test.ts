@@ -133,6 +133,14 @@ describe('montones', () => {
     expect(d.envios).toMatchObject([{ tipo: 'respuesta', estado: 'no_enviado' }]);
   });
 
+  it('en la lista se lee lo último que se han dicho, no lo que anota Skyway', () => {
+    const id = escribe('34600000177', 'Quiero cambiar el teléfono de mi web', T0);
+    derivar('34600000177', 'El cliente ha pedido hablar con una persona', T0 + 1000);
+    expect(negocioAll("SELECT id FROM whatsapp_messages WHERE conversation_id = ? AND autor = 'sistema'", id).length).toBeGreaterThan(0);
+    const fila = listaBandeja({ monton: 'por_responder' }, T0 + 2000).conversaciones.find((c) => c.id === id);
+    expect(fila).toMatchObject({ ultimoTexto: 'Quiero cambiar el teléfono de mi web', ultimoAutor: 'cliente' });
+  });
+
   it('ordena por prioridad y por quien más espera, cuenta cada montón y busca en todos', () => {
     cliente('34600000002');
     cliente('34600000003');

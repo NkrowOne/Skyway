@@ -5442,6 +5442,12 @@ las etiquetas, el tema y el resumen se vacían.
   conversación vuelve a `por_responder`. Atenderla sin escribir no cuenta: el cliente sigue
   esperando y no se cierra. Orden: lo prioritario (reclamaciones y derechos sobre
   los datos) y después quien más tiempo espera.
+- **Pantalla** (`web/src/components/whatsapp/`): lista, conversación y ficha del cliente; en el
+  móvil, una cada vez. El montón, la búsqueda y la conversación abierta van en la dirección
+  (`?monton=&id=`). En la lista, `ultimoTexto` es lo último que se han dicho el cliente y
+  Nubimio, nunca lo que anota Skyway («Derivada a una persona»). En rojo, lo prioritario y lo
+  que espera más de una hora. Mientras se está en ella, el menú se pliega. Los ajustes, en
+  `?ver=ajustes`.
 - **Recordatorio y cierre** (`bandejaTick`, solo en el servidor activo): únicamente si lo
   último es nuestro y la atiende una persona. Un recordatorio a las 20 h del último mensaje del
   cliente, dentro de las 24 h de Meta, fuera del silencio y no antes de 4 h desde la respuesta;
