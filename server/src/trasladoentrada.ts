@@ -44,6 +44,7 @@ import { cuandoActivo, siActivo } from './esperavigia';
 import { accountCurrency, customerFromWorkspace } from './routes/launch';
 import type { ProductRow, WorkspaceRow } from './types';
 import { id as newId, safeParse } from './util';
+import { volverAMirarDominio } from './vigiladominios';
 
 const DIA = 86_400_000;
 /** Lo que da Dominios.es para aceptar un .es (guía de traslados de Red.es): pasados, lo cancela. */
@@ -1083,6 +1084,8 @@ async function revisar(f: Fila, ahora: number): Promise<void> {
     const r = await incorporarDominio(ws, f.dominio, { unitCents: f.cuota_cents, moneda, referencia: f.referencia ?? '' });
     marcar(f.id, 'hecho');
     auditSystem('domain_transferred_in', `${f.dominio} (${r.registrador satisfies NombreRegistrador})`, { type: 'workspace', id: ws.id });
+    // Al cliente se le dice que su web no cambia: se comprueba ahora.
+    volverAMirarDominio(f.dominio);
     await desactivarRenovacionAutomatica(f.dominio).catch(() => undefined);
     await terminado(f, ws, r, moneda);
   } catch (e) {

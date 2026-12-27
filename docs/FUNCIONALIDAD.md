@@ -4607,8 +4607,11 @@ cubre y lo que queda fuera, está en [PANEL-PENDIENTES.md](PANEL-PENDIENTES.md).
   comprueba, por lotes de 12 y sin esperar a que terminen, el DNS (`checkDomain`,
   con la API de Cloudflare si el nombre pasa por su proxy) y el certificado que
   sirve Traefik (`sondearTlsLocal`) de cada dominio de un servicio en marcha de
-  una cuenta activa: cada 6 horas si está bien y a los 30 minutos si falló. La
-  bandeja lee solo la tabla. Avisa, tras dos comprobaciones malas seguidas, de
+  una cuenta activa: cada 6 horas si está bien y a los 30 minutos si falló, y
+  en cuanto termina el traslado de su dominio. Un DNS que parece malo se
+  confirma antes con los servidores DNS del dominio, sin caché: el resolutor
+  puede guardar hasta un día los del proveedor anterior. La bandeja lee solo la
+  tabla. Avisa, tras dos comprobaciones malas seguidas, de
   un dominio que **apuntaba aquí y ha dejado de hacerlo** (urgente), de un
   certificado al que le quedan menos de 14 días (atención; urgente a 3 o
   caducado) y de un nombre sin certificado válido (urgente si antes lo tenía;
