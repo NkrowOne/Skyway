@@ -5525,7 +5525,7 @@ clave, con las reglas de `managedenv`: una variable puesta a mano gana):
 | `GET/PUT /api/whatsapp/ajustes` | Ajustes; el `PUT` exige sesión del navegador. `token` y `appSecret` solo se escriben (cifrados); vacío los borra. |
 | `GET /api/whatsapp/meta` | Comprueba en Meta el token, el secreto, el número, el almacenamiento, los avisos y la plantilla. Solo lee y no devuelve secretos. |
 | `POST /api/whatsapp/meta/preparar` | Configura en Meta la dirección de los avisos, la suscripción de la cuenta y las plantillas `aviso_nubimio` y `respuesta_nubimio` (sesión del navegador; se puede repetir). |
-| `POST /api/whatsapp/meta/registrar` | Registra un número nuevo con su PIN de 6 cifras (sesión del navegador). Fija antes el almacenamiento en Alemania y, si Meta no lo confirma, no registra. Un número ya registrado no se toca. |
+| `POST /api/whatsapp/meta/registrar` | Registra un número nuevo con su PIN de 6 cifras (sesión del navegador). Fija antes el almacenamiento en Alemania y, si Meta no lo confirma, no registra. Un número ya registrado no se toca; uno retirado (`DISCONNECTED`) se puede registrar otra vez. Si tenía otro PIN, se cambia por el escrito. |
 | `POST /api/whatsapp/meta/retirar` | Retira el número de Meta para volver a la aplicación del móvil (sesión del navegador). El asistente deja de atender al momento; el número y su historial siguen en Meta. |
 | `PUT /api/whatsapp/pin` | PIN de la administración (sesión del navegador). |
 | `POST/DELETE /api/whatsapp/clave` | Emite (o renueva) y revoca la clave `skw_` (sesión del navegador; `409 sin_servicio` sin servicio del bot). |
