@@ -26,7 +26,14 @@ export interface ParteDeCuenta {
 export function cerrarTramo(waId: string, workspaceId: string, ahora: number): number {
   const conv = negocioGet<{ id: string }>('SELECT id FROM whatsapp_conversations WHERE wa_id = ?', waId);
   if (!conv) return ahora;
-  const ultimo = negocioGet<{ at: number | null }>('SELECT MAX(created_at) AS at FROM whatsapp_messages WHERE conversation_id = ?', conv.id)?.at ?? 0;
+  // También lo que está en cola: con el mismo milisegundo, no se eliminaría al suprimir la cuenta.
+  const ultimo =
+    negocioGet<{ at: number | null }>(
+      `SELECT MAX(at) AS at FROM (
+         SELECT MAX(created_at) AS at FROM whatsapp_messages WHERE conversation_id = ?
+         UNION ALL SELECT MAX(created_at) FROM whatsapp_salida WHERE conversation_id = ? OR wa_id = ?)`,
+      conv.id, conv.id, waId,
+    )?.at ?? 0;
   const hasta = Math.max(ahora, ultimo + 1);
   negocioRun(
     `INSERT INTO whatsapp_tramos (id, conversation_id, workspace_id, desde, hasta)

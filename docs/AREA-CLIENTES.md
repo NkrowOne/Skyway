@@ -328,7 +328,13 @@ Su alojamiento, sus dominios y sus claves de alojamiento (`routes/portalcontrol.
     ni cifras largas (`sinDatosReservados`). Solo lo ve la administración.
   - Si al solicitarlo no se sabe del código, sale un correo que dice que tarda horas y que no hay que hacer nada
     (`domain_transfer_waiting`). El primero que sale lleva la cuota, desde cuándo se cobra, cómo darse de baja
-    y las condiciones aceptadas (Legal); los demás no lo repiten.
+    y las condiciones aceptadas, con la versión que aceptó (Legal); los demás no lo repiten.
+  - *Que esa confirmación llegue* (Legal, 26-12-2026: la LSSI, art. 28.1, da 24 horas). `aceptado_at` se anota cuando ha
+    salido el correo que la lleva, no al intentarlo, y lo mismo `avisado` con cada aviso. Si no sale, se repite cada hora
+    o va en el siguiente que salga, sea cual sea. A las dos horas sale aunque el registrador no conteste. Si a las 12
+    no ha salido, o la cuenta no tiene una dirección a la que escribirle, se avisa a la administración con el texto y la
+    hora límite para enviarlo a mano; si después sale, el aviso se cierra. Un traslado cancelado antes ya no la
+    necesita: el correo que lo dice añade que no se ha cobrado nada.
   - Con `comunicado` o `aceptado` sale el correo para aceptar el traslado: quién lo envía, a qué dirección
     llega, la fecha límite y los pasos. Red.es exige iniciar sesión en su panel con el identificador que
     aparece en su correo y volver después al correo para pulsar «Acepte» de nuevo (correo de nbmio.es,
