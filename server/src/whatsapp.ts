@@ -703,7 +703,7 @@ export function registrarEntrada(e: Entrada, ahora = Date.now()) {
       const plazo = bandeja.cierreAutomatico ? Math.max(VUELTA_ATENDIDA_MS, bandeja.cierreHoras * HORA) : VUELTA_ATENDIDA_MS;
       if (ahora - ultimaActividad(conv) >= (atendida ? plazo : VUELTA_SIN_ATENDER_MS)) {
         cerrarConversacion(conv.id, 'bot', ahora);
-        anotarSistema(conv, atendida ? `Vuelve al asistente tras ${plazo / HORA} horas sin mensajes.` : `Vuelve al asistente: en ${VUELTA_SIN_ATENDER_MS / HORA} horas no ha respondido ninguna persona.`, ahora);
+        anotarSistema(conv, atendida ? `Vuelve al asistente tras ${plazo / HORA} horas sin mensajes.` : `Conversación devuelta al asistente: ninguna persona ha respondido en ${VUELTA_SIN_ATENDER_MS / HORA} horas.`, ahora);
         if (!atendida) avisarAdminWhatsapp({ conversationId: conv.id, texto: `La conversación de ${quienEs(conv)} ha vuelto al asistente sin que ninguna persona haya respondido.\n\n${CITAR}` });
       }
     }
@@ -761,7 +761,7 @@ export function textoDerivada(conv: ConversacionRow, motivo: string, resumen: st
   if (resumen) partes.push(`*Resumen:* ${resumen}`);
   else {
     const escritos = historialDe(conv.wa_id, '', ahora).filter((m) => m.escrito).map((m) => m.texto);
-    if (escritos.some((t) => motivoReservado(t, ws))) partes.push('Es una consulta reservada y no lleva resumen. Consúltala en la conversación.');
+    if (escritos.some((t) => motivoReservado(t, ws))) partes.push('Consulta reservada, sin resumen. Revísala en la conversación.');
     else if (escritos.length) partes.push(['*Sus últimos mensajes:*', ...escritos.slice(-ULTIMOS_EN_AVISO).map((t) => `«${t.length > MAX_ULTIMO ? `${t.slice(0, MAX_ULTIMO - 1)}…` : t}»`)].join('\n'));
   }
   return partes.join('\n\n').slice(0, MAX_AVISO_DERIVADA);

@@ -582,7 +582,7 @@ describe('resumen con IA', () => {
 
     it('lo reservado no lleva ni resumen ni texto, y quien no tiene cuenta no pasa por la IA', async () => {
       await resumirParaAviso(pasa('34600000001', 'Quiero que borréis mis datos personales')!, T0 + 5000);
-      expect(avisoDe().texto).toContain('Es una consulta reservada');
+      expect(avisoDe().texto).toContain('Consulta reservada, sin resumen');
       expect(avisoDe().texto).not.toContain('borréis');
       expect(pasa('34600000008', '¿Cuánto cuesta una web para una clínica dental?')).toBeNull();
       expect(avisoDe().texto).toContain('¿Cuánto cuesta una web');
