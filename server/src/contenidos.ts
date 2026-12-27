@@ -120,7 +120,7 @@ export async function subirContenidos(alta: AltaRow, e: EnvioContenidos): Promis
     // Las medidas salen de la cabecera: se rechaza sin abrir la imagen.
     const m = medidasImagen(f.datos);
     if (m && (Math.max(m.ancho, m.alto) > MAX_LADO || m.ancho * m.alto > MAX_PIXELES)) {
-      throw new ContenidoError(400, 'foto_grande', `«${nombreLimpio(f.nombre)}» tiene demasiada resolución. Reduce su tamaño y vuelve a añadirla.`);
+      throw new ContenidoError(400, 'foto_grande', `La resolución de «${nombreLimpio(f.nombre)}» es demasiado alta. Reduce su tamaño y añádela de nuevo.`);
     }
     const limpia = limpiarImagen(f.datos);
     if (!limpia) throw new ContenidoError(400, 'foto_invalida', `«${nombreLimpio(f.nombre)}» no es una fotografía JPEG, PNG o WebP válida.`);
