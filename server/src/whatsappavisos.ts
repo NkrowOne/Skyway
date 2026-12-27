@@ -16,6 +16,7 @@ import crypto from 'crypto';
 import { getSetting, negocioRun, setSetting } from './db';
 import { cifrarToken, descifrarToken } from './servers';
 import { id as newId, safeParse } from './util';
+import { esUsuario } from './whatsappidentidad';
 
 export interface Silencio {
   /** «HH:MM», hora de Madrid. */
@@ -161,8 +162,9 @@ export function normalizarTelefono(texto: string | null | undefined): string | n
   return digitos;
 }
 
-/** «+34 ··· ·· 12 34»: lo justo para reconocer el número en un correo. */
+/** «+34 ··· ·· 12 34»: lo justo para reconocer el número en un correo. De quien no lo enseña, «usuario ···1234». */
 export function telefonoEnmascarado(waId: string): string {
+  if (esUsuario(waId)) return `usuario ···${waId.slice(-4)}`;
   const prefijo = PREFIJOS.find((p) => waId.startsWith(p) && waId.length - p.length >= 6) ?? '';
   const resto = waId.slice(prefijo.length);
   return `${prefijo ? `+${prefijo} ` : '+'}··· ·· ${resto.slice(-4, -2)} ${resto.slice(-2)}`;

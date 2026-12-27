@@ -55,6 +55,11 @@ export const RAM_MINIMA_MB = 64;
 export const CPU_POR_DEFECTO = 0.5;
 export const RAM_POR_DEFECTO_MB = 512;
 /**
+ * MySQL no llega a arrancar con menos: el núcleo lo detiene mientras crea sus ficheros y la base queda
+ * a medias, sin sus usuarios, y ya no sirve aunque luego se amplíe el límite.
+ */
+export const RAM_MINIMA_MYSQL_MB = 512;
+/**
  * Margen de RAM sobre el uso actual: un límite por debajo de `uso × 1,25` deja
  * al servicio a un pico de que el kernel lo mate (OOM).
  */
@@ -415,7 +420,8 @@ export function guardaAlta(projectId: string, type: ServiceType, cfg: ServiceCon
       throw new TopeError(`El servicio pide ${fmt(c.memoryMb * reps)} MB de RAM y a la cuenta le quedan ${fmt(Math.max(0, memLibre))} MB: ${SIN_CUOTA}.`);
     }
   } else {
-    const mem = limitePorDefecto(memLibre, reps, huecos, RAM_POR_DEFECTO_MB, RAM_MINIMA_MB, Math.floor);
+    const minimo = type === 'database' && (c as { template?: string }).template === 'mysql' ? RAM_MINIMA_MYSQL_MB : RAM_MINIMA_MB;
+    const mem = limitePorDefecto(memLibre, reps, huecos, RAM_POR_DEFECTO_MB, minimo, Math.floor);
     if (mem == null) throw new TopeError(`No se puede crear el servicio: a la cuenta le quedan ${fmt(Math.max(0, memLibre))} MB de RAM y ${SIN_CUOTA}.`);
     c.memoryMb = mem;
     auto.memory = true;

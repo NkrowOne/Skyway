@@ -30,13 +30,17 @@ import {
   cerrarConversacion,
   claveAvisoPeticion,
   contarIntentos,
+  enVentana,
   esNumeroAdmin,
+  exigirPlantilla,
   fichaComun,
   getConversacion,
   registrarIntento,
   vistaConversacion,
 } from './whatsapp';
+import { CLAVES_PLANTILLA, PLANTILLAS_MENSAJE, PlantillaMensaje, textoPlantilla } from './whatsappplantillas';
 import { encolarSalida, finDelSilencio, leerAjustesWhatsapp, telefonoLegible, type Silencio } from './whatsappavisos';
+import { sinTelefono, usuarioDe } from './whatsappidentidad';
 import { leerAjustesBandeja, type AjustesBandeja } from './whatsappbandejaajustes';
 import { nombreDeNegocio } from './whatsappnegocios';
 import { motivoReservado, retirarDatos } from './whatsappprivacidad';
@@ -299,7 +303,7 @@ const llano = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').
 
 function coincide(f: Fila, busca: string): boolean {
   const ws = f.workspace_id ? getWorkspace(f.workspace_id) : undefined;
-  const pajar = llano([f.nombre_perfil, nombreDeNegocio(f.negocio_slug), ws?.name, ws?.client_code, ws?.contact_name, f.motivo, f.tema, ...etiquetasDe(f)].filter(Boolean).join(' '));
+  const pajar = llano([f.nombre_perfil, usuarioDe(f.wa_id)?.nombre, nombreDeNegocio(f.negocio_slug), ws?.name, ws?.client_code, ws?.contact_name, f.motivo, f.tema, ...etiquetasDe(f)].filter(Boolean).join(' '));
   const cifras = busca.replace(/[\s+().-]/g, '');
   return llano(busca).split(/\s+/).filter(Boolean).every((p) => pajar.includes(p)) || (/^\d{4,}$/.test(cifras) && f.wa_id.includes(cifras));
 }
@@ -390,7 +394,7 @@ export function detalleBandeja(id: string, ahora = Date.now()) {
 /** Quién es: su teléfono y, si es cliente, su ficha. Aparte del detalle porque pregunta a Mailway. */
 export async function fichaBandeja(id: string) {
   const f = exigirFila(id);
-  return { telefono: telefonoLegible(f.wa_id), nombrePerfil: f.nombre_perfil, desde: f.created_at, cuentaId: f.workspace_id, ficha: f.workspace_id ? await fichaComun(f.workspace_id) : null };
+  return { telefono: sinTelefono(f.wa_id) ?? telefonoLegible(f.wa_id), nombrePerfil: f.nombre_perfil, desde: f.created_at, cuentaId: f.workspace_id, ficha: f.workspace_id ? await fichaComun(f.workspace_id) : null };
 }
 
 // ---------- acciones de una persona ----------
@@ -453,19 +457,6 @@ export function borrarNota(id: string, notaId: string): void {
 
 // ---------- escribir primero ----------
 
-/**
- * Lista cerrada: son avisos de un servicio, sin ofertas (condición de Meta para
- * esta plantilla y de Legal). El texto lo escribe Skyway y va en una sola línea,
- * dentro de la plantilla `aviso_nubimio`.
- */
-export const PLANTILLAS_MENSAJE = {
-  novedades: { titulo: 'Novedades de una consulta', texto: 'Tenemos novedades sobre tu consulta. Responde a este mensaje y te las indicamos.' },
-  falta_dato: { titulo: 'Falta un dato', texto: 'Necesitamos un dato para continuar con tu solicitud. Responde a este mensaje y te indicamos cuál es.' },
-  trabajo_terminado: { titulo: 'Trabajo terminado', texto: 'Hemos terminado el cambio que solicitaste. Revísalo e indícanos si todo es correcto.' },
-} as const;
-export type PlantillaMensaje = keyof typeof PLANTILLAS_MENSAJE;
-export const CLAVES_PLANTILLA = Object.keys(PLANTILLAS_MENSAJE) as [PlantillaMensaje, ...PlantillaMensaje[]];
-
 const INTENTO_NUEVO = 'mensaje_nuevo';
 const quedanHoy = (ahora: number): number => Math.max(0, MENSAJES_NUEVOS_AL_DIA - contarIntentos(INTENTO_NUEVO, 'todos', ahora - DIA));
 
@@ -482,7 +473,7 @@ export function destinatarios(buscar: string, ahora = Date.now()) {
   const filas = negocioAll<Fila>(`SELECT ${CAMPOS} WHERE c.workspace_id IS NOT NULL ORDER BY COALESCE(c.last_message_at, c.created_at) DESC LIMIT ?`, MAX_LEIDAS).filter((f) => !esNumeroAdmin(f.wa_id) && (!buscar || coincide(f, buscar)));
   return {
     destinatarios: filas.slice(0, 20).map((f) => ({ ...vistaConversacion(f), impedimento: impedimento(f, ahora) })),
-    plantillas: Object.entries(PLANTILLAS_MENSAJE).map(([clave, p]) => ({ clave, ...p })),
+    plantillas: CLAVES_PLANTILLA.map((clave) => ({ clave, titulo: PLANTILLAS_MENSAJE[clave].titulo, texto: textoPlantilla(clave, '[nombre del negocio]') })),
     quedanHoy: quedanHoy(ahora),
   };
 }
@@ -500,10 +491,11 @@ export function escribirPrimero(m: { conversacionId: string; plantilla: Plantill
     if (!leerAjustesWhatsapp().activo) throw new WhatsappError(409, 'whatsapp_apagado', 'El WhatsApp no está activo.');
     const no = impedimento(f, ahora);
     if (no) throw new WhatsappError(409, 'sin_permiso', no);
+    if (!enVentana(f, ahora)) exigirPlantilla(PLANTILLAS_MENSAJE[m.plantilla].nombre);
     if (quedanHoy(ahora) === 0) throw new WhatsappError(429, 'tope_mensajes', `Se ha alcanzado el máximo de ${MENSAJES_NUEVOS_AL_DIA} mensajes nuevos al día.`);
     registrarIntento(INTENTO_NUEVO, 'todos', ahora);
     registrarIntento(INTENTO_NUEVO, f.id, ahora);
-    encolarSalida({ waId: f.wa_id, texto: PLANTILLAS_MENSAJE[m.plantilla].texto, tipo: 'aviso_cliente', conversationId: f.id }, clave, ahora);
+    encolarSalida({ waId: f.wa_id, texto: textoPlantilla(m.plantilla, getWorkspace(f.workspace_id!)?.name || 'tu negocio'), tipo: 'aviso_cliente', conversationId: f.id }, clave, ahora);
     // Lo que conteste lo atiende el equipo, que es quien ha escrito, aunque tarde.
     if (f.estado !== 'persona') negocioRun("UPDATE whatsapp_conversations SET estado = 'persona', motivo = NULL, derivada_at = NULL, persona_fija = 1, updated_at = ? WHERE id = ?", ahora, f.id);
     anotar(f.id, { atendida_at: ahora });

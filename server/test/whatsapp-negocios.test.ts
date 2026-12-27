@@ -14,6 +14,7 @@ vi.mock('../src/brandmail', async (importOriginal) => ({
 import { createWorkspaceRow, getCaptacionOportunidad, getWorkspace, guardarCaptacionOportunidad, cambiarEstadoCaptacion, initDb, negocioAll, negocioRun, updateWorkspace } from '../src/db';
 import { cerrarConversacion, derivar, getConversacion, marcarSalida, registrarEntrada, responderACliente, tomarSalida, verificarNumero, vistaConversacion, volverAlAsistente } from '../src/whatsapp';
 import { AJUSTES_POR_DEFECTO, guardarAjustesWhatsapp } from '../src/whatsappavisos';
+import { plantillasAprobadas } from './plantillaswhatsapp';
 
 const ADMIN = '34699000111';
 const HORA = 3_600_000;
@@ -222,6 +223,8 @@ describe('fuera de las 24 horas', () => {
   it('la respuesta va en su plantilla y sin saltos de línea; una demasiado larga no se corta', () => {
     const { conversacion } = escribe('34616000001', 'Hola');
     const luego = T0 + 30 * HORA;
+    expect(() => responderACliente(conversacion.id, 'Ya está', luego)).toThrow('Meta todavía no ha aprobado');
+    plantillasAprobadas();
     responderACliente(conversacion.id, 'Hola:\n\nYa está.\t    Un saludo', luego);
     const [m] = tomarSalida(5, luego, true);
     expect(m.plantilla).toEqual({ nombre: 'respuesta_nubimio', idioma: 'es', variables: ['Hola: · Ya está. Un saludo'] });

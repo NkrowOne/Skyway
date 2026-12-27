@@ -49,6 +49,7 @@ import { itemParaPortal, workspaceTimeline, TIMELINE_MAX_LIMIT } from './timelin
 import { GitConfig, ImageConfig, ProjectRow, ServiceRow, WorkspaceRow } from './types';
 import { esWebDeRepositorio, esWebSubida } from './webestatica';
 import { ParteDeCuenta, mensajesDeParte, partesDeCuenta } from './whatsapptramos';
+import { usuarioDe } from './whatsappidentidad';
 import { ArchivoParaZip, escribirZip } from './zip';
 import { id as newId, safeParse } from './util';
 import { WhatsappError } from './whatsapp';
@@ -448,7 +449,7 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
     ...deLaBandeja(p, ws.id),
   }));
   yield json('whatsapp.json', {
-    numeros: numeros.map((n) => ({ numero: n.wa_id, verificadoPor: n.method, verificado: n.verified_at })),
+    numeros: numeros.map((n) => ({ numero: n.wa_id, verificadoPor: n.method, verificado: n.verified_at, usuario: usuarioDe(n.wa_id) })),
     conversaciones,
   });
   for (const a of recibidos) {

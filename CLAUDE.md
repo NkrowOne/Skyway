@@ -307,7 +307,8 @@ identificador nuevo se apunta en `SEGMENTOS`.
 - **WhatsApp** (`whatsappauth.ts`, `whatsapp.ts`, `routes/whatsapp.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.13): la clave `skw_` del
   bot solo abre `RUTAS_WHATSAPP`. Ningún cuerpo del bot lleva el id de la
-  cuenta: sale del `waId` verificado. Toda acción con dinero o buzón se guarda
+  cuenta: sale del `waId` verificado, que puede ser un identificador sin teléfono
+  (`whatsappidentidad.ts`). Toda acción con dinero o buzón se guarda
   en el servidor con un id de un solo uso (10 min) y comprueba la pertenencia
   antes de llamar a Mailway. Lo que se ofrece para contratar está en
   `whatsappservicios.ts`, siempre con el precio del catálogo. A un negocio que contesta a
@@ -317,7 +318,8 @@ identificador nuevo se apunta en `SEGMENTOS`.
 - **Bandeja de WhatsApp** (`whatsappbandeja.ts`, `routes/whatsappbandeja.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.13): solo con la sesión de una persona;
   nunca la abras a un token, a `RUTAS_GESTION` ni a `RUTAS_AGENTES`. A quién no se le envía el
-  recordatorio, su texto y los de `PLANTILLAS_MENSAJE` son de Legal.
+  recordatorio, su texto y los de `PLANTILLAS_MENSAJE` son de Legal. Pasadas 24 horas solo sale una
+  plantilla que Meta tenga hoy como de servicio (`plantillaUtil`): su texto va cerrado, y uno nuevo es otro nombre.
   Los archivos que llegan (`whatsapparchivos.ts`) se admiten por su contenido, caducan a los 30 días y
   nunca van a la IA: un formato, un servidor de Meta o un tope nuevo pasa por Ciberseguridad.
 - **Contrato de encargo** (`legal.ts`, `routes/legal.ts`,
