@@ -59,17 +59,23 @@ export function usaServidores(actuales: string[], nuestros: string[]): boolean {
   return actuales.length > 0 && actuales.every((n) => deAqui.includes(n));
 }
 
-/** ¿Tiene DNSSEC en el registro? Con él puesto, al cambiar los servidores DNS el dominio dejaría de responder. */
-export async function tieneDnssec(dominio: string): Promise<boolean> {
+/** `cd`: sin validar la firma, para que conteste también cuando está mal puesta. */
+async function hayRegistroDnssec(dominio: string, tipo: 'DS' | 'DNSKEY'): Promise<boolean> {
   try {
-    const r = await fetch(`https://cloudflare-dns.com/dns-query?${new URLSearchParams({ name: dominio, type: 'DS' })}`, { headers: { Accept: 'application/dns-json' }, signal: AbortSignal.timeout(10_000) });
+    const r = await fetch(`https://cloudflare-dns.com/dns-query?${new URLSearchParams({ name: dominio, type: tipo, ...(tipo === 'DNSKEY' ? { cd: '1' } : {}) })}`, { headers: { Accept: 'application/dns-json' }, signal: AbortSignal.timeout(10_000) });
     const c = (await r.json()) as { Status?: unknown; Answer?: { type?: unknown }[] };
     if (!r.ok || (c.Status !== 0 && c.Status !== 3)) throw new Error('sin respuesta');
-    return (c.Answer ?? []).some((x) => x.type === 43);
+    return (c.Answer ?? []).some((x) => x.type === (tipo === 'DS' ? 43 : 48));
   } catch {
     throw new DnsPropioError('No se ha podido comprobar si el dominio tiene DNSSEC.');
   }
 }
+
+/** ¿Tiene DNSSEC en el registro? Con él puesto, al cambiar los servidores DNS el dominio dejaría de responder. */
+export const tieneDnssec = (dominio: string): Promise<boolean> => hayRegistroDnssec(dominio, 'DS');
+
+/** ¿Sus servidores DNS siguen firmando? Quien recuerde el DNSSEC recién retirado solo acepta respuestas firmadas. */
+export const sigueFirmado = (dominio: string): Promise<boolean> => hayRegistroDnssec(dominio, 'DNSKEY');
 
 export interface RegistroCopiado {
   tipo: 'A' | 'AAAA' | 'CNAME' | 'MX' | 'TXT' | 'SRV';

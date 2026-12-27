@@ -410,7 +410,7 @@ function recogerTraslados(ahora: number): { items: Borrador[]; lleno: boolean } 
         tipo: 'traslado_dominio',
         grupo: 'servicios',
         gravedad: 'atencion',
-        titulo: com ? `${porCobro ? 'Traslado con el pago devuelto o reclamado' : 'Traslado por autorizar'}: ${com.dominio} · ${f.customer_name}` : `Traslado de dominio por hacer: ${f.number} · ${f.customer_name}`,
+        titulo: com ? `${porCobro ? 'Traslado con el pago por revisar' : 'Traslado por autorizar'}: ${com.dominio} · ${f.customer_name}` : `Traslado de dominio por hacer: ${f.number} · ${f.customer_name}`,
         detalle: porCobro
           ? 'El cliente no puede escribir el código. Si el traslado no sigue adelante, ciérralo en «Área de clientes → Gestiones disponibles para el cliente», en «Traslados de dominios .com».'
           : com

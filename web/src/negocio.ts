@@ -337,7 +337,7 @@ export const TRASLADO_COM = {
   por_autorizar: { label: 'Por autorizar', tone: 'warn' },
   codigo: { label: 'Falta el código del cliente', tone: 'info' },
   devuelto: { label: 'Pago devuelto', tone: 'warn' },
-  en_duda: { label: 'Pago devuelto en parte o reclamado', tone: 'warn' },
+  en_duda: { label: 'Pago por revisar', tone: 'warn' },
   solicitado: { label: 'Solicitado a Cloudflare', tone: 'info' },
 } satisfies Record<string, { label: string; tone: Tone }>;
 

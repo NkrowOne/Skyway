@@ -12,7 +12,7 @@ const CODIGO = 'Codigo-Muy$ecreto-1';
 const NUESTROS = ['ada.ns.cloudflare.com', 'bob.ns.cloudflare.com'];
 const SUYOS = ['ns1.dinahosting.com', 'ns2.dinahosting.com'];
 
-const falso = vi.hoisted(() => ({ correos: [] as any[], avisos: [] as any[], sinCorreo: false, ns: [] as string[] | null, nsDe: {} as Record<string, string[]>, dnssecEnMemoria: false, registros: [] as any[], ocultos: {} as Record<string, any[]>, ilegible: false, lecturas: 0 }));
+const falso = vi.hoisted(() => ({ correos: [] as any[], avisos: [] as any[], sinCorreo: false, ns: [] as string[] | null, nsDe: {} as Record<string, string[]>, dnssecEnMemoria: false, firmado: false, registros: [] as any[], ocultos: {} as Record<string, any[]>, ilegible: false, lecturas: 0 }));
 vi.mock('../src/dnspropio', async (o) => {
   const real = await o<typeof import('../src/dnspropio')>();
   return {
@@ -20,6 +20,7 @@ vi.mock('../src/dnspropio', async (o) => {
     leerServidores: async (d: string) => falso.nsDe[d] ?? falso.ns,
     servidoresActuales: async (d: string) => falso.nsDe[d] ?? falso.ns ?? [],
     tieneDnssec: async () => falso.dnssecEnMemoria,
+    sigueFirmado: async () => falso.firmado,
     // Los `ocultos` solo se encuentran si se pregunta por su nombre.
     leerRegistros: async (_d: string, otros: string[] = []) => {
       falso.lecturas += 1;
@@ -40,7 +41,7 @@ import { buildApp } from '../src/app';
 import { getPortalSettings, savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
 import { registrarCobroRetirado } from '../src/cobroretirado';
-import { apuntarStripeCobro, closeDb, createInvoice, createProduct, createUser, createWorkspaceRow, initDb, listAudit, listSubscriptions, negocioAll, negocioGet, negocioRun, updateInvoice, updateProduct, updateWorkspace } from '../src/db';
+import { apuntarStripeCobro, closeDb, createInvoice, createProduct, createUser, createWorkspaceRow, deleteInvoice, initDb, listAudit, listSubscriptions, negocioAll, negocioGet, negocioRun, updateInvoice, updateProduct, updateWorkspace } from '../src/db';
 import { getDocumentosLegales, guardarDocumentoLegal, registrarAceptacionesLegales } from '../src/legal';
 import { listarPendientes } from '../src/pendientes';
 import { guardarAjustesRegistrador } from '../src/registrador';
@@ -69,10 +70,10 @@ const cf = {
   alComprobar: null as (() => void) | null,
 };
 let rdap: Record<string, unknown> = {};
-const registro = (o: { alta?: number; caduca?: number; estados?: string[]; dnssec?: boolean; registrador?: string } = {}) => ({
+const registro = (o: { alta?: number; caduca?: number; estados?: string[]; dnssec?: boolean; registrador?: string; cambiado?: number } = {}) => ({
   status: o.estados ?? ['active'],
   entities: [{ roles: ['registrar'], publicIds: [{ identifier: o.registrador ?? '1262' }] }],
-  events: [{ eventAction: 'registration', eventDate: `${fecha(o.alta ?? -400)}T00:00:00Z` }, { eventAction: 'expiration', eventDate: `${fecha(o.caduca ?? 200)}T00:00:00Z` }],
+  events: [{ eventAction: 'registration', eventDate: `${fecha(o.alta ?? -400)}T00:00:00Z` }, { eventAction: 'expiration', eventDate: `${fecha(o.caduca ?? 200)}T00:00:00Z` }, ...(o.cambiado === undefined ? [] : [{ eventAction: 'last changed', eventDate: new Date(o.cambiado).toISOString() }])],
   nameservers: (falso.ns ?? []).map((ldhName) => ({ ldhName })),
   secureDNS: { delegationSigned: o.dnssec ?? false },
 });
@@ -202,7 +203,7 @@ afterAll(async () => {
 });
 beforeEach(() => {
   for (const t of ['traslados_dns', 'traslados_preparados', 'traslados_entrada']) negocioRun(`DELETE FROM ${t}`);
-  Object.assign(falso, { correos: [], avisos: [], sinCorreo: false, ns: SUYOS, nsDe: {}, dnssecEnMemoria: false, ilegible: false, lecturas: 0, ocultos: {}, registros: [{ tipo: 'A', nombre: 'x.com', valor: '192.0.2.10' }, { tipo: 'MX', nombre: 'x.com', valor: 'mx.dinahosting.com', prioridad: 10 }] });
+  Object.assign(falso, { correos: [], avisos: [], sinCorreo: false, ns: SUYOS, nsDe: {}, dnssecEnMemoria: false, firmado: false, ilegible: false, lecturas: 0, ocultos: {}, registros: [{ tipo: 'A', nombre: 'x.com', valor: '192.0.2.10' }, { tipo: 'MX', nombre: 'x.com', valor: 'mx.dinahosting.com', prioridad: 10 }] });
   Object.assign(cf, { zonas: new Map(), comprobaciones: [], solicitudes: [], motivos: [], buenos: [CODIGO], precio: '8.57', estado: null, registrado: null, fallo: '', caida: false, zonaRechazada: false, alComprobar: null });
   rdap = registro();
   savePortalSettings({ publicUrl: 'https://nubimio.test', selfService: { domains: true, transfers: false, transfersCom: false }, transferDomains: [] });
@@ -375,6 +376,34 @@ describe('antes de cobrar', () => {
     if (escribe) expect((await preparar(c, 'antesde.com')).json.preparado.com.dnssec).toBe('quitando');
     expect((await servidores(c, 'antesde.com')).json.preparado.com).toMatchObject({ dnssec: 'quitando', nameServers: [] });
     expect(cf.zonas.size).toBe(0);
+  });
+
+  it('si lo retiró antes de escribir aquí el dominio, se espera un día desde ese cambio', async () => {
+    const c = cuenta();
+    const cambiado = Date.now() - 5 * HORA;
+    rdap = registro({ cambiado });
+    falso.firmado = true;
+    await preparar(c, 'recien.com');
+    const p = (await servidores(c, 'recien.com')).json.preparado.com;
+    expect(p).toMatchObject({ dnssec: 'quitando', nameServers: [] });
+    expect(Date.parse(p.dnssecHasta) - cambiado).toBe(DAY);
+    expect(cf.zonas.size).toBe(0);
+    // Pasado el día se le escribe, y los servidores que se le dan ya no se retiran por firmar todavía los suyos.
+    await trasladosEntradaTick(cambiado + 25 * HORA, true);
+    expect(JSON.parse(dns('recien.com').servidores).nameServers).toEqual(NUESTROS);
+    rdap = registro({ cambiado: Date.now() });
+    expect((await servidores(c, 'recien.com')).json.preparado.com).toMatchObject({ dnssec: null, nameServers: NUESTROS });
+  });
+
+  it.each([
+    ['el registro ha cambiado, pero sus servidores no firman', HORA, false],
+    ['sus servidores firman, y el registro lleva más de un día igual', 25 * HORA, true],
+  ])('no se le hace esperar si %s', async (_n, hace, firmado) => {
+    const c = cuenta();
+    rdap = registro({ cambiado: Date.now() - hace });
+    falso.firmado = firmado;
+    await preparar(c, 'directo.com');
+    expect((await servidores(c, 'directo.com')).json.preparado.com).toMatchObject({ dnssec: null, nameServers: NUESTROS });
   });
 
   it('cuando DNSSEC deja de verse y él ya no está, se le escribe para que siga, una vez', async () => {
@@ -849,6 +878,7 @@ describe('el pago, antes de cada envío del código', () => {
     ['reclamado al banco', (x) => disputa(x), 'transfer_review', 'en_curso', 'revision'],
     ['reclamado y perdido', (x) => (disputa(x), disputa(x, 'lost')), 'transfer_review', 'en_curso', 'revision'],
     ['retirado por el banco: la factura vuelve a deberse', (x) => registrarCobroRetirado(x.inv.id, { motivo: 'reclamacion', importeCents: TOTAL, dia: new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Madrid' }) }, String), 'transfer_unpaid', 'por_pagar', 'presupuesto'],
+    ['pagado a mano, con el borrador de su factura eliminado', (x) => deleteInvoice(x.inv.id), 'transfer_review', 'en_curso', 'revision'],
     ['sin cobrar', (x) => updateInvoice(x.inv.id, { status: 'issued', paid_at: null }), 'transfer_unpaid', 'por_pagar', 'presupuesto'],
   ];
   it.each(casos.flatMap(([n, pasa, code, estado, paso]) => [false, true].map((otro) => [n, otro ? 'con otro código' : 'con el primer código', pasa, code, estado, paso, otro] as const)))('%s, %s: no se solicita', async (_n, _m, pasa, code, estado, paso, otro) => {
@@ -862,7 +892,7 @@ describe('el pago, antes de cada envío del código', () => {
     expect(cf.solicitudes).toEqual([]);
     const v = await suyo(x.c);
     expect([v.estado, v.com?.paso]).toEqual([estado, paso]);
-    expect((await porHacer(x.c)).map((p) => p.split(':')[0])).toEqual(code === 'transfer_review' || estado === 'cancelado' ? ['Traslado con el pago devuelto o reclamado'] : []);
+    expect((await porHacer(x.c)).map((p) => p.split(':')[0])).toEqual(code === 'transfer_review' || estado === 'cancelado' ? ['Traslado con el pago por revisar'] : []);
   });
 
   it.each([['con el primer código', false], ['con otro código', true]])('pagado, o con la reclamación ganada, se solicita: %s', async (_n, otro) => {

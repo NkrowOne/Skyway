@@ -277,6 +277,8 @@ export function cobroDelTraslado(quoteId: string): EstadoCobro {
   const q = getQuote(quoteId);
   if (!q || q.status !== 'accepted') return 'sin_cobrar';
   const factura = q.deposit_invoice_id ? getInvoice(q.deposit_invoice_id) : undefined;
+  // Pagado, y se ha eliminado el borrador de su factura: ya no consta en ningún sitio si el dinero se devuelve.
+  if (q.deposit_invoice_id && !factura && q.paid_at !== null) return 'en_duda';
   if (factura && factura.status !== 'draft') return estadoDelCobro(factura);
   return q.paid_at !== null || (JSON.parse(q.lines) as { unitCents: number }[]).every((l) => l.unitCents === 0) ? 'firme' : 'sin_cobrar';
 }

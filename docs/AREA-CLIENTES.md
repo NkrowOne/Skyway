@@ -358,7 +358,8 @@ Su alojamiento, sus dominios y sus claves de alojamiento (`routes/portalcontrol.
   - *El DNS* (`POST …/traslados/servidores`). `com` es `{ dnssec, dnssecHasta, nameServers, copiados, revisada, cambio }`.
     Con DNSSEC (`activo`, o `quitando` hasta un día después de que salga del registro, `dnssecHasta`) no se le dan los
     servidores: quien aún lo recuerde dejaría de ver su dominio al cambiarlos. Tampoco se envía nada a Cloudflare antes
-    de ese día. Sin él, se crea la zona, se copian sus registros y salen los dos `nameServers` y lo `copiados`.
+    de ese día. Si lo retiró antes de escribir aquí el dominio, se nota en que el registro ha cambiado hace menos de un día
+    y sus servidores siguen firmando: el día se cuenta desde ese cambio. Sin él, se crea la zona, se copian sus registros y salen los dos `nameServers` y lo `copiados`.
   - *La copia de sus registros*. El DNS de otra empresa no se puede leer entero, solo preguntar por nombres conocidos.
     Por eso la web enseña lo `copiados` antes que los servidores y el cliente la confirma (`revisada`); si le falta
     alguno, escribe su nombre (`nombre`), se busca y se añade, y los repasos lo siguen preguntando (20 como máximo).
@@ -376,7 +377,7 @@ Su alojamiento, sus dominios y sus claves de alojamiento (`routes/portalcontrol.
     cuesta; solo entonces sale el presupuesto. Una web que no envía `guiado` sigue con la persona.
   - *El pago* (`estadoDelCobro`, `cobroretirado.ts`). Se mira antes de cada envío del código, también del segundo, y
     otra vez justo antes de solicitarlo. Anulado o devuelto entero, el traslado queda `cancelado` y puede solicitar otro;
-    sin cobrar, `por_pagar`; devuelto en parte, o devuelto o reclamado en Stripe, lo decide una persona (`revision`).
+    sin cobrar, `por_pagar`; devuelto en parte, o devuelto o reclamado en Stripe, lo decide una persona (`revision`), igual que con el borrador de la factura eliminado después de pagarla a mano.
     Si Nubimio gana la reclamación, continúa.
   - *Cerrarlo* (`GET /api/portal-admin/transfers` y `POST …/transfers/close`, solo con la sesión de una persona; en
     Ajustes → Área de clientes, «Traslados de dominios .com»). Le retira la autorización y su zona, si el dominio no la
