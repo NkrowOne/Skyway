@@ -45,6 +45,11 @@ const MAX_CONVERSACION = 900;
 
 const cuantas = (n: number, una: string, varias: string): string => `*${n} ${n === 1 ? una : varias}*`;
 const lineas = (filas: string[]): string[] => [...filas.slice(0, LINEAS).map((l) => `• ${l.length > MAX_LINEA ? `${l.slice(0, MAX_LINEA - 1)}…` : l}`), ...(filas.length > LINEAS ? [`Y ${filas.length - LINEAS} más.`] : [])];
+/** Primero quién, en negrita, y detrás sus datos. */
+const linea = (quien: string, ...datos: (string | number | null | undefined | false)[]): string => {
+  const resto = datos.filter(Boolean).join(', ');
+  return `*${quien}*${resto ? `: ${resto}` : ''}`;
+};
 const enlaceA = (titulo: string, ruta: string): Pick<RespuestaAdmin, 'enlace'> => {
   const base = portalPublicUrl();
   return base ? { enlace: { titulo, url: `${base.replace(/\/+$/, '')}${ruta}` } } : {};
@@ -135,8 +140,8 @@ function impagadas(ahora: number): RespuestaAdmin {
   }
   return {
     texto: [
-      `${cuantas(facturas.length, 'factura', 'facturas')} por cobrar: *${euros(facturas.reduce((s, f) => s + f.cents, 0))}*. ${vencidas ? `${vencidas} ${vencidas === 1 ? 'vencida' : 'vencidas'}.` : 'Ninguna vencida.'}`,
-      ...lineas(facturas.map((f) => [f.factura.number ?? '', getWorkspace(f.factura.workspace_id)?.name ?? '', euros(f.cents), Number.isFinite(f.vence) ? `${f.vencida ? 'venció' : 'vence'} el ${fechaLarga(f.vence)}` : ''].filter(Boolean).join(' · '))),
+      `${cuantas(facturas.length, 'factura', 'facturas')} por cobrar: *${euros(facturas.reduce((s, f) => s + f.cents, 0))}*. ${vencidas ? `Vencidas: ${vencidas}.` : 'Ninguna vencida.'}`,
+      ...lineas(facturas.map((f) => linea(getWorkspace(f.factura.workspace_id)?.name ?? f.factura.number ?? 'Factura', euros(f.cents), Number.isFinite(f.vence) && `${f.vencida ? 'venció' : 'vence'} el ${fechaLarga(f.vence)}`))),
       '',
       'Elige un cliente para ver su ficha.',
     ].join('\n'),
@@ -155,7 +160,7 @@ function presupuestos(ahora: number): RespuestaAdmin {
   return {
     texto: [
       `${cuantas(enviados.length, 'presupuesto espera', 'presupuestos esperan')} la respuesta del cliente:`,
-      ...lineas(enviados.map((q) => [q.number, q.workspaceName ?? q.customerName, importe(q), q.validUntil && q.validUntil < ahora ? 'caducado' : q.viewedAt ? 'lo ha abierto' : 'sin abrir'].filter(Boolean).join(' · '))),
+      ...lineas(enviados.map((q) => linea(q.workspaceName ?? q.customerName, importe(q), q.validUntil && q.validUntil < ahora ? 'caducado' : q.viewedAt ? 'lo ha abierto' : 'sin abrir'))),
     ].join('\n'),
     ...enlaceA('Ver presupuestos', '/panel/presupuestos'),
   };
@@ -167,7 +172,7 @@ function solicitudes(): RespuestaAdmin {
   return {
     texto: [
       `${cuantas(countNewRequests(), 'solicitud nueva', 'solicitudes nuevas')}:`,
-      ...lineas(nuevas.map((s) => [s.numero, s.workspaceName ?? (s.company || s.name), s.subject.slice(0, 80), CANAL[s.canal]].filter(Boolean).join(' · '))),
+      ...lineas(nuevas.map((s) => linea(s.workspaceName ?? (s.company || s.name), s.subject.slice(0, 60), CANAL[s.canal]))),
     ].join('\n'),
     ...enlaceA('Ver solicitudes', '/panel/solicitudes'),
   };
@@ -179,7 +184,7 @@ function altas(): RespuestaAdmin {
   return {
     texto: [
       `${cuantas(abiertas.length, 'alta', 'altas')} en curso:`,
-      ...lineas(abiertas.map((a) => [a.negocio, a.dominio, ESTADO_ALTA[a.estado] ?? a.estado.replace(/_/g, ' ')].filter(Boolean).join(' · '))),
+      ...lineas(abiertas.map((a) => linea(a.negocio, a.dominio, ESTADO_ALTA[a.estado] ?? a.estado.replace(/_/g, ' ')))),
     ].join('\n'),
     ...enlaceA('Ver altas', '/panel/altas'),
   };
