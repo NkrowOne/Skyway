@@ -135,7 +135,7 @@ export async function avisarPorAutorizar(f: Fila, ws: WorkspaceRow, yaPagado = f
     heading: yaPagado ? 'Un cliente ha pagado un traslado y espera tu autorización' : 'Un cliente quiere trasladar un .com',
     paragraphs: [
       'Cloudflare ha confirmado que se puede trasladar y su DNS ya está preparado.',
-      `**Autorízalo en Skyway, en «Área de clientes → Traslado automático de un solo dominio».** ${yaPagado ? 'Al autorizarlo' : 'Cuando lo pague'}, se le solicita el código por correo y el resto del traslado es automático.`,
+      `**Autorízalo en Skyway, en «Área de clientes → Gestiones disponibles para el cliente», en «Traslado automático de un solo dominio».** ${yaPagado ? 'Al autorizarlo' : 'Cuando lo pague'}, se le solicita el código por correo y el resto del traslado es automático.`,
     ],
     details: [{ label: 'Cuenta', value: ws.name }, { label: 'Dominio', value: f.dominio }],
     workspaceId: ws.id,

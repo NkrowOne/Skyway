@@ -407,7 +407,7 @@ function recogerTraslados(ahora: number): { items: Borrador[]; lleno: boolean } 
         gravedad: 'atencion',
         titulo: com ? `Traslado por autorizar: ${com.dominio} · ${f.customer_name}` : `Traslado de dominio por hacer: ${f.number} · ${f.customer_name}`,
         detalle: com
-          ? `Pagado ${hace(desde, ahora)}. Autorízalo en «Área de clientes → Traslado automático de un solo dominio»: al hacerlo, se le solicita el código y el traslado es automático.`
+          ? `Pagado ${hace(desde, ahora)}. Autorízalo en «Área de clientes → Gestiones disponibles para el cliente», en «Traslado automático de un solo dominio»: al hacerlo, se le solicita el código y el traslado es automático.`
           : `${f.paid_at != null || f.inv_status === 'paid' ? 'Pagado' : 'Aceptado'} ${hace(desde, ahora)}. Solicita al cliente el código de transferencia, traslada el dominio y añádelo a su cuenta: desde ese momento, Skyway cobra y renueva su cuota.`,
         cuenta: cuentaDe(f.workspace_id, f.ws_name),
         enlace: com ? '/client-area#autoservicio' : `/quotes/${f.id}`,
