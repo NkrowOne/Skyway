@@ -26,7 +26,7 @@ import { fijarLectorDiscoParaPruebas, listarPendientes, Pendiente } from '../src
 import type { SondeoTls } from '../src/redirecciones';
 import { sincronizarAlertas } from '../src/resumendiario';
 import type { ProjectRow, ServiceRow, WorkspaceRow } from '../src/types';
-import { FilaDominioVigilado, fijarSondasDominioParaPruebas, leerCertificado, leerDns, vigilarDominiosTick } from '../src/vigiladominios';
+import { FilaDominioVigilado, fijarSondasDominioParaPruebas, leerCertificado, leerDns, vigilarDominiosTick, volverAMirarDominio } from '../src/vigiladominios';
 
 const MIN = 60_000;
 const HORA = 60 * MIN;
@@ -329,4 +329,15 @@ describe('lectura de las sondas', () => {
     // Caducado es caducado también detrás del proxy.
     expect(leerCertificado(certMal('caducado'), conProxy, t).estado).toBe('mal');
   });
+});
+
+it('al terminar el traslado de un dominio se miran sus nombres en la pasada siguiente, y ninguno más', async () => {
+  const s = enMarcha('Trasladada', ['trasladado.test', 'www.trasladado.test', 'otrotrasladado.test']);
+  await pasada();
+  expect(await pasada(MIN)).toBe(0);
+  preguntados.length = 0;
+  volverAMirarDominio('trasladado.test');
+  expect(await pasada(MIN)).toBe(2);
+  expect(preguntados.sort()).toEqual(['trasladado.test', 'www.trasladado.test']);
+  setServiceStopped(s.id, true);
 });

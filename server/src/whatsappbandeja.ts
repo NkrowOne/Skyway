@@ -313,15 +313,22 @@ const MAX_LISTA = 100;
 /** Lo que se lee para buscar. Por encima, manda lo más reciente. */
 const MAX_LEIDAS = 2000;
 
-/** La lista de un montón, o de todos si se busca algo, y cuántas hay en cada uno. */
-export function listaBandeja(q: { monton?: Monton; buscar?: string; etiqueta?: string }, ahora = Date.now()) {
-  const a = leerAjustesBandeja();
-  // Las órdenes de la administración al bot no son la conversación de un cliente.
-  const { silencio, adminNumber } = leerAjustesWhatsapp();
+/** Las que atiende el equipo y cuántas hay en cada montón. Las órdenes de la administración al bot no son la conversación de un cliente. */
+function contar(adminNumber: string): { atendidas: Fila[]; recuento: Record<Monton, number> } {
   const cuantas = (estado: string) => negocioGet<{ n: number }>('SELECT COUNT(*) AS n FROM whatsapp_conversations WHERE estado = ? AND wa_id <> ?', estado, adminNumber)!.n;
   const atendidas = negocioAll<Fila>(`SELECT ${CAMPOS} WHERE c.estado = 'persona' AND c.wa_id <> ?`, adminNumber);
   const porResponder = atendidas.filter((f) => montonDe(f) === 'por_responder').length;
-  const recuento: Record<Monton, number> = { por_responder: porResponder, en_espera: atendidas.length - porResponder, asistente: cuantas('bot'), resueltas: cuantas('cerrada') };
+  return { atendidas, recuento: { por_responder: porResponder, en_espera: atendidas.length - porResponder, asistente: cuantas('bot'), resueltas: cuantas('cerrada') } };
+}
+
+/** Solo las cifras, para el panel de Nubimio: los mensajes se leen y se contestan aquí. */
+export const recuentoBandeja = (): Record<Monton, number> => contar(leerAjustesWhatsapp().adminNumber).recuento;
+
+/** La lista de un montón, o de todos si se busca algo, y cuántas hay en cada uno. */
+export function listaBandeja(q: { monton?: Monton; buscar?: string; etiqueta?: string }, ahora = Date.now()) {
+  const a = leerAjustesBandeja();
+  const { silencio, adminNumber } = leerAjustesWhatsapp();
+  const { atendidas, recuento } = contar(adminNumber);
 
   const deEstado = (estado: string) =>
     negocioAll<Fila>(`SELECT ${CAMPOS} WHERE c.estado = ? AND c.wa_id <> ? ORDER BY COALESCE(c.last_message_at, c.created_at) DESC LIMIT ?`, estado, adminNumber, q.buscar || q.etiqueta ? MAX_LEIDAS : MAX_LISTA + 1);

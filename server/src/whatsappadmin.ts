@@ -38,12 +38,13 @@ export const idConsulta = (que: Consulta, valor?: string): string => `admin:${qu
 
 /** Una lista de WhatsApp admite diez filas; una es para volver al menú. */
 const FILAS = 9;
-const LINEAS = 8;
 /** El cuerpo de un mensaje con botones admite 1.024 caracteres. */
+const LINEAS = 8;
+const MAX_LINEA = 110;
 const MAX_CONVERSACION = 900;
 
 const cuantas = (n: number, una: string, varias: string): string => `*${n} ${n === 1 ? una : varias}*`;
-const lineas = (filas: string[]): string[] => [...filas.slice(0, LINEAS).map((l) => `• ${l}`), ...(filas.length > LINEAS ? [`Y ${filas.length - LINEAS} más.`] : [])];
+const lineas = (filas: string[]): string[] => [...filas.slice(0, LINEAS).map((l) => `• ${l.length > MAX_LINEA ? `${l.slice(0, MAX_LINEA - 1)}…` : l}`), ...(filas.length > LINEAS ? [`Y ${filas.length - LINEAS} más.`] : [])];
 const enlaceA = (titulo: string, ruta: string): Pick<RespuestaAdmin, 'enlace'> => {
   const base = portalPublicUrl();
   return base ? { enlace: { titulo, url: `${base.replace(/\/+$/, '')}${ruta}` } } : {};

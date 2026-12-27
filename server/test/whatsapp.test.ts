@@ -636,6 +636,9 @@ describe('derivación, cola de salida y PIN', () => {
     const b = await call('GET', '/api/whatsapp/conversaciones', sesion());
     expect(b.json.conversaciones[0].estado).toBe('persona');
     expect(b.json.pendientes).toBe(1);
+    // Lo mismo que cuenta la bandeja, que no incluye el número de la administración.
+    expect(b.json.recuento).toEqual((await call('GET', '/api/whatsapp/bandeja', sesion())).json.recuento);
+    expect(b.json.recuento.por_responder).toBe(1);
   });
 
   it('el PIN: solo el número de Eduardo, y la consulta lo exige salvo «pendientes»', async () => {

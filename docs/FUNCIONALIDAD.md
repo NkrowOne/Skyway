@@ -4607,8 +4607,11 @@ cubre y lo que queda fuera, está en [PANEL-PENDIENTES.md](PANEL-PENDIENTES.md).
   comprueba, por lotes de 12 y sin esperar a que terminen, el DNS (`checkDomain`,
   con la API de Cloudflare si el nombre pasa por su proxy) y el certificado que
   sirve Traefik (`sondearTlsLocal`) de cada dominio de un servicio en marcha de
-  una cuenta activa: cada 6 horas si está bien y a los 30 minutos si falló. La
-  bandeja lee solo la tabla. Avisa, tras dos comprobaciones malas seguidas, de
+  una cuenta activa: cada 6 horas si está bien y a los 30 minutos si falló, y
+  en cuanto termina el traslado de su dominio. Un DNS que parece malo se
+  confirma antes con los servidores DNS del dominio, sin caché: el resolutor
+  puede guardar hasta un día los del proveedor anterior. La bandeja lee solo la
+  tabla. Avisa, tras dos comprobaciones malas seguidas, de
   un dominio que **apuntaba aquí y ha dejado de hacerlo** (urgente), de un
   certificado al que le quedan menos de 14 días (atención; urgente a 3 o
   caducado) y de un nombre sin certificado válido (urgente si antes lo tenía;
@@ -5554,7 +5557,7 @@ clave, con las reglas de `managedenv`: una variable puesta a mano gana):
 | `POST /api/whatsapp/meta/retirar` | Retira el número de Meta para volver a la aplicación del móvil (sesión del navegador). El asistente deja de atender al momento; el número y su historial siguen en Meta. |
 | `PUT /api/whatsapp/pin` | PIN de la administración (sesión del navegador). |
 | `POST/DELETE /api/whatsapp/clave` | Emite (o renueva) y revoca la clave `skw_` (sesión del navegador; `409 sin_servicio` sin servicio del bot). |
-| `GET /api/whatsapp/conversaciones[?estado=]`, `GET /:id`, `POST /:id/responder`, `POST /:id/cerrar` | Bandeja: derivadas primero. Estas cuatro están también en `RUTAS_GESTION`; con un token de API, `403 session_required`. |
+| `GET /api/whatsapp/conversaciones[?estado=]`, `GET /:id`, `POST /:id/responder`, `POST /:id/cerrar` | Bandeja: derivadas primero, con `recuento` (cuántas hay en cada montón), que es lo que enseña el panel de Nubimio. Estas cuatro están también en `RUTAS_GESTION`; con un token de API, `403 session_required`. |
 | `GET /api/whatsapp/bandeja[?monton=&buscar=&etiqueta=]` | Un montón (o todos), hasta 100, con `recuento`, `etiquetas` en uso y `hayMas`. Esta y las siguientes, solo con la sesión del navegador. |
 | `GET /api/whatsapp/bandeja/:id`, `GET /:id/ficha` | Conversación con sus mensajes, notas, resumen y `envios` (lo que espera en la cola o no ha salido); y su teléfono y ficha común. |
 | `POST /:id/leida`, `POST /:id/estado`, `PUT /:id/mantener-abierta`, `PUT /:id/etiquetas` | `{ leida }`, `{ estado: 'resuelta'\|'asistente'\|'persona' }`, `{ activa }`, `{ etiquetas }` (8 como máximo). |
