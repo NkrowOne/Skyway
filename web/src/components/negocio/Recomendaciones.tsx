@@ -131,7 +131,7 @@ export function AjustesRecomendaciones() {
       ) : (
         <div className="divide-y divide-line">
           <Fila titulo="Programa activo" ayuda="Publica las condiciones en la web y muestra el enlace a los clientes que pueden participar. Al desactivarlo, los descuentos concedidos se conservan.">
-            <Toggle checked={form.activo} onChange={(activo) => setForm({ ...form, activo })} label="Programa de recomendaciones activo" />
+            <Toggle checked={form.activo} onChange={(activo) => setForm({ ...form, activo })} label="Programa activo de recomendaciones" />
           </Fila>
           <Fila titulo="Descuento" ayuda={form.desde ? 'En euros, sin IVA. Cambiarlo exige una versión nueva de las condiciones.' : 'En euros, sin IVA.'}>
             <input
@@ -169,7 +169,7 @@ export function AjustesRecomendaciones() {
           </Fila>
           <fieldset className="px-4 py-3">
             <legend className="float-left w-full text-sm">Webs que cuentan al contratarlas</legend>
-            <div className="clear-both pt-1">
+            <div className="clear-both pt-3">
               {webs.length > 0 ? casillas(webs) : <p className="mt-2 text-xs text-subtle">No hay ninguna web en el catálogo.</p>}
               {extras.length > 0 && (
                 <Plegado titulo="Otros servicios de web" className="mt-3">

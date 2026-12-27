@@ -131,15 +131,15 @@ export function AjustesPresupuestos() {
             </div>
             <Grupo titulo="Antes de aceptar">
               <Fila titulo="Validez del presupuesto" error={errs.validDays}>
-                <Dias etiqueta="Validez (días)" valor={d.validDays} onChange={(v) => set({ validDays: v })} error={!!errs.validDays} />
+                <Dias etiqueta="Validez del presupuesto (días)" valor={d.validDays} onChange={(v) => set({ validDays: v })} error={!!errs.validDays} />
               </Fila>
               <Fila titulo="Recordatorio antes de que caduque" ayuda="Días antes. 0 = sin recordatorio." error={errs.reminderDays}>
-                <Dias etiqueta="Recordatorio (días antes)" valor={d.reminderDays} onChange={(v) => set({ reminderDays: v })} error={!!errs.reminderDays} />
+                <Dias etiqueta="Recordatorio antes de que caduque (días)" valor={d.reminderDays} onChange={(v) => set({ reminderDays: v })} error={!!errs.reminderDays} />
               </Fila>
             </Grupo>
             <Grupo titulo="Al aceptar el cliente">
               <Fila apilada titulo="Factura" ayuda={AL_ACEPTAR.find((o) => o.key === d.onAccept)?.texto}>
-                <Segmented size="sm" label="Al aceptar el cliente" value={d.onAccept} onChange={(k) => set({ onAccept: k })} options={AL_ACEPTAR.map((o) => ({ key: o.key, label: o.label }))} />
+                <Segmented size="sm" label="Factura al aceptar el cliente" value={d.onAccept} onChange={(k) => set({ onAccept: k })} options={AL_ACEPTAR.map((o) => ({ key: o.key, label: o.label }))} />
               </Fila>
               <Fila apilada titulo="Inicio de las cuotas y los servicios" ayuda={`Cada presupuesto puede cambiarlo. ${inicioServicios(d.defaultStart).texto}`}>
                 <Segmented size="sm" label="Inicio de las cuotas y los servicios" value={d.defaultStart} onChange={(k) => set({ defaultStart: k })} options={INICIO_SERVICIOS.map((o) => ({ key: o.key, label: o.label }))} />
@@ -155,10 +155,10 @@ export function AjustesPresupuestos() {
             </Grupo>
             <Grupo titulo="Avisos y automatismos">
               <Fila titulo="Preparar el presupuesto de una ampliación" ayuda="Automáticamente, con los precios del catálogo. Sin este ajuste, la petición espera en «Solicitudes».">
-                <Toggle checked={d.autoQuoteUpgrades} onChange={(v) => set({ autoQuoteUpgrades: v })} label="Preparar el presupuesto automáticamente cuando el cliente solicita una ampliación" />
+                <Toggle checked={d.autoQuoteUpgrades} onChange={(v) => set({ autoQuoteUpgrades: v })} label="Preparar el presupuesto de una ampliación automáticamente" />
               </Fila>
               <Fila titulo="Confirmar las solicitudes de la web" ayuda="Por correo. Uno al día por dirección y 20 por hora, como máximo.">
-                <Toggle checked={d.acuseSolicitudes} onChange={(v) => set({ acuseSolicitudes: v })} label="Confirmar por correo las solicitudes del formulario de la web" />
+                <Toggle checked={d.acuseSolicitudes} onChange={(v) => set({ acuseSolicitudes: v })} label="Confirmar las solicitudes de la web por correo" />
               </Fila>
               <Fila apilada titulo="Correo de avisos" ayuda="Vacío = el del perfil fiscal." error={errs.notifyEmail}>
                 <input className="input w-full sm:w-72" type="email" autoCapitalize="none" aria-label="Correo de avisos" value={d.notifyEmail} onChange={(e) => set({ notifyEmail: e.target.value })} aria-invalid={!!errs.notifyEmail} />
