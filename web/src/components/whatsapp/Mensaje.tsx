@@ -101,7 +101,8 @@ function Botones({ rotulos }: { rotulos: string[] }) {
 function Lista({ lista }: { lista: NonNullable<Forma['lista']> }) {
   return (
     <details className="group">
-      <summary className={cx(PIEZA, 'cursor-pointer list-none hover:bg-line2/40 max-sm:min-h-11 [&::-webkit-details-marker]:hidden')}>
+      {/* El anillo del foco va hacia dentro: la burbuja recorta lo que sale de ella. */}
+      <summary className={cx(PIEZA, 'cursor-pointer list-none hover:bg-line2/40 focus-visible:-outline-offset-2 max-sm:min-h-11 [&::-webkit-details-marker]:hidden')}>
         <List size={14} className="shrink-0 text-sub" aria-hidden /> {lista.boton}
         <ChevronDown size={14} className="shrink-0 text-sub transition-transform group-open:rotate-180 motion-reduce:transition-none" aria-hidden />
       </summary>
@@ -127,9 +128,10 @@ function Lista({ lista }: { lista: NonNullable<Forma['lista']> }) {
 function Tarjetas({ tarjetas }: { tarjetas: Tarjeta[] }) {
   return (
     // Se desplaza de lado, como en WhatsApp: con el foco, también con las flechas.
+    // Cada una, al 85 % como mucho: en el móvil más estrecho también asoma la siguiente.
     <ul tabIndex={0} aria-label="Tarjetas del mensaje" className="flex w-full snap-x gap-2 overflow-x-auto overscroll-x-contain rounded-xl pb-1.5">
       {tarjetas.map((t, i) => (
-        <li key={i} className="flex w-60 shrink-0 snap-start flex-col overflow-hidden rounded-xl bg-surface3">
+        <li key={i} className="flex w-60 max-w-[85%] shrink-0 snap-start flex-col overflow-hidden rounded-xl bg-surface3">
           {t.imagen && <Cabecera nombre={t.imagen} />}
           <div className={cx(TEXTO, 'flex-1 px-3.5 py-2.5')}>
             <TextoWhatsapp texto={t.texto} />
