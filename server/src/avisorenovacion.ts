@@ -314,9 +314,10 @@ async function recordarCargo(ws: WorkspaceRow, tarjeta: TarjetaRow, ahora: numbe
     const subject = aparte ? `Recordatorio: el ${fecha} se cobra tu renovación y la cuota del mes` : `Recordatorio: el ${fecha} cargaremos ${total}`;
     const paragraphs = [
       aparte
-        ? `El ${fecha} cargaremos en ${nombreTarjeta(tarjeta)} ${total} (IVA incluido) por la renovación de: ${servicios}, junto con la cuota del mes.`
-        : `El ${fecha} cargaremos ${total} (IVA incluido) en ${nombreTarjeta(tarjeta)}, por la renovación de: ${servicios}${incluida ? ', y la cuota del mes' : ''}.`,
-      `Si no quieres renovar, responde a este correo${plazo}: la baja no tiene coste ni penalización.`,
+        ? `El ${fecha} cargaremos en ${nombreTarjeta(tarjeta)} ${total} (IVA incluido) por la renovación anual de: ${servicios}, junto con la cuota del mes.`
+        : `El ${fecha} cargaremos ${total} (IVA incluido) en ${nombreTarjeta(tarjeta)}, por la renovación anual de: ${servicios}${incluida ? ', y la cuota del mes' : ''}.`,
+      // Pasada la fecha límite, la anualidad ya no se anula sin coste (condiciones de uso, 4): no se promete.
+      plazo ? `Si no quieres renovar, responde a este correo${plazo}: la baja no tiene coste ni penalización.` : 'Si quieres darte de baja, responde a este correo.',
       `Si prefieres pagar de otra forma, ${esDomiciliacion(tarjeta) ? 'anula la domiciliación' : 'elimina la tarjeta'} en tu Área de clientes antes del cargo y te enviaremos un enlace de pago.`,
     ];
     // Se anota al empezar a enviar: si la respuesta se pierde o Skyway se para, no se repite.
