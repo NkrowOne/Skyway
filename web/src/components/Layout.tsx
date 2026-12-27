@@ -54,7 +54,7 @@ import { isEditableTarget, useMediaQuery, usePresence } from '../hooks';
 import { Alert, Me, Project, Service, SystemInfo } from '../types';
 import { CMD_K_LABEL, cx, fmtBytes, fmtNum, SEVERITY_LABEL, SEVERITY_TONE, timeAgo } from '../utils';
 import { ModuleLogo, moduleKind } from './ModuleIcon';
-import { Chip, Contador, Kbd, Spinner, StatusBadge } from './ui';
+import { Chip, Contador, Kbd, PuntoContador, Spinner, StatusBadge } from './ui';
 import ErrorBoundary from './ErrorBoundary';
 import { IconoSkyway, MarcaSkyway } from './Marca';
 import ServidorEnEspera from './ServidorEnEspera';
@@ -632,7 +632,8 @@ interface MenuItem {
   to: string;
   icon: React.ReactNode;
   label: string;
-  meta?: React.ReactNode;
+  /** Lo que espera ahí. Con el menú plegado, un punto de su color. */
+  contador?: { n: number; tone?: 'warn' | 'err' };
   /** Sale del panel (otro producto de la cuenta): se abre en otra pestaña. */
   externo?: boolean;
 }
@@ -677,7 +678,7 @@ function MenuRow({ item, active, onNavigate }: { item: MenuItem; active: boolean
         {/* «Aquí estás»: el cursor de la marca tras el nombre, como en Mailway y en el panel de Nubimio. */}
         {active && <span aria-hidden className="mb-[0.1875rem] h-[0.1875rem] w-[0.5625rem] shrink-0 bg-cursor" />}
       </span>
-      {item.meta}
+      {item.contador && <Contador {...item.contador} />}
     </Link>
   );
 }
@@ -745,23 +746,20 @@ function useMenu(isAdmin: boolean, isManager: boolean, unread: number) {
           to: '/',
           icon: <House size={16} />,
           label: 'Inicio',
-          meta:
-            porAtender > 0 ? (
-              <Contador n={porAtender} tone={urgentes > 0 ? 'err' : 'warn'} />
-            ) : undefined,
+          contador: porAtender > 0 ? { n: porAtender, tone: urgentes > 0 ? 'err' : 'warn' } : undefined,
         },
         { to: '/projects', icon: <FolderKanban size={16} />, label: 'Proyectos por cliente' },
         {
           to: '/approvals',
           icon: <ClipboardCheck size={16} />,
           label: 'Por aprobar',
-          meta: porAprobar > 0 ? <Contador n={porAprobar} tone="warn" /> : undefined,
+          contador: porAprobar > 0 ? { n: porAprobar, tone: 'warn' } : undefined,
         },
         {
           to: '/whatsapp',
           icon: <MessageCircle size={16} />,
           label: 'WhatsApp',
-          meta: porResponder > 0 ? <Contador n={porResponder} tone={whatsapp.data?.conversaciones.some((c) => c.prioritaria) ? 'err' : 'warn'} /> : undefined,
+          contador: porResponder > 0 ? { n: porResponder, tone: whatsapp.data?.conversaciones.some((c) => c.prioritaria) ? 'err' : 'warn' } : undefined,
         },
       ],
     });
@@ -777,10 +775,7 @@ function useMenu(isAdmin: boolean, isManager: boolean, unread: number) {
           to: '/alerts',
           icon: <BellRing size={16} />,
           label: 'Alertas',
-          meta:
-            unread > 0 ? (
-              <Contador n={unread} tone="err" />
-            ) : undefined,
+          contador: unread > 0 ? { n: unread, tone: 'err' } : undefined,
         },
         { to: '/help', icon: <LifeBuoy size={16} />, label: 'Ayuda' },
       ],
@@ -801,10 +796,7 @@ function useMenu(isAdmin: boolean, isManager: boolean, unread: number) {
           to: '/requests',
           icon: <Inbox size={16} />,
           label: 'Solicitudes',
-          meta:
-            nuevas > 0 ? (
-              <Contador n={nuevas} />
-            ) : undefined,
+          contador: nuevas > 0 ? { n: nuevas } : undefined,
         },
         { to: '/quotes', icon: <FileText size={16} />, label: 'Presupuestos' },
         { to: '/catalog', icon: <Boxes size={16} />, label: 'Catálogo' },
@@ -960,7 +952,7 @@ function MainMenu({
                       className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left eyebrow text-subtle hover:bg-surface2 hover:text-txt max-sm:min-h-11"
                     >
                       <span className="flex-1">{g.label}</span>
-                      {!abierto && g.items.find((it) => it.meta)?.meta}
+                      {!abierto && g.items.filter((it) => it.contador).slice(0, 1).map((it) => <Contador key={it.to} {...it.contador!} />)}
                       <ChevronDown size={14} aria-hidden className={cx('transition-transform motion-reduce:transition-none', abierto && 'rotate-180')} />
                     </button>
                   ) : (
@@ -1029,7 +1021,7 @@ function FilaLateral({ item, active, plegado }: { item: MenuItem; active: boolea
       {plegado ? (
         <>
           <span className="sr-only">{item.label}</span>
-          {item.meta && <span aria-hidden className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full border-2 border-bg bg-[#f5b53d]" />}
+          {item.contador && <PuntoContador tone={item.contador.tone} className="absolute right-1.5 top-1.5" />}
         </>
       ) : (
         <>
@@ -1037,7 +1029,7 @@ function FilaLateral({ item, active, plegado }: { item: MenuItem; active: boolea
             <span className="truncate">{item.label}</span>
             {active && <span aria-hidden className="mb-[0.25rem] h-[0.1875rem] w-[0.5625rem] shrink-0 bg-cursor" />}
           </span>
-          {item.meta}
+          {item.contador && <Contador {...item.contador} />}
           {item.externo && <ArrowUpRight size={14} aria-hidden className="text-subtle" />}
         </>
       )}
