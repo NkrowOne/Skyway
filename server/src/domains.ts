@@ -392,6 +392,9 @@ export async function completarConCloudflare(base: DomainCheck, opts: OpcionesCo
 const MAX_SALTOS_CNAME = 8;
 /** Servidores DNS del dominio a los que se pregunta (con uno basta; varios por si alguno no contesta). */
 const MAX_SERVIDORES_DNS = 4;
+/** Direcciones que no son de internet: privadas, del propio equipo, de enlace local, compartidas y reservadas. */
+const NO_PUBLICAS = new net.BlockList();
+for (const [red, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.168.0.0', 16], ['224.0.0.0', 3]] as const) NO_PUBLICAS.addSubnet(red, bits);
 
 /** IPv4 de los servidores DNS de la zona de un nombre (sus NS). */
 export async function servidoresDelDominio(nombre: string): Promise<string[]> {
@@ -404,7 +407,8 @@ export async function servidoresDelDominio(nombre: string): Promise<string[]> {
   const ips = await Promise.all(
     ns.slice(0, MAX_SERVIDORES_DNS).map((h) => resolver.resolve4(h).catch(() => [] as string[])),
   );
-  const unicas = [...new Set(ips.flat())].slice(0, MAX_SERVIDORES_DNS);
+  // Los nombres los pone quien tiene el dominio: ninguno lleva a preguntar a la red del servidor.
+  const unicas = [...new Set(ips.flat())].filter((ip) => !NO_PUBLICAS.check(ip)).slice(0, MAX_SERVIDORES_DNS);
   if (unicas.length === 0) throw new Error(`No se ha podido resolver ningún servidor DNS de ${zona}`);
   return unicas;
 }

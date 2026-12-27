@@ -12,7 +12,7 @@ import { ListaRobinson } from '../components/cuenta/ListaRobinson';
 import { VerificacionMovil } from '../components/cuenta/VerificacionMovil';
 import { FirmaAutomatica } from '../components/cuenta/FirmaAutomatica';
 import { Button, Chip, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Modal, Segmented, Skeleton, StatusBadge, Toggle, useFlash, useToast } from '../components/ui';
-import { PortalKey, PortalSelfService, PortalSettings, fecha } from '../negocio';
+import { PortalKey, PortalSelfService, PortalSettings, TRASLADO_COM, TrasladoCom, fecha } from '../negocio';
 import { AjustesPresupuestos } from '../components/negocio/AjustesPresupuestos';
 import { AjustesRecomendaciones } from '../components/negocio/Recomendaciones';
 import { useAncla } from '../components/useAncla';
@@ -385,6 +385,7 @@ const AUTOSERVICIO: { key: keyof PortalSelfService; titulo: string; texto: strin
   { key: 'hosting', titulo: 'Alojamiento', texto: 'Reiniciar sus webs, ver su registro y crear claves de alojamiento.' },
   { key: 'domains', titulo: 'DNS', texto: 'Añadir registros a sus dominios y eliminar los que haya añadido.' },
   { key: 'transfers', titulo: 'Traslado automático de dominios .es', texto: 'Solicitar el traslado al registrador con el código del cliente. Desactivado, el traslado se solicita con un presupuesto.' },
+  { key: 'transfersCom', titulo: 'Traslado automático de dominios .com', texto: 'Solicitar el traslado con el código del cliente cuando ha pagado el presupuesto. Desactivado, cada dominio se autoriza antes aquí.' },
 ];
 
 function Autoservicio({ q }: { q: UseQueryResult<PortalSettings> }) {
@@ -420,10 +421,11 @@ function Autoservicio({ q }: { q: UseQueryResult<PortalSettings> }) {
                 <span className="block text-sm">{o.titulo}</span>
                 <span className="block text-xs text-subtle">{o.texto}</span>
               </span>
-              <Toggle checked={actual[o.key]} disabled={guardar.isPending} onChange={(v) => guardar.mutate({ [o.key]: v })} label={`${o.titulo}: ${o.texto}`} />
+              <Toggle checked={actual[o.key] ?? false} disabled={guardar.isPending} onChange={(v) => guardar.mutate({ [o.key]: v })} label={`${o.titulo}: ${o.texto}`} />
             </label>
           ))}
-          {!actual.transfers && q.data?.transferDomains && <TrasladoDeUnDominio autorizados={q.data.transferDomains} />}
+          {!(actual.transfers && actual.transfersCom) && q.data?.transferDomains && <TrasladoDeUnDominio autorizados={q.data.transferDomains} />}
+          <TrasladosCom />
         </div>
       )}
     </section>
@@ -458,8 +460,8 @@ function TrasladoDeUnDominio({ autorizados }: { autorizados: NonNullable<PortalS
   return (
     <div className="flex flex-col gap-2 px-4 py-3">
       <span className="min-w-0">
-        <span className="block text-sm">Traslado automático de un solo dominio .es</span>
-        <span className="block text-xs text-subtle">Vale para una cuenta y una vez: sale de la lista cuando el cliente solicita su traslado.</span>
+        <span className="block text-sm">Traslado automático de un solo dominio</span>
+        <span className="block text-xs text-subtle">Autorización de un solo uso para una cuenta. Un .es sale de la lista al solicitarse su traslado; un .com, al terminar.</span>
       </span>
       {autorizados.map((t) => (
         <div key={t.dominio} className="flex items-center justify-between gap-3">
@@ -479,7 +481,7 @@ function TrasladoDeUnDominio({ autorizados }: { autorizados: NonNullable<PortalS
           autorizar.mutate();
         }}
       >
-        <input className="input min-w-0 sm:flex-1" value={dominio} onChange={(e) => setDominio(e.target.value)} placeholder="tunegocio.es" aria-label="Dominio .es" autoCapitalize="none" autoComplete="off" spellCheck={false} />
+        <input className="input min-w-0 sm:flex-1" value={dominio} onChange={(e) => setDominio(e.target.value)} placeholder="tunegocio.com" aria-label="Dominio .es o .com" autoCapitalize="none" autoComplete="off" spellCheck={false} />
         <select className="input min-w-0 sm:flex-1" value={cuenta} onChange={(e) => setCuenta(e.target.value)} aria-label="Cuenta del cliente">
           <option value="">Selecciona la cuenta</option>
           {cuentas.data?.workspaces.map((w) => (
@@ -492,6 +494,58 @@ function TrasladoDeUnDominio({ autorizados }: { autorizados: NonNullable<PortalS
           Autorizar
         </Button>
       </form>
+    </div>
+  );
+}
+
+/** Los .com que prepara o traslada cada cuenta, para cerrar el que no va a seguir. Sin ninguno, no ocupa sitio. */
+function TrasladosCom() {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const [cerrando, setCerrando] = useState<TrasladoCom | null>(null);
+  const q = useQuery({ queryKey: ['traslados-com'], queryFn: () => api.get<{ transfers: TrasladoCom[] }>('/portal-admin/transfers') });
+  const cerrar = useMutation({
+    mutationFn: (t: TrasladoCom) => api.post<{ transfers: TrasladoCom[] }>('/portal-admin/transfers/close', { dominio: t.dominio, cuenta: t.cuenta }),
+    onSuccess: (r) => {
+      queryClient.setQueryData(['traslados-com'], r);
+      // Cerrarlo le retira la autorización.
+      queryClient.invalidateQueries({ queryKey: ['portal-settings'] });
+      toast('Traslado cerrado', 'ok');
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+    onSettled: () => setCerrando(null),
+  });
+  if (q.isError) return <ErrorState compact title="No se han podido cargar los traslados" error={q.error} onRetry={() => q.refetch()} retrying={q.isFetching} />;
+  if (!q.data?.transfers.length) return null;
+  return (
+    <div className="flex flex-col gap-3 px-4 py-3">
+      <span className="min-w-0">
+        <span className="block text-sm">Traslados de dominios .com</span>
+        <span className="block text-xs text-subtle">Cierra los traslados que no vayan a continuar: el cliente no podrá solicitarlos con ese presupuesto.</span>
+      </span>
+      {q.data.transfers.map((t) => (
+        <div key={`${t.cuenta} ${t.dominio}`} className="flex items-center justify-between gap-3">
+          <span className="min-w-0">
+            <span className="block truncate text-sm" translate="no">{t.dominio}</span>
+            <span className="block truncate text-xs text-subtle">
+              {t.nombre} · {fecha(t.desde)}
+            </span>
+            <StatusBadge size="sm" className="mt-1" {...TRASLADO_COM[t.situacion]} />
+          </span>
+          <Button variant="ghost" size="sm" disabled={cerrar.isPending} onClick={() => setCerrando(t)} aria-label={`Cerrar el traslado de ${t.dominio}`}>
+            Cerrar
+          </Button>
+        </div>
+      ))}
+      <ConfirmModal
+        open={!!cerrando}
+        onClose={() => setCerrando(null)}
+        onConfirm={() => cerrando && cerrar.mutate(cerrando)}
+        title="Cerrar traslado"
+        message={`El traslado de ${cerrando?.dominio ?? ''} de la cuenta «${cerrando?.nombre ?? ''}» no continuará. Si el dominio ya usa los servidores DNS de Nubimio, sus registros se conservan. No se devuelve ningún pago.`}
+        confirmLabel="Cerrar traslado"
+        loading={cerrar.isPending}
+      />
     </div>
   );
 }
