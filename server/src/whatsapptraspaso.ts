@@ -4,7 +4,7 @@
  * otra persona, que no hereda nada y se identifica de nuevo.
  */
 import { negocioAll, negocioGet, negocioRun, transaction, vaciarBandejaWhatsapp } from './db';
-import { SIN_CUENTA, anotarAvisoDelSistema, cancelarSalidasNumero, quitarNumero } from './whatsapp';
+import { SIN_CUENTA, anotarAvisoDelSistema, anularTelefonoDeFicha, cancelarSalidasNumero, quitarNumero } from './whatsapp';
 import { Remitente, anotarUsuario } from './whatsappidentidad';
 
 const conversacion = (waId: string) => negocioGet<{ id: string; workspace_id: string | null; baja_at: number | null }>('SELECT id, workspace_id, baja_at FROM whatsapp_conversations WHERE wa_id = ?', waId);
@@ -26,6 +26,7 @@ export function recibirRemitente(r: Remitente, ahora = Date.now()): void {
 function soltarTelefono(telefono: string, ahora: number): void {
   const n = numero(telefono);
   if (n) quitarNumero(n.workspace_id, n.id);
+  anularTelefonoDeFicha(telefono, ahora);
   negocioRun('DELETE FROM whatsapp_verifications WHERE wa_id = ? AND used_at IS NULL', telefono);
   negocioRun('DELETE FROM whatsapp_acciones WHERE wa_id = ? AND used_at IS NULL', telefono);
   // Si era el de la administración, su PIN tampoco sigue abierto.

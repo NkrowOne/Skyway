@@ -173,6 +173,14 @@ describe('quien ya se conocía y después oculta su teléfono', () => {
     expect(textos).not.toContain('Hola');
     // Quien lo tenía, si oculta su teléfono, tampoco conserva la cuenta: se identifica otra vez.
     expect((await escribe({ usuario: USU })).identidad.estado).toBe('sin_verificar');
+    // Y aunque quien lo tiene ahora conozca el código de cliente, el teléfono de la ficha ya no basta: el código va al correo.
+    const v = await bot('verificar', { ...mensaje({ telefono: TEL, usuario: 'ES.777' }, codigo), codigoCliente: codigo });
+    expect(v.json.resultado).toBe('pendiente');
+    expect(correo.enviados.at(-1)?.paragraphs.join(' ')).toContain('Tu código de verificación de WhatsApp');
+    // Si la cuenta cambia su teléfono, el nuevo sí vale.
+    updateWorkspace(ws, { contact_phone: '600 55 66 77' });
+    expect((await bot('verificar', { ...mensaje({ telefono: '34600556677' }, codigo), codigoCliente: codigo })).json.resultado).toBe('vinculado');
+    updateWorkspace(ws, { contact_phone: '600 11 22 33' });
   });
 
   it('sin cuenta tampoco hereda lo hablado, y se elimina a los 30 días igual que antes', async () => {

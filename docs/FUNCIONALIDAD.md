@@ -5268,7 +5268,8 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
 - Verificar un número exige una prueba: el teléfono de la ficha igual al `waId`
   o un código de 6 cifras enviado al correo de facturación (10 minutos, un
   uso). Hasta 3 números por cuenta; un número habla por una sola cuenta.
-  La respuesta es la misma exista o no el código de cliente.
+  La respuesta es la misma exista o no el código de cliente. Un teléfono que ha cambiado de manos
+  deja de valer como prueba para las cuentas que lo tienen en su ficha: el código va al correo.
 - Topes: 5 intentos por `waId` y hora → 24 h de bloqueo y aviso a la
   administración; 3 códigos por cuenta y día; 30 códigos por hora en total;
   acciones por día (`topeAccionesDiario`, `429 tope_acciones`).
@@ -5431,7 +5432,7 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
   silencio. Si Meta rechaza del todo una respuesta, se avisa a la administración.
 - **Plantillas** (`whatsappplantillas.ts`, `whatsappmeta.ts`): fuera de la ventana de 24 h, Meta
   solo admite una plantilla aprobada, y cobra más por las que considera publicidad. El texto va
-  cerrado y dice de qué es (solo cambia el código de la cuenta): uno que sea casi todo variable,
+  cerrado y dice de qué es (solo cambia el nombre del negocio, nunca su código: con el teléfono de la ficha basta para vincularse): uno que sea casi todo variable,
   Meta lo trata como publicidad. `vigilarPlantillas` las lee cada hora y crea una vez las que faltan;
   solo se utilizan las aprobadas como de servicio (`plantillaUtil`), y lo que no se sabe es un «no».
   Meta no deja cambiar la categoría de una aprobada: un texto nuevo es una plantilla con otro nombre,
@@ -5441,7 +5442,7 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
     rechaza (`400 demasiado_largo`). Sin plantilla, `409 sin_plantilla`: por correo.
   - A la administración se la llama con `nubimio_avisos`, una para todos los avisos que esperan y
     como mucho cada 4 horas. Al pulsar «Ver los avisos» se abre el chat y salen como mensajes
-    normales, sin coste. Un aviso que nadie ha podido leer en 7 días ya no sale.
+    normales, sin coste. Esperan 30 como mucho, y lo que nadie ha podido leer en 7 días ya no sale.
 - **Conversación con una persona**: cada mensaje del cliente se reenvía al número de la
   administración, que contesta citándolo. Freno por hora: 2 avisos de derivación y 20
   mensajes por conversación, y 40 entre todos los números sin cuenta. De noche solo suena

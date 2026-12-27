@@ -42,6 +42,7 @@ import {
   getWorkspace,
   getProduct,
   getWorkspaceByClientCode,
+  listWorkspaces,
   listInvoices,
   listSubscriptions,
   listWorkspaceProjects,
@@ -70,7 +71,7 @@ import { purgarPruebas } from './whatsappprueba';
 import { cerrarTramo } from './whatsapptramos';
 import { esUsuario, olvidarNombreDeUsuario, olvidarUsuariosSinConversacion, sinTelefono } from './whatsappidentidad';
 import { PLANTILLA_ADMINISTRACION, PLANTILLA_RESPUESTA, vigilarPlantillas } from './whatsappmeta';
-import { CLAVES_PLANTILLA, PLANTILLAS_MENSAJE, plantillaUtil, textoPlantilla } from './whatsappplantillas';
+import { patronesUtiles, plantillaDeTexto, plantillaUtil } from './whatsappplantillas';
 import { id as newId, verifyPassword } from './util';
 import {
   Boton,
@@ -215,6 +216,14 @@ export function cuentaDeNumero(waId: string): WorkspaceRow | null {
   return n && ws && sigueVinculado(n, ws) ? ws : null;
 }
 
+const claveTelefono = (workspaceId: string, telefono: string): string => `${workspaceId}:${telefono}`;
+/** Ese teléfono ha cambiado de manos: las cuentas que lo tienen en su ficha ya no se vinculan solo con él. */
+export function anularTelefonoDeFicha(telefono: string, ahora: number): void {
+  for (const ws of listWorkspaces()) {
+    if (telefonosDeFicha(ws).includes(telefono)) bloquear('telefono_anterior', claveTelefono(ws.id, telefono), Number.MAX_SAFE_INTEGER, ahora);
+  }
+}
+
 /**
  * Un número que se vinculó por ser el teléfono de la ficha deja de valer si ese
  * teléfono cambia: puede ser de otra persona. El vinculado con el código del correo sigue.
@@ -332,7 +341,8 @@ export async function verificarNumero(waId: string, codigoCliente: string, ahora
   const codigo = normalizarCodigoCliente(codigoCliente);
   const ws = codigo ? getWorkspaceByClientCode(codigo) : undefined;
   if (!ws) return 'pendiente';
-  if (telefonosDeFicha(ws).some((t) => igualesEnTiempoConstante(t, waId))) {
+  // El teléfono de la ficha que ahora es de otra persona no dice quién escribe: el código va al correo.
+  if (telefonosDeFicha(ws).some((t) => igualesEnTiempoConstante(t, waId)) && !bloqueadoHasta('telefono_anterior', claveTelefono(ws.id, waId), ahora)) {
     if (vincular(ws, waId, 'telefono', ahora)) return 'vinculado';
     auditSystem('whatsapp_tope_numeros', `${ws.client_code ?? ws.id} ya tiene ${MAX_NUMEROS_POR_CUENTA} números`, { type: 'workspace', id: ws.id });
     return 'pendiente';
@@ -514,8 +524,8 @@ export interface Entrada {
   textoFirmado?: string;
 }
 
-/** Lo que parece un PIN: «pin 123456» o solo cifras (4 a 12), con o sin espacios. */
-const PARECE_PIN = /^\s*(?:pin\b[\s:]*)?[\d\s·•*]{4,}\s*$|\bpin\b/i;
+/** Lo que parece un PIN: «pin 123456», «pin123456» o solo cifras (4 a 12), con o sin espacios. */
+const PARECE_PIN = /^\s*(?:pin[\s:]*)?[\d\s·•*]{4,}\s*$|\bpin(?!\p{L})/iu;
 export const PIN_REDACTADO = 'pin ······';
 
 /** El texto que se guarda de un mensaje del número de la administración: un PIN nunca, ni redactado por el bot ni sin redactar. */
@@ -1444,23 +1454,28 @@ function plantillaDe(f: Pick<SalidaRow, 'tipo' | 'texto' | 'wa_id' | 'dedupe_key
   }
   // A la administración solo se le llama: los avisos salen cuando abre el chat.
   if (f.tipo === 'aviso_admin') return f.dedupe_key?.startsWith(LLAMADA) ? usar(PLANTILLA_ADMINISTRACION, []) : null;
-  const cuenta = nombreParaPlantilla(cuentaDeNumero(f.wa_id));
-  const clave = CLAVES_PLANTILLA.find((c) => textoPlantilla(c, cuenta) === f.texto);
-  return clave ? usar(PLANTILLAS_MENSAJE[clave].nombre, [cuenta]) : null;
+  const p = f.tipo === 'aviso_cliente' ? plantillaDeTexto(f.texto) : null;
+  return p ? usar(p.nombre, [p.negocio]) : null;
 }
-/** Lo que identifica la cuenta en una plantilla. */
-export const nombreParaPlantilla = (ws: Pick<WorkspaceRow, 'client_code' | 'name'> | null | undefined): string => ws?.client_code ?? ws?.name ?? '';
 
 /** Con lo que empieza la clave de una llamada a la administración. */
 const LLAMADA = 'llamada:';
 const ENTRE_LLAMADAS_MS = 4 * HORA;
+const MAX_AVISOS_EN_ESPERA = 30;
 
 /**
  * La administración no ha escrito en 24 horas y tiene avisos esperando: una sola
  * plantilla para todos, y otra solo si llegan más avisos pasadas unas horas.
  */
 function llamarAdministracion(admin: string, ahora: number): void {
-  if (!admin || enVentana(conversacionDe(admin), ahora) || !plantillaUtil(PLANTILLA_ADMINISTRACION)) return;
+  if (!admin || enVentana(conversacionDe(admin), ahora)) return;
+  // Al volver no recibe cientos de avisos: los anteriores siguen en la bandeja y en su menú.
+  negocioRun(
+    `UPDATE whatsapp_salida SET estado = 'fallido', error = ?, updated_at = ? WHERE id IN (
+       SELECT id FROM whatsapp_salida WHERE wa_id = ? AND tipo = 'aviso_admin' AND estado = 'pendiente' ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?)`,
+    SALIDA_CANCELADA, ahora, admin, MAX_AVISOS_EN_ESPERA,
+  );
+  if (!plantillaUtil(PLANTILLA_ADMINISTRACION)) return;
   const ultima = negocioGet<{ at: number | null }>("SELECT MAX(created_at) AS at FROM whatsapp_salida WHERE wa_id = ? AND dedupe_key LIKE 'llamada:%'", admin)?.at ?? 0;
   if (ahora - ultima < ENTRE_LLAMADAS_MS) return;
   if (!negocioGet("SELECT 1 FROM whatsapp_salida WHERE wa_id = ? AND tipo = 'aviso_admin' AND estado = 'pendiente' AND dedupe_key IS NULL AND no_antes_de <= ? AND created_at > ?", admin, ahora, ultima)) return;
@@ -1502,12 +1517,18 @@ export function tomarSalida(limite: number, ahora = Date.now(), confirmacionV2 =
     SALIDA_CANCELADA, ahora, ajustes.adminNumber, ahora - VENTANA_MS,
   );
   llamarAdministracion(ajustes.adminNumber, ahora);
-  // Más de las que se entregan: las que esperan a que alguien escriba no detienen a las demás.
+  // Solo lo que hoy puede salir o ya no va a salir: lo que espera a que alguien escriba no detiene a los demás.
+  const patrones = patronesUtiles();
   const filas = negocioAll<SalidaRow>(
-    `SELECT * FROM whatsapp_salida
+    `SELECT * FROM whatsapp_salida s
       WHERE estado = 'pendiente' AND no_antes_de <= ?
+        AND (created_at < ?
+          OR EXISTS (SELECT 1 FROM whatsapp_conversations c WHERE c.wa_id = s.wa_id AND c.last_inbound_at > ?)
+          OR dedupe_key LIKE '${LLAMADA}%'
+          OR (tipo = 'respuesta' AND ? = 1)
+          OR (tipo = 'aviso_cliente' AND (0 ${patrones.map(() => 'OR texto LIKE ?').join(' ')})))
       ORDER BY no_antes_de, created_at LIMIT 500`,
-    ahora,
+    ahora, ahora - ESPERA_MAXIMA_MS, ahora - VENTANA_MS, plantillaUtil(PLANTILLA_RESPUESTA) ? 1 : 0, ...patrones,
   );
   const mensajes = [];
   for (const f of filas) {

@@ -35,7 +35,6 @@ import {
   exigirPlantilla,
   fichaComun,
   getConversacion,
-  nombreParaPlantilla,
   registrarIntento,
   vistaConversacion,
 } from './whatsapp';
@@ -474,7 +473,7 @@ export function destinatarios(buscar: string, ahora = Date.now()) {
   const filas = negocioAll<Fila>(`SELECT ${CAMPOS} WHERE c.workspace_id IS NOT NULL ORDER BY COALESCE(c.last_message_at, c.created_at) DESC LIMIT ?`, MAX_LEIDAS).filter((f) => !esNumeroAdmin(f.wa_id) && (!buscar || coincide(f, buscar)));
   return {
     destinatarios: filas.slice(0, 20).map((f) => ({ ...vistaConversacion(f), impedimento: impedimento(f, ahora) })),
-    plantillas: CLAVES_PLANTILLA.map((clave) => ({ clave, titulo: PLANTILLAS_MENSAJE[clave].titulo, texto: textoPlantilla(clave, 'NB-····') })),
+    plantillas: CLAVES_PLANTILLA.map((clave) => ({ clave, titulo: PLANTILLAS_MENSAJE[clave].titulo, texto: textoPlantilla(clave, '[nombre del negocio]') })),
     quedanHoy: quedanHoy(ahora),
   };
 }
@@ -496,7 +495,7 @@ export function escribirPrimero(m: { conversacionId: string; plantilla: Plantill
     if (quedanHoy(ahora) === 0) throw new WhatsappError(429, 'tope_mensajes', `Se ha alcanzado el máximo de ${MENSAJES_NUEVOS_AL_DIA} mensajes nuevos al día.`);
     registrarIntento(INTENTO_NUEVO, 'todos', ahora);
     registrarIntento(INTENTO_NUEVO, f.id, ahora);
-    encolarSalida({ waId: f.wa_id, texto: textoPlantilla(m.plantilla, nombreParaPlantilla(getWorkspace(f.workspace_id!))), tipo: 'aviso_cliente', conversationId: f.id }, clave, ahora);
+    encolarSalida({ waId: f.wa_id, texto: textoPlantilla(m.plantilla, getWorkspace(f.workspace_id!)?.name || 'tu negocio'), tipo: 'aviso_cliente', conversationId: f.id }, clave, ahora);
     // Lo que conteste lo atiende el equipo, que es quien ha escrito, aunque tarde.
     if (f.estado !== 'persona') negocioRun("UPDATE whatsapp_conversations SET estado = 'persona', motivo = NULL, derivada_at = NULL, persona_fija = 1, updated_at = ? WHERE id = ?", ahora, f.id);
     anotar(f.id, { atendida_at: ahora });

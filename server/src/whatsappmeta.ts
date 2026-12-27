@@ -39,7 +39,7 @@ interface PlantillaMeta {
 const PLANTILLAS: readonly PlantillaMeta[] = [
   { nombre: PLANTILLA_RESPUESTA, texto: 'El equipo de Nubimio ha respondido a tu consulta:\n\n{{1}}\n\nPuedes responder en este chat.', ejemplo: 'El cambio de horario ya se ha publicado en tu web.' },
   { nombre: PLANTILLA_ADMINISTRACION, texto: `Administración de Nubimio: hay avisos de tu cuenta pendientes de revisar. Pulsa «${BOTON_AVISOS}» para leerlos en este chat.`, boton: BOTON_AVISOS },
-  ...Object.values(PLANTILLAS_MENSAJE).map((p) => ({ nombre: p.nombre, texto: p.texto, ejemplo: 'NB-7K4Q' })),
+  ...Object.values(PLANTILLAS_MENSAJE).map((p) => ({ nombre: p.nombre, texto: p.texto, ejemplo: 'Panadería Sol' })),
 ];
 /** Lo que el bot necesita del token. */
 const PERMISOS = ['whatsapp_business_messaging', 'whatsapp_business_management'];

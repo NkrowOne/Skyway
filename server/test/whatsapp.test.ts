@@ -1094,6 +1094,11 @@ describe('PIN de la administración nunca en claro', () => {
     expect(r.status, r.raw).toBe(200);
     const guardado = negocioGet<{ texto: string }>('SELECT texto FROM whatsapp_messages WHERE wamid = ?', m.wamid)!;
     expect(guardado.texto).toBe('pin ······');
+    for (const texto of ['pin246810', 'mi pin:246810']) {
+      const junto = mensaje(ADMIN_WA, { texto });
+      await call('POST', '/api/whatsapp/bot/entrada', bot(), { ...junto, tipo: 'texto', texto });
+      expect(negocioGet<{ texto: string }>('SELECT texto FROM whatsapp_messages WHERE wamid = ?', junto.wamid)!.texto).toBe('pin ······');
+    }
     const soloCifras = mensaje(ADMIN_WA, { texto: '246810' });
     await call('POST', '/api/whatsapp/bot/entrada', bot(), { ...soloCifras, tipo: 'texto', texto: '246810' });
     expect(negocioGet<{ texto: string }>('SELECT texto FROM whatsapp_messages WHERE wamid = ?', soloCifras.wamid)!.texto).toBe('pin ······');
