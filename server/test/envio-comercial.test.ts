@@ -606,6 +606,12 @@ describe('correos devueltos y retrasos', () => {
     expect((await estado()).paradas).toEqual([expect.objectContaining({ causa: 'retrasos', conforme: 'ciberseguridad', hasta: null })]);
   });
 
+  it('la devolución de nuestro propio servidor, sin comprobación, no cuenta como correo nuestro: detiene igual', async () => {
+    presentada('bar-1');
+    vuelve('bar-1', { de: 'mailer-daemon@nubimio.test', texto: '<info@bar-1.es> 550 5.7.1 blocked using zen.spamhaus.org' });
+    expect((await estado()).paradas).toEqual([expect.objectContaining({ causa: 'reputacion' })]);
+  });
+
   it('un rechazo por reputación detiene todo desde el primero', async () => {
     presentada('bar-1');
     vuelve('bar-1', { texto: '<info@bar-1.es> 550 5.7.1 blocked using zen.spamhaus.org' });

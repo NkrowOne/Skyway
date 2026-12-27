@@ -46,6 +46,7 @@ import {
   transaction,
 } from './db';
 import { CABECERAS_DE_ENVIO, deAdministracion, deLista, deProveedor, envioEnMasa, remitenteAutomatico } from './correosmaquina';
+import { tipoDeEntrega } from './correosdevueltos';
 import { sinPie, vigilarCorreo } from './enviocomercialparadas';
 import { estadoIaInterna } from './iainterna';
 import { createApiKey, revokeApiKey, revokeAppPassword } from './mailway';
@@ -939,6 +940,8 @@ const conTextoAjeno = (c: Correo): boolean =>
  */
 const correoDeLaCasa = (c: Correo): boolean =>
   c.remitente !== 'fallido' &&
+  // Una devolución de nuestro propio servidor no lleva comprobación: tiene que verla el freno del envío.
+  tipoDeEntrega(c) === null &&
   (deCasa(c) || deNuestroDominio(c.de)) &&
   (c.dominioComprobado || c.remitente === 'sin_resultado') &&
   !c.para.some((d) => BUZON_RESERVADO.test(d)) &&
