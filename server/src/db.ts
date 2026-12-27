@@ -7512,6 +7512,8 @@ function ensureWhatsappSchema(): void {
   ensureColumn('whatsapp_conversations', 'prioritaria_at', 'INTEGER');
   // Desde cuándo se puede leer la conversación sin cuenta: lo anterior nombra a la cuenta que tuvo el número.
   ensureColumn('whatsapp_conversations', 'historial_desde', 'INTEGER');
+  // Volvió al asistente sin que nadie respondiera (1): sigue pendiente para una persona.
+  ensureColumn('whatsapp_conversations', 'sin_atender', 'INTEGER');
   crearTramosWhatsapp();
   // Todas las cuentas que ya existían reciben su código (idempotente: solo las que no lo tienen).
   const sinCodigo = stmt('SELECT id FROM workspaces WHERE client_code IS NULL').all() as { id: string }[];

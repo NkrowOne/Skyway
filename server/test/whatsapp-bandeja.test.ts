@@ -24,11 +24,12 @@ import { closeDb, createUser, createWorkspaceRow, deleteWorkspace, initDb, inser
 import { RUTAS_GESTION } from '../src/gestionauth';
 import type { WorkspaceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
-import { ESPERA_RESUMEN_MS, cambiarAvisos, cerrarConversacion, derivar, marcarSalida, purgarWhatsapp, quitarNumero, registrarEntrada, registrarIntento, responderACliente, tomarSalida, verificarNumero } from '../src/whatsapp';
+import { ESPERA_RESUMEN_MS, cambiarAvisos, cerrarConversacion, derivar, getConversacion, marcarSalida, purgarWhatsapp, quitarNumero, registrarEntrada, registrarIntento, responderACliente, tomarSalida, verificarNumero } from '../src/whatsapp';
 import { guardarAjustesWhatsapp, leerAjustesWhatsapp, encolarSalida } from '../src/whatsappavisos';
 import { bandejaTick, cambiarEstado, detalleBandeja, escribirPrimero, horaDelRecordatorio, listaBandeja, mantenerAbierta } from '../src/whatsappbandeja';
 import { AJUSTES_BANDEJA_POR_DEFECTO, guardarAjustesBandeja } from '../src/whatsappbandejaajustes';
 import { bandejaWhatsappTick, resumirParaAviso } from '../src/whatsappresumen';
+import { historialDe } from '../src/whatsappservicios';
 import { plantillasAprobadas } from './plantillaswhatsapp';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
@@ -119,6 +120,34 @@ describe('montones', () => {
     expect(vista(id, T0 + 4 * HORA)).toMatchObject({ monton: 'por_responder', esperaDesde: T0 + 2 * HORA });
     cerrarConversacion(id, 'cerrada', T0 + 5 * HORA);
     expect(vista(id, T0 + 5 * HORA).monton).toBe('resueltas');
+  });
+
+  it('si vuelve al asistente sin que nadie responda, sigue por responder hasta que la atienda una persona', () => {
+    const id = escribe('34600000001', 'Tengo una enfermedad y quiero contaros mi caso', T0);
+    derivar('34600000001', 'Consulta que requiere la respuesta de una persona', T0 + 1);
+    escribe('34600000001', 'Hola', T0 + 25 * HORA);
+    // La contesta el asistente, y lo reservado ya no está entre lo que lee la IA.
+    expect(getConversacion(id)!.estado).toBe('bot');
+    expect(JSON.stringify(historialDe('34600000001', '', T0 + 25 * HORA))).not.toContain('enfermedad');
+    const fila = vista(id, T0 + 25 * HORA);
+    expect([fila.monton, fila.motivo, fila.esperaDesde]).toEqual(['por_responder', 'Consulta que requiere la respuesta de una persona', T0 + 1]);
+    const { recuento } = listaBandeja({}, T0 + 25 * HORA);
+    expect([recuento.por_responder, recuento.asistente]).toEqual([1, 0]);
+    expect(listaBandeja({ monton: 'asistente' }).conversaciones).toHaveLength(0);
+    expect(listaBandeja({ monton: 'por_responder' }).conversaciones.map((c) => c.id)).toEqual([id]);
+    // Sin una respuesta del equipo no hay recordatorio ni cierre.
+    expect(bandejaTick(T0 + 90 * HORA)).toEqual({ recordadas: 0, cerradas: 0 });
+    responderACliente(id, 'Hola, ya lo miramos.', T0 + 26 * HORA);
+    expect(vista(id, T0 + 26 * HORA).monton).toBe('en_espera');
+    escribe('34600000001', 'Gracias', T0 + 90 * HORA);
+    expect(vista(id, T0 + 90 * HORA).monton).toBe('asistente');
+    // Devuelta por una persona o resuelta, deja de esperar.
+    derivar('34600000001', 'Otra', T0 + 91 * HORA);
+    escribe('34600000001', 'Hola', T0 + 117 * HORA);
+    expect(vista(id, T0 + 117 * HORA).monton).toBe('por_responder');
+    cambiarEstado(id, 'resuelta', T0 + 118 * HORA);
+    escribe('34600000001', 'Hola', T0 + 119 * HORA);
+    expect(vista(id, T0 + 119 * HORA).monton).toBe('asistente');
   });
 
   it('una respuesta que Meta rechaza vuelve a «por responder» y se ve que no ha salido', () => {
@@ -587,6 +616,16 @@ describe('resumen con IA', () => {
       expect(pasa('34600000008', '¿Cuánto cuesta una web para una clínica dental?')).toBeNull();
       expect(avisoDe().texto).toContain('¿Cuánto cuesta una web');
       expect(ia.preguntas).toHaveLength(0);
+    });
+
+    it('ni el resumen ni los mensajes llevan una contraseña, tampoco la que llega suelta', async () => {
+      escribe('34600000001', 'No entro en el correo, la contraseña es girasol', T0 - 2000);
+      const espera = pasa('34600000001', 'Sol2027!')!;
+      expect(avisoDe().texto).toContain('No entro en el correo');
+      expect(avisoDe().texto).not.toMatch(/girasol|Sol2027/);
+      await resumirParaAviso(espera, T0 + 5000);
+      expect(JSON.stringify(ia.preguntas)).toContain('No entro en el correo');
+      expect(JSON.stringify(ia.preguntas)).not.toMatch(/girasol|Sol2027/);
     });
 
     it('si el número cambia de cuenta mientras se resume, el resumen no sale', async () => {

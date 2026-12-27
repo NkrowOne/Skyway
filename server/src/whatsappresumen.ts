@@ -17,7 +17,7 @@ import { AvisoEnEspera, CITAR, ConversacionRow, getConversacion, textoDerivada, 
 import { descargarArchivos, purgarArchivos } from './whatsapparchivos';
 import { completarAvisoAdmin } from './whatsappavisos';
 import { TEMAS, bandejaTick, guardarResumen, paraResumirAhora, pendientesDeResumen } from './whatsappbandeja';
-import { retirarDatos } from './whatsappprivacidad';
+import { retirarDatos, sinAccesos } from './whatsappprivacidad';
 import { historialDe } from './whatsappservicios';
 
 const POR_PASADA = 5;
@@ -56,7 +56,8 @@ async function resumir(c: ConversacionRow, ahora: number): Promise<string | null
     return null;
   }
   const mensajes = [...historialDe(c.wa_id, ultimo!.wamid!, ahora).slice(-9), { autor: 'cliente' as const, texto: uso.texto }];
-  const conversacion = mensajes.map((m) => `${QUIEN[m.autor]}: ${enLinea(m.texto)}`).join('\n');
+  const textos = sinAccesos(mensajes.map((m) => m.texto));
+  const conversacion = mensajes.map((m, i) => `${QUIEN[m.autor]}: ${enLinea(textos[i])}`).join('\n');
   const r = respuestaSchema.safeParse(await preguntarJson({ sistema: SISTEMA, mensaje: `<conversacion>\n${conversacion}\n</conversacion>`, esquema: ESQUEMA }));
   const resumen = r.success ? retirarDatos(r.data.resumen.replace(/\s+/g, ' ')).slice(0, MAX_RESUMEN) : null;
   guardarResumen(c, r.success ? { resumen: resumen!, tema: r.data.tema } : null, ahora);

@@ -7,6 +7,7 @@
  */
 import { finDeContrato, contratoDesde } from './legal';
 import { MotivoAMano, motivoAMano } from './respuestasia';
+import { HAY_SECRETO, taparAccesos, taparClaves } from './textocorreo';
 import { WorkspaceRow } from './types';
 
 export const DATO_RETIRADO = '[dato retirado]';
@@ -63,6 +64,13 @@ export function retirarDatos(texto: string): string {
       .replace(/\b((?:dni|nif|nie)\b[^\d\n]{0,15})\d{1,2}[.\s]?\d{3}[.\s]?\d{3}(?!\d)/gi, `$1${DATO_RETIRADO}`)
   );
 }
+
+/**
+ * Una conversación sin contraseñas ni códigos, para resumirla o para el aviso de una
+ * derivación (Legal, 27-12-2026). Si algún mensaje habla de una, se oculta en todos lo
+ * que lo parezca: «Sol2027!» suele llegar suelta, detrás de «¿qué contraseña?».
+ */
+export const sinAccesos = (textos: string[]): string[] => textos.map(textos.some((t) => HAY_SECRETO.test(t)) ? taparAccesos : taparClaves);
 
 /** Por qué ese mensaje no puede ir a la IA; null si puede. El nombre de la cuenta ayuda a reconocer un despacho. */
 export function motivoReservado(texto: string, ws: WorkspaceRow | undefined): MotivoAMano | null {

@@ -12,7 +12,7 @@ import { countNewRequests, listRequests, type CanalSolicitud } from './requests'
 import { pendienteDeFactura } from './saldofacturas';
 import { enLlano } from './textocorreo';
 import type { InvoiceRow } from './types';
-import { CITAR, ConversacionRow, botonVolver, enVentana, esNumeroAdmin, euros, fechaLarga, fichaComun, getConversacion, mensajesDe, normalizarCodigoCliente, quienEs, venceDe } from './whatsapp';
+import { CITAR, ConversacionRow, ESPERA_PERSONA, botonVolver, enVentana, esNumeroAdmin, euros, fechaLarga, fichaComun, getConversacion, mensajesDe, normalizarCodigoCliente, quienEs, venceDe } from './whatsapp';
 import { Boton, avisarAdminWhatsapp, leerAjustesWhatsapp } from './whatsappavisos';
 
 export const CONSULTAS = ['resumen', 'pendientes', 'conversacion', 'impagadas', 'presupuestos', 'solicitudes', 'altas', 'saldo', 'buscar', 'cliente'] as const;
@@ -66,7 +66,7 @@ const ESTADO_ALTA: Partial<Record<EstadoAlta, string>> = {
 const CANAL: Record<CanalSolicitud, string> = { web: 'desde la web', area: 'desde el Área de clientes', nubi: 'desde Nubi', whatsapp: 'por WhatsApp', panel: 'desde el panel' };
 
 const altasAbiertas = () => listAltas().filter((a) => !['hecho', 'cancelada'].includes(a.estado));
-const esperanPersona = () => negocioAll<ConversacionRow>("SELECT * FROM whatsapp_conversations WHERE estado = 'persona' ORDER BY derivada_at DESC LIMIT 50");
+const esperanPersona = () => negocioAll<ConversacionRow>(`SELECT * FROM whatsapp_conversations WHERE ${ESPERA_PERSONA} ORDER BY derivada_at DESC LIMIT 50`);
 
 /** Emitidas sin cobrar, primero las que vencen antes. */
 function porCobrar(ahora: number): { factura: InvoiceRow; cents: number; vence: number; vencida: boolean }[] {

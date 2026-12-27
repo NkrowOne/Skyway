@@ -24,6 +24,7 @@ import { id as newId, safeParse, sumarMeses } from './util';
 import {
   ConversacionRow,
   DIAS_AVISO_PETICION,
+  ESPERA_PERSONA,
   RETENCION_MENSAJES_MS,
   WhatsappError,
   avisosDelNumero,
@@ -118,7 +119,7 @@ function anotar(id: string, cambios: Partial<BandejaRow>): void {
 const atendidaHasta = (f: Fila): number => Math.max(f.persona_at ?? 0, f.enviando_at ?? 0, f.atendida_at);
 
 function montonDe(f: Fila): Monton {
-  if (f.estado === 'bot') return 'asistente';
+  if (f.estado === 'bot') return f.sin_atender === null ? 'asistente' : 'por_responder';
   if (f.estado === 'cerrada') return 'resueltas';
   return (f.last_inbound_at ?? 0) > atendidaHasta(f) ? 'por_responder' : 'en_espera';
 }
@@ -328,8 +329,8 @@ const MAX_LEIDAS = 2000;
 
 /** Las que atiende el equipo y cuántas hay en cada montón. Las órdenes de la administración al bot no son la conversación de un cliente. */
 function contar(adminNumber: string): { atendidas: Fila[]; recuento: Record<Monton, number> } {
-  const cuantas = (estado: string) => negocioGet<{ n: number }>('SELECT COUNT(*) AS n FROM whatsapp_conversations WHERE estado = ? AND wa_id <> ?', estado, adminNumber)!.n;
-  const atendidas = negocioAll<Fila>(`SELECT ${CAMPOS} WHERE c.estado = 'persona' AND c.wa_id <> ?`, adminNumber);
+  const cuantas = (estado: string) => negocioGet<{ n: number }>(`SELECT COUNT(*) AS n FROM whatsapp_conversations WHERE estado = ? AND NOT ${ESPERA_PERSONA} AND wa_id <> ?`, estado, adminNumber)!.n;
+  const atendidas = negocioAll<Fila>(`SELECT ${CAMPOS} WHERE ${ESPERA_PERSONA} AND c.wa_id <> ?`, adminNumber);
   const porResponder = atendidas.filter((f) => montonDe(f) === 'por_responder').length;
   return { atendidas, recuento: { por_responder: porResponder, en_espera: atendidas.length - porResponder, asistente: cuantas('bot'), resueltas: cuantas('cerrada') } };
 }
@@ -344,7 +345,7 @@ export function listaBandeja(q: { monton?: Monton; buscar?: string; etiqueta?: s
   const { atendidas, recuento } = contar(adminNumber);
 
   const deEstado = (estado: string) =>
-    negocioAll<Fila>(`SELECT ${CAMPOS} WHERE c.estado = ? AND c.wa_id <> ? ORDER BY COALESCE(c.last_message_at, c.created_at) DESC LIMIT ?`, estado, adminNumber, q.buscar || q.etiqueta ? MAX_LEIDAS : MAX_LISTA + 1);
+    negocioAll<Fila>(`SELECT ${CAMPOS} WHERE c.estado = ? AND NOT ${ESPERA_PERSONA} AND c.wa_id <> ? ORDER BY COALESCE(c.last_message_at, c.created_at) DESC LIMIT ?`, estado, adminNumber, q.buscar || q.etiqueta ? MAX_LEIDAS : MAX_LISTA + 1);
   const filas = [
     ...(!q.monton || q.monton === 'por_responder' || q.monton === 'en_espera' ? atendidas.filter((f) => !q.monton || montonDe(f) === q.monton) : []),
     ...(!q.monton || q.monton === 'asistente' ? deEstado('bot') : []),
