@@ -162,7 +162,7 @@ export async function passkeyRoutes(app: FastifyInstance): Promise<void> {
     secured.post('/api/auth/passkeys', { preHandler: requireSession }, async (req, reply) => {
       const user = currentUser(req)!;
       const body = z
-        .object({ name: z.string().trim().min(1, 'Nombre requerido').max(60), response: z.any() })
+        .object({ name: z.string().trim().min(1, 'Nombre requerido').max(60), response: z.any().optional() })
         .parse(req.body);
       const pending = regChallenges.get(user.id);
       regChallenges.delete(user.id);
@@ -252,7 +252,7 @@ export async function passkeyRoutes(app: FastifyInstance): Promise<void> {
       audit(req, 'login_blocked', { type: 'ip', id: req.ip });
       return reply.code(429).send({ error: 'Demasiados intentos fallidos. Espera 15 minutos.' });
     }
-    const body = z.object({ challengeId: z.string(), response: z.any() }).parse(req.body);
+    const body = z.object({ challengeId: z.string(), response: z.any().optional() }).parse(req.body);
     const pending = authChallenges.get(body.challengeId);
     authChallenges.delete(body.challengeId);
     if (!pending || pending.expires < Date.now()) {

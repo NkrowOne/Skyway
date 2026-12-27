@@ -43,51 +43,47 @@ const MENSAJE_EJECUCION = 'La ejecución debe tener el formato AAAAMMDD-HHMMSS.'
 const peticionSchema = z.discriminatedUnion(
   'accion',
   [
-    z.object({ accion: z.literal('copia') }).strict('Una copia no admite más datos que la acción.'),
-    z.object({ accion: z.literal('comprobar') }).strict('Una comprobación no admite más datos que la acción.'),
-    z
-      .object({
+    z.strictObject({ accion: z.literal('copia') }, { error: (issue) => issue.code === 'unrecognized_keys' ? 'Una copia no admite más datos que la acción.' : undefined }),
+    z.strictObject({ accion: z.literal('comprobar') }, { error: (issue) => issue.code === 'unrecognized_keys' ? 'Una comprobación no admite más datos que la acción.' : undefined }),
+    z.strictObject({
         accion: z.literal('ensayo'),
         proyecto: z
-          .string({ invalid_type_error: MENSAJE_PROYECTO })
+          .string({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? undefined : MENSAJE_PROYECTO) : undefined })
           .regex(RE_PROYECTO, MENSAJE_PROYECTO)
           .optional(),
         buzon: z
-          .string({ invalid_type_error: MENSAJE_BUZON })
+          .string({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? undefined : MENSAJE_BUZON) : undefined })
           .regex(RE_BUZON, MENSAJE_BUZON)
           .optional(),
         web: z
-          .string({ invalid_type_error: MENSAJE_WEB })
+          .string({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? undefined : MENSAJE_WEB) : undefined })
           .regex(RE_WEB, MENSAJE_WEB)
           .optional(),
         documento: z
-          .string({ invalid_type_error: MENSAJE_DOCUMENTO })
+          .string({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? undefined : MENSAJE_DOCUMENTO) : undefined })
           .regex(RE_DOCUMENTO, MENSAJE_DOCUMENTO)
           .optional(),
         ejecucion: z
-          .string({ invalid_type_error: MENSAJE_EJECUCION })
+          .string({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? undefined : MENSAJE_EJECUCION) : undefined })
           .regex(RE_EJECUCION, MENSAJE_EJECUCION)
           .optional(),
-      })
-      .strict('El ensayo solo admite el proyecto, el buzón, la web, el documento y la ejecución.'),
-    z
-      .object({
+      }, { error: (issue) => issue.code === 'unrecognized_keys' ? 'El ensayo solo admite el proyecto, el buzón, la web, el documento y la ejecución.' : undefined }),
+    z.strictObject({
         accion: z.literal('kit'),
         alcance: z.enum(['todo', 'skyway', 'correo', 'proyecto'], {
-          errorMap: () => ({ message: 'Indica el alcance del kit: «todo», «skyway», «correo» o «proyecto».' }),
+          error: () => ({ message: 'Indica el alcance del kit: «todo», «skyway», «correo» o «proyecto».' }),
         }),
         proyecto: z
-          .string({ invalid_type_error: MENSAJE_PROYECTO })
+          .string({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? undefined : MENSAJE_PROYECTO) : undefined })
           .regex(RE_PROYECTO, MENSAJE_PROYECTO)
           .optional(),
         ejecucion: z
-          .string({ invalid_type_error: MENSAJE_EJECUCION })
+          .string({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? undefined : MENSAJE_EJECUCION) : undefined })
           .regex(RE_EJECUCION, MENSAJE_EJECUCION)
           .optional(),
-      })
-      .strict('El kit solo admite el alcance, el proyecto y la ejecución.'),
+      }, { error: (issue) => issue.code === 'unrecognized_keys' ? 'El kit solo admite el alcance, el proyecto y la ejecución.' : undefined }),
   ],
-  { errorMap: () => ({ message: 'Indica la acción: «copia», «comprobar», «ensayo» o «kit».' }) },
+  { error: () => ({ message: 'Indica la acción: «copia», «comprobar», «ensayo» o «kit».' }) },
 );
 
 // ---------- configuración del destino y ajustes ----------
@@ -104,12 +100,12 @@ const RE_CONTROL = /[\u0000-\u001f\u007f]/;
 const MAX_TOKEN_DRIVE = 4096;
 
 const bucketSchema = z
-  .string({ required_error: 'Indica el bucket.', invalid_type_error: 'El bucket no es válido.' })
+  .string({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? 'Indica el bucket.' : 'El bucket no es válido.') : undefined })
   .regex(RE_BUCKET, 'El bucket debe tener entre 3 y 63 caracteres: minúsculas, números, puntos y guiones.');
 
 const rutaSchema = (que: string) =>
   z
-    .string({ invalid_type_error: `${que} no es válida.` })
+    .string({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? undefined : `${que} no es válida.`) : undefined })
     .max(200, `${que} admite como mucho 200 caracteres.`)
     .regex(RE_RUTA, `${que} solo admite letras, números, puntos, guiones y barras entre nombres.`)
     .refine((s) => !s.includes('..'), `${que} no puede contener «..».`);
@@ -117,18 +113,18 @@ const rutaSchema = (que: string) =>
 /** Secreto de acceso: nunca se incluye su valor en un mensaje de error. */
 const claveSchema = (que: string) =>
   z
-    .string({ required_error: `Indica ${que}.`, invalid_type_error: `${que} no es válida.` })
+    .string({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? `Indica ${que}.` : `${que} no es válida.`) : undefined })
     .min(1, `Indica ${que}.`)
     .max(300, `${que} admite como mucho 300 caracteres.`)
     .regex(RE_CLAVE, `${que} solo admite caracteres imprimibles, sin espacios.`);
 
 const horaSchema = z
-  .string({ invalid_type_error: 'La hora debe tener el formato HH:MM.' })
+  .string({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? undefined : 'La hora debe tener el formato HH:MM.') : undefined })
   .regex(RE_HORA, 'La hora debe tener el formato HH:MM (de 00:00 a 23:59).');
 
 const entero = (que: string, min: number, max: number) =>
   z
-    .number({ required_error: `Indica ${que}.`, invalid_type_error: `${que} debe ser un número.` })
+    .number({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? `Indica ${que}.` : `${que} debe ser un número.`) : undefined })
     .int(`${que} debe ser un número entero.`)
     .min(min, `${que} debe estar entre ${min} y ${max}.`)
     .max(max, `${que} debe estar entre ${min} y ${max}.`);
@@ -136,16 +132,14 @@ const entero = (que: string, min: number, max: number) =>
 // Topes: ninguna copia pasa de unos 6 meses. Con la rotación del archivo de
 // Drive (30 días), el plazo máximo de conservación queda en los 7 meses que
 // fija Legal (RGPD art. 5.1.e; docs/COPIAS.md §8).
-const retencionSchema = z
-  .object({
+const retencionSchema = z.strictObject({
     diarias: entero('Las copias diarias', 1, 180),
     semanales: entero('Las copias semanales', 0, 26),
     mensuales: entero('Las copias mensuales', 0, 6),
-  })
-  .strict('La retención solo admite «diarias», «semanales» y «mensuales».');
+  }, { error: (issue) => issue.code === 'unrecognized_keys' ? 'La retención solo admite «diarias», «semanales» y «mensuales».' : undefined });
 
 const avisoUrlSchema = z
-  .string({ invalid_type_error: 'La URL del vigilante externo no es válida.' })
+  .string({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? undefined : 'La URL del vigilante externo no es válida.') : undefined })
   .max(300, 'La URL del vigilante externo admite como mucho 300 caracteres.')
   .refine((s) => {
     if (!s.startsWith('https://') || /\s/.test(s) || RE_CONTROL.test(s)) return false;
@@ -157,14 +151,14 @@ const avisoUrlSchema = z
   }, 'La URL del vigilante externo debe empezar por https://.');
 
 const contrasenaSchema = z
-  .string({ invalid_type_error: 'La contraseña de las copias no es válida.' })
+  .string({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? undefined : 'La contraseña de las copias no es válida.') : undefined })
   .min(16, 'La contraseña de las copias debe tener al menos 16 caracteres.')
   .max(128, 'La contraseña de las copias admite como mucho 128 caracteres.')
   .refine((s) => !RE_CONTROL.test(s), 'La contraseña de las copias no puede contener caracteres de control.');
 
 /** El JSON que imprime `rclone authorize`: un objeto con el token de acceso o el de renovación. */
 const tokenDriveSchema = z
-  .string({ required_error: 'Pega el token de Google Drive.', invalid_type_error: 'El token de Google Drive no es válido.' })
+  .string({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? 'Pega el token de Google Drive.' : 'El token de Google Drive no es válido.') : undefined })
   .min(1, 'Pega el token de Google Drive.')
   .refine((s) => Buffer.byteLength(s, 'utf8') <= MAX_TOKEN_DRIVE, 'El token de Google Drive admite como mucho 4 KB.')
   .refine((s) => {
@@ -190,24 +184,21 @@ const MENSAJE_CAMPOS = 'La configuración contiene campos que no corresponden a 
 const configuracionSchema = z.discriminatedUnion(
   'proveedor',
   [
-    z
-      .object({
+    z.strictObject({
         proveedor: z.literal('backblaze'),
         bucket: bucketSchema.optional(),
         prefijo: rutaSchema('La carpeta del bucket').optional(),
         claveId: claveSchema('el identificador de la clave (keyID)'),
         claveSecreta: claveSchema('la clave (applicationKey)'),
         ...comunes,
-      })
-      .strict(MENSAJE_CAMPOS),
-    z
-      .object({
+      }, { error: (issue) => issue.code === 'unrecognized_keys' ? MENSAJE_CAMPOS : undefined }),
+    z.strictObject({
         proveedor: z.literal('otro'),
         endpoint: z
-          .string({ required_error: 'Indica el endpoint del almacenamiento.', invalid_type_error: 'El endpoint no es válido.' })
+          .string({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? 'Indica el endpoint del almacenamiento.' : 'El endpoint no es válido.') : undefined })
           .regex(RE_ENDPOINT, 'El endpoint debe ser una dirección http:// o https:// sin ruta, por ejemplo https://s3.eu-central-1.example.com.'),
         region: z
-          .string({ invalid_type_error: 'La región no es válida.' })
+          .string({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? undefined : 'La región no es válida.') : undefined })
           .regex(RE_REGION, 'La región solo admite minúsculas, números y guiones (hasta 40 caracteres).')
           .optional(),
         bucket: bucketSchema,
@@ -215,32 +206,26 @@ const configuracionSchema = z.discriminatedUnion(
         claveId: claveSchema('el identificador de la clave de acceso'),
         claveSecreta: claveSchema('la clave secreta'),
         ...comunes,
-      })
-      .strict(MENSAJE_CAMPOS),
-    z
-      .object({
+      }, { error: (issue) => issue.code === 'unrecognized_keys' ? MENSAJE_CAMPOS : undefined }),
+    z.strictObject({
         proveedor: z.literal('drive'),
         carpeta: rutaSchema('La carpeta de Google Drive').optional(),
         driveToken: tokenDriveSchema,
         driveClienteId: claveSchema('el ID de cliente de Google').optional(),
         driveClienteSecreto: claveSchema('el secreto de cliente de Google').optional(),
         ...comunes,
-      })
-      // El ID y el secreto de cliente van juntos o ninguno: se comprueba en la ruta (la unión no admite refinamientos).
-      .strict(MENSAJE_CAMPOS),
+      }, { error: (issue) => issue.code === 'unrecognized_keys' ? MENSAJE_CAMPOS : undefined }),
   ],
-  { errorMap: () => ({ message: 'Indica el destino: «backblaze», «otro» o «drive».' }) },
+  { error: () => ({ message: 'Indica el destino: «backblaze», «otro» o «drive».' }) },
 );
 
-const ajustesSchema = z
-  .object({
+const ajustesSchema = z.strictObject({
     hora: horaSchema.optional(),
     retencion: retencionSchema.optional(),
     avisoUrl: avisoUrlSchema.optional(),
-    quitarAviso: z.literal(true, { errorMap: () => ({ message: '«quitarAviso» solo admite el valor true.' }) }).optional(),
-    borradoCorreo: z.boolean({ invalid_type_error: '«borradoCorreo» solo admite true o false.' }).optional(),
-  })
-  .strict('Los ajustes solo admiten la hora, la retención, el vigilante externo y el borrado del correo eliminado.')
+    quitarAviso: z.literal(true, { error: () => ({ message: '«quitarAviso» solo admite el valor true.' }) }).optional(),
+    borradoCorreo: z.boolean({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? undefined : '«borradoCorreo» solo admite true o false.') : undefined }).optional(),
+  }, { error: (issue) => issue.code === 'unrecognized_keys' ? 'Los ajustes solo admiten la hora, la retención, el vigilante externo y el borrado del correo eliminado.' : undefined })
   .refine((d) => !(d.avisoUrl !== undefined && d.quitarAviso), 'Indica una URL del vigilante externo o retíralo, no las dos cosas.')
   .refine(
     (d) => d.hora !== undefined || d.retencion !== undefined || d.avisoUrl !== undefined || d.quitarAviso || d.borradoCorreo !== undefined,
@@ -248,14 +233,14 @@ const ajustesSchema = z
   );
 
 const actualSchema = z
-  .string({ required_error: 'Indica la contraseña de tu cuenta.', invalid_type_error: 'La contraseña de tu cuenta no es válida.' })
+  .string({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? 'Indica la contraseña de tu cuenta.' : 'La contraseña de tu cuenta no es válida.') : undefined })
   .min(1, 'Indica la contraseña de tu cuenta.')
   .max(PASSWORD_MAX, 'La contraseña de tu cuenta no es válida.');
 
 /** La que añade o sustituye: con su etiqueta, para saber cuál es sin guardar la contraseña. */
 const segundaNueva = {
   contrasena: z
-    .string({ required_error: 'Indica la segunda contraseña.', invalid_type_error: 'La segunda contraseña no es válida.' })
+    .string({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? 'Indica la segunda contraseña.' : 'La segunda contraseña no es válida.') : undefined })
     // Quien consiga el fichero de la clave puede probar contraseñas sin límite (Ciberseguridad).
     .min(20, 'La segunda contraseña debe tener al menos 20 caracteres.')
     .max(128, 'La segunda contraseña admite como mucho 128 caracteres.')
@@ -263,7 +248,7 @@ const segundaNueva = {
     // restic quita los espacios de los extremos: no sería la que se ha guardado.
     .refine((s) => s === s.trim(), 'La segunda contraseña no puede empezar ni terminar con un espacio.'),
   etiqueta: z
-    .string({ required_error: 'Indica una etiqueta.', invalid_type_error: 'La etiqueta no es válida.' })
+    .string({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? 'Indica una etiqueta.' : 'La etiqueta no es válida.') : undefined })
     .trim()
     .min(1, 'Indica una etiqueta.')
     .max(60, 'La etiqueta admite como mucho 60 caracteres.')
@@ -274,11 +259,11 @@ const MENSAJE_SEGUNDA = 'La petición contiene campos que no corresponden a esta
 const segundaSchema = z.discriminatedUnion(
   'operacion',
   [
-    z.object({ operacion: z.literal('anadir'), ...segundaNueva }).strict(MENSAJE_SEGUNDA),
-    z.object({ operacion: z.literal('cambiar'), ...segundaNueva }).strict(MENSAJE_SEGUNDA),
-    z.object({ operacion: z.literal('quitar'), actual: actualSchema }).strict(MENSAJE_SEGUNDA),
+    z.strictObject({ operacion: z.literal('anadir'), ...segundaNueva }, { error: (issue) => issue.code === 'unrecognized_keys' ? MENSAJE_SEGUNDA : undefined }),
+    z.strictObject({ operacion: z.literal('cambiar'), ...segundaNueva }, { error: (issue) => issue.code === 'unrecognized_keys' ? MENSAJE_SEGUNDA : undefined }),
+    z.strictObject({ operacion: z.literal('quitar'), actual: actualSchema }, { error: (issue) => issue.code === 'unrecognized_keys' ? MENSAJE_SEGUNDA : undefined }),
   ],
-  { errorMap: () => ({ message: 'Indica la operación: «anadir», «cambiar» o «quitar».' }) },
+  { error: () => ({ message: 'Indica la operación: «anadir», «cambiar» o «quitar».' }) },
 );
 
 /** Como los códigos de recuperación: pide la contraseña de la cuenta, y nadie la adivina a base de intentos. */

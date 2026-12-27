@@ -55,7 +55,7 @@ const pdfSchema = z.object({
 
 /** Cien millones de euros: por encima es un error al teclear. */
 const MAX_CENTS = 10_000_000_000;
-const centimos = (que: string) => z.number({ invalid_type_error: `Indica ${que}.`, required_error: `Indica ${que}.` }).int(`Indica ${que} en céntimos.`).min(-MAX_CENTS).max(MAX_CENTS);
+const centimos = (que: string) => z.number({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? `Indica ${que}.` : `Indica ${que}.`) : undefined }).int(`Indica ${que} en céntimos.`).min(-MAX_CENTS).max(MAX_CENTS);
 const diaSchema = z.string().refine(fechaValida, 'La fecha no es válida.');
 
 const gastoSchema = z
@@ -66,18 +66,18 @@ const gastoSchema = z
     pais: z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, 'Indica el país con dos letras (ES, DE, IE…).'),
     numeroFactura: z.string().trim().max(80).default(''),
     concepto: z.string().trim().min(1, 'Indica el concepto.').max(300),
-    categoria: z.enum(ID_CATEGORIAS, { errorMap: () => ({ message: 'Elige una categoría de la lista.' }) }),
+    categoria: z.enum(ID_CATEGORIAS, { error: () => ({ message: 'Elige una categoría de la lista.' }) }),
     baseCents: centimos('la base'),
     tipoIva: z.number().min(0, 'El tipo de IVA no es válido.').max(30, 'El tipo de IVA no es válido.'),
     cuotaIvaCents: centimos('la cuota de IVA'),
-    clase: z.enum(ID_CLASES, { errorMap: () => ({ message: 'Elige la clase del gasto.' }) }),
+    clase: z.enum(ID_CLASES, { error: () => ({ message: 'Elige la clase del gasto.' }) }),
     deduciblePct: z.number().min(0, 'El porcentaje deducible va de 0 a 100.').max(100, 'El porcentaje deducible va de 0 a 100.'),
     // Sin lista de tipos: los de retención cambian.
     retencionPct: z.number().min(0, 'El porcentaje de retención va de 0 a 100.').max(100, 'El porcentaje de retención va de 0 a 100.').default(0),
     retencionCents: centimos('la retención').default(0),
-    retencionClase: z.enum(ID_RETENCIONES, { errorMap: () => ({ message: 'Elige la clase de retención.' }) }).nullish().transform((v) => v ?? null),
+    retencionClase: z.enum(ID_RETENCIONES, { error: () => ({ message: 'Elige la clase de retención.' }) }).nullish().transform((v) => v ?? null),
     workspaceId: z.string().max(80).nullish().transform((v) => v || null),
-    periodicidad: z.enum(PERIODICIDADES, { errorMap: () => ({ message: 'Elige cada cuánto se paga.' }) }).default('unico'),
+    periodicidad: z.enum(PERIODICIDADES, { error: () => ({ message: 'Elige cada cuánto se paga.' }) }).default('unico'),
   })
   .strict();
 

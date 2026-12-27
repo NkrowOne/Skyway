@@ -8,7 +8,7 @@ import { superaTopeElementos, TOPE_ELEMENTOS_CUERPO } from '../src/topecuerpo';
 import { hashPassword, randomToken } from '../src/util';
 
 /**
- * Tope de elementos del cuerpo (aviso GHSA-mrhx-c7xc-m3w5 de zod 3): una lista
+ * Tope de elementos del cuerpo, independiente de la versión de zod: una lista
  * enorme se rechaza antes de que zod la recorra elemento a elemento, y las
  * rutas que no validan con zod (gateway de IA, webhooks, subida de archivos)
  * no se ven afectadas.

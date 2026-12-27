@@ -49,8 +49,8 @@ const texto = (que: string, max: number) =>
     .pipe(z.string().min(1, `${que} no puede estar vacío.`).max(max, `${que} admite como máximo ${max} caracteres.`));
 
 const avisoSchema = z.object({
-  nivel: z.enum(['info', 'error'], { errorMap: () => ({ message: 'Indica el nivel con --nivel: «info» o «error».' }) }),
-  mensaje: z.string({ required_error: 'Indica el texto del aviso con --mensaje.' }).pipe(texto('El mensaje (--mensaje)', MAX_MENSAJE)),
+  nivel: z.enum(['info', 'error'], { error: () => ({ message: 'Indica el nivel con --nivel: «info» o «error».' }) }),
+  mensaje: z.string({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? 'Indica el texto del aviso con --mensaje.' : undefined) : undefined }).pipe(texto('El mensaje (--mensaje)', MAX_MENSAJE)),
   titulo: texto('El título (--titulo)', MAX_TITULO).optional(),
 });
 

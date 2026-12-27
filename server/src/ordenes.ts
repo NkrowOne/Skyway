@@ -42,17 +42,15 @@ export function carpetaOrdenes(): string {
   return path.join(config.dataDir, 'ordenes');
 }
 
-export const ordenSchema = z
-  .object({
-    accion: z.enum(['actualizar', 'reiniciar', 'activar', 'desactivar'], { errorMap: () => ({ message: 'Indica la acción: «actualizar», «reiniciar», «activar» o «desactivar».' }) }),
-    pieza: z.enum(['skyway', 'traefik', 'mailway', 'parches', 'traslado'], { errorMap: () => ({ message: 'Indica la pieza: «skyway», «traefik», «mailway», «parches» o «traslado».' }) }),
+export const ordenSchema = z.strictObject({
+    accion: z.enum(['actualizar', 'reiniciar', 'activar', 'desactivar'], { error: () => ({ message: 'Indica la acción: «actualizar», «reiniciar», «activar» o «desactivar».' }) }),
+    pieza: z.enum(['skyway', 'traefik', 'mailway', 'parches', 'traslado'], { error: () => ({ message: 'Indica la pieza: «skyway», «traefik», «mailway», «parches» o «traslado».' }) }),
     // Queda en la auditoría y en el historial: quien lo lea después tiene que saber por qué se reinició.
     motivo: z
-      .string({ required_error: 'Indica el motivo.', invalid_type_error: 'El motivo debe ser un texto.' })
+      .string({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? 'Indica el motivo.' : 'El motivo debe ser un texto.') : undefined })
       .transform((s) => s.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim())
       .pipe(z.string().min(10, 'El motivo debe tener al menos 10 caracteres.').max(300, 'El motivo admite como mucho 300 caracteres.')),
-  })
-  .strict('La orden solo admite la acción, la pieza y el motivo.')
+  }, { error: (issue) => issue.code === 'unrecognized_keys' ? 'La orden solo admite la acción, la pieza y el motivo.' : undefined })
   .superRefine((o, ctx) => {
     if ((ORDENES[o.accion] as readonly string[]).includes(o.pieza)) return;
     const message =

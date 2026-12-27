@@ -53,10 +53,10 @@ const referencia = (que: string, opcion: string) =>
     .regex(/^[A-Za-z0-9_-]{1,100}$/, `${que} (--${opcion}) debe ser un id o un slug.`);
 
 const conectarSchema = z.object({
-  servicio: z.string({ required_error: 'Indica el servicio del panel de Mailway con --servicio (id o slug).' }).pipe(referencia('El servicio', 'servicio')),
+  servicio: z.string({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? 'Indica el servicio del panel de Mailway con --servicio (id o slug).' : undefined) : undefined }).pipe(referencia('El servicio', 'servicio')),
   proyecto: referencia('El proyecto', 'proyecto').optional(),
   url: z.string().trim().min(1, 'La URL del panel (--url) no puede estar vacía.').max(500).optional(),
-  cuenta: z.enum(['no', 'si'], { errorMap: () => ({ message: 'La opción --cuenta admite «no» (la cuenta Nubimio de ese Mailway la lleva otro Skyway) o «si».' }) }).optional(),
+  cuenta: z.enum(['no', 'si'], { error: () => ({ message: 'La opción --cuenta admite «no» (la cuenta Nubimio de ese Mailway la lleva otro Skyway) o «si».' }) }).optional(),
 });
 
 export interface EntradaSalidaMailway extends EntradaSalida {

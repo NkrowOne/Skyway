@@ -29,7 +29,7 @@ const cargoSchema = z
   .object({
     mes: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
     // Regla de Finanzas: sin haber avisado del precio antes de empezar, no se cobra.
-    precioAvisado: z.literal(true, { errorMap: () => ({ message: 'Confirma que el cliente conocía el precio antes de empezar.' }) }),
+    precioAvisado: z.literal(true, { error: () => ({ message: 'Confirma que el cliente conocía el precio antes de empezar.' }) }),
   })
   .strict();
 

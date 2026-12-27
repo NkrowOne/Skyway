@@ -40,7 +40,7 @@ const FORMATO_NO_VALIDO =
   'El token de Cloudflare no tiene un formato válido: copia el token de API completo (letras, números, guiones y guiones bajos).';
 
 export const cloudflareTokenSchema = z.object({
-  token: z.string({ required_error: 'Introduce el token de API de Cloudflare.' }).trim().max(400, FORMATO_NO_VALIDO),
+  token: z.string({ error: (issue) => issue.code === 'invalid_type' ? (issue.input === undefined ? 'Introduce el token de API de Cloudflare.' : undefined) : undefined }).trim().max(400, FORMATO_NO_VALIDO),
 });
 
 /** Cuántos nombres de zona se guardan para mostrarlos (el total se guarda aparte). */

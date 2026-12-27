@@ -11,7 +11,7 @@ import { ApiTokenRow } from './types';
 import { randomToken } from './util';
 
 export const nombreTokenSchema = z
-  .string()
+  .string({ error: (issue) => issue.input === undefined ? 'Nombre requerido' : undefined })
   .trim()
   .min(1, 'Nombre requerido')
   .max(60, 'El nombre del token admite hasta 60 caracteres');

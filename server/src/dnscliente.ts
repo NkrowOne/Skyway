@@ -57,7 +57,7 @@ const RESERVADOS = new Set(['www', 'mail', 'webmail', 'correo', 'smtp', 'imap', 
 
 export const registroSchema = z
   .object({
-    tipo: z.enum(TIPOS_DNS, { errorMap: () => ({ message: 'Elige un tipo de registro de la lista.' }) }),
+    tipo: z.enum(TIPOS_DNS, { error: () => ({ message: 'Elige un tipo de registro de la lista.' }) }),
     nombre: z.string().trim().toLowerCase().max(253, 'El nombre es demasiado largo.').default('@'),
     valor: z.string().trim().min(1, 'Indica el valor del registro.').max(2048, 'El valor no puede superar los 2.048 caracteres.'),
     prioridad: z.number().int().min(0).max(65_535, 'La prioridad es un número entre 0 y 65.535.').optional(),

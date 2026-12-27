@@ -11,7 +11,7 @@ import { audit } from '../audit';
 import { currentUser, requireAdminSinGestion, requireSession } from '../auth';
 import { conToken } from '../sinsesion';
 
-const crearSchema = z.object({ accion: z.string().max(60), datos: z.unknown(), nota: z.string().trim().max(500).default('') }).strict();
+const crearSchema = z.object({ accion: z.string().max(60), datos: z.unknown().optional(), nota: z.string().trim().max(500).default('') }).strict();
 const aprobarSchema = z.object({ huella: z.string().regex(/^[0-9a-f]{64}$/, 'Falta la huella de lo que se ha revisado.') }).strict();
 type ConId = { Params: { id: string } };
 

@@ -178,6 +178,7 @@ describe('catálogo: provision y portalOffer', () => {
     const ok = await call('PATCH', `/api/products/${prod.ia}`, admin, { portalOffer: true });
     expect(ok.status).toBe(200);
     expect(ok.json.product.portal_offer).toBe(1);
+    expect(ok.json.product).toMatchObject({ price_cents: 1500, billing_model: 'subscription', interval: 'monthly', active: 1 });
   });
 });
 

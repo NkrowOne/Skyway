@@ -133,7 +133,7 @@ export async function whatsappBandejaRoutes(app: FastifyInstance): Promise<void>
   app.get('/api/whatsapp/mensajes-nuevos', async (req) => destinatarios(parse(z.object({ buscar }), req.query).buscar ?? ''));
 
   app.post('/api/whatsapp/mensajes-nuevos', async (req) => {
-    const envio = parse(z.string({ required_error: 'Falta el identificador del envío.' }).uuid('El identificador del envío no es válido.'), req.headers['idempotency-key']);
+    const envio = parse(z.string({ error: (issue) => issue.input === undefined ? 'Falta el identificador del envío.' : undefined }).uuid('El identificador del envío no es válido.'), req.headers['idempotency-key']);
     // Ni un teléfono ni un texto: el número sale de la conversación y el texto, de la lista.
     const b = parse(z.object({ conversacionId: z.string().trim().min(1).max(80), plantilla: z.enum(CLAVES_PLANTILLA) }).strict(), req.body);
     const r = escribirPrimero({ ...b, envio });

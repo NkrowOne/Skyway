@@ -97,6 +97,12 @@ beforeEach(() => {
 });
 
 describe('quién puede qué', () => {
+  it('un agente puede preparar una acción sin datos cuando su esquema los admite ausentes', async () => {
+    const r = await pedir('recortar_registros', undefined);
+    expect(r.status, JSON.stringify(r.json)).toBe(201);
+    expect((await leer(r.json.id)).json.huella).toBeTruthy();
+  });
+
   it('un token prepara y retira, pero no aprueba ni rechaza', async () => {
     const a = await pedida('enviar_correo', { id: (await correo()).id });
     expect((await aprobar(a, token)).status).toBe(403);

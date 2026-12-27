@@ -109,6 +109,11 @@ const quoteInputSchema = z.object({
   previewUrl: z.union([z.literal('').transform(() => null), z.string().trim().max(300).refine(esUrlPublica, 'Indica una dirección que empiece por https://.')]).nullable().optional(),
 });
 
+// Un PATCH no aplica los valores por defecto de un alta a los campos que faltan.
+const quotePatchSchema = quoteInputSchema.extend({
+  lines: quoteInputSchema.shape.lines.removeDefault(),
+}).partial();
+
 const settingsSchema = z.object({
   validDays: z.coerce.number().int().min(1).max(365).optional(),
   defaultIntro: textoLibre(4000).optional(),
@@ -235,7 +240,7 @@ export async function quoteRoutes(app: FastifyInstance): Promise<void> {
 
   app.patch('/api/quotes/:id', async (req) => {
     const q = load((req.params as { id: string }).id);
-    const body = parseBody(quoteInputSchema.partial(), req.body) as Partial<QuoteInput>;
+    const body = parseBody(quotePatchSchema, req.body) as Partial<QuoteInput>;
     if (body.workspaceId !== undefined || body.email !== undefined) exigeDuenoOSesion(req, body.workspaceId === undefined ? q.workspace_id : body.workspaceId);
     const r = updateQuote(q, body, actorOf(req));
     audit(req, 'quote_updated', { type: 'quote', id: q.id, detail: q.number });
