@@ -3672,7 +3672,7 @@ la prueba de Ajustes) pasa por `deliverMail`. Nunca lanza y deja una fila en
 - **Idempotencia**: cada envío lleva `Idempotency-Key`. Los que pueden repetirse
   traen una clave determinista (la factura, `invoice:<id>:<número>`, no se duplica
   en Mailway en 24 h; un reenvío manual usa otra) y el resto, una aleatoria.
-- **Límites de Mailway**: hasta 5 adjuntos, 10 MB en total y tipos admitidos
+- **Límites de Mailway**: hasta 8 adjuntos, 10 MB en total y tipos admitidos
   (PDF, calendario, texto, CSV, JSON, PNG, JPEG, GIF y WebP); fuera de eso,
   Mailway no se usa y se pasa al SMTP si procede.
 - **Tipos de correo** (`mail_log.kind`): `quote`, `quote_accepted`,
@@ -4874,7 +4874,8 @@ seguir: repetir no duplica nada.
   no cambian nada; llegan enteras a la administración, también las que envía otra
   dirección, con ese aviso.
 - **Correo de primeros pasos** (`correobienvenida.ts`): uno por cuenta, a los 7 días de
-  terminar el alta. Solo nombra los buzones sin configurar (`configuredAt` de Mailway).
+  terminar el alta, y solo si queda algún buzón sin configurar (`configuredAt` de
+  Mailway): con todos configurados no se envía. Nombra los que faltan.
   Con la cuenta suspendida o Mailway sin responder se repite cada 6 horas durante 3
   días; después, o con el contrato terminado, no se envía. Si el cliente no lo quiere:
   `POST /api/altas-web/:id/primeros-pasos` `{ enviar: false }` (`primeros_pasos`).
@@ -4924,6 +4925,8 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
   aviso; reservada antes de enviar). Uno que no sale se reintenta hasta 5 veces,
   como mucho cada hora, con alerta interna. Si el de 30 días no llegó a salir
   (ajuste activado tarde), no se manda con retraso. Cuentas canceladas, no.
+  Con el cargo en la tarjeta ya anunciado, estos dos no salen: en su lugar va uno
+  solo antes del cargo (§6.11.2).
 - **Vencimiento**: la factura de la renovación sigue las etapas de impago
   normales (§ facturación): a los `dunningGraceDays` se paran la web y el correo.
   La del dominio, no.
@@ -5102,6 +5105,13 @@ Contrato con la web, en [AREA-CLIENTES.md](AREA-CLIENTES.md), «Tarjeta guardada
    también con 30 días. Si sale tarde, el cargo se retrasa hasta 20 días para respetar los
    30, la factura vence ese día y la baja se admite hasta él; si haría falta más, ese año se paga con el
    enlace.
+   Unos 14 días antes del cargo sale un único recordatorio con el importe y cómo
+   darse de baja (norma de las marcas de tarjeta: entre 7 y 30 días antes), también
+   con «Recordar las renovaciones anuales» apagado. No sale si hay baja, si el
+   primer aviso ha vuelto, o si la factura ya está pagada o no se va a cobrar. Un
+   servicio dado de baja no se nombra ni se suma, y con la cuota del mes se dice
+   que se cobra junto a ella. Se anota al empezar a enviar: si la respuesta del
+   servidor de correo se pierde, no se repite.
 3. **Precio** (`cuotas_vigentes`). Una subida solo se aplica con su aviso
    enviado 30 días antes, haya tarjeta o no. Sin él, ese año se factura el precio
    anterior y se avisa a la administración. Una rebaja se aplica siempre.
