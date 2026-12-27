@@ -115,6 +115,31 @@ describe('subir', () => {
     expect(abierto()).toBe(false);
   });
 
+  it('mirar una miniatura queda anotado como visto, no como descargado', async () => {
+    const a = alta();
+    const foto = (await subir(a)).json.contenidos.archivos.find((c: Json) => c.tipo === 'image/jpeg');
+    const anotado = () => negocioAll<Json>("SELECT action FROM audit_log WHERE detail = ?", foto.id).map((r) => r.action);
+    await call('GET', `/api/altas-web/${a.id}/contenidos/${foto.id}?vista=1`, admin);
+    expect(anotado()).toEqual(['alta_web_contenido_visto']);
+    await call('GET', `/api/altas-web/${a.id}/contenidos/${foto.id}`, admin);
+    expect(anotado()).toContain('alta_web_contenido_descargado');
+  });
+
+  it('una imagen con demasiada resolución no se admite', async () => {
+    const bloque = (tipo: string, datos: Buffer) => {
+      const largo = Buffer.alloc(4);
+      largo.writeUInt32BE(datos.length);
+      return Buffer.concat([largo, Buffer.from(tipo, 'latin1'), datos, Buffer.alloc(4)]);
+    };
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(20_000, 0);
+    ihdr.writeUInt32BE(100, 4);
+    const enorme = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), bloque('IHDR', ihdr), bloque('IDAT', Buffer.alloc(4)), bloque('IEND', Buffer.alloc(0))]);
+    const r = await subir(alta(), { fotos: [{ nombre: 'enorme.png', datos: enorme.toString('base64') }] });
+    expect(r.json.code).toBe('foto_grande');
+    expect(enDisco()).toHaveLength(0);
+  });
+
   it('solo con el contrato 1.2 o posterior', async () => {
     const vieja = alta({ contrato: '1.1' });
     expect((await call('GET', vieja.url, portal)).json.alta.contenidos).toBeNull();
