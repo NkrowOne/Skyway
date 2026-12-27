@@ -70,7 +70,7 @@
 .ga-btn.ga-llano { border-color: transparent; background: transparent; min-width: 36px; justify-content: center; }
 .ga-caja-buscar { display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 10px; border: 1px solid var(--ga-linea); border-radius: 8px; color: var(--ga-tenue); }
 .ga-caja-buscar:focus-within { border-color: var(--ga-acento); }
-.ga-buscar { border: 0; background: transparent; color: var(--ga-texto); font: inherit; width: 10rem; min-width: 0; outline: 0; }
+.ga-buscar { border: 0; background: transparent; color: var(--ga-texto); font: inherit; width: 12.5em; min-width: 0; outline: 0; }
 
 .ga-aviso { margin: 0; padding: 8px 12px; border-bottom: 1px solid var(--ga-linea); background: var(--ga-suave); } /* taste-skill-ignore: líneas de una tabla de archivos */
 .ga-mal { color: var(--ga-peligro); }
