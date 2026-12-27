@@ -432,7 +432,7 @@ acepta tras comprobar la cuota; su presupuesto nace sin líneas, como incluida.
 
 #### Cambios de una tienda
 
-«Gestión de tienda» incluye 30 cambios al mes por cuota (`CAMBIOS_MES`): productos nuevos,
+La cuota de la tienda online incluye 5 cambios al mes (`CAMBIOS_TIENDA`) y «Gestión de tienda», 30 por cuota (`CAMBIOS_MES`; sustituyen a los 5): productos nuevos,
 precios, retiradas, promociones u ofertas. Un cambio es una línea del mensaje. El precio de
 cada uno de más es el del producto de pago único a la venta con el servicio «Gestión de
 tienda»; sin él no se admiten de más.

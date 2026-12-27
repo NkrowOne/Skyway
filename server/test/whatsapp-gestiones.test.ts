@@ -49,6 +49,7 @@ const DIA = 86_400_000;
 const CORREO = 'maria@ruiz.test';
 let n = 0;
 let tienda = '';
+let modulo = '';
 let gestion = '';
 
 /** Una cuenta con su titular, su número vinculado y las cuotas de esos productos. */
@@ -78,6 +79,7 @@ beforeAll(() => {
   };
   tienda = producto('Tienda online, cuota', 'Tienda online', 1990);
   gestion = producto('Gestión de tienda, cuota', 'Gestión de tienda', 8990);
+  modulo = producto('Módulo de tienda, cuota', 'Módulo de tienda', 2999);
   producto('Cambio adicional', 'Gestión de tienda', 599, true);
   guardarAjustesWhatsapp({ ...AJUSTES_POR_DEFECTO, activo: true, topeAccionesDiario: 1000 });
 });
@@ -91,7 +93,7 @@ describe('lo que se consulta', () => {
     expect(gestionDeCuenta(ws)).toMatchObject({
       cuotas: [{ nombre: 'Tienda online, cuota', cantidad: 1, precioCents: 1990, periodo: 'mes', pausada: false }],
       cobrosPrevistos: [],
-      tienda: { gestionContratada: false, cambios: null, gestionMensualCents: 8990 },
+      tienda: { gestionContratada: false, cambios: { incluidos: 5, usados: 0, quedan: 5 }, gestionMensualCents: 8990 },
       traslados: [],
       finContrato: null,
       bajaSolicitada: false,
@@ -150,14 +152,14 @@ describe('lo que se solicita', () => {
 
   it('tienda: sin tienda o sin la gestión, no se envía y se dice qué hacer', async () => {
     expect(await codigoDe(proponerAccion(cuenta().wa, 'cambio_tienda', { texto: 'Camiseta azul, 19,90 €' }))).toBe('sin_tienda');
-    const propia = proponerAccion(cuenta({ productos: [tienda] }).wa, 'cambio_tienda', { texto: 'Camiseta azul, 19,90 €' });
+    const propia = proponerAccion(cuenta({ productos: [modulo] }).wa, 'cambio_tienda', { texto: 'Camiseta azul, 19,90 €' });
     await expect(propia).rejects.toMatchObject({ code: 'tienda_sin_gestion', message: expect.stringContaining('Mi tienda') });
   });
 
   it('tienda: los cambios incluidos no cuestan, y los de más se aceptan con su precio', async () => {
     const { ws, wa } = cuenta({ productos: [tienda, gestion] });
     const p = await proponerAccion(wa, 'cambio_tienda', { texto: 'Camiseta azul, 19,90 €\nCamiseta roja, 21 €' });
-    expect(p.resumen).toContain('Estos 2 cambios están incluidos en la gestión de tu tienda.');
+    expect(p.resumen).toContain('Estos 2 cambios están incluidos en tu contrato.');
     expect(p.resumen.endsWith(DECLARACION_CAMBIO.texto)).toBe(true);
     await confirmarAccion(p.id, wa);
     expect(solicitudes(ws)[0]).toMatchObject({ kind: 'change', subject: 'Cambios en la tienda' });

@@ -5378,7 +5378,7 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
   6 veces por hora: solo sus dominios, a nuestro Traefik y sin el detalle del fallo. Ninguna de estas
   acciones ejecuta nada, y todas acaban en una persona:
   - `soporte {texto}`: una solicitud de ayuda.
-  - `cambio_tienda {texto}`: solo con «Gestión de tienda» en vigor. Cuenta los cambios como el Área y
+  - `cambio_tienda {texto}`: solo con la cuota de la tienda online o «Gestión de tienda» en vigor. Cuenta los cambios como el Área y
     enseña el precio de los que superan los incluidos; `aceptado` lo pone Skyway. Si al confirmar la
     cuenta o el precio son otros, no se registra.
   - `baja {}`: la misma gestión que en el Área (`gestionPortal: 'finalizar'`), con el texto de Legal y

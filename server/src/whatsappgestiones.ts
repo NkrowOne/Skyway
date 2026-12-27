@@ -68,7 +68,7 @@ export function gestionDeCuenta(ws: WorkspaceRow, ahora = Date.now()) {
       tramoCents: cambios.blockCents,
     },
     tienda: tienda && {
-      gestionContratada: tienda.managed,
+      gestionContratada: tienda.gestion,
       panel: tienda.url,
       cambios: tienda.changes && { incluidos: tienda.changes.included, usados: tienda.changes.used, quedan: tienda.changes.left, extraCents: tienda.changes.extraCents },
       gestionMensualCents: tienda.offer?.priceCents ?? null,
@@ -158,8 +158,8 @@ export function prepararGestion(ws: WorkspaceRow, tipo: TipoGestion, texto: stri
       extra > 0
         ? `${extra === 1 ? 'Un cambio supera' : `${extra} cambios superan`} los incluidos este mes: ${extra === 1 ? 'cuesta' : 'cada uno cuesta'} ${euros(extraCents)}, más IVA, y se ${extra === 1 ? 'incluirá' : 'incluirán'} en tu próxima factura.`
         : n > 0
-          ? `${n === 1 ? 'Este cambio está incluido' : `Estos ${n} cambios están incluidos`} en la gestión de tu tienda.`
-          : 'Estos cambios están incluidos en la gestión de tu tienda.';
+          ? `${n === 1 ? 'Este cambio está incluido' : `Estos ${n} cambios están incluidos`} en tu contrato.`
+          : 'Estos cambios están incluidos en tu contrato.';
     return { inicio: '🛍️ *Solicitar cambios en tu tienda*\n\nEnviaré estos cambios al equipo de Nubimio:', final: cuenta, aceptado: { extra, extraCents } };
   }
   const fin = finParaCliente(ws.id);
