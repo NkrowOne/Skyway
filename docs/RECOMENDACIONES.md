@@ -9,7 +9,8 @@ descuento en su primer pago (Eduardo, 27-12-2026; sustituye a los 20 € uno al 
 |---|---|
 | Web de una página | 15 € |
 | Web Esencial | 20 € |
-| Web Profesional, a medida y tienda | 25 € |
+| Web Profesional y a medida | 30 € |
+| Tienda online | 25 € |
 | El invitado, en su primer pago | 15 € de descuento |
 
 Los importes se ponen en el panel; esta tabla es la de las condiciones 2.0. Las
