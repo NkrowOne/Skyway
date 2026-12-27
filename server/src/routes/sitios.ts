@@ -1,4 +1,3 @@
-import fs from 'fs';
 import { Readable } from 'stream';
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -44,7 +43,9 @@ import {
   ErrorSitio,
   esBasura,
   exportarZip,
-  guardarTemporal,
+  conZipRecibido,
+  reservarDescarga,
+  TEXTO_DEMASIADAS_DESCARGAS,
   importarZip,
   listarSitio,
   MAX_ARCHIVOS_SITIO,
@@ -140,14 +141,11 @@ function nombreDeCabecera(nombre: string): string {
  * antes una copia y los textos legales de la web quedan como estaban.
  */
 async function recibirZip(service: ServiceRow, origen: Readable, reemplazar: boolean, comoCliente: boolean) {
-  const tmp = await guardarTemporal(service.id, origen, MAX_BYTES_ZIP);
-  try {
+  return conZipRecibido(service.id, origen, MAX_BYTES_ZIP, (tmp) => {
     const extraer = () => importarZip(service.id, tmp, { reemplazar, bytesSitio: bytesSitio(service) });
-    if (!comoCliente) return await extraer();
-    return await escribirComoCliente(service, [], () => conservandoProtegidos(service.id, extraer), { forzarCopia: true });
-  } finally {
-    await fs.promises.rm(tmp, { force: true });
-  }
+    if (!comoCliente) return extraer();
+    return escribirComoCliente(service, [], () => conservandoProtegidos(service.id, extraer), { forzarCopia: true });
+  });
 }
 
 /** Quien no es de la administración escribe en la web como cliente. */
@@ -314,6 +312,8 @@ export async function sitioRoutes(app: FastifyInstance): Promise<void> {
       } catch (err) {
         return enviarErrorSitio(reply, err);
       }
+      const soltar = reservarDescarga(found.project.workspace_id ?? found.service.id);
+      if (!soltar) return reply.code(429).send({ error: TEXTO_DEMASIADAS_DESCARGAS, code: 'rate_limited' });
       audit(req, 'site_downloaded', { type: 'service', id: found.service.id, detail: found.service.name });
       reply.hijack();
       reply.raw.writeHead(200, {
@@ -327,6 +327,7 @@ export async function sitioRoutes(app: FastifyInstance): Promise<void> {
       } catch (err) {
         req.log.warn({ err }, 'No se pudo completar la descarga de la web');
       } finally {
+        soltar();
         reply.raw.end();
       }
       return reply;

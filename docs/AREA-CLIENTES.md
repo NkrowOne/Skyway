@@ -1198,6 +1198,11 @@ sale del repositorio o de la imagen, y un cambio a mano se perdería.
   suyo se serviría bajo nuestro nombre.
 - Antes de cambiar se guarda una copia: las 6 últimas y una por día de 6 días anteriores, hasta 1 GiB por web. Si en el
   disco no queda reserva, no se cambia nada. Volver a una copia conserva los textos legales actuales.
+- **Topes, por todas las vías** (`sitios.ts`): los cambios de una web van de uno en uno; lo que está llegando cuenta
+  para el tope de espacio junto con lo ya guardado; nada se escribe si el disco del servidor baja de su reserva (1 GiB).
+  20.000 entre archivos y carpetas y 20 niveles de carpetas, comprobado antes de extraer un ZIP. Dos ZIP a la vez por
+  web (`429`). Dos descargas en ZIP a la vez por cuenta (`429`); se envían a trozos y se cortan si quien descarga deja de
+  leer durante 60 s. `413 site_full` es «no cabe».
 - En las webs del alta, el aviso legal y privacidad y las cookies no los cambia el cliente, por ninguna vía.
 - La contraseña se elimina al cambiar la contraseña de quien la creó, al quitarle de la cuenta o al pasar el proyecto a
   otra cuenta; crearla o cambiarla avisa por correo. Un token no la crea. Cuando exista el código de seguridad de las

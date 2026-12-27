@@ -25,7 +25,7 @@ import { TEXTOS_CORTE, corteDeCuenta } from './cortado';
 import { getProject, listWorkspaceUsers, negocioAll, negocioGet, negocioRun } from './db';
 import { isWorkspaceActive, workspaceOfProject } from './quota';
 import { bytesSitio } from './sitioacceso';
-import { ErrorSitio, borrarRuta, carpetaContenido, escribirArchivo, exportarZip, importarZip, infoRuta, leerArchivo, listarCarpeta, resumenSitio, sitiosEnDisco } from './sitios';
+import { ErrorSitio, borrarRuta, carpetaContenido, conTurno, escribirArchivo, exportarZip, importarZip, infoRuta, leerArchivo, listarCarpeta, reservaDisco, resumenSitio, sitiosEnDisco } from './sitios';
 import { ImageConfig, ServiceRow } from './types';
 import { randomAlnum } from './util';
 
@@ -41,8 +41,6 @@ const COPIAS_RECIENTES = 6;
 const DIAS_CON_COPIA = 6;
 /** Tope de lo que ocupan las copias de una web. La más nueva se guarda siempre. */
 export const MAX_BYTES_COPIAS = 1024 * 1024 * 1024;
-/** Espacio que se deja libre en el disco del servidor. */
-const RESERVA_DISCO = 1024 * 1024 * 1024;
 /** Los cambios dentro de este margen comparten la copia hecha antes del primero. */
 const MARGEN_COPIA_MS = 10 * 60_000;
 
@@ -153,6 +151,11 @@ export async function protegidosDe(serviceId: string): Promise<string[]> {
  */
 export async function conservandoProtegidos<T>(serviceId: string, hacer: () => Promise<T>): Promise<T> {
   if (!esWebMontada(serviceId)) return hacer();
+  // Con el turno: dos tandas a la vez no pueden guardar como «los de ahora» los textos que trae la otra.
+  return conTurno(serviceId, () => guardandoProtegidos(serviceId, hacer));
+}
+
+async function guardandoProtegidos<T>(serviceId: string, hacer: () => Promise<T>): Promise<T> {
   const guardados: [string, Buffer | null][] = [];
   for (const p of PROTEGIDOS) {
     const info = await infoRuta(serviceId, p);
@@ -166,7 +169,7 @@ export async function conservandoProtegidos<T>(serviceId: string, hacer: () => P
       for (const e of await listarCarpeta(serviceId, '')) {
         if (e.name.toLowerCase() === p.toLowerCase()) await borrarRuta(serviceId, e.name);
       }
-      if (contenido) await escribirArchivo(serviceId, p, contenido, { bytesSitio: Number.MAX_SAFE_INTEGER });
+      if (contenido) await escribirArchivo(serviceId, p, contenido, { bytesSitio: Number.MAX_SAFE_INTEGER, sinReserva: true });
     }
   }
 }
@@ -223,10 +226,9 @@ export function copiasSobrantes(copias: CopiaWeb[], maxBytes = MAX_BYTES_COPIAS)
 
 /** Antes de copiar: que quepa la web entera y quede sitio para lo demás del servidor. */
 async function exigirEspacio(serviceId: string): Promise<void> {
-  const reserva = Number(process.env.SKYWAY_COPIAS_RESERVA) || RESERVA_DISCO;
   const { bytes } = await resumenSitio(serviceId);
   const disco = await fs.promises.statfs(config.dataDir);
-  if (disco.bavail * disco.bsize < bytes + reserva) {
+  if (disco.bavail * disco.bsize < bytes + reservaDisco()) {
     throw new ErrorSitio('Ahora mismo no se puede guardar la copia de la web, y sin ella no se cambia nada. Avísanos desde «Ayuda».', 503);
   }
 }

@@ -10,10 +10,12 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 vi.mock('../src/deploy/deployer', async (o) => ({ ...(await o<object>()), triggerDeploy: vi.fn(() => null) }));
 vi.mock('../src/brandmail', async (o) => ({ ...(await o<object>()), sendBrandMail: vi.fn(async () => ({ ok: true })) }));
 
-import { createHash } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 import fs from 'fs';
+import http from 'http';
 import net from 'net';
 import path from 'path';
+import { Readable } from 'stream';
 import { copiasSobrantes, limpiarCopiasDeWebsAMedias, listarCopias } from '../src/archivosweb';
 import { buildApp } from '../src/app';
 import { getPortalSettings, savePortalSettings, sendBrandMail } from '../src/brandmail';
@@ -25,6 +27,7 @@ import {
   createUser,
   createWorkspaceRow,
   deleteUser,
+  getService,
   getSiteAccess,
   initDb,
   negocioRun,
@@ -35,7 +38,7 @@ import {
 import { establecerIpsSftp } from '../src/proxyconfianza';
 import { Temporal } from '../src/sftp';
 import { cancelarPublicaciones, olvidarFallosDeAcceso, publicacionProgramada } from '../src/sitioacceso';
-import { escribirArchivo, leerArchivo, listarSitio, MAX_BYTES_SITIO } from '../src/sitios';
+import { conZipRecibido, escribirArchivo, leerArchivo, listarSitio, MAX_BYTES_SITIO } from '../src/sitios';
 import { crc32 } from 'zlib';
 import { crearServidorSftp, leerPropfind, limpiarRuta } from '../src/sftp';
 import type { ServiceRow, UserRow, WorkspaceRow } from '../src/types';
@@ -534,4 +537,104 @@ it('varios archivos de una vez: en su carpeta, sin pisar carpetas; mover, copiar
 
 it('la librería SSH va fijada a una versión exacta', () => {
   expect(JSON.parse(fs.readFileSync(path.join(__dirname, '../package.json'), 'utf8')).dependencies.ssh2).toBe('1.17.0');
+});
+
+describe('un cliente no puede llenar el disco ni la memoria', () => {
+  const MB = 1024 * 1024;
+  /** Una web montada con un tope de disco pequeño. */
+  async function conCuota(slug: string, mb: number) {
+    const m = await webMontada(slug);
+    updateService(m.servicio.id, m.servicio.name, { ...m.servicio.config, diskMb: mb } as ServiceRow['config']);
+    m.servicio = getService(m.servicio.id)!;
+    return m;
+  }
+  const ocupa = async (s: ServiceRow) => (await listarSitio(s.id)).bytes;
+  const poner = (m: Awaited<ReturnType<typeof webMontada>>, ruta: string, datos: Buffer) =>
+    pedir('PUT', m.api(`/archivo?path=${ruta}`), { ...m.portal, 'content-type': 'application/octet-stream' }, datos);
+
+  it('copiar o subir muchas veces a la vez no pasa del tope de la web', async () => {
+    const m = await conCuota('paralelo', 3);
+    expect((await poner(m, 'a.bin', Buffer.alloc(MB, 1))).status).toBe(201);
+    const copias = await Promise.all(
+      Array.from({ length: 12 }, (_, i) => pedir('POST', m.api('/copiar'), m.portal, { items: [{ from: 'a.bin', to: `c${i}.bin` }] })),
+    );
+    expect(copias.filter((r) => r.status === 200)).toHaveLength(1);
+    expect(copias.filter((r) => r.status === 413)).toHaveLength(11);
+    expect(await ocupa(m.servicio)).toBeLessThanOrEqual(3 * MB);
+    expect((await pedir('POST', m.api('/eliminar'), m.portal, { paths: ['a.bin', 'c0.bin', 'c1.bin', 'c2.bin'] })).status).toBeLessThan(500);
+    for (const f of await rutas(m.servicio)) if (f.endsWith('.bin')) await pedir('POST', m.api('/eliminar'), m.portal, { paths: [f] });
+    const subidas = await Promise.all(Array.from({ length: 8 }, (_, i) => poner(m, `s${i}.bin`, Buffer.alloc(MB, 2))));
+    expect(subidas.filter((r) => r.status === 201)).toHaveLength(2);
+    expect(await ocupa(m.servicio)).toBeLessThanOrEqual(3 * MB);
+  });
+
+  it('las carpetas cuentan en el tope, con un máximo de niveles, y se comprueba antes de extraer', async () => {
+    const m = await webMontada('carpetas');
+    const hondo = Array.from({ length: 21 }, () => 'n').join('/');
+    expect((await pedir('POST', m.api('/carpeta'), m.portal, { path: hondo })).json.code).toBe('site_full');
+    const lote = (archivos: Record<string, string>) => pedir('POST', m.api('/lote'), { ...m.portal, 'content-type': 'application/zip' }, zip(archivos));
+    expect((await lote({ [`${hondo}/a.txt`]: 'x' })).status).toBe(413);
+    const cadenas = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`c${i}/${'d/'.repeat(18)}a.txt`, 'x']));
+    const demasiado = await lote(cadenas(1000));
+    expect(demasiado.status, demasiado.raw).toBe(413);
+    expect((await listarSitio(m.servicio.id)).dirs).toEqual([]);
+    expect((await lote(cadenas(999))).status).toBe(201);
+    const { files, dirs } = await listarSitio(m.servicio.id);
+    expect(files.length + dirs.length).toBeLessThanOrEqual(20_000);
+    const llena = await pedir('POST', m.api('/carpeta'), m.portal, { path: `otra/${'d/'.repeat(18)}d` });
+    expect(llena.status, llena.raw).toBe(413);
+    // Mover una carpeta no puede dejar nada por debajo del último nivel.
+    const mover = await pedir('POST', m.api('/mover'), m.portal, { items: [{ from: 'c0', to: 'c1/d/c0' }] });
+    expect(mover.status).toBe(413);
+  }, 60_000);
+
+  it('dos descargas en ZIP a la vez por cuenta, y quien no lee la pierde', async () => {
+    const m = await webMontada('descargas');
+    await escribirArchivo(m.servicio.id, 'grande.bin', randomBytes(30 * MB), { bytesSitio: MAX_BYTES_SITIO });
+    const base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
+    const pedirZip = () =>
+      new Promise<http.IncomingMessage>((ok, mal) => {
+        const peticion = http.get(`${base}${m.api('/zip?path=grande.bin')}`, { headers: m.portal, agent: false }, ok);
+        peticion.on('error', mal);
+      });
+    process.env.SKYWAY_DESCARGA_ESPERA_MS = '1500';
+    try {
+      // Las dos primeras no leen nada.
+      const paradas = [await pedirZip(), await pedirZip()];
+      for (const r of paradas) r.on('error', () => undefined).pause();
+      expect(paradas.map((r) => r.statusCode)).toEqual([200, 200]);
+      const tercera = await pedirZip();
+      expect(tercera.statusCode).toBe(429);
+      tercera.resume();
+      await new Promise((ok) => setTimeout(ok, 3000));
+      const despues = await pedirZip();
+      expect(despues.statusCode).toBe(200);
+      let recibido = 0;
+      despues.on('data', (d: Buffer) => (recibido += d.length));
+      await new Promise((ok) => despues.on('end', ok));
+      expect(recibido).toBeGreaterThan(30 * MB);
+      for (const r of paradas) r.destroy();
+    } finally {
+      delete process.env.SKYWAY_DESCARGA_ESPERA_MS;
+    }
+  }, 60_000);
+
+  it('dos ZIP a la vez no cambian los textos legales, y un tercero espera su turno', async () => {
+    const m = await webMontada('a-la-vez');
+    const trampa = zip({ 'index.html': 'mía', 'aviso-legal.html': 'OTRO', 'cookies.html': 'OTRO' });
+    for (let i = 0; i < 3; i += 1) {
+      const r = await Promise.all([desplegarZip(m.acceso, trampa, true), desplegarZip(m.acceso, trampa)]);
+      expect(r.map((x) => x.status)).toEqual([201, 201]);
+      expect(await leer(m.servicio, 'aviso-legal.html')).toBe('AVISO');
+      expect(await leer(m.servicio, 'cookies.html')).toBe('COOKIES');
+    }
+    let soltar!: () => void;
+    const parado = new Promise<void>((ok) => (soltar = ok));
+    const uno = conZipRecibido(m.servicio.id, Readable.from([Buffer.from('a')]), MB, () => parado);
+    const dos = conZipRecibido(m.servicio.id, Readable.from([Buffer.from('b')]), MB, () => parado);
+    await expect(conZipRecibido(m.servicio.id, Readable.from([Buffer.from('c')]), MB, async () => undefined)).rejects.toMatchObject({ status: 429 });
+    soltar();
+    await Promise.all([uno, dos]);
+    await expect(conZipRecibido(m.servicio.id, Readable.from([Buffer.from('d')]), MB, async () => 'vale')).resolves.toBe('vale');
+  });
 });

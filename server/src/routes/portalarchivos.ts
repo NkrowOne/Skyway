@@ -7,7 +7,6 @@
  * acepta el aviso de riesgo, y antes de cada tanda de cambios se guarda una
  * copia de la web. Lo que cambia se publica solo (`programarPublicacion`).
  */
-import fs from 'fs';
 import { PassThrough, Readable } from 'stream';
 import { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { ZodError, z } from 'zod';
@@ -47,7 +46,9 @@ import {
   escribirArchivo,
   esBasura,
   exportarZip,
-  guardarTemporal,
+  conZipRecibido,
+  reservarDescarga,
+  TEXTO_DEMASIADAS_DESCARGAS,
   importarZip,
   infoRuta,
   listarSitio,
@@ -124,7 +125,11 @@ export async function portalArchivosRoutes(app: FastifyInstance): Promise<void> 
   app.addHook('preHandler', requirePortalOwner);
 
   app.setErrorHandler((err: FastifyError, req, reply) => {
-    if (err instanceof ErrorSitio) return portalError(reply, err.status, 'site_error', err.message);
+    if (err instanceof ErrorSitio) {
+      // El Área dice cosas distintas para «no cabe» y «espera», así que van con su código.
+      const code = err.status === 413 ? 'site_full' : err.status === 429 ? 'rate_limited' : 'site_error';
+      return portalError(reply, err.status, code, err.message);
+    }
     if (err instanceof ErrorZip) return portalError(reply, 400, 'site_error', err.message);
     if (err instanceof ZodError) return portalError(reply, 400, 'validation', 'Revisa los datos del formulario.', { errors: validationErrors(err) });
     const status = typeof err.statusCode === 'number' && err.statusCode >= 400 ? err.statusCode : 500;
@@ -221,11 +226,15 @@ export async function portalArchivosRoutes(app: FastifyInstance): Promise<void> 
     const q = zipSchema.parse(req.query);
     const carpeta = normalizarRuta(q.base);
     const rutas = [q.path].flat().map((r) => normalizarRuta(r));
+    const soltar = reservarDescarga(req.portalWorkspace!.id);
+    if (!soltar) return portalError(reply, 429, 'rate_limited', TEXTO_DEMASIADAS_DESCARGAS);
     const salida = new PassThrough();
-    void exportarZip(web.id, salida, { rutas, base: carpeta }).then(
-      () => salida.end(),
-      (err: Error) => salida.destroy(err),
-    );
+    void exportarZip(web.id, salida, { rutas, base: carpeta })
+      .then(
+        () => salida.end(),
+        (err: Error) => salida.destroy(err),
+      )
+      .finally(soltar);
     reply.header('Content-Type', 'application/zip');
     reply.header('Content-Disposition', `attachment; filename="${nombreDeCabecera(web.name)}.zip"`);
     reply.header('Cache-Control', 'no-store');
@@ -320,8 +329,7 @@ export async function portalArchivosRoutes(app: FastifyInstance): Promise<void> 
       if (!web || !puedeCambiar(req, reply, web)) return reply;
       const carpeta = normalizarRuta((req.query as { carpeta?: string }).carpeta ?? '');
       if (!(req.body instanceof Readable)) return portalError(reply, 400, 'validation', 'No ha llegado ningún archivo.');
-      const tmp = await guardarTemporal(web.id, req.body, MAX_BYTES_LOTE);
-      try {
+      return conZipRecibido(web.id, req.body, MAX_BYTES_LOTE, async (tmp) => {
         const res = await cambiar(req, web, 'site_uploaded', `${carpeta || '/'} (varios archivos)`, () =>
           importarZip(web.id, tmp, {
             reemplazar: false,
@@ -335,9 +343,7 @@ export async function portalArchivosRoutes(app: FastifyInstance): Promise<void> 
           }),
         );
         return reply.code(201).send({ ok: true, archivos: res.files });
-      } finally {
-        await fs.promises.rm(tmp, { force: true });
-      }
+      });
     });
   });
 }
