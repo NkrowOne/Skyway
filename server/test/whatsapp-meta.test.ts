@@ -13,7 +13,7 @@ const SECRETO = 'secreto-de-la-app';
 const APP = '111';
 const NUMERO = '222';
 const CUENTA = '333';
-const TODAS = ['respuesta_nubimio', 'nubimio_avisos', 'nubimio_consulta', 'nubimio_falta_dato', 'nubimio_cambio_terminado'];
+const TODAS = ['respuesta_nubimio', 'nubimio_alerta_cuenta', 'nubimio_consulta', 'nubimio_falta_dato', 'nubimio_cambio_terminado'];
 const URL_BOT = 'https://bot.ejemplo.test/webhook';
 
 let app: FastifyInstance;
@@ -22,7 +22,7 @@ let sky = '';
 let servicio = '';
 
 /** Meta de mentira, con memoria: lo que se configura se lee después. */
-let meta: { scopes: string[]; expira: number; secretoOk: boolean; estado: string; region: string; webhook: string | null; unida: boolean; plantillas: Record<string, string>; cuentaDelNumero: string; botCaido: boolean; plataforma: string; verificado: boolean; ignoraRegion: boolean; pin: string | null; publicidad: string[]; nombre: string };
+let meta: { scopes: string[]; expira: number; secretoOk: boolean; estado: string; region: string; webhook: string | null; unida: boolean; plantillas: Record<string, string>; cuentaDelNumero: string; botCaido: boolean; plataforma: string; verificado: boolean; ignoraRegion: boolean; pin: string | null; publicidad: string[]; nombre: string; salud: Record<string, unknown> };
 let escrituras: { camino: string; auth: string; cuerpo: Record<string, unknown> }[];
 
 function fetchMeta(input: string | URL | Request, init: RequestInit = {}): Promise<Response> {
@@ -52,7 +52,7 @@ function fetchMeta(input: string | URL | Request, init: RequestInit = {}): Promi
   }
   if (camino === 'app') return auth === `Bearer ${TOKEN}` ? r(200, { id: APP }) : error(190);
   if (camino === 'debug_token') return meta.secretoOk && auth === `Bearer ${APP}|${SECRETO}` ? r(200, { data: { is_valid: true, scopes: meta.scopes, expires_at: meta.expira } }) : error(190);
-  if (camino === NUMERO) return r(200, { status: meta.estado, platform_type: meta.plataforma, code_verification_status: meta.verificado ? 'VERIFIED' : 'NOT_VERIFIED', name_status: meta.nombre, whatsapp_business_manager_messaging_limit: 'TIER_250', id: NUMERO });
+  if (camino === NUMERO) return r(200, { status: meta.estado, platform_type: meta.plataforma, code_verification_status: meta.verificado ? 'VERIFIED' : 'NOT_VERIFIED', name_status: meta.nombre, whatsapp_business_manager_messaging_limit: 'TIER_250', health_status: meta.salud, id: NUMERO });
   if (camino === `${NUMERO}/settings`) return r(200, meta.region ? { storage_configuration: { status: 'IN_COUNTRY_STORAGE_ENABLED', data_localization_region: meta.region } } : {});
   if (camino === `${CUENTA}/phone_numbers`) return r(200, { data: [{ id: meta.cuentaDelNumero }] });
   if (camino === `${APP}/subscriptions`) return r(200, { data: meta.webhook ? [{ object: 'whatsapp_business_account', active: true, callback_url: meta.webhook, fields: [{ name: 'messages' }] }] : [] });
@@ -83,7 +83,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  meta = { scopes: ['whatsapp_business_messaging', 'whatsapp_business_management'], expira: 0, secretoOk: true, estado: 'CONNECTED', region: 'DE', webhook: null, unida: false, plantillas: {}, cuentaDelNumero: NUMERO, botCaido: false, plataforma: 'CLOUD_API', verificado: true, ignoraRegion: false, pin: null, publicidad: [], nombre: 'PENDING_REVIEW' };
+  meta = { scopes: ['whatsapp_business_messaging', 'whatsapp_business_management'], expira: 0, secretoOk: true, estado: 'CONNECTED', region: 'DE', webhook: null, unida: false, plantillas: {}, cuentaDelNumero: NUMERO, botCaido: false, plataforma: 'CLOUD_API', verificado: true, ignoraRegion: false, pin: null, publicidad: [], nombre: 'PENDING_REVIEW', salud: { can_send_message: 'AVAILABLE' } };
   escrituras = [];
   guardarAjustesWhatsapp({ ...AJUSTES_POR_DEFECTO, phoneNumberId: NUMERO, wabaId: CUENTA, serviceId: servicio });
   guardarSecretoWhatsapp('token', TOKEN);
@@ -105,7 +105,7 @@ describe('WhatsApp en Meta', () => {
   it('comprobar solo lee; preparar configura lo que falta, y repetirlo no escribe nada', async () => {
     const antes = await call('GET', '/api/whatsapp/meta', { authorization: `Bearer ${sky}` });
     expect(antes.status, antes.raw).toBe(200);
-    expect(estados(antes.json)).toEqual({ datos: 'bien', token: 'bien', secreto: 'bien', numero: 'bien', nombre: 'aviso', almacenamiento: 'bien', webhook: 'falta', suscripcion: 'falta', plantilla: 'falta' });
+    expect(estados(antes.json)).toEqual({ datos: 'bien', token: 'bien', secreto: 'bien', numero: 'bien', envio: 'bien', nombre: 'aviso', almacenamiento: 'bien', webhook: 'falta', suscripcion: 'falta', plantilla: 'falta' });
     expect(escrituras).toHaveLength(0);
 
     const r = await call('POST', '/api/whatsapp/meta/preparar', sesion());
@@ -226,10 +226,10 @@ describe('WhatsApp en Meta', () => {
   });
 
   it('una plantilla rechazada no se vuelve a enviar; la que falta, sí se crea', async () => {
-    meta.plantillas = { nubimio_avisos: 'REJECTED' };
+    meta.plantillas = { nubimio_alerta_cuenta: 'REJECTED' };
     const r = await call('POST', '/api/whatsapp/meta/preparar', sesion());
     expect(estados(r.json).plantilla).toBe('falta');
-    expect(escrituras.filter((e) => e.camino.endsWith('message_templates')).map((e) => e.cuerpo.name)).toEqual(TODAS.filter((n) => n !== 'nubimio_avisos'));
+    expect(escrituras.filter((e) => e.camino.endsWith('message_templates')).map((e) => e.cuerpo.name)).toEqual(TODAS.filter((n) => n !== 'nubimio_alerta_cuenta'));
   });
 
   it('cada hora crea las que faltan, una sola vez, y solo utiliza las aprobadas como de servicio', async () => {
@@ -240,26 +240,28 @@ describe('WhatsApp en Meta', () => {
     expect(fetch).not.toHaveBeenCalled();
 
     guardarAjustesWhatsapp(ajustes);
-    guardarEstadoPlantillas({ revisado: 0, utiles: ['nubimio_avisos'], creadas: [], fallos: {} });
+    guardarEstadoPlantillas({ revisado: 0, utiles: ['nubimio_alerta_cuenta'], creadas: [], fallos: {} });
     meta.plantillas = { respuesta_nubimio: 'APPROVED' };
     await vigilarPlantillas(T);
     expect(creadas()).toEqual(TODAS.slice(1).map((n) => [`${CUENTA}/message_templates`, n]));
     // Todas de servicio, sin nada que ocupe solo una variable.
     for (const e of escrituras) {
       expect(e.cuerpo.category).toBe('UTILITY');
-      const cuerpo = (e.cuerpo.components as { type: string; text: string; example?: unknown }[])[0];
-      expect(!!cuerpo.example).toBe(cuerpo.text.includes('{{1}}'));
+      const cuerpo = (e.cuerpo.components as { type: string; text: string; example?: { body_text: string[][] } }[])[0];
+      // Meta exige un ejemplo por variable, y ninguna al principio ni al final del texto.
+      expect(cuerpo.example?.body_text[0].length ?? 0).toBe(new Set(cuerpo.text.match(/\{\{\d\}\}/g)).size);
+      expect(cuerpo.text).not.toMatch(/^\{\{|\}\}$/);
     }
     expect(estadoPlantillas().utiles).toEqual(['respuesta_nubimio']);
 
     // Meta rechaza una y la elimina una persona: no vuelve a crearse. Otra pasa a ser publicidad.
-    meta.plantillas = { respuesta_nubimio: 'APPROVED', nubimio_avisos: 'APPROVED', nubimio_consulta: 'PENDING' };
+    meta.plantillas = { respuesta_nubimio: 'APPROVED', nubimio_alerta_cuenta: 'APPROVED', nubimio_consulta: 'PENDING' };
     meta.publicidad = ['respuesta_nubimio'];
     guardarEstadoPlantillas({ ...estadoPlantillas(), revisado: 0 });
     escrituras = [];
     await vigilarPlantillas(T);
     expect(escrituras).toEqual([]);
-    expect(estadoPlantillas().utiles).toEqual(['nubimio_avisos']);
+    expect(estadoPlantillas().utiles).toEqual(['nubimio_alerta_cuenta']);
 
     // Antes de una hora no vuelve a preguntar; si Meta falla, se queda con lo último que dijo.
     vi.mocked(fetch).mockClear();
@@ -267,13 +269,13 @@ describe('WhatsApp en Meta', () => {
     expect(fetch).not.toHaveBeenCalled();
     guardarSecretoWhatsapp('token', 'otro');
     await vigilarPlantillas(T);
-    expect(estadoPlantillas().utiles).toEqual(['nubimio_avisos']);
+    expect(estadoPlantillas().utiles).toEqual(['nubimio_alerta_cuenta']);
   });
 
   it('dice qué plantilla no admite Meta y con qué error; la que se queda sin respuesta se vuelve a crear', async () => {
     guardarAjustesWhatsapp({ ...leerAjustesWhatsapp(), activo: true });
     guardarEstadoPlantillas({ revisado: 0, utiles: [], creadas: [], fallos: {} });
-    const [avisos, consulta] = ['nubimio_avisos', 'nubimio_consulta'];
+    const [avisos, consulta] = ['nubimio_alerta_cuenta', 'nubimio_consulta'];
     vi.stubGlobal('fetch', vi.fn(async (input: string, init: RequestInit = {}) => {
       const nombre = init.method === 'POST' ? JSON.parse(String(init.body)).name : '';
       if (nombre === avisos) return new Response(JSON.stringify({ error: { code: 100, message: 'texto de Meta' } }), { status: 400 });
@@ -283,7 +285,7 @@ describe('WhatsApp en Meta', () => {
     const T = Date.now() + 40 * 24 * 3_600_000;
     await vigilarPlantillas(T);
     const detalle = async () => (await call('GET', '/api/whatsapp/meta', sesion())).json.puntos.find((p: { id: string }) => p.id === 'plantilla').detalle;
-    expect(await detalle()).toBe('Falta crear nubimio_avisos (error 100 de Meta), nubimio_consulta.');
+    expect(await detalle()).toBe('Falta crear nubimio_alerta_cuenta (error 100 de Meta), nubimio_consulta.');
 
     // Comprobar no retrasa la siguiente revisión: la rechazada espera a una persona y la otra se crea.
     vi.stubGlobal('fetch', vi.fn(fetchMeta));
@@ -298,7 +300,10 @@ describe('WhatsApp en Meta', () => {
     meta.plantillas = Object.fromEntries(TODAS.map((n) => [n, 'APPROVED']));
     meta.publicidad = ['nubimio_consulta'];
     const punto = async (id: string) => (await call('GET', '/api/whatsapp/meta', sesion())).json.puntos.find((p: { id: string }) => p.id === id);
-    expect(await punto('plantilla')).toMatchObject({ estado: 'aviso', detalle: 'Meta considera publicidad nubimio_consulta. Skyway no la envía.' });
+    expect(await punto('plantilla')).toMatchObject({ estado: 'aviso', detalle: 'Meta considera publicidad la plantilla nubimio_consulta, por lo que Skyway no la envía.' });
+    meta.plantillas.nubimio_falta_dato = 'PENDING';
+    expect((await punto('plantilla')).detalle).toBe('Meta considera publicidad la plantilla nubimio_consulta, por lo que Skyway no la envía. Plantilla en revisión por Meta: nubimio_falta_dato.');
+    meta.plantillas.nubimio_falta_dato = 'APPROVED';
     meta.publicidad = [];
     expect(await punto('plantilla')).toMatchObject({ estado: 'bien' });
     expect(await punto('nombre')).toMatchObject({ estado: 'aviso', detalle: 'Meta todavía no lo ha aprobado (estado: PENDING_REVIEW). Mientras tanto, se muestra el teléfono. Límite actual: 250 clientes nuevos al día.' });
@@ -311,5 +316,36 @@ describe('WhatsApp en Meta', () => {
     expect(await punto('nombre')).toMatchObject({ estado: 'falta' });
     meta.nombre = '<b>Fallo</b>';
     expect((await punto('nombre')).detalle).toContain('estado: desconocido');
+  });
+
+  it('dice si Meta limita o bloquea los envíos, en qué pieza y con qué error, sin repetir su texto', async () => {
+    const envio = async (salud: Record<string, unknown>) => {
+      meta.salud = salud;
+      const r = await call('GET', '/api/whatsapp/meta', sesion());
+      expect(r.raw).not.toContain('Texto de Meta');
+      return r.json.puntos.find((p: { id: string }) => p.id === 'envio');
+    };
+    expect(await envio({ can_send_message: 'AVAILABLE' })).toMatchObject({ estado: 'bien', detalle: 'Meta no limita los envíos.' });
+    expect(
+      await envio({
+        can_send_message: 'LIMITED',
+        entities: [
+          { entity_type: 'PHONE_NUMBER', can_send_message: 'LIMITED', additional_info: ['Texto de Meta'] },
+          { entity_type: 'WABA', can_send_message: 'AVAILABLE' },
+        ],
+      }),
+    ).toMatchObject({ estado: 'aviso', detalle: 'Meta limita los envíos del número. El motivo se encuentra en el administrador de WhatsApp.' });
+    expect(
+      await envio({
+        can_send_message: 'BLOCKED',
+        entities: [
+          { entity_type: 'PHONE_NUMBER', can_send_message: 'LIMITED' },
+          { entity_type: 'WABA', can_send_message: 'BLOCKED', errors: [{ error_code: 141006, error_description: 'Texto de Meta' }] },
+          { entity_type: 'BUSINESS', can_send_message: 'BLOCKED', errors: [{ error_code: 141006 }, { error_code: 'Texto de Meta' }] },
+        ],
+      }),
+    ).toMatchObject({ estado: 'falta', detalle: 'Meta ha bloqueado los envíos en la cuenta de mensajes y en la empresa (error 141006). El motivo se encuentra en el administrador de WhatsApp.' });
+    // Si Meta retira el campo, no se afirma que todo está bien.
+    expect(await envio({})).toMatchObject({ estado: 'aviso', detalle: 'Meta no indica si limita los envíos.' });
   });
 });

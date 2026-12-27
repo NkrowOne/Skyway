@@ -5494,8 +5494,10 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
   - A un cliente, las de `PLANTILLAS_MENSAJE`; lo que contesta una persona, en `respuesta_nubimio`,
     en una sola línea (Meta rechaza los saltos) y hasta 900 caracteres: una más larga no se corta, se
     rechaza (`400 demasiado_largo`). Sin plantilla, `409 sin_plantilla`: por correo.
-  - A la administración se la llama con `nubimio_avisos`, una para todos los avisos que esperan y
-    como mucho cada 4 horas. Al pulsar «Ver los avisos» se abre el chat y salen como mensajes
+  - A la administración se la llama con `nubimio_alerta_cuenta` (cuándo y cuántos), una para todos los avisos
+    que esperan y como mucho cada 4 horas. Mientras Meta no la admita como de servicio y haya un cliente
+    esperando, sale una alerta por los canales de Skyway (`whatsapp_avisos_en_espera`), sin sus datos; se
+    resuelve cuando la administración escribe al número. Al pulsar «Ver los avisos» se abre el chat y salen como mensajes
     normales, sin coste. Esperan 30 como mucho, y lo que nadie ha podido leer en 7 días ya no sale.
 - **Aviso de una derivación** (Eduardo, 27-12-2026): dice quién es, el motivo y qué necesita, con
   los botones «Ver la conversación» (con su PIN) y «Volver al asistente». El de un cliente entra en la cola retenido 45 segundos
@@ -5620,7 +5622,7 @@ clave, con las reglas de `managedenv`: una variable puesta a mano gana):
 | Ruta del panel (administrador) | Qué hace |
 |---|---|
 | `GET/PUT /api/whatsapp/ajustes` | Ajustes; el `PUT` exige sesión del navegador. `token` y `appSecret` solo se escriben (cifrados); vacío los borra. |
-| `GET /api/whatsapp/meta` | Comprueba en Meta el token, el secreto, el número, si su nombre se ve ya en los chats (`name_status`) y el límite de mensajes, el almacenamiento, los avisos y las plantillas. Solo lee y no devuelve secretos. |
+| `GET /api/whatsapp/meta` | Comprueba en Meta el token, el secreto, el número, si Meta limita o bloquea sus envíos (`health_status`), si su nombre se ve ya en los chats (`name_status`) y el límite de mensajes, el almacenamiento, los avisos y las plantillas. Solo lee y no devuelve secretos. |
 | `POST /api/whatsapp/meta/preparar` | Configura en Meta la dirección de los avisos, la suscripción de la cuenta y las plantillas que falten (sesión del navegador; se puede repetir). |
 | `POST /api/whatsapp/meta/registrar` | Registra un número nuevo con su PIN de 6 cifras (sesión del navegador). Fija antes el almacenamiento en Alemania y, si Meta no lo confirma, no registra. Un número ya registrado no se toca; uno retirado (`DISCONNECTED`) se puede registrar otra vez. Si tenía otro PIN, se cambia por el escrito. |
 | `POST /api/whatsapp/meta/retirar` | Retira el número de Meta para volver a la aplicación del móvil (sesión del navegador). El asistente deja de atender al momento; el número y su historial siguen en Meta. |

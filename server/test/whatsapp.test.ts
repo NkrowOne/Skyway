@@ -617,16 +617,24 @@ describe('derivación, cola de salida y PIN', () => {
     const paraEduardo = async () => (await salida()).filter((m) => m.waId === ADMIN_WA);
     plantillasAprobadas([]);
     expect(await paraEduardo()).toEqual([]);
+    // Pero se sabe: una alerta por los canales de Skyway, sin decir quién es ni qué pide, y una sola vez.
+    const alertas = () => negocioAll<{ message: string; resolved_at: number | null }>("SELECT * FROM alerts WHERE dedupe_key = 'whatsapp:avisos_en_espera'");
+    await salida();
+    expect(alertas()).toHaveLength(1);
+    expect(alertas()[0]).toMatchObject({ resolved_at: null, message: expect.stringMatching(/^Hay un aviso que no se ha podido entregar en tu WhatsApp/) });
+    expect(JSON.stringify(alertas())).not.toMatch(/34600112233|diseño|Ruiz/);
     // Con ella, una sola llamada para todos los avisos, sin su contenido.
     plantillasAprobadas();
+    const esperan = salidaPara(ADMIN_WA).filter((f) => f.estado === 'pendiente').length;
     const llamada = await paraEduardo();
-    expect(llamada.map((m) => m.plantilla)).toEqual([{ nombre: 'nubimio_avisos', idioma: 'es', variables: [] }]);
+    expect(llamada.map((m) => m.plantilla)).toEqual([{ nombre: 'nubimio_alerta_cuenta', idioma: 'es', variables: [expect.stringMatching(/^\d+ de [a-z]+.*\d{2}:\d{2}$/), String(esperan)] }]);
     await call('POST', `/api/whatsapp/bot/salida/${llamada[0].id}`, bot(), { estado: 'enviado', wamid: 'wamid.llamada' });
     expect(await paraEduardo()).toEqual([]);
     // Al pulsar el botón se abre el chat y los avisos salen como mensajes normales.
     await call('POST', '/api/whatsapp/bot/entrada', bot(), { ...mensaje(ADMIN_WA, { boton: 'Ver los avisos', dePlantilla: true }, 'wamid.abre'), tipo: 'boton', texto: 'Ver los avisos', botonId: 'Ver los avisos' });
     const aviso = (await paraEduardo()).find((m) => m.texto.includes('Quiere cambiar el diseño'))!;
     expect(aviso.plantilla).toBeUndefined();
+    expect(alertas()[0].resolved_at).not.toBeNull();
     avisoId = aviso.id;
     // Reservado: una segunda lectura no lo vuelve a dar.
     const s2 = await call('GET', '/api/whatsapp/bot/salida', bot());
