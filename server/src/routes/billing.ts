@@ -81,7 +81,7 @@ import { cycleAnchor, lastCutoff } from '../ciclo';
 import { conservarMarcas } from '../lineaseditadas';
 import { anotarPrecioFacturado, precioDeHoy, precioDeRenovacion } from '../cuotavigente';
 import { Permiso, QuienPermite, apuntarPermiso, enlaceSinGuardar, guardadaAlPagar, nombreTarjeta, pagadaPorDomiciliacion, tarjetaActiva, sesionCompletada, tarjetaDeSesionPedida, textoDelPermiso } from '../tarjetaguardada';
-import { ETIQUETA_PREMIO, descuentoAplicable, esRenovacionConPremio, premioPendiente, premiosValidos } from '../recomendaciones';
+import { huecoParaSaldo, lineasDeSaldo, premiosValidos, saldos } from '../recomendaciones';
 import {
   StripeCheckoutSession,
   StripeError,
@@ -120,7 +120,7 @@ const VAT_REGIMES: [VatRegime, ...VatRegime[]] = [
   'no_sujeto',
 ];
 
-const ERROR_PREMIO = 'El descuento por recomendación no existe, no es de esta cuenta o ya está en otra factura o en un presupuesto.';
+const ERROR_PREMIO = 'El descuento por invitación no existe, no es de esta cuenta o supera el saldo que le queda.';
 
 const lineSchema = z.object({
   label: z.string().trim().min(1).max(120),
@@ -137,8 +137,9 @@ const lineSchema = z.object({
   chargeId: z.string().trim().max(60).optional(),
   // Anualidad que cobra la línea: es la constancia de que ya está facturada.
   annualFee: z.object({ subscriptionId: z.string().trim().max(60), dueAt: z.number().int(), domain: z.boolean().optional() }).optional(),
-  // Premio de una recomendación que descuenta la línea: es la constancia de que ya está utilizado.
+  // Premio de una invitación que descuenta la línea: es la constancia de cuánto se ha gastado.
   recomendacionId: z.string().trim().max(60).optional(),
+  invitacionId: z.string().trim().max(60).optional(),
 });
 
 /** Acota a entero seguro: por encima de 2^53 se perdería precisión al almacenar. */
@@ -345,6 +346,7 @@ export function computeTotals(
     ...(l.annualPlan ? { annualPlan: true } : {}),
     ...(l.noAceptada ? { noAceptada: true } : {}),
     ...(l.recomendacionId ? { recomendacionId: l.recomendacionId } : {}),
+    ...(l.invitacionId ? { invitacionId: l.invitacionId } : {}),
   }));
   /** Tipo que se REPERCUTE: cero en los regímenes exentos, el de la línea si no. */
   const tipoEfectivo = (l: InvoiceLine): number => (zeroVat ? 0 : l.taxRate ?? 0);
@@ -1697,10 +1699,6 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
   // mismo consumo dos veces. Tarifa la suscripción más antigua, que es también la
   // que usa el guardarraíl de presupuesto del gateway (`meterUnitPrice`).
   const meteredDone = new Set<string>();
-  // Descuento por recomendación sin utilizar: se gasta en la primera renovación
-  // que lleve este borrador. Entre leerlo y guardar la factura no hay ninguna
-  // espera, y un borrador ya cuenta como utilizado: dos no pueden gastar el mismo.
-  let premio = premioPendiente(ws.id);
   // Incluye las bajas y pausas ocurridas DENTRO del ciclo: el servicio se prestó
   // hasta ese momento y se cobra prorrateado.
   for (const sub of listBillableSubscriptions(ws.id, cycle.start)) {
@@ -1762,14 +1760,6 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
         ...(anual ? {} : { monthlyFee: { key: `sub:${sub.id}`, cents: mes - (negotiated ? 0 : cuota(mes, Math.min(100, discountPct))) } }),
         discountable: conDescuento,
       });
-      // Sobre lo que queda tras el descuento de la cuenta, que se resta más abajo.
-      const importe = roundCents(sub.qty * precio);
-      const neto = !conDescuento ? importe : importe - cuota(importe, Math.min(100, discountPct));
-      const descuento = vence !== null && esRenovacionConPremio(sub, vence) ? descuentoAplicable(premio, neto) : 0;
-      if (premio && descuento > 0) {
-        rawLines.push({ label: ETIQUETA_PREMIO, kind: 'discount', qty: 1, unitCents: -descuento, taxRate: rate, irpfRate: irpf, recomendacionId: premio.id });
-        premio = null;
-      }
     }
   }
   // IA cobrada por modelo (`cost_plus`): una línea por modelo y moneda con la
@@ -1807,6 +1797,18 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
   // condición del acuerdo con el cliente, no una propiedad de la tarifa, y se
   // aplica a toda la factura (consumo y cargos incluidos), no solo a la cuota.
   applyAccountDiscount(rawLines, discountPct, profile.defaultIrpfRate);
+
+  // Saldo de invitaciones: sobre las cuotas y las renovaciones, nunca el dominio ni el consumo. Entre
+  // leerlo y guardar la factura no hay ninguna espera, y un borrador ya lo gasta: dos no usan lo mismo.
+  const cuotas = rawLines
+    .filter((l) => (l.kind === 'subscription' || l.kind === 'plan') && !l.annualFee?.domain && l.unitCents > 0)
+    .map((l) => {
+      const bruto = roundCents(l.qty * l.unitCents);
+      const neto = l.discountable && discountPct > 0 ? bruto - cuota(bruto, Math.min(100, discountPct)) : bruto;
+      return { cents: neto, taxRate: l.taxRate ?? 0, irpfRate: l.irpfRate ?? profile.defaultIrpfRate };
+    });
+  const total = rawLines.reduce((s, l) => s + roundCents(l.qty * l.unitCents), 0);
+  rawLines.push(...lineasDeSaldo(saldos(ws.id), huecoParaSaldo(cuotas, total)));
 
   // Nada que facturar este ciclo (sin plan, sin suscripciones con consumo, sin
   // cargos): no se crea un borrador vacío que se acumularía mes a mes.
@@ -2745,6 +2747,8 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
       unitCents: -importeDeLinea(l),
       taxRate: l.taxRate,
       irpfRate: l.irpfRate,
+      // Anular un descuento devuelve ese saldo a la cuenta.
+      ...(l.recomendacionId ? { recomendacionId: l.recomendacionId } : {}),
     }));
     const regime = original.vat_regime as VatRegime;
     const calculados = computeTotals([...reversal, ...body.lines], { defaultTaxRate: original.tax_rate, irpfRate: original.irpf_rate, regime });

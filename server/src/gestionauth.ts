@@ -122,6 +122,8 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   // Contrato de encargo y condiciones de dominios aceptados (solo lectura:
   // cambiar las versiones o avisar a los clientes exige la sesión de Skyway).
   'GET /api/workspaces/:id/legal',
+  // Invitaciones de la cuenta: su código y lo que lleva acumulado. Solo lectura.
+  'GET /api/workspaces/:id/recomendaciones',
   'GET /api/legal/documentos',
   // Documentos y contratos: el archivo, enviarlos a la firma y revisar lo
   // firmado. Ninguna firma por el cliente; el código solo va a su correo.

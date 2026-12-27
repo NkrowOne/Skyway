@@ -826,8 +826,10 @@ export interface InvoiceLine {
   annualPlan?: boolean;
   /** No consta que el cliente la haya aceptado (un cargo o un cambio hecho a mano): la factura no se carga automáticamente. */
   noAceptada?: boolean;
-  /** Premio de una recomendación que descuenta la línea: constancia de que ya está utilizado. */
+  /** Premio de una invitación que descuenta la línea: constancia de cuánto se ha gastado de él. */
   recomendacionId?: string;
+  /** Descuento de bienvenida de una invitación: el que lleva el anticipo no se repite en el resto. */
+  invitacionId?: string;
 }
 
 /** Desglose de bases y cuotas por tipo impositivo (obligatorio si concurren varios tipos). */

@@ -18,11 +18,12 @@ import {
   ajustesRecomendaciones,
   desvincularRecomendacion,
   facturaDelPremio,
-  premioUtilizado,
+  gastado,
   guardarAjustesRecomendaciones,
   programaActivo,
   recomendacionDePresupuesto,
   vincularRecomendacion,
+  vistaCliente,
 } from '../recomendaciones';
 import { negocioErrorHandler, parseBody } from './quotes';
 
@@ -32,6 +33,8 @@ export const ajustesSchema = z
     productosWeb: z.array(z.string().trim().min(1).max(60)).max(100).optional(),
     productoRenovacion: z.string().trim().min(1).max(60).nullable().optional(),
     descuentoCents: z.number().int().min(100).max(100_000).optional(),
+    premios: z.record(z.string().trim().min(1).max(60), z.number().int().min(100).max(100_000)).optional(),
+    invitadoCents: z.number().int().min(0).max(100_000).optional(),
     condiciones: z
       .string()
       .trim()
@@ -42,15 +45,17 @@ export const ajustesSchema = z
 
 function vista(r: RecomendacionRow) {
   const factura = r.estado === 'concedida' ? facturaDelPremio(r) : null;
+  const usado = r.estado === 'concedida' ? gastado(r) : 0;
   const q = r.quote_id ? getQuote(r.quote_id) : null;
   return {
     id: r.id,
-    estado: r.estado === 'concedida' && premioUtilizado(r) ? 'utilizada' : r.estado,
+    estado: r.estado === 'concedida' && usado >= r.descuento_cents ? 'utilizada' : r.estado,
     motivo: r.motivo ? (MOTIVOS[r.motivo] ?? null) : null,
     recomendador: { id: r.workspace_id, nombre: getWorkspace(r.workspace_id)?.name ?? '' },
     presupuesto: q ? { id: q.id, numero: q.number, cliente: q.customer_name } : null,
     condiciones: r.condiciones,
     descuentoCents: r.descuento_cents,
+    gastadoCents: Math.min(r.descuento_cents, usado),
     creadaEn: r.created_at,
     concedidaEn: r.concedida_at,
     facturaId: factura,
@@ -87,6 +92,17 @@ export async function recomendacionesRoutes(app: FastifyInstance): Promise<void>
     ...vistaAjustes(),
     recomendaciones: negocioAll<RecomendacionRow>('SELECT * FROM recomendaciones ORDER BY created_at DESC LIMIT 200').map(vista),
   }));
+
+  // Lo de un cliente, para su ficha: su código, lo acumulado y cada invitación.
+  app.get('/api/workspaces/:id/recomendaciones', async (req) => {
+    const ws = getWorkspace((req.params as { id: string }).id);
+    if (!ws) throw new ErrorRecomendacion(404, 'workspace_not_found', 'La cuenta no existe.');
+    return {
+      enMarcha: programaActivo(),
+      cliente: vistaCliente(ws.id),
+      invitaciones: negocioAll<RecomendacionRow>('SELECT * FROM recomendaciones WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 100', ws.id).map(vista),
+    };
+  });
 
   app.put('/api/recomendaciones/ajustes', { preHandler: requireSession }, async (req) => {
     const a = guardarAjustesRecomendaciones(parseBody(ajustesSchema, req.body ?? {}));

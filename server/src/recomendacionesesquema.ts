@@ -15,7 +15,9 @@ export function crearEsquemaRecomendaciones(db: Database.Database): void {
     CREATE TABLE IF NOT EXISTS recomendaciones_codigos (
       workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
       codigo TEXT NOT NULL UNIQUE,
-      created_at INTEGER NOT NULL
+      created_at INTEGER NOT NULL,
+      -- Visitas al enlace de invitación: solo el recuento.
+      visitas INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS recomendaciones (
       id TEXT PRIMARY KEY,
@@ -30,6 +32,10 @@ export function crearEsquemaRecomendaciones(db: Database.Database): void {
       condiciones TEXT NOT NULL,
       -- Importe del descuento, sin IVA, vigente al indicar el código.
       descuento_cents INTEGER NOT NULL,
+      -- Importe por producto vigente al indicar el código (JSON); null en las anteriores.
+      premios TEXT,
+      -- Descuento de bienvenida del invitado vigente al indicar el código.
+      invitado_cents INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL,
       concedida_at INTEGER,
       cerrada_at INTEGER
@@ -37,4 +43,13 @@ export function crearEsquemaRecomendaciones(db: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_recomendaciones_ws ON recomendaciones(workspace_id, estado);
     CREATE INDEX IF NOT EXISTS idx_recomendaciones_estado ON recomendaciones(estado, created_at);
   `);
+  // Las tablas de antes de «Invita y ahorra».
+  for (const [tabla, columna, tipo] of [
+    ['recomendaciones_codigos', 'visitas', 'INTEGER NOT NULL DEFAULT 0'],
+    ['recomendaciones', 'premios', 'TEXT'],
+    ['recomendaciones', 'invitado_cents', 'INTEGER NOT NULL DEFAULT 0'],
+  ] as const) {
+    const columnas = db.prepare(`PRAGMA table_info(${tabla})`).all() as { name: string }[];
+    if (!columnas.some((c) => c.name === columna)) db.exec(`ALTER TABLE ${tabla} ADD COLUMN ${columna} ${tipo}`);
+  }
 }

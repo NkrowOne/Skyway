@@ -35,11 +35,12 @@ import { aniversario, mismaAnualidad, primeraRenovacion, sinOtroAnio } from './c
 import { anualidadDeCaducidad, cuotaDelDominio, cuotasDeDominio, FACTURA_DOMINIO_DIAS, dominiosPorCuota, esFacturaDeUnDominio, estaIncluida, facturaDeAnualidad, nombraDominio, terminaAntesDeCaducar, terminacion } from './cuotadominio';
 import { confirmacionEnvioAutomatico, mailReady } from './correo';
 import { avisosEnviados, dadaDeBaja, precioDeHoy, precioDeRenovacion } from './cuotavigente';
+import { tieneCuotaMensual } from './cuotascobrables';
 import { nombreTarjeta, tarjetaActiva } from './tarjetaguardada';
 import { suspendidaPorImpago } from './cargocuota';
 import { corteDeCuenta } from './cortado';
 import { direccionDeAviso, direccionFueraDe, direccionesDelCliente } from './direccionaviso';
-import { RecomendacionRow, descuentoAplicable, esRenovacionConPremio, premioPendiente } from './recomendaciones';
+import { SaldoPremio, gastarSaldo, saldos } from './recomendaciones';
 import { LineaResumen, resumenDeServicios } from './resumenservicios';
 import { skywayPublicUrl } from './sso';
 import { getInvoice, getSubscription, getWorkspace, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, transaction, updateSubscription, yaAvisado } from './db';
@@ -155,7 +156,7 @@ export interface Renovacion {
   facturaDominio?: 'pendiente' | 'emitida';
   /** Dominio que se renueva, si se sabe cuál es. */
   dominio?: { dominio: string; expiraMs: number | null } | null;
-  /** Descuento por recomendación, sin IVA (ya restado de los importes). */
+  /** Saldo de invitaciones, sin IVA (ya restado de los importes). */
   descuentoCents?: number;
   /** Se ha avisado de que se cobrará con la tarjeta guardada: cuándo y en cuál. */
   cargo?: { at: number; tarjeta: string };
@@ -187,7 +188,7 @@ export function proximasRenovaciones(nowMs: number, workspaceId?: string): Renov
   const grupos = new Map<string, Renovacion>();
   const descuentos = new Map<string, number>();
   const conCobro = getBillingAutomation().cardRenewal;
-  const premios = new Map<string, RecomendacionRow | null>();
+  const premios = new Map<string, SaldoPremio[]>();
   for (const c of cuotasAnuales(workspaceId)) {
     let vence = 0;
     for (let k: number = primeraRenovacion(c); k < 200; k++) {
@@ -205,11 +206,14 @@ export function proximasRenovaciones(nowMs: number, workspaceId?: string): Renov
     const hoy = precioDeHoy(c, c.price_cents, descuentos.get(c.workspace_id) ?? 0);
     const aplica = c.es_dominio ? Math.min(vence, suDominio?.expira_at ?? vence) - FACTURA_DOMINIO_DIAS * DAY : vence;
     const unidad = precioDeRenovacion(c, hoy, vence, aplica).unitCents;
-    // El descuento por recomendación se gasta en la primera renovación, como en la factura.
-    if (!premios.has(c.workspace_id)) premios.set(c.workspace_id, premioPendiente(c.workspace_id));
+    // El saldo de invitaciones se gasta en las renovaciones, como en la factura; el dominio, nunca. Con
+    // cuota mensual lo gastan antes las facturas del mes y aquí no se anuncia.
+    if (!premios.has(c.workspace_id)) {
+      const ws = getWorkspace(c.workspace_id);
+      premios.set(c.workspace_id, ws && !tieneCuotaMensual(ws) ? saldos(c.workspace_id) : []);
+    }
     const bruto = Math.round(unidad * c.qty);
-    const descuento = esRenovacionConPremio(c, vence) ? descuentoAplicable(premios.get(c.workspace_id) ?? null, bruto) : 0;
-    if (descuento) premios.set(c.workspace_id, null);
+    const descuento = c.es_dominio ? 0 : gastarSaldo(premios.get(c.workspace_id)!, bruto);
     const base = bruto - descuento;
     const iva = c.tax_exempt ? 0 : Math.round((base * c.tax_rate) / 100);
     const clave = `${c.workspace_id}:${vence}`;
@@ -224,7 +228,7 @@ export function proximasRenovaciones(nowMs: number, workspaceId?: string): Renov
     } else {
       g.otrosServicios = true;
     }
-    if (descuento) g.descuentoCents = descuento;
+    if (descuento) g.descuentoCents = (g.descuentoCents ?? 0) + descuento;
     const tarjeta = conCobro && !suspendidaPorImpago(c.workspace_id) ? tarjetaActiva(c.workspace_id) : null;
     const aviso = tarjeta && avisosEnviados(c.workspace_id).find((a) => a.tarjeta_id === tarjeta.id && a.lineas.some((l) => l.subId === c.id && mismaAnualidad(l.venceMs, vence)));
     if (tarjeta && aviso?.cobrar_at && !dadaDeBaja(c.id, vence)) g.cargo = { at: aviso.cobrar_at, tarjeta: nombreTarjeta(tarjeta) };
@@ -271,7 +275,7 @@ export function textoRecordatorioRenovacion(
         : 'La factura ya está emitida. Puedes pagarla desde el Área de clientes.',
   ];
   if (r.descuentoCents) {
-    paragraphs.push(`Esta renovación incluye un descuento de ${importe(r.descuentoCents, r.currency)} sin IVA por recomendar ${marca}.`);
+    paragraphs.push(`Esta renovación incluye un descuento de ${importe(r.descuentoCents, r.currency)} sin IVA por tus invitaciones a ${marca}.`);
   }
   if (r.facturaDominio) {
     paragraphs.push('**El dominio se renueva una vez cobrada su factura**: si no se paga, al caducar dejan de funcionar la web y el correo que lo utilicen.');
