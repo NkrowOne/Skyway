@@ -1921,7 +1921,11 @@ aplican **en caliente**.
 
 Una base de MySQL con un límite de hasta 1024 MB arranca sin `performance_schema`
 (`--performance-schema=OFF`, `templates.ts`): con la configuración de serie ocupa
-unos 235 MB. Se aplica al desplegarla.
+unos 235 MB. Hasta 512 MB, además, arranca sin el protocolo X y con memorias
+pequeñas (búfer de InnoDB de un octavo del límite, 400 tablas abiertas y 60
+conexiones a la vez): con la tienda de muestra pasó de unos 470 MB a unos 160, con
+la misma velocidad. Se aplica al desplegarla. Si una aplicación necesita más
+conexiones, hay que subir el límite por encima de 512 MB y desplegar la base.
 
 | Opción | git | image | database | Notas |
 | --- | --- | --- | --- | --- |
