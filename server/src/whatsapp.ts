@@ -1544,9 +1544,9 @@ function avisarPorOtraVia(admin: string, ahora: number): void {
   fireAlert({
     severity: 'warning',
     type: 'whatsapp_avisos_en_espera',
-    title: 'WhatsApp: hay clientes pendientes de una respuesta',
+    title: 'WhatsApp: hay clientes pendientes de respuesta',
     message: `${n === 1 ? 'Hay un aviso que no se ha podido entregar' : `Hay ${n} avisos que no se han podido entregar`} en tu WhatsApp: han pasado más de 24 horas desde tu último mensaje al asistente.`,
-    explanation: 'Para recibirlos, escribe cualquier mensaje al número de la empresa. También puedes contestar desde la bandeja de WhatsApp de Skyway.',
+    explanation: 'Para recibirlos, escribe cualquier mensaje al número de la empresa. También puedes responder desde la bandeja de WhatsApp de Skyway.',
     dedupeKey: ALERTA_AVISOS_EN_ESPERA,
   });
 }

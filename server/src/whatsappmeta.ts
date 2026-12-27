@@ -162,7 +162,12 @@ async function enAlemania(c: Contexto): Promise<{ si: boolean } | { si: null; co
 }
 
 /** Las piezas de las que depende un envío, tal y como las nombra Meta. */
-const PIEZAS_ENVIO: Record<string, string> = { PHONE_NUMBER: 'el número', WABA: 'la cuenta de mensajes', BUSINESS: 'la empresa', APP: 'la aplicación' };
+const PIEZAS_ENVIO: Record<string, { de: string; en: string }> = {
+  PHONE_NUMBER: { de: 'del número', en: 'en el número' },
+  WABA: { de: 'de la cuenta de mensajes', en: 'en la cuenta de mensajes' },
+  BUSINESS: { de: 'de la empresa', en: 'en la empresa' },
+  APP: { de: 'de la aplicación', en: 'en la aplicación' },
+};
 
 /**
  * Si Meta deja enviar mensajes. Un número puede constar como conectado y tener la
@@ -171,18 +176,18 @@ const PIEZAS_ENVIO: Record<string, string> = { PHONE_NUMBER: 'el número', WABA:
  */
 function puntoEnvio(r: Respuesta): Punto {
   const base = { id: 'envio', titulo: 'Envío de mensajes' } as const;
-  if (!r.ok) return { ...base, estado: 'aviso', detalle: `No se ha podido comprobar si Meta lo limita. ${fallo(r)}` };
+  if (!r.ok) return { ...base, estado: 'aviso', detalle: `No se ha podido comprobar si Meta limita los envíos. ${fallo(r)}` };
   const salud = objeto(r.datos.health_status);
   const estado = cadena(salud.can_send_message);
-  if (estado === 'AVAILABLE') return { ...base, estado: 'bien', detalle: 'Meta no lo limita.' };
-  if (estado !== 'LIMITED' && estado !== 'BLOCKED') return { ...base, estado: 'aviso', detalle: 'Meta no indica si lo limita.' };
+  if (estado === 'AVAILABLE') return { ...base, estado: 'bien', detalle: 'Meta no limita los envíos.' };
+  if (estado !== 'LIMITED' && estado !== 'BLOCKED') return { ...base, estado: 'aviso', detalle: 'Meta no indica si limita los envíos.' };
   const afectadas = lista(salud.entities).filter((e) => cadena(e.can_send_message) === estado);
-  const piezas = afectadas.map((e) => PIEZAS_ENVIO[cadena(e.entity_type)]).filter((x): x is string => x !== undefined);
+  const piezas = afectadas.map((e) => PIEZAS_ENVIO[cadena(e.entity_type)]).filter((x) => x !== undefined);
   const codigos = [...new Set(afectadas.flatMap((e) => lista(e.errors)).map((e) => cadena(e.error_code)))].filter((x) => /^\d{1,10}$/.test(x));
-  const donde = `${piezas.length ? ` en ${new Intl.ListFormat('es').format(piezas)}` : ''}${codigos.length ? ` (${codigos.length > 1 ? 'errores' : 'error'} ${codigos.join(', ')})` : ''}`;
+  const donde = (clave: 'de' | 'en') => `${piezas.length ? ` ${new Intl.ListFormat('es').format(piezas.map((p) => p[clave]))}` : ''}${codigos.length ? ` (${codigos.length > 1 ? 'errores' : 'error'} ${codigos.join(', ')})` : ''}`;
   return estado === 'BLOCKED'
-    ? { ...base, estado: 'falta', detalle: `Meta lo ha bloqueado${donde}. El motivo se encuentra en el administrador de WhatsApp.` }
-    : { ...base, estado: 'aviso', detalle: `Meta lo limita${donde}. El motivo se encuentra en el administrador de WhatsApp.` };
+    ? { ...base, estado: 'falta', detalle: `Meta ha bloqueado los envíos${donde('en')}. El motivo se encuentra en el administrador de WhatsApp.` }
+    : { ...base, estado: 'aviso', detalle: `Meta limita los envíos${donde('de')}. El motivo se encuentra en el administrador de WhatsApp.` };
 }
 
 /** Hasta que Meta aprueba el nombre, en la lista de chats de los clientes sale el teléfono. */
@@ -314,7 +319,7 @@ async function mirarPlantilla(c: Contexto): Promise<Punto> {
   if (faltan.length) return { ...base, estado: 'falta', detalle: faltan.length === plantillas.length ? 'No están creadas.' : `Falta crear ${faltan.join(', ')}.` };
   const publicidad = PLANTILLAS.filter((_, k) => plantillas[k]?.category !== 'UTILITY').map((p) => p.nombre);
   const pendientes = PLANTILLAS.filter((_, k) => plantillas[k]?.status === 'PENDING').map((p) => p.nombre);
-  if (publicidad.length) return { ...base, estado: 'aviso', detalle: `Meta considera publicidad ${publicidad.join(', ')}. Skyway no la envía.${pendientes.length ? ` En revisión por Meta: ${pendientes.join(', ')}.` : ''}` };
+  if (publicidad.length) return { ...base, estado: 'aviso', detalle: `Meta considera publicidad ${publicidad.length === 1 ? 'la plantilla' : 'las plantillas'} ${publicidad.join(', ')}, por lo que Skyway no ${publicidad.length === 1 ? 'la' : 'las'} envía.${pendientes.length ? ` ${pendientes.length === 1 ? 'Plantilla' : 'Plantillas'} en revisión por Meta: ${pendientes.join(', ')}.` : ''}` };
   if (pendientes.length) return { ...base, estado: 'aviso', detalle: 'En revisión por Meta.' };
   return { ...base, estado: 'bien', detalle: 'Aprobadas por Meta.' };
 }

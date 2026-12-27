@@ -300,9 +300,9 @@ describe('WhatsApp en Meta', () => {
     meta.plantillas = Object.fromEntries(TODAS.map((n) => [n, 'APPROVED']));
     meta.publicidad = ['nubimio_consulta'];
     const punto = async (id: string) => (await call('GET', '/api/whatsapp/meta', sesion())).json.puntos.find((p: { id: string }) => p.id === id);
-    expect(await punto('plantilla')).toMatchObject({ estado: 'aviso', detalle: 'Meta considera publicidad nubimio_consulta. Skyway no la envía.' });
+    expect(await punto('plantilla')).toMatchObject({ estado: 'aviso', detalle: 'Meta considera publicidad la plantilla nubimio_consulta, por lo que Skyway no la envía.' });
     meta.plantillas.nubimio_falta_dato = 'PENDING';
-    expect((await punto('plantilla')).detalle).toBe('Meta considera publicidad nubimio_consulta. Skyway no la envía. En revisión por Meta: nubimio_falta_dato.');
+    expect((await punto('plantilla')).detalle).toBe('Meta considera publicidad la plantilla nubimio_consulta, por lo que Skyway no la envía. Plantilla en revisión por Meta: nubimio_falta_dato.');
     meta.plantillas.nubimio_falta_dato = 'APPROVED';
     meta.publicidad = [];
     expect(await punto('plantilla')).toMatchObject({ estado: 'bien' });
@@ -325,7 +325,7 @@ describe('WhatsApp en Meta', () => {
       expect(r.raw).not.toContain('Texto de Meta');
       return r.json.puntos.find((p: { id: string }) => p.id === 'envio');
     };
-    expect(await envio({ can_send_message: 'AVAILABLE' })).toMatchObject({ estado: 'bien', detalle: 'Meta no lo limita.' });
+    expect(await envio({ can_send_message: 'AVAILABLE' })).toMatchObject({ estado: 'bien', detalle: 'Meta no limita los envíos.' });
     expect(
       await envio({
         can_send_message: 'LIMITED',
@@ -334,7 +334,7 @@ describe('WhatsApp en Meta', () => {
           { entity_type: 'WABA', can_send_message: 'AVAILABLE' },
         ],
       }),
-    ).toMatchObject({ estado: 'aviso', detalle: 'Meta lo limita en el número. El motivo se encuentra en el administrador de WhatsApp.' });
+    ).toMatchObject({ estado: 'aviso', detalle: 'Meta limita los envíos del número. El motivo se encuentra en el administrador de WhatsApp.' });
     expect(
       await envio({
         can_send_message: 'BLOCKED',
@@ -344,8 +344,8 @@ describe('WhatsApp en Meta', () => {
           { entity_type: 'BUSINESS', can_send_message: 'BLOCKED', errors: [{ error_code: 141006 }, { error_code: 'Texto de Meta' }] },
         ],
       }),
-    ).toMatchObject({ estado: 'falta', detalle: 'Meta lo ha bloqueado en la cuenta de mensajes y la empresa (error 141006). El motivo se encuentra en el administrador de WhatsApp.' });
+    ).toMatchObject({ estado: 'falta', detalle: 'Meta ha bloqueado los envíos en la cuenta de mensajes y en la empresa (error 141006). El motivo se encuentra en el administrador de WhatsApp.' });
     // Si Meta retira el campo, no se afirma que todo está bien.
-    expect(await envio({})).toMatchObject({ estado: 'aviso', detalle: 'Meta no indica si lo limita.' });
+    expect(await envio({})).toMatchObject({ estado: 'aviso', detalle: 'Meta no indica si limita los envíos.' });
   });
 });
