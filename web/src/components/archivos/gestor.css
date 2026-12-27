@@ -139,6 +139,7 @@
 .ga-editor { height: min(60dvh, 36rem); padding: 10px; border: 1px solid var(--ga-linea); border-radius: 8px; background: var(--ga-suave); color: var(--ga-texto); font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; resize: vertical; white-space: pre; tab-size: 2; } /* taste-skill-ignore: el editor muestra código */
 .ga-destinos { max-height: 45dvh; overflow: auto; border: 1px solid var(--ga-linea); border-radius: 8px; padding: 4px; }
 .ga-destino { display: flex; align-items: center; gap: 8px; min-height: 34px; border-radius: 6px; cursor: pointer; }
+.ga-destino input { accent-color: var(--ga-acento); }
 .ga-destino:has(input:checked) { background: var(--ga-marcado); }
 .ga-nombres { margin: 0; padding-left: 1.2rem; max-height: 30dvh; overflow: auto; overflow-wrap: anywhere; }
 
@@ -165,3 +166,5 @@
 .ga-imagen { display: block; max-width: 100%; max-height: 62dvh; margin: 0 auto; object-fit: contain; background: var(--ga-suave); }
 .ga-tenue { color: var(--ga-tenue); text-align: center; }
 .ga-anterior .ga-icono { transform: rotate(180deg); }
+/* Los tres puntos, con el trazo normal, casi no se ven. */
+.ga-c-mas .ga-icono { stroke-width: 3; }

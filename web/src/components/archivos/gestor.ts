@@ -845,7 +845,7 @@ export function crearGestor(raizDom: HTMLElement, fuente: Fuente, iniciales: Opc
           el('p', {}, `Carpeta de destino: ${nombreCarpeta(carpeta)}.`),
           el('ul', { class: 'ga-nombres' }, ...chocan.slice(0, 8).map((e) => el('li', {}, e.ruta)), chocan.length > 8 ? el('li', {}, `y ${chocan.length - 8} más`) : null),
         ],
-        [CANCELAR, ...(chocan.length < porSubir.length ? [{ texto: 'Omitir esos', valor: 'omitir' }] : []), { texto: 'Sustituir', valor: 'si', clase: 'ga-principal' }],
+        [CANCELAR, ...(chocan.length < porSubir.length ? [{ texto: 'Omitir', valor: 'omitir' }] : []), { texto: 'Sustituir', valor: 'si', clase: 'ga-principal' }],
       );
       if (!r) return;
       if (r === 'omitir') porSubir = porSubir.filter((e) => !hay.has(e.ruta));
