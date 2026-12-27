@@ -68,8 +68,9 @@ export const SERVICIOS_CHAT: readonly ServicioChat[] = [
   { clave: 'asistente', titulo: 'Asistente con IA', descripcion: 'Atiende en tu web las preguntas de tus clientes', alta: 'asistente-con-ia-alta', cuota: 'asistente-con-ia-cuota', para: 'todos' },
   { clave: 'reservas', titulo: 'Reserva de citas', descripcion: 'Tus clientes reservan desde la página web', alta: 'reserva-de-citas-alta', cuota: 'reserva-de-citas-cuota', para: 'todos' },
   { clave: 'idiomas', titulo: 'Web en dos idiomas', descripcion: 'Tu página web, también en otro idioma', alta: 'dos-idiomas-alta', cuota: 'dos-idiomas-cuota', para: 'con_web' },
-  { clave: 'blog', titulo: 'Blog', descripcion: 'Un apartado de artículos en tu página web', alta: 'blog-alta', para: 'con_web' },
-  { clave: 'pagina', titulo: 'Página adicional', descripcion: 'Una página más en tu web', alta: 'pagina-adicional', para: 'con_web' },
+  // Con la Tienda online no se venden: es solo la tienda, sin otras páginas ni blog (Eduardo, 25-12-2026).
+  { clave: 'blog', titulo: 'Blog', descripcion: 'Un apartado de artículos en tu página web', alta: 'blog-alta', salvoCon: ['tienda-online-cuota'], para: 'con_web' },
+  { clave: 'pagina', titulo: 'Página adicional', descripcion: 'Una página más en tu web', alta: 'pagina-adicional', salvoCon: ['tienda-online-cuota'], para: 'con_web' },
 ];
 /** Las cuotas de una web: quien paga una ya la tiene, aunque todavía no esté publicada. */
 const CUOTA_DE_WEB = /^(?:web-|renovacion-pack-arranque|tienda-online)/;

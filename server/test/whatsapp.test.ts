@@ -1236,9 +1236,15 @@ describe('servicios, documentos y solicitudes', () => {
     expect(await ofrecidos()).toEqual(['reservas']);
     deja(conModulo);
     deja(web);
+    // Ni con el blog y la página adicional en el catálogo: no se venden con la Tienda online.
+    const sueltos = [
+      createProduct({ name: 'Blog, alta', price_cents: 14900, billing_model: 'flat_one_off', interval: 'one_off' }),
+      createProduct({ name: 'Página adicional', price_cents: 6000, billing_model: 'flat_one_off', interval: 'one_off' }),
+    ];
     const conTienda = contrata(tienda.id);
     expect(await ofrecidos()).toEqual(['reservas']);
     deja(conTienda);
+    for (const x of sueltos) negocioRun('DELETE FROM catalog_products WHERE id = ?', x.id);
   });
 
   it('contratar: al confirmar queda la solicitud con sus productos, sin presupuesto ni cobro, una sola vez', async () => {
