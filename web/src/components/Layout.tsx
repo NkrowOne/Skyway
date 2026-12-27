@@ -1151,7 +1151,7 @@ function MenuLateral({
         )}
         <div className={cx('flex items-center gap-1', plegado ? 'flex-col' : (panel || isAdmin) && 'mt-1')}>
           {!plegado && user && (
-            <Link to="/account" className="flex min-w-0 flex-1 flex-col rounded-lg px-2.5 py-1 hover:bg-surface" title="Mi perfil">
+            <Link to="/account" className="flex min-w-0 flex-1 flex-col rounded-lg px-2.5 py-1 hover:bg-surface" title={`Mi perfil: ${user.email}`}>
               <span className="truncate text-base font-medium text-txt">{user.email}</span>
               <span className="truncate text-xs text-subtle">{ROLE_LABEL[user.role] ?? user.role}</span>
             </Link>
