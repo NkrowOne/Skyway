@@ -7,8 +7,8 @@
  * - `/api/whatsapp/ajustes`, `/pin` y `/clave`: administración; cambiar algo
  *   exige la sesión del navegador (hay secretos y se emite una credencial).
  * - `/api/whatsapp/meta`: comprobar la conexión con Meta y prepararla.
- * - `/api/whatsapp/conversaciones*`: la bandeja (también desde el panel de
- *   Nubimio, con `RUTAS_GESTION`: leer, responder y cerrar, sin secretos).
+ * - `/api/whatsapp/conversaciones*`: la bandeja, con la sesión de una persona.
+ *   El panel de Nubimio (`RUTAS_GESTION`) solo recibe el recuento.
  * - `/api/workspaces/:id/whatsapp*`: código y números de una cuenta.
  */
 import { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -85,12 +85,15 @@ import { recibirRemitente } from '../whatsapptraspaso';
 import { corteDeCuenta } from '../cortado';
 import { finParaCliente } from '../fincontrato';
 import { sinOfertasDesde } from '../ofertas';
+import { esqForma } from '../whatsappforma';
 
 const DIA_MS = 86_400_000;
 
 /** Quien escribe: su teléfono (E.164 sin «+») o su identificador de usuario, ya como la persona que se conoce. */
 const waId = z.string().trim().refine(esWaId, 'El número no es válido.').transform(personaDe);
 const wamid = z.string().trim().min(1).max(200);
+/** Una forma que no se entiende no deja el mensaje sin registrar: consta solo su texto. */
+const formaDelBot = esqForma.optional().catch(undefined);
 
 function error(reply: FastifyReply, status: number, code: string, message: string) {
   return reply.code(status).send({ error: message, code });
@@ -328,7 +331,7 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
     });
 
     bot.post('/api/whatsapp/bot/salida-registro', async (req) => {
-      const b = parse(z.object({ waId, wamid: wamid.optional(), autor: z.literal('bot'), tipo: z.string().trim().min(1).max(40), texto: z.string().max(4096) }).strict(), req.body);
+      const b = parse(z.object({ waId, wamid: wamid.optional(), autor: z.literal('bot'), tipo: z.string().trim().min(1).max(40), texto: z.string().max(4096), forma: formaDelBot }).strict(), req.body);
       registrarSalidaDelBot(b);
       anotar(req, 'whatsapp_salida_registro', { type: 'whatsapp_numero', id: b.waId.slice(-4), detail: b.tipo });
       return { ok: true };
@@ -669,7 +672,7 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
       return { ok: true, revocadas: n };
     });
 
-    // Bandeja. Con la sesión de una persona, aquí o en el panel de Nubimio: ningún
+    // Bandeja. Solo con la sesión de una persona: ningún
     // agente lee ni contesta mensajes de clientes (Ciberseguridad, 26-12-2026).
     const dePersona = {
       preHandler: async (req: FastifyRequest, reply: FastifyReply) => {
@@ -679,7 +682,10 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
     admin.get('/api/whatsapp/conversaciones', dePersona, async (req) => {
       const q = parse(z.object({ estado: z.enum(['bot', 'persona', 'cerrada']).optional(), limite: z.coerce.number().int().min(1).max(200).optional() }), req.query);
       const pendientes = negocioGet<{ n: number }>(`SELECT COUNT(*) AS n FROM whatsapp_conversations WHERE ${ESPERA_PERSONA}`)!.n;
-      return { conversaciones: listarConversaciones(q), pendientes, recuento: recuentoBandeja(), salidasSinConfirmar: salidasSinConfirmar() };
+      const cifras = { pendientes, recuento: recuentoBandeja(), salidasSinConfirmar: salidasSinConfirmar() };
+      // El panel de Nubimio solo enseña cifras: a su clave no le llega ningún nombre ni teléfono.
+      if (req.gestion) return cifras;
+      return { conversaciones: listarConversaciones(q), ...cifras };
     });
 
     admin.get('/api/whatsapp/conversaciones/:id', dePersona, async (req) => {

@@ -4,6 +4,7 @@ import { cx } from '../../utils';
 import { ConfirmModal, IconoEstado } from '../ui';
 import { VisorImagenes } from '../VisorImagenes';
 import { cuando, explicacionDeArchivo, hiloDe, hora, nombreDeClase, nombreDelDia, sinFirma, type Archivo, type Detalle, type Envio, type Mensaje, type Nota } from './datos';
+import { CuerpoDeMensaje, TEXTO, TextoWhatsapp } from './Mensaje';
 
 const ICONO: Record<Archivo['clase'], typeof Imagen> = { imagen: Imagen, sticker: Sticker, audio: Mic, video: Video, documento: FileText };
 
@@ -43,9 +44,6 @@ export function Hilo({
   );
 }
 
-// `anywhere` y no `break-words`: una dirección larga no ensancha la burbuja.
-const CAJA = 'min-w-0 max-w-full whitespace-pre-wrap [overflow-wrap:anywhere] rounded-xl border px-3.5 py-2 text-base';
-
 function Burbuja({ m, conversacionId, onEliminarArchivo }: { m: Mensaje; conversacionId: string; onEliminarArchivo: (id: string) => Promise<unknown> }) {
   // La derivación consta en la conversación, pero nunca se envía al cliente.
   if (m.tipo === 'derivacion')
@@ -62,9 +60,10 @@ function Burbuja({ m, conversacionId, onEliminarArchivo }: { m: Mensaje; convers
     <li className={cx('flex max-w-[min(85%,36rem)] flex-col gap-1', suyo ? 'items-start self-start' : 'items-end self-end')}>
       {m.archivo && <ArchivoRecibido a={m.archivo} conversacionId={conversacionId} onEliminar={onEliminarArchivo} />}
       {(m.texto || !m.archivo) && (
-        <p className={cx(CAJA, suyo ? 'rounded-bl-sm border-line bg-surface' : persona ? 'rounded-br-sm border-transparent bg-acc text-bg' : 'rounded-br-sm border-transparent bg-surface3')}>
-          {(persona ? sinFirma(m.texto) : m.texto) || <span className="text-sub">Archivo recibido</span>}
-        </p>
+        <CuerpoDeMensaje
+          m={{ ...m, texto: (persona ? sinFirma(m.texto) : m.texto) || 'Archivo recibido' }}
+          caja={suyo ? 'rounded-bl-sm border-line bg-surface' : persona ? 'rounded-br-sm border-transparent bg-acc text-bg' : 'rounded-br-sm border-transparent bg-surface3'}
+        />
       )}
       <span className="flex items-center gap-1 px-1 text-xs text-subtle">
         {!suyo && m.autor === 'bot' && <Bot size={12} aria-hidden />}
@@ -194,7 +193,9 @@ function EnvioPendiente({ envio, ahora }: { envio: Envio; ahora: number }) {
   const duda = envio.estado === 'sin_confirmar';
   return (
     <li className="flex max-w-[min(85%,36rem)] flex-col items-end gap-1 self-end">
-      <p className={cx(CAJA, 'rounded-br-sm border-dashed bg-surface', falla ? 'border-err' : duda ? 'border-warn' : 'border-line2 text-sub')}>{sinFirma(envio.texto)}</p>
+      <div className={cx(TEXTO, 'max-w-full rounded-xl rounded-br-sm border border-dashed bg-surface px-3.5 py-2', falla ? 'border-err' : duda ? 'border-warn' : 'border-line2 text-sub')}>
+        <TextoWhatsapp texto={sinFirma(envio.texto)} />
+      </div>
       <span className={cx('flex items-center gap-1 px-1 text-xs', falla ? 'text-err' : duda ? 'text-warn' : 'text-subtle')} role={falla || duda ? 'status' : undefined}>
         {falla ? <IconoEstado tone="err" size={12} /> : duda && <AlertTriangle size={12} aria-hidden />}
         {falla
