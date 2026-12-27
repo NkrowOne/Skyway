@@ -18,8 +18,6 @@ import { type BrandMail, EMAIL_RE, brandName, canSendMail, fechaCorreo, portalPu
 import { sendPortalWelcome } from './clientaccounts';
 import { getInvoice, getUser, getWorkspace, markInvoiceEmailed } from './db';
 import { renderDocumentoPdf } from './contratopdf';
-import { copiaDeContratoPendiente, copiaEnviada } from './documentos';
-import { contratosAutomaticosTick } from './firmaautomatica';
 import { versionesAceptadas } from './legal';
 import { copiaLegal } from './legalweb';
 import {
@@ -180,6 +178,9 @@ export async function enviarConfirmacionAceptacion(q: QuoteRow, opts: OpcionesCo
 
   const acceso = conAcceso ? { label: 'Acceder al Área de clientes', url: `${area}/clientes/entrar` } : undefined;
   // El contrato, en este mismo correo: se genera antes de escribirlo, sin hacer esperar más de lo razonable.
+  // Al vuelo: con un `import` arriba, el ciclo con las rutas de documentos impide arrancar.
+  const { copiaDeContratoPendiente, copiaEnviada } = await import('./documentos');
+  const { contratosAutomaticosTick } = await import('./firmaautomatica');
   await Promise.race([contratosAutomaticosTick(), new Promise<void>((seguir) => setTimeout(seguir, ESPERA_CONTRATO_MS).unref())]);
   const contrato = await copiaDeContratoPendiente(q.id);
   const conContrato = 'Te adjuntamos también una copia del contrato que has aceptado con este presupuesto, y su justificante. No tienes que firmar nada más.';

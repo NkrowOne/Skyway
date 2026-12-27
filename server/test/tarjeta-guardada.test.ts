@@ -676,16 +676,34 @@ describe('lo que frena un cobro', () => {
     expect(proximasRenovaciones(Date.now(), c.ws).find((r) => r.workspaceId === c.ws)?.cargo).toBeUndefined();
   });
 
-  it('con la tarjeta guardada no hay recordatorio de la última semana: el cargo ya está avisado', async () => {
-    const c = cliente({ dias: 60, dominio: 60 });
+  it('con la tarjeta guardada hay un solo recordatorio, unos 14 días antes del cargo', async () => {
+    const c = cliente({ dias: 60 });
     await guardar(c);
     setBillingAutomation({ emailOnRenewal: true });
-    vi.setSystemTime(c.vence - 25 * DAY);
-    await avisosRenovacionTick();
-    expect(proximasRenovaciones(Date.now(), c.ws).find((r) => r.workspaceId === c.ws)?.cargo).toBeDefined();
-    vi.setSystemTime(c.vence - 5 * DAY);
-    await recordatoriosRenovacionTick(Date.now());
-    expect(negocioAll('SELECT 1 FROM recordatorios_renovacion WHERE workspace_id = ? AND dias = 7', c.ws)).toEqual([]);
+    const recordatorios = () => correos(c, 'Recordatorio: el ');
+    await vivir(100, async () => {
+      await recordatoriosRenovacionTick(Date.now());
+    });
+    expect(recordatorios()).toHaveLength(1);
+    const [r] = recordatorios();
+    expect(r.text).toContain('47,19 €');
+    expect(r.text).toContain('la baja no tiene coste');
+    const cargo = negocioGet<{ cobrar_at: number }>('SELECT cobrar_at FROM avisos_renovacion WHERE workspace_id = ?', c.ws)!.cobrar_at;
+    expect(cargo - r.at).toBeGreaterThanOrEqual(7 * DAY);
+    expect(cargo - r.at).toBeLessThanOrEqual(15 * DAY);
+    // Los de 30 y 7 días antes de la renovación no salen.
+    expect(negocioAll('SELECT 1 FROM recordatorios_renovacion WHERE workspace_id = ?', c.ws)).toEqual([]);
+    expect(stripe.intentos).toHaveLength(1);
+  });
+
+  it('sin la tarjeta, tras el aviso, no sale el recordatorio del cargo', async () => {
+    const c = cliente({ dias: 60 });
+    await guardar(c);
+    await vivir(30);
+    expect(avisos(c)).toHaveLength(1);
+    await api('DELETE', `${c.ruta}/tarjeta`, c.dueno);
+    await vivir(60);
+    expect(correos(c, 'Recordatorio: el ')).toEqual([]);
   });
 
   /** Con la factura emitida y el cobro esperando a los 30 días del aviso. */

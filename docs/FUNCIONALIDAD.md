@@ -4914,6 +4914,8 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
   aviso; reservada antes de enviar). Uno que no sale se reintenta hasta 5 veces,
   como mucho cada hora, con alerta interna. Si el de 30 días no llegó a salir
   (ajuste activado tarde), no se manda con retraso. Cuentas canceladas, no.
+  Con el cargo en la tarjeta ya anunciado, estos dos no salen: en su lugar va uno
+  solo antes del cargo (§6.11.2).
 - **Vencimiento**: la factura de la renovación sigue las etapas de impago
   normales (§ facturación): a los `dunningGraceDays` se paran la web y el correo.
   La del dominio, no.
@@ -5092,6 +5094,10 @@ Contrato con la web, en [AREA-CLIENTES.md](AREA-CLIENTES.md), «Tarjeta guardada
    también con 30 días. Si sale tarde, el cargo se retrasa hasta 20 días para respetar los
    30, la factura vence ese día y la baja se admite hasta él; si haría falta más, ese año se paga con el
    enlace.
+   Unos 14 días antes del cargo sale un único recordatorio con el importe y cómo
+   darse de baja (norma de las marcas de tarjeta: entre 7 y 30 días antes), también
+   con «Recordar las renovaciones anuales» apagado. No sale si hay baja, o si la
+   factura ya está pagada o no se va a cobrar.
 3. **Precio** (`cuotas_vigentes`). Una subida solo se aplica con su aviso
    enviado 30 días antes, haya tarjeta o no. Sin él, ese año se factura el precio
    anterior y se avisa a la administración. Una rebaja se aplica siempre.

@@ -159,6 +159,8 @@ export interface Renovacion {
   descuentoCents?: number;
   /** Se ha avisado de que se cobrará con la tarjeta guardada: cuándo y en cuál. */
   cargo?: { at: number; tarjeta: string };
+  /** Alguna línea no tiene su cargo anunciado: el recordatorio sigue haciendo falta. */
+  sinCargo?: boolean;
   /** Lleva algo más que dominios. */
   otrosServicios?: boolean;
 }
@@ -228,6 +230,7 @@ export function proximasRenovaciones(nowMs: number, workspaceId?: string): Renov
     const tarjeta = conCobro && !suspendidaPorImpago(c.workspace_id) ? tarjetaActiva(c.workspace_id) : null;
     const aviso = tarjeta && avisosEnviados(c.workspace_id).find((a) => a.tarjeta_id === tarjeta.id && a.lineas.some((l) => l.subId === c.id && mismaAnualidad(l.venceMs, vence)));
     if (tarjeta && aviso?.cobrar_at && !dadaDeBaja(c.id, vence)) g.cargo = { at: aviso.cobrar_at, tarjeta: nombreTarjeta(tarjeta) };
+    else g.sinCargo = true;
     g.baseCents += base;
     g.totalCents += base + iva;
     grupos.set(clave, g);
@@ -297,7 +300,7 @@ export function textoRecordatorioRenovacion(
       ...(dominio?.expiraMs ? [{ label: 'Caducidad del dominio', value: fechaCorreo(dominio.expiraMs) }] : []),
       ...resumen,
     ],
-    footnote: r.cargo ? 'Este recordatorio se envía antes de cada renovación anual.' : 'Este recordatorio se envía 30 y 7 días antes de cada renovación anual.',
+    footnote: 'Este recordatorio se envía 30 y 7 días antes de cada renovación anual.',
   };
 }
 
@@ -432,8 +435,9 @@ async function recordatoriosRenovacionPasada(nowMs: number): Promise<void> {
       if (!ws || ws.status !== 'active' || (ws.dunning_stage ?? 0) >= 3 || ws.billing_exempt) continue;
       const faltan = r.venceMs - nowMs;
       const dias = faltan <= 7 * DAY ? 7 : faltan <= 30 * DAY ? 30 : null;
-      // Con la tarjeta guardada ya se le ha avisado del cargo 30 días antes y no tiene que hacer nada.
-      if (dias === null || (dias === 7 && r.cargo)) continue;
+      // Con todo el cargo anunciado, el único recordatorio es el de antes del cargo (`avisorenovacion.ts`):
+      // contado desde la renovación, este quedaría fuera de los 7 a 30 días que pide la marca de la tarjeta.
+      if (dias === null || (r.cargo && !r.sinCargo)) continue;
       const ahora = Date.now();
       // La reserva va antes del envío: la clave única impide un segundo correo.
       const nueva = negocioRun(

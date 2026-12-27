@@ -16,13 +16,15 @@ import { getBillingProfile, stripeDisponible } from './company';
 import { confirmacionEnvioAutomatico, envioAutomatico, mailReady } from './correo';
 import { suspendidaPorImpago } from './cargocuota';
 import { CuotaPorRenovar, cuotasPorRenovar } from './cuotascobrables';
+import { cobroPrevisto } from './cobroprevisto';
+import { facturaDeAnualidad } from './cuotadominio';
 import { DIAS_AVISO, LineaAvisada, apuntarCuotasNuevas, dadaDeBaja, precioConocido, precioDeRenovacion } from './cuotavigente';
 import { diaDeCobro } from './diacobro';
-import { listWorkspaces, negocioGet, negocioRun, resolveAlertsByDedupe } from './db';
+import { getInvoice, listWorkspaces, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe } from './db';
 import { finDeContrato } from './legal';
 import { TarjetaRow, esDomiciliacion, nombreTarjeta, tarjetaActiva } from './tarjetaguardada';
 import type { WorkspaceRow } from './types';
-import { MILLARES_SIEMPRE, id as newId } from './util';
+import { MILLARES_SIEMPRE, id as newId, safeParse } from './util';
 
 const DAY = 86_400_000;
 const HORA = 3_600_000;
@@ -47,6 +49,8 @@ export interface AvisoRow {
   intentos: number;
   intento_at: number | null;
   correo_id: string | null;
+  baja_at: number | null;
+  recordado_at: number | null;
 }
 
 export function importeAviso(cents: number, currency = 'EUR'): string {
@@ -174,12 +178,13 @@ async function avisar(ws: WorkspaceRow, cuotas: CuotaPorRenovar[], tarjeta: Tarj
   const intento = fila.intentos + 1;
   // Lo que se anuncia queda guardado antes de enviarlo: es lo que después se comprueba al cobrar.
   const reservado = negocioRun(
-    "UPDATE avisos_renovacion SET estado = 'enviando', intentos = ?, intento_at = ?, lineas = ?, total_cents = ?, cobrar_at = ? WHERE id = ? AND estado = 'pendiente' AND intentos = ?",
+    "UPDATE avisos_renovacion SET estado = 'enviando', intentos = ?, intento_at = ?, lineas = ?, total_cents = ?, cobrar_at = ?, baja_at = ?, recordado_at = NULL WHERE id = ? AND estado = 'pendiente' AND intentos = ?",
     intento,
     Date.now(),
     JSON.stringify(p.lineas),
     p.totalCents,
     p.cobrarAt,
+    p.bajaAt,
     fila.id,
     fila.intentos,
   );
@@ -225,6 +230,80 @@ function repetirSiHaVuelto(ws: WorkspaceRow, fila: AvisoRow): void {
   negocioRun("UPDATE avisos_renovacion SET estado = 'pendiente', enviado_at = NULL, correo_id = NULL WHERE id = ? AND estado = 'enviado'", fila.id);
 }
 
+/** Entre 7 y 30 días antes del cargo, como pide la marca de la tarjeta en las cuotas anuales (Legal, 27-12-2026). */
+const RECORDAR_CARGO_DIAS = 14;
+
+/** ¿Sigue en pie el cargo de alguna línea? No si hay baja, o si su factura ya está pagada o no se va a cobrar. */
+function sigueEnPie(ws: WorkspaceRow, fila: AvisoRow, ahora: number): boolean {
+  return safeParse<LineaAvisada[]>(fila.lineas, []).some((l) => {
+    if (dadaDeBaja(l.subId, l.venceMs)) return false;
+    const factura = facturaDeAnualidad(ws.id, l.subId, l.venceMs);
+    if (!factura || factura.status === 'draft') return true;
+    const inv = getInvoice(factura.id);
+    return !!inv && cobroPrevisto(inv, ahora)?.estado === 'previsto';
+  });
+}
+
+/** El único recordatorio de un cargo ya anunciado: importe y cómo darse de baja. Los del mismo día van juntos. */
+async function recordarCargo(ws: WorkspaceRow, tarjeta: TarjetaRow, ahora: number): Promise<void> {
+  const destino = ws.billing_email?.trim() ?? '';
+  if (!mailReady() || !destino) return;
+  const porDia = new Map<string, AvisoRow[]>();
+  const pendientes = negocioAll<AvisoRow>(
+    "SELECT * FROM avisos_renovacion WHERE workspace_id = ? AND tarjeta_id = ? AND estado = 'enviado' AND recordado_at IS NULL AND cobrar_at > ? AND cobrar_at <= ? ORDER BY cobrar_at, dominio",
+    ws.id,
+    tarjeta.id,
+    ahora,
+    ahora + RECORDAR_CARGO_DIAS * DAY,
+  );
+  for (const fila of pendientes) {
+    if (!sigueEnPie(ws, fila, ahora)) continue;
+    const dia = `${fechaCorreo(fila.cobrar_at!)}:${fila.currency}`;
+    porDia.set(dia, [...(porDia.get(dia) ?? []), fila]);
+  }
+  for (const filas of porDia.values()) {
+    const fecha = fechaCorreo(filas[0].cobrar_at!);
+    const total = importeAviso(filas.reduce((s, f) => s + f.total_cents, 0), filas[0].currency);
+    const nombres = filas.flatMap((f) => safeParse<LineaAvisada[]>(f.lineas, []).map((l) => l.concepto));
+    const servicios = nombres.length > 1 ? `${nombres.slice(0, -1).join(', ')} y ${nombres.at(-1)}` : nombres[0];
+    // La fecha límite es la del primer aviso; pasada, no se promete otra.
+    const bajas = filas.map((f) => f.baja_at ?? 0).filter((t) => t > ahora);
+    const plazo = bajas.length === filas.length ? ` antes del ${fechaCorreo(Math.min(...bajas))}` : '';
+    const subject = `Recordatorio: el ${fecha} cargaremos ${total}`;
+    const paragraphs = [
+      `El ${fecha} cargaremos ${total} (IVA incluido) en ${nombreTarjeta(tarjeta)}, por la renovación de: ${servicios}.`,
+      `Si no quieres renovar, responde a este correo${plazo}: la baja no tiene coste ni penalización.`,
+      `Si prefieres pagar de otra forma, ${esDomiciliacion(tarjeta) ? 'anula la domiciliación' : 'elimina la tarjeta'} en tu Área de clientes antes del cargo y te enviaremos un enlace de pago.`,
+    ];
+    const clave = `recordatorio-cargo:${filas.map((f) => f.id).join(':')}`;
+    const anotar = (): void => {
+      for (const f of filas) negocioRun('UPDATE avisos_renovacion SET recordado_at = ? WHERE id = ?', Date.now(), f.id);
+    };
+    // Skyway se paró después de enviarlo: consta que salió y no se repite.
+    if (confirmacionEnvioAutomatico(clave) !== null) {
+      anotar();
+      continue;
+    }
+    const base = portalPublicUrl();
+    const res = await sendBrandMail({
+      to: destino,
+      kind: 'renewal_reminder',
+      workspaceId: ws.id,
+      replyTo: buzonDeClientes()?.buzon || getBillingProfile().email || undefined,
+      subject,
+      label: 'Renovación',
+      preheader: paragraphs[0],
+      heading: subject,
+      paragraphs: [saludoCorreo(ws.contact_name || ws.name), ...paragraphs],
+      action: base ? { label: esDomiciliacion(tarjeta) ? 'Ver mi forma de pago' : 'Ver mi tarjeta', url: `${base}/clientes/facturas` } : undefined,
+      idempotencyKey: clave,
+    });
+    // Sin confirmar no se repite: mejor ninguno que dos.
+    if (res.ok || res.incierto) anotar();
+    else auditSystem('renewal_reminder_failed', `${ws.name}: ${res.error.slice(0, 200)}`, { type: 'workspace', id: ws.id });
+  }
+}
+
 let enMarcha = false;
 /** Avisos que tocan ahora, de todas las cuentas. Nunca lanza ni se solapa. */
 export async function avisosRenovacionTick(ahora = Date.now()): Promise<void> {
@@ -251,6 +330,7 @@ export async function avisosRenovacionTick(ahora = Date.now()): Promise<void> {
           const autorizada = c.cobrable && c.currency === 'EUR' && (c.dominio || !tarjeta?.solo_dominios);
           await avisar(ws, cuotas, autorizada ? tarjeta : null, ahora);
         }
+        if (tarjeta) await recordarCargo(ws, tarjeta, ahora);
       } catch (err) {
         auditSystem('renewal_notice_failed', `${ws.id}: ${(err instanceof Error ? err.message : String(err)).slice(0, 200)}`, { type: 'workspace', id: ws.id });
       }

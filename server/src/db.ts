@@ -1326,6 +1326,8 @@ export function initDb(): void {
   ensureColumn('tarjetas_guardadas', 'tipo', "TEXT NOT NULL DEFAULT 'card'");
   ensureColumn('tarjetas_guardadas', 'cuota', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('tarjetas_guardadas', 'cuota_precios', 'TEXT');
+  ensureColumn('avisos_renovacion', 'baja_at', 'INTEGER');
+  ensureColumn('avisos_renovacion', 'recordado_at', 'INTEGER');
   ensureColumn('tarjetas_guardadas', 'banco', 'TEXT');
   ensureColumn('tarjetas_guardadas', 'mandato', 'TEXT');
   ensureColumn('pending_charges', 'aceptado', 'INTEGER NOT NULL DEFAULT 0');
