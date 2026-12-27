@@ -248,13 +248,13 @@ export default function FilesTab({ serviceId }: { serviceId: string }) {
             </button>
           )}
           {entries.length > 0 && (
-            <div className="flex items-center gap-2 border-b border-line bg-surface2/50 px-3 py-1.5 eyebrow text-subtle">
+            <div className="flex items-center gap-2 border-b border-line bg-surface2/50 px-3 py-1.5 eyebrow text-subtle max-sm:hidden">
               <span className="min-w-0 flex-1">Nombre</span>
               <span className="shrink-0">Permisos</span>
               <span className="w-16 shrink-0 text-right">Tamaño</span>
               {/* Reserva el hueco de los botones de acción para que los rótulos
                   caigan sobre su columna. */}
-              <span aria-hidden className="w-[4.75rem] shrink-0 max-sm:w-[7rem]" />
+              <span aria-hidden className="w-[4.75rem] shrink-0" />
             </div>
           )}
           {entries.length === 0 ? (
@@ -263,18 +263,19 @@ export default function FilesTab({ serviceId }: { serviceId: string }) {
             entries.map((entry) => (
               <div
                 key={entry.name}
-                className="group flex items-center gap-2 border-b border-line/60 px-3 py-2 text-xs last:border-b-0 hover:bg-surface2"
+                // En el móvil, el nombre va en su línea: con los botones al lado no le queda sitio.
+                className="group flex items-center gap-2 border-b border-line/60 px-3 py-2 text-xs last:border-b-0 hover:bg-surface2 max-sm:flex-wrap"
               >
                 {entry.type === 'dir' ? (
                   <button
                     onClick={() => setDir(joinPath(dir, entry.name))}
-                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                    className="flex min-w-0 flex-1 items-center gap-2 text-left max-sm:basis-full"
                   >
                     <Folder size={14} className="shrink-0 text-acc-soft" />
                     <span className="truncate font-mono text-sub group-hover:text-txt">{entry.name}</span>
                   </button>
                 ) : (
-                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                  <div className="flex min-w-0 flex-1 items-center gap-2 max-sm:basis-full">
                     {entry.type === 'symlink' ? (
                       <Link2 size={14} className="shrink-0 text-subtle" />
                     ) : (
@@ -286,11 +287,10 @@ export default function FilesTab({ serviceId }: { serviceId: string }) {
                     </span>
                   </div>
                 )}
-                <span className="tnum shrink-0 text-micro text-subtle">{entry.perms}</span>
-                {entry.type === 'file' && (
-                  <span className="tnum w-16 shrink-0 text-right text-micro text-subtle">{fmtBytes(entry.size)}</span>
-                )}
-                <div className="flex shrink-0 items-center gap-0.5 max-sm:gap-1.5">
+                <span className="tnum shrink-0 text-micro text-subtle max-sm:pl-[1.375rem]">{entry.perms}</span>
+                {/* La celda existe en todas las filas para que las columnas no bailen. */}
+                <span className="tnum w-16 shrink-0 text-right text-micro text-subtle">{entry.type === 'file' && fmtBytes(entry.size)}</span>
+                <div className="flex shrink-0 items-center justify-end gap-0.5 max-sm:ml-auto max-sm:gap-1.5 sm:w-[4.75rem]">
                   {entry.type === 'file' && pareceImagen(entry.name) && (
                     <button
                       onClick={() => setViendo(imagenes.findIndex((i) => i.nombre === entry.name))}

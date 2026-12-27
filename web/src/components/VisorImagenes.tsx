@@ -23,15 +23,21 @@ const BOTON = 'press inline-flex min-h-11 min-w-11 shrink-0 items-center justify
 export function VisorImagenes({ imagenes, indice, onIndice, onClose }: { imagenes: ImagenVisor[]; indice: number; onIndice: (i: number) => void; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const desde = useRef<number | null>(null);
+  const cerrar = useRef<HTMLButtonElement>(null);
   const [carga, setCarga] = useState<Carga>({ estado: 'cargando' });
   const [real, setReal] = useState(false);
   const actual = imagenes[indice];
   const url = actual?.url;
   const bytes = actual?.bytes ?? 0;
-  const paso = (d: number) => onIndice((indice + d + imagenes.length) % imagenes.length);
+  const paso = (d: number) => {
+    // «Descargar» desaparece mientras carga la siguiente: el foco se queda en el visor, no en la página.
+    if (document.activeElement instanceof HTMLAnchorElement) cerrar.current?.focus();
+    onIndice((indice + d + imagenes.length) % imagenes.length);
+  };
 
   useEffect(() => {
     const d = ref.current;
+    // showModal() enfoca «Cerrar» y, al cerrar, devuelve el foco a donde estaba.
     if (d && !d.open) d.showModal();
   }, []);
 
@@ -39,7 +45,7 @@ export function VisorImagenes({ imagenes, indice, onIndice, onClose }: { imagene
     setReal(false);
     if (!url) return;
     if (bytes > TOPE_VISTA_BYTES) {
-      setCarga({ estado: 'error', texto: `Es demasiado grande para la vista previa (máximo ${fmtBytes(TOPE_VISTA_BYTES)}).` });
+      setCarga({ estado: 'error', texto: `El archivo es demasiado grande para la vista previa (máximo ${fmtBytes(TOPE_VISTA_BYTES)}).` });
       return;
     }
     setCarga({ estado: 'cargando' });
@@ -92,7 +98,7 @@ export function VisorImagenes({ imagenes, indice, onIndice, onClose }: { imagene
             <Download size={16} aria-hidden /> <span className="max-sm:hidden">Descargar</span>
           </a>
         )}
-        <button type="button" className={BOTON} onClick={() => ref.current?.close()} aria-label="Cerrar" autoFocus>
+        <button ref={cerrar} type="button" className={BOTON} onClick={() => ref.current?.close()} aria-label="Cerrar">
           <X size={16} aria-hidden /> <span className="max-sm:hidden">Cerrar</span>
         </button>
       </div>
@@ -115,7 +121,8 @@ export function VisorImagenes({ imagenes, indice, onIndice, onClose }: { imagene
             src={carga.blob}
             alt={actual.nombre}
             onClick={() => setReal((r) => !r)}
-            className={real ? 'm-auto max-w-none cursor-zoom-out' : 'max-h-full max-w-full cursor-zoom-in object-contain'}
+            // El gris medio deja ver los logotipos sin fondo, oscuros o claros, sobre el visor oscuro.
+            className={cx('bg-[#8b91a0]', real ? 'm-auto max-w-none cursor-zoom-out' : 'max-h-full max-w-full cursor-zoom-in object-contain')}
           />
         )}
       </div>

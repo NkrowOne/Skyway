@@ -458,10 +458,11 @@ export default function SiteTab({
                 return (
                   <div
                     key={fila.path}
-                    className="group flex items-center gap-2 border-b border-line/60 px-3 py-2 text-xs last:border-b-0 hover:bg-surface2"
+                    // En el móvil, el nombre va en su línea: con los botones al lado no le queda sitio.
+                    className="group flex items-center gap-2 border-b border-line/60 px-3 py-2 text-xs last:border-b-0 hover:bg-surface2 max-sm:flex-wrap"
                   >
                     {fila.dir ? (
-                      <button onClick={() => setDir(fila.path)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
+                      <button onClick={() => setDir(fila.path)} className="flex min-w-0 flex-1 items-center gap-2 text-left max-sm:basis-full">
                         <Folder size={14} className="shrink-0 text-acc-soft" aria-hidden />
                         <span className="truncate font-mono text-sub group-hover:text-txt">{fila.name}</span>
                         <span className="shrink-0 text-micro text-subtle">
@@ -469,7 +470,7 @@ export default function SiteTab({
                         </span>
                       </button>
                     ) : (
-                      <div className="flex min-w-0 flex-1 items-center gap-2">
+                      <div className="flex min-w-0 flex-1 items-center gap-2 max-sm:basis-full">
                         {/\.html?$/i.test(fila.name) ? (
                           <FileCode2 size={14} className="shrink-0 text-subtle" aria-hidden />
                         ) : (
@@ -481,8 +482,8 @@ export default function SiteTab({
                         )}
                       </div>
                     )}
-                    <span className="tnum w-16 shrink-0 text-right text-micro text-subtle">{fmtBytes(fila.size)}</span>
-                    <div className="flex shrink-0 items-center gap-0.5 max-sm:gap-1">
+                    <span className="tnum w-16 shrink-0 text-right text-micro text-subtle max-sm:w-auto max-sm:pl-[1.375rem]">{fmtBytes(fila.size)}</span>
+                    <div className="flex shrink-0 items-center gap-0.5 max-sm:ml-auto max-sm:gap-1">
                       {!fila.dir && domain && site.published && (
                         <a
                           href={urlPublica(domain, fila.path)}
