@@ -125,7 +125,7 @@ export function normalizarRuta(raw: unknown): string {
     if (Buffer.byteLength(parte) > 255) throw new ErrorSitio('Un nombre de archivo o carpeta admite hasta 255 bytes.');
   }
   if (partes.length > MAX_PROFUNDIDAD) {
-    throw new ErrorSitio(`Hay demasiadas carpetas unas dentro de otras: se admiten hasta ${MAX_PROFUNDIDAD} niveles.`, 413);
+    throw new ErrorSitio(`Se ha superado el máximo de ${MAX_PROFUNDIDAD} niveles de carpetas.`, 413);
   }
   const ruta = partes.join('/');
   if (Buffer.byteLength(ruta) > 1024) throw new ErrorSitio('La ruta es demasiado larga.');
@@ -539,7 +539,7 @@ export async function crearCarpeta(serviceId: string, rel: string): Promise<bool
 
 /** Borra un archivo o una carpeta con todo su contenido. Devuelve si existía. */
 export async function borrarRuta(serviceId: string, rel: string): Promise<boolean> {
-  if (rel === '') throw new ErrorSitio('Indica qué se quiere eliminar.');
+  if (rel === '') throw new ErrorSitio('Indica el elemento que quieres eliminar.');
   return conTurno(serviceId, async () => {
     const previo = await infoRuta(serviceId, rel);
     if (!previo) return false;
@@ -567,7 +567,7 @@ async function medirCarpeta(serviceId: string, rel: string): Promise<{ bytes: nu
 
 function exigirNiveles(destino: string, niveles: number): void {
   if (destino.split('/').length + niveles > MAX_PROFUNDIDAD) {
-    throw new ErrorSitio(`Hay demasiadas carpetas unas dentro de otras: se admiten hasta ${MAX_PROFUNDIDAD} niveles.`, 413);
+    throw new ErrorSitio(`Se ha superado el máximo de ${MAX_PROFUNDIDAD} niveles de carpetas.`, 413);
   }
 }
 

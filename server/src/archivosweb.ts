@@ -447,8 +447,8 @@ export function avisarContrasenaWeb(service: ServiceRow, autor: string, cambiada
       heading: cambiada ? 'Se ha cambiado la contraseña de SFTP' : 'Se ha creado una contraseña de SFTP',
       paragraphs: [
         saludoCorreo(null),
-        'Con ella se pueden ver y cambiar los archivos de tu web desde un programa como FileZilla.',
-        'Si no la ha pedido nadie de tu equipo, revoca el acceso desde «Archivos de tu web» y avísanos respondiendo a este correo.',
+        'Permite consultar y modificar los archivos de tu web desde un programa como FileZilla.',
+        'Si nadie de tu equipo la ha solicitado, revoca el acceso desde «Archivos de tu web» y avísanos respondiendo a este correo.',
       ],
       details: [
         { label: 'Web', value: service.name },

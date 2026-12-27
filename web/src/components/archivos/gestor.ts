@@ -577,7 +577,7 @@ export function crearGestor(raizDom: HTMLElement, fuente: Fuente, iniciales: Opc
       lista.replaceChildren(...nodos);
     }
     const bytes = filas.reduce((n, f) => n + f.bytes, 0);
-    pie.textContent = cargado && !fallo ? `${plural(filas.length, 'elemento', 'elementos')} · ${tamano(bytes)}${soloLectura() ? '' : ` · Lo que subas va a ${nombreCarpeta(actual)}`}` : '';
+    pie.textContent = cargado && !fallo ? `${plural(filas.length, 'elemento', 'elementos')} · ${tamano(bytes)}${soloLectura() ? '' : ` · Los archivos se subirán a ${nombreCarpeta(actual)}`}` : '';
   }
 
   /** Lo que cambia al seleccionar, sin volver a crear la lista. */
@@ -628,7 +628,7 @@ export function crearGestor(raizDom: HTMLElement, fuente: Fuente, iniciales: Opc
       [el('p', {}, `Se crea dentro de ${nombreCarpeta(actual)}.`), campo],
       [CANCELAR, { texto: 'Crear', valor: 'si', clase: 'ga-principal' }],
       () => campo.focus(),
-      () => nombreValido(campo.value) ?? (existe() ? 'Ya existe algo con ese nombre.' : null),
+      () => nombreValido(campo.value) ?? (existe() ? 'Ya existe un archivo o una carpeta con ese nombre.' : null),
     );
     if (!si) return;
     const destino = unir(actual, campo.value.trim());
@@ -648,7 +648,7 @@ export function crearGestor(raizDom: HTMLElement, fuente: Fuente, iniciales: Opc
         const punto = viejo.lastIndexOf('.');
         campo.setSelectionRange(0, punto > 0 ? punto : viejo.length);
       },
-      () => nombreValido(campo.value) ?? (existe() ? 'Ya existe algo con ese nombre.' : null),
+      () => nombreValido(campo.value) ?? (existe() ? 'Ya existe un archivo o una carpeta con ese nombre.' : null),
     );
     const nuevo = campo.value.trim();
     if (!si || nuevo === viejo) return;
@@ -819,7 +819,7 @@ export function crearGestor(raizDom: HTMLElement, fuente: Fuente, iniciales: Opc
       const sustituible = !carpeta && !!fuente.puedeSustituir && datos.archivos.length > 0;
       const r = await preguntar(
         `«${zip.name}» es un ZIP`,
-        [el('p', {}, `Puedes extraer su contenido en ${nombreCarpeta(carpeta)} o guardar el ZIP tal cual.`)],
+        [el('p', {}, `Puedes extraer su contenido en ${nombreCarpeta(carpeta)} o guardar el ZIP sin extraer.`)],
         [
           CANCELAR,
           { texto: 'Guardar el ZIP', valor: 'tal' },
@@ -854,7 +854,7 @@ export function crearGestor(raizDom: HTMLElement, fuente: Fuente, iniciales: Opc
       grandes.length ? `${plural(grandes.length, 'archivo supera', 'archivos superan')} el máximo de ${tamano(op.maxArchivo!)}` : '',
       prot.length ? `${plural(prot.length, 'texto legal no se cambia', 'textos legales no se cambian')}` : '',
     ].filter(Boolean);
-    if (!porSubir.length) return avisar(notas.join('. ') || 'No hay nada que subir.', true);
+    if (!porSubir.length) return avisar(notas.join('. ') || 'No hay archivos para subir.', true);
     subiendo = true;
     progreso.hidden = false;
     const contar = (hechos: number) => {
