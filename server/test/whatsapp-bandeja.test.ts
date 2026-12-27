@@ -25,10 +25,11 @@ import { RUTAS_GESTION } from '../src/gestionauth';
 import type { WorkspaceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
 import { cambiarAvisos, cerrarConversacion, derivar, marcarSalida, purgarWhatsapp, quitarNumero, registrarEntrada, registrarIntento, responderACliente, tomarSalida, verificarNumero } from '../src/whatsapp';
-import { guardarAjustesWhatsapp, leerAjustesWhatsapp } from '../src/whatsappavisos';
+import { guardarAjustesWhatsapp, leerAjustesWhatsapp, encolarSalida } from '../src/whatsappavisos';
 import { bandejaTick, cambiarEstado, detalleBandeja, escribirPrimero, horaDelRecordatorio, listaBandeja, mantenerAbierta } from '../src/whatsappbandeja';
 import { AJUSTES_BANDEJA_POR_DEFECTO, guardarAjustesBandeja } from '../src/whatsappbandejaajustes';
 import { bandejaWhatsappTick } from '../src/whatsappresumen';
+import { plantillasAprobadas } from './plantillaswhatsapp';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
 type Json = any;
@@ -376,6 +377,7 @@ describe('lo que hace una persona', () => {
 });
 
 describe('escribir primero', () => {
+  beforeEach(() => plantillasAprobadas());
   const envio = () => ({ cookie, 'sec-fetch-site': 'same-origin', 'idempotency-key': crypto.randomUUID() });
   const convDe = (w: string) => negocioGet<{ id: string }>('SELECT id FROM whatsapp_conversations WHERE wa_id = ?', w)!.id;
 
@@ -404,9 +406,40 @@ describe('escribir primero', () => {
     const id = convDe('34600000002');
     escribirPrimero({ conversacionId: id, plantilla: 'novedades', envio: crypto.randomUUID() }, T0);
     expect(vista(id, T0)).toMatchObject({ monton: 'en_espera', recordatorioPrevisto: null, cierrePrevisto: T0 + 48 * HORA });
-    expect(enviarCola(T0 + 1)[0].plantilla).toMatchObject({ nombre: 'aviso_nubimio' });
+    const [m] = enviarCola(T0 + 1);
+    expect(m.plantilla).toEqual({ nombre: 'nubimio_consulta', idioma: 'es', variables: ['Panadería 002'] });
+    // Lo que se guarda y se ve en la bandeja es lo que le llega. Nunca su código: basta para vincularse con el teléfono de la ficha.
+    expect(m.texto).toBe('Cuenta de Panadería 002 en Nubimio: hemos revisado la consulta que enviaste. Responde a este mensaje y te indicaremos el resultado.');
+    expect(JSON.stringify(m)).not.toMatch(/NB-/);
     escribe('34600000002', 'Dime', T0 + 30 * HORA);
     expect(vista(id, T0 + 30 * HORA).monton).toBe('por_responder');
+  });
+
+  it('lo que espera a que alguien escriba no detiene a los demás, por mucho que sea', () => {
+    plantillasAprobadas([]);
+    cliente('34600000002', true);
+    escribe('34600000003', 'Hola', T0);
+    for (let i = 0; i < 510; i++) {
+      encolarSalida({ waId: '34600000002', texto: `Aviso ${i}`, tipo: 'aviso_cliente', urgente: true }, undefined, T0 - 10_000 + i);
+      encolarSalida({ waId: ADMIN_WA, texto: `Aviso ${i}`, tipo: 'aviso_admin', urgente: true }, undefined, T0 - 10_000 + i);
+    }
+    encolarSalida({ waId: '34600000003', texto: 'Tu respuesta', tipo: 'respuesta', urgente: true }, undefined, T0);
+    expect(enviarCola(T0 + 1).map((m) => m.texto)).toEqual(['Tu respuesta']);
+    // A la administración le esperan los 30 últimos.
+    const suyos = negocioAll<{ texto: string }>("SELECT texto FROM whatsapp_salida WHERE tipo = 'aviso_admin' AND estado = 'pendiente' ORDER BY created_at");
+    expect(suyos).toHaveLength(30);
+    expect(suyos.at(-1)?.texto).toBe('Aviso 509');
+  });
+
+  it('sin una plantilla de servicio no se le escribe; si ha escrito hace menos de 24 horas, sí', () => {
+    plantillasAprobadas(['nubimio_falta_dato']);
+    cliente('34600000002', true);
+    const id = convDe('34600000002');
+    const nuevo = (plantilla: 'novedades' | 'falta_dato', at: number) => escribirPrimero({ conversacionId: id, plantilla, envio: crypto.randomUUID() }, at);
+    expect(() => nuevo('novedades', T0)).toThrow('Meta todavía no ha aprobado');
+    expect(() => nuevo('falta_dato', T0)).not.toThrow();
+    escribe('34600000002', 'Hola', T0 + HORA);
+    expect(() => nuevo('novedades', T0 + 2 * HORA)).not.toThrow();
   });
 
   it('una baja lo corta, también si ya esperaba en la cola; y hay un tope al día', () => {

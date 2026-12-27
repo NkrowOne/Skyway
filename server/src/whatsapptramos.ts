@@ -8,6 +8,7 @@
  */
 import { negocioAll, negocioGet, negocioRun, transaction, vaciarBandejaWhatsapp } from './db';
 import { id as newId } from './util';
+import { olvidarNombreDeUsuario, olvidarUsuariosSinConversacion } from './whatsappidentidad';
 
 /** `hasta` null: lo último de una conversación que hoy es de la cuenta. */
 export interface ParteDeCuenta {
@@ -100,6 +101,7 @@ export function suprimirConversaciones(workspaceId: string): void {
         workspaceId,
         id,
       );
+      olvidarNombreDeUsuario(id);
       negocioRun(
         `DELETE FROM whatsapp_conversations WHERE id = ?
             AND NOT EXISTS (SELECT 1 FROM whatsapp_messages m WHERE m.conversation_id = whatsapp_conversations.id)
@@ -107,5 +109,6 @@ export function suprimirConversaciones(workspaceId: string): void {
         id,
       );
     }
+    olvidarUsuariosSinConversacion();
   });
 }
