@@ -76,7 +76,7 @@ import {
   secretosWhatsapp,
   telefonoLegible,
 } from '../whatsappavisos';
-import { cambiarEstado } from '../whatsappbandeja';
+import { cambiarEstado, recuentoBandeja } from '../whatsappbandeja';
 
 const DIA_MS = 86_400_000;
 
@@ -662,7 +662,7 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
     admin.get('/api/whatsapp/conversaciones', dePersona, async (req) => {
       const q = parse(z.object({ estado: z.enum(['bot', 'persona', 'cerrada']).optional(), limite: z.coerce.number().int().min(1).max(200).optional() }), req.query);
       const pendientes = negocioGet<{ n: number }>("SELECT COUNT(*) AS n FROM whatsapp_conversations WHERE estado = 'persona'")!.n;
-      return { conversaciones: listarConversaciones(q), pendientes, salidasSinConfirmar: salidasSinConfirmar() };
+      return { conversaciones: listarConversaciones(q), pendientes, recuento: recuentoBandeja(), salidasSinConfirmar: salidasSinConfirmar() };
     });
 
     admin.get('/api/whatsapp/conversaciones/:id', dePersona, async (req) => {
