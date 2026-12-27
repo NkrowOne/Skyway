@@ -222,9 +222,9 @@ const SOLO_CIFRAS = /^\D{0,6}\d(?:[\s-]?\d){3,11}\D{0,3}$/;
  * cuenta, los posteriores a la última que tuvo: puede leerlos otra persona.
  * Tampoco lo reservado que escribió una persona del equipo. `escrito`: lo escribió
  * el cliente (un mensaje o el formulario, que llega como `otro` con texto), no es
- * el título de un botón.
+ * el título de un botón. `enteros`: sin cortarlos, para buscar en ellos lo reservado.
  */
-export function historialDe(waId: string, wamid: string, ahora = Date.now()): { autor: 'cliente' | 'bot' | 'persona'; texto: string; escrito: boolean }[] {
+export function historialDe(waId: string, wamid: string, ahora = Date.now(), enteros = false): { autor: 'cliente' | 'bot' | 'persona'; texto: string; escrito: boolean }[] {
   const numero = negocioGet<{ verified_at: number }>('SELECT verified_at FROM whatsapp_numbers WHERE wa_id = ?', waId);
   // Un vínculo que ha dejado de valer y aún no se ha retirado: nada.
   if (numero && !cuentaDeNumero(waId)) return [];
@@ -240,5 +240,5 @@ export function historialDe(waId: string, wamid: string, ahora = Date.now()): { 
   )
     .reverse()
     .filter((m) => !SOLO_CIFRAS.test(m.texto) && !(m.autor === 'persona' && motivoReservado(m.texto, undefined)))
-    .map((m) => ({ autor: m.autor, texto: retirarDatos(m.texto).slice(0, MAX_TEXTO_HISTORIAL), escrito: m.autor === 'cliente' && (m.tipo === 'texto' || m.tipo === 'otro') }));
+    .map((m) => ({ autor: m.autor, texto: enteros ? retirarDatos(m.texto) : retirarDatos(m.texto).slice(0, MAX_TEXTO_HISTORIAL), escrito: m.autor === 'cliente' && (m.tipo === 'texto' || m.tipo === 'otro') }));
 }

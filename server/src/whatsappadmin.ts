@@ -12,7 +12,7 @@ import { countNewRequests, listRequests, type CanalSolicitud } from './requests'
 import { pendienteDeFactura } from './saldofacturas';
 import { enLlano } from './textocorreo';
 import type { InvoiceRow } from './types';
-import { CITAR, ConversacionRow, botonVolver, enVentana, esNumeroAdmin, euros, fechaLarga, fichaComun, getConversacion, mensajesDe, normalizarCodigoCliente, quienEs, venceDe } from './whatsapp';
+import { CITAR, ConversacionRow, ESPERA_PERSONA, botonVolver, enVentana, esNumeroAdmin, euros, fechaLarga, fichaComun, getConversacion, mensajesDe, normalizarCodigoCliente, quienEs, venceDe } from './whatsapp';
 import { Boton, avisarAdminWhatsapp, leerAjustesWhatsapp } from './whatsappavisos';
 
 export const CONSULTAS = ['resumen', 'pendientes', 'conversacion', 'impagadas', 'presupuestos', 'solicitudes', 'altas', 'saldo', 'buscar', 'cliente'] as const;
@@ -66,7 +66,7 @@ const ESTADO_ALTA: Partial<Record<EstadoAlta, string>> = {
 const CANAL: Record<CanalSolicitud, string> = { web: 'desde la web', area: 'desde el Área de clientes', nubi: 'desde Nubi', whatsapp: 'por WhatsApp', panel: 'desde el panel' };
 
 const altasAbiertas = () => listAltas().filter((a) => !['hecho', 'cancelada'].includes(a.estado));
-const esperanPersona = () => negocioAll<ConversacionRow>("SELECT * FROM whatsapp_conversations WHERE estado = 'persona' ORDER BY derivada_at DESC LIMIT 50");
+const esperanPersona = () => negocioAll<ConversacionRow>(`SELECT * FROM whatsapp_conversations WHERE ${ESPERA_PERSONA} ORDER BY derivada_at DESC LIMIT 50`);
 
 /** Emitidas sin cobrar, primero las que vencen antes. */
 function porCobrar(ahora: number): { factura: InvoiceRow; cents: number; vence: number; vencida: boolean }[] {
@@ -114,7 +114,8 @@ function conversacion(id: string | undefined, ahora: number): RespuestaAdmin {
   // Lo de antes de cambiar de cuenta o de manos es de quien lo tenía.
   const desde = negocioGet<{ desde: number | null }>('SELECT historial_desde AS desde FROM whatsapp_conversations WHERE id = ?', conv.id)?.desde ?? 0;
   const mensajes = mensajesDe(conv.id, 20).filter((m) => autores[m.autor] && m.fecha >= desde).slice(-4);
-  const cabecera = `*${quienEs(conv)}*`;
+  const resumen = negocioGet<{ resumen: string | null }>('SELECT resumen FROM whatsapp_bandeja WHERE conversation_id = ? AND resumen_at >= ?', conv.id, Math.max(desde, ahora - 24 * 3_600_000))?.resumen;
+  const cabecera = `*${quienEs(conv)}*${resumen ? `\n\n*Resumen:* ${resumen}` : ''}`;
   const pie = enVentana(conv, ahora) ? CITAR : 'Han pasado más de 24 horas desde su último mensaje: escríbele por correo o desde la bandeja de WhatsApp de Skyway.';
   let hueco = MAX_CONVERSACION - cabecera.length - pie.length;
   const textos: string[] = [];

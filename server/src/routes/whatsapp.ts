@@ -37,6 +37,7 @@ import {
   escucharPagosWhatsapp,
   fichaComun,
   getConversacion,
+  ESPERA_PERSONA,
   listarConversaciones,
   marcarSalida,
   salidasSinConfirmar,
@@ -78,6 +79,7 @@ import {
   telefonoLegible,
 } from '../whatsappavisos';
 import { cambiarEstado, recuentoBandeja } from '../whatsappbandeja';
+import { resumirParaAviso } from '../whatsappresumen';
 import { esWaId, personaDe } from '../whatsappidentidad';
 import { recibirRemitente } from '../whatsapptraspaso';
 
@@ -435,7 +437,9 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
     bot.post('/api/whatsapp/bot/derivar', async (req) => {
       const b = parse(z.object({ ...conPrueba, motivo: z.string().trim().min(1).max(500) }).strict(), req.body);
       probar(b, 'derivar');
-      derivar(b.waId, b.motivo);
+      const aviso = derivar(b.waId, b.motivo, Date.now(), true);
+      // El bot no espera: el aviso ya está en la cola y sale con el resumen o sin él.
+      if (aviso) void resumirParaAviso(aviso).catch(() => undefined);
       anotar(req, 'whatsapp_derivar', { type: 'whatsapp_numero', id: b.waId.slice(-4) });
       return { ok: true };
     });
@@ -668,7 +672,7 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
     };
     admin.get('/api/whatsapp/conversaciones', dePersona, async (req) => {
       const q = parse(z.object({ estado: z.enum(['bot', 'persona', 'cerrada']).optional(), limite: z.coerce.number().int().min(1).max(200).optional() }), req.query);
-      const pendientes = negocioGet<{ n: number }>("SELECT COUNT(*) AS n FROM whatsapp_conversations WHERE estado = 'persona'")!.n;
+      const pendientes = negocioGet<{ n: number }>(`SELECT COUNT(*) AS n FROM whatsapp_conversations WHERE ${ESPERA_PERSONA}`)!.n;
       return { conversaciones: listarConversaciones(q), pendientes, recuento: recuentoBandeja(), salidasSinConfirmar: salidasSinConfirmar() };
     });
 
