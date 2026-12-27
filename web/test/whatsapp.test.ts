@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cuando, duracion, estadoDeFila, hiloDe, iniciales, nombreDelDia, plazoDeRespuesta, quienEs, rapidasPara, explicacionDeArchivo, resumenDeFila, sinFirma, type Archivo, type Fila } from '../src/components/whatsapp/datos';
+import { cuando, datosDeCabecera, duracion, estadoDeFila, hiloDe, iniciales, nombreDelDia, plazoDeRespuesta, quienEs, rapidasPara, explicacionDeArchivo, resumenDeFila, sinFirma, type Archivo, type Fila } from '../src/components/whatsapp/datos';
 
 const MIN = 60_000;
 const AHORA = new Date(2026, 11, 23, 11, 0).getTime();
@@ -17,6 +17,12 @@ describe('bandeja de WhatsApp: lo que se lee en la lista', () => {
     expect(quienEs(fila({ cuenta: null, negocio: 'Panadería Lucero' }))).toBe('Panadería Lucero');
     expect(quienEs(fila({ cuenta: null }))).toBe('Carmen');
     expect(quienEs(fila({ cuenta: null, nombrePerfil: null }))).toBe('+34 6•• ••• 418');
+  });
+
+  it('no repite el teléfono bajo el nombre cuando ya es el título', () => {
+    expect(datosDeCabecera(fila())).toBe('Cliente · NB-4HT8 · Carmen');
+    expect(datosDeCabecera(fila({ cuenta: null }))).toBe('Sin identificar · +34 6•• ••• 418');
+    expect(datosDeCabecera(fila({ cuenta: null, nombrePerfil: null }))).toBe('Sin identificar');
   });
 
   it('saca las iniciales de las palabras que importan', () => {

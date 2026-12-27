@@ -300,6 +300,37 @@ export function portalInvoiceView(inv: InvoiceRow, ahora = Date.now()) {
   return vista;
 }
 
+/** Las facturas que ve el cliente, de la más reciente a la más antigua. */
+export function facturasDelCliente(workspaceId: string): InvoiceRow[] {
+  return listInvoices(workspaceId)
+    .filter((i) => visibleInvoice(i, workspaceId))
+    .sort((a, b) => (b.issued_at ?? b.created_at) - (a.issued_at ?? a.created_at))
+    .slice(0, 100);
+}
+
+/** Las cuotas que ve el cliente: todas menos las canceladas. */
+export function cuotasDelCliente(workspaceId: string, ahora: number) {
+  return listSubscriptions(workspaceId)
+    .filter((s) => s.status !== 'cancelled')
+    .map((s) => {
+      const p = getProduct(s.product_id);
+      return {
+        id: s.id,
+        name: p?.name ?? 'Cuota',
+        // El servicio al que pertenece (null = el producto es el servicio) y qué se cuenta («buzón»).
+        serviceGroup: p?.service_group ?? null,
+        category: p?.category ?? 'custom',
+        unit: p?.unit ?? '',
+        qty: s.qty,
+        unitCents: s.unit_cents ?? p?.price_cents ?? 0,
+        interval: s.interval,
+        status: s.status,
+        // Cuota con la primera aplazada: cuándo se factura por primera vez (null si ya se cobra).
+        firstChargeAt: s.started_at > ahora ? s.started_at : null,
+      };
+    });
+}
+
 // ---------- servicios (sin Docker: estado guardado) ----------
 
 function portalServices(workspaceId: string) {
@@ -907,32 +938,10 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
       const profile = getBillingProfile();
       const termsDays = Number.isFinite(profile.paymentTermsDays) ? profile.paymentTermsDays : 30;
       const ahora = Date.now();
-      const invoices = listInvoices(ws.id)
-        .filter((i) => visibleInvoice(i, ws.id))
-        .sort((a, b) => (b.issued_at ?? b.created_at) - (a.issued_at ?? a.created_at))
-        .slice(0, 100)
-        .map((i) => portalInvoice(i, termsDays, ahora));
+      const invoices = facturasDelCliente(ws.id).map((i) => portalInvoice(i, termsDays, ahora));
       // Lo que se cargará en la tarjeta guardada no le toca pagarlo al cliente.
       const pendientes = invoices.filter((i) => i.pendingCents > 0 && !i.autoCharge);
-      const subscriptions = listSubscriptions(ws.id)
-        .filter((s) => s.status !== 'cancelled')
-        .map((s) => {
-          const p = getProduct(s.product_id);
-          return {
-            id: s.id,
-            name: p?.name ?? 'Cuota',
-            // El servicio al que pertenece (null = el producto es el servicio) y qué se cuenta («buzón»).
-            serviceGroup: p?.service_group ?? null,
-            category: p?.category ?? 'custom',
-            unit: p?.unit ?? '',
-            qty: s.qty,
-            unitCents: s.unit_cents ?? p?.price_cents ?? 0,
-            interval: s.interval,
-            status: s.status,
-            // Cuota con la primera aplazada: cuándo se factura por primera vez (null si ya se cobra).
-            firstChargeAt: s.started_at > ahora ? s.started_at : null,
-          };
-        });
+      const subscriptions = cuotasDelCliente(ws.id, ahora);
       // Solo los avisos escritos para el cliente (`esAvisoParaCliente`): los de
       // sus proyectos son de operación y llevan detalles del servidor.
       const alerts = listWorkspaceAlerts(ws.id)

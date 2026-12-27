@@ -1,7 +1,7 @@
 import { memo, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Boxes, Search } from 'lucide-react';
+import { Boxes, Eye, Search } from 'lucide-react';
 import { listarProyectos } from '../api';
 import { DeploySweep } from '../components/DeployBadge';
 import { ModuleBadge, moduleKind } from '../components/ModuleIcon';
@@ -60,9 +60,14 @@ function Cliente({ grupo: g }: { grupo: GrupoCliente }) {
           {g.proyectos.length > 1 && <span className="tnum shrink-0 text-sm font-normal text-subtle">{g.proyectos.length} proyectos</span>}
         </h2>
         {g.cuentaId && (
-          <Link to={`/workspaces/${g.cuentaId}`} aria-label={`Abrir la cuenta de ${g.cliente}`} className="tap mb-0.5 inline-flex shrink-0 items-center gap-1.5 text-sm font-medium text-acc-soft hover:underline">
-            Abrir la cuenta <ArrowRight size={14} aria-hidden />
-          </Link>
+          <span className="mb-0.5 flex shrink-0 items-center gap-4 text-sm font-medium text-acc-soft">
+            <Link to={`/workspaces/${g.cuentaId}/vista`} aria-label={`Vista del cliente: ${g.cliente}`} className="tap inline-flex items-center gap-1.5 hover:underline">
+              <Eye size={14} aria-hidden /> Vista del cliente
+            </Link>
+            <Link to={`/workspaces/${g.cuentaId}`} aria-label={`Cuenta de ${g.cliente}`} className="tap inline-flex items-center hover:underline">
+              Cuenta
+            </Link>
+          </span>
         )}
       </div>
       <div className={cx('grid gap-4', interior(g.proyectos.length))}>

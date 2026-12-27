@@ -4594,6 +4594,29 @@ de encargos. 90 días y sin rol. Las rutas, sus clases, los datos que pueden dar
 | `POST /api/agentes-admin/keys` | Sesión del navegador de un administrador: `{ name, projectId?, dominio?, sustituye? }`; la clave sale una vez. `sustituye` es un token `sky_` suyo, que caduca a los 7 días |
 | `DELETE /api/agentes-admin/keys/:id` | Sesión del navegador de un administrador |
 
+#### 6.9.6 «Ver como el cliente» (`vistacliente.ts`, `routes/vistacliente.ts`)
+
+La cuenta como la ve su propietario en el Área de clientes, para la administración y solo para mirar. Está en
+`/workspaces/:id/vista`, y se abre desde la ficha de la cuenta y desde «Proyectos por cliente». Reutiliza lo que
+el Área calcula para él (`facturasDelCliente`, `cuotasDelCliente`, `portalQuoteSummaries`…), con sus rótulos.
+
+| Ruta | Devuelve |
+|---|---|
+| `GET /api/admin/vista/:ws/resumen` | Situación de la cuenta, lo pendiente de pago, puesta en marcha, servicios, dominios, cuotas, facturas, presupuestos y solicitudes |
+| `GET /api/admin/vista/:ws/actividad?before=` | Su Actividad, con sus textos |
+
+- **No se actúa por el cliente**: no hay sesión suya ni cabecera que cambie las rutas del portal. Solo hay `GET`, y
+  ninguno escribe, envía un correo ni crea un enlace, un código o un salto.
+- **Quién**: `requireAdmin` y `requireSession`. Un token `sky_`, una clave (`skg_`, `skp_`, `ska_`…) o la sesión de
+  un cliente no entran, y las rutas no están en ninguna lista cerrada.
+- **Qué no sale**: buzones, mensajes y conversaciones, documentos, equipo, claves, teléfonos, tarjeta guardada y
+  enlaces de pago. Los datos se copian campo a campo: uno nuevo del Área no aparece aquí hasta que se añade. Mostrar
+  correo, mensajes o conversaciones necesita antes el visto de Legal.
+- **Constancia**: cada apertura se anota en la auditoría interna (`vista_cliente`: quién, qué cuenta y cuándo), que se
+  conserva 12 meses (`plazos.ts`). El cliente no la ve en su Actividad.
+- Lo vigila `server/test/vistacliente.test.ts`, que recorre todas las rutas de este apartado: una nueva se comprueba
+  sin añadirla.
+
 ### 6.10 «Pendiente»: la bandeja del propietario (`pendientes.ts`, `resumendiario.ts`)
 
 Lo primero que ve un administrador en la página de inicio: una sola lista con lo
