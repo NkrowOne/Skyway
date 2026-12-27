@@ -135,9 +135,9 @@ export function ConversacionWhatsApp({
           <Avatar nombre={nombre} className="hidden sm:flex" />
           <div className="min-w-0 flex-1">
             {conFicha ? (
-              <h2 ref={titulo} tabIndex={-1} className="truncate text-lg font-semibold outline-none">{nombre}</h2>
+              <h2 ref={titulo} tabIndex={-1} className="truncate text-lg font-semibold focus-visible:outline-none">{nombre}</h2>
             ) : (
-              <h2 ref={titulo} tabIndex={-1} className="min-w-0 outline-none">
+              <h2 ref={titulo} tabIndex={-1} className="min-w-0 focus-visible:outline-none">
                 <button type="button" onClick={() => setFicha(true)} className="press flex max-w-full items-center gap-1 text-left text-lg font-semibold" aria-haspopup="dialog">
                   <span className="min-w-0 truncate">{nombre}</span>
                   <ChevronDown size={14} className="shrink-0 text-subtle" aria-hidden />
