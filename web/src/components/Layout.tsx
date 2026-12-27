@@ -47,6 +47,7 @@ import {
 import { createPortal } from 'react-dom';
 import { api, listarProyectos } from '../api';
 import { RUTA_SALTO_CORREO, urlDePanel } from '../cuentanubimio';
+import { EnlaceDestino } from './EnlaceDestino';
 import type { Lista } from './whatsapp/datos';
 import { isEditableTarget, useMediaQuery, usePresence } from '../hooks';
 import { Alert, Me, Project, Service, SystemInfo } from '../types';
@@ -588,9 +589,9 @@ function AlertBell() {
               )
             )}
             {alerts.data?.alerts.map((a) => (
-              <Link
+              <EnlaceDestino
                 key={a.id}
-                to={a.enlace ?? '/alerts'}
+                destino={a}
                 onClick={() => setOpen(false)}
                 className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-2 gap-y-1 rounded-lg px-3 py-2 hover:bg-surface2 max-sm:py-2.5"
               >
@@ -604,7 +605,7 @@ function AlertBell() {
                   />
                   <span className="min-w-0 truncate">{a.message}</span>
                 </span>
-              </Link>
+              </EnlaceDestino>
             ))}
           </div>
         </div>
@@ -1173,16 +1174,15 @@ export default function Layout() {
   // La topbar gana sombra cuando el contenido pasa por debajo (elevación con propósito).
   const [scrolled, setScrolled] = useState(false);
   const pendingG = useRef<number | null>(null);
-  // WhatsApp necesita todo el ancho: allí el menú empieza recogido.
-  const aLoAncho = location.pathname === '/whatsapp' && !location.search.includes('ver=ajustes');
   const [plegado, setPlegado] = useState(() => localStorage.getItem(CLAVE_PLEGADO) === '1');
   const [plegadoAqui, setPlegadoAqui] = useState<boolean | null>(null);
   // En un portátil pequeño o una tableta apaisada, el menú entero dejaría sin sitio a las tablas.
   const estrecha = useMediaQuery('(max-width: 1279px)');
-  useEffect(() => setPlegadoAqui(null), [aLoAncho, estrecha]);
-  const menuPlegado = plegadoAqui ?? (aLoAncho || estrecha || plegado);
+  useEffect(() => setPlegadoAqui(null), [estrecha]);
+  // El menú se queda como lo deja cada persona, sea cual sea la página.
+  const menuPlegado = plegadoAqui ?? (estrecha || plegado);
   const plegar = () => {
-    if (aLoAncho || estrecha) return setPlegadoAqui(!menuPlegado);
+    if (estrecha) return setPlegadoAqui(!menuPlegado);
     setPlegado(!menuPlegado);
     localStorage.setItem(CLAVE_PLEGADO, menuPlegado ? '0' : '1');
   };

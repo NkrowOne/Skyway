@@ -33,7 +33,8 @@ export function ConversacionWhatsApp({
   const toast = useToast();
   const qc = useQueryClient();
   const ahora = useAhora();
-  const conFicha = useMediaQuery('(min-width: 1280px)');
+  // Con el menú abierto, por debajo de este ancho la conversación se queda sin sitio.
+  const conFicha = useMediaQuery('(min-width: 1400px)');
   const [ficha, setFicha] = useState(false);
   const [menu, setMenu] = useState(false);
   const [confirmar, setConfirmar] = useState<Estado | null>(null);
