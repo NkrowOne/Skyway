@@ -484,7 +484,7 @@ function CambiosDeTienda({ t, onCorregir, guardando }: { t: CambiosTienda; onCor
   const valido = /^\d+$/.test(valor) && n <= 500;
   return (
     <div>
-      <p className="eyebrow mb-1.5 text-subtle">Gestión de tienda</p>
+      <p className="eyebrow mb-1.5 text-subtle">Cambios de la tienda</p>
       <dl className="divide-y divide-line rounded-lg border border-line text-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 px-3 py-2">
           <dt>Cambios de esta solicitud</dt>

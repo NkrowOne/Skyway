@@ -21,6 +21,7 @@ let app: FastifyInstance;
 let admin: Record<string, string>;
 let portal: Record<string, string>;
 let tienda = '';
+let modulo = '';
 let gestion = '';
 let adicional = '';
 let sesion: Record<string, string>;
@@ -59,7 +60,8 @@ beforeAll(async () => {
     updateProduct(p.id, { service_group: servicio });
     return p.id;
   };
-  tienda = producto('Tienda online, cuota', 'Tienda online', 1990);
+  tienda = producto('Tienda online, cuota', 'Tienda online', 2999);
+  modulo = producto('Módulo de tienda, cuota', 'Módulo de tienda', 2999);
   gestion = producto('Gestión de tienda, cuota', 'Gestión de tienda', 8990);
   adicional = createProduct({ name: 'Cambio adicional', category: 'web', billing_model: 'flat_one_off', price_cents: 599, tax_rate: 21, currency: 'EUR' }).id;
   updateProduct(adicional, { service_group: 'Gestión de tienda' });
@@ -78,8 +80,10 @@ afterAll(async () => {
 describe('gestión de tienda', () => {
   it('dice si la tiene y, si no, lo que cuesta; sin tienda, nada', async () => {
     expect((await resumen(cuenta())).store).toBeNull();
-    expect((await resumen(cuenta(tienda))).store).toEqual({ managed: false, url: null, changes: null, offer: { priceCents: 8990, currency: 'EUR' } });
-    expect((await resumen(cuenta(tienda, gestion))).store).toEqual({ managed: true, url: null, changes: { included: 30, used: 0, left: 30, extraCents: 599, currency: 'EUR' }, offer: null });
+    expect((await resumen(cuenta(modulo))).store).toEqual({ managed: false, gestion: false, url: null, changes: null, offer: { priceCents: 8990, currency: 'EUR' } });
+    // La cuota de la tienda online lleva 5 cambios al mes; con la gestión son 30, no 35.
+    expect((await resumen(cuenta(tienda))).store).toEqual({ managed: true, gestion: false, url: null, changes: { included: 5, used: 0, left: 5, extraCents: 599, currency: 'EUR' }, offer: { priceCents: 8990, currency: 'EUR' } });
+    expect((await resumen(cuenta(tienda, gestion))).store).toEqual({ managed: true, gestion: true, url: null, changes: { included: 30, used: 0, left: 30, extraCents: 599, currency: 'EUR' }, offer: null });
   });
 
   it('una solicitud del Área no puede marcarse como baja del contrato: eso detiene los cobros', async () => {
@@ -104,15 +108,27 @@ describe('gestión de tienda', () => {
     const q = await call('POST', `/api/requests/${r.json.id}/quote`, admin);
     expect(q.status, JSON.stringify(q.json)).toBe(201);
     expect(q.json.quote.lines).toHaveLength(0);
-    expect(JSON.stringify(q.json.quote)).toContain('Gestión de tienda');
+    expect(JSON.stringify(q.json.quote)).toContain('Cambios de su tienda, incluidos en su contrato');
+  });
+
+  it('la cuota de la tienda online incluye 5 cambios; el sexto se cobra', async () => {
+    const c = cuenta(tienda);
+    const cinco = await solicitar(c, { message: 'Uno\nDos\nTres\nCuatro\nCinco' });
+    expect(cinco.status, JSON.stringify(cinco.json)).toBe(200);
+    expect(getRequest(cinco.json.id)!.meta.tienda).toBeDefined();
+    const sexto = await solicitar(c, { message: 'Seis' });
+    expect([sexto.status, sexto.json.code]).toEqual([409, 'store_extra']);
+    expect(sexto.json.changes).toMatchObject({ included: 5, left: 0 });
   });
 
   it('lo que diga la web no basta: sin la cuota, en pausa, cancelada o sin cuenta es una solicitud normal', async () => {
-    const pausada = cuenta(tienda, gestion);
+    const pausada = cuenta(modulo, gestion);
     updateSubscription(pausada.cuotas[1].id, { status: 'paused' });
-    const cancelada = cuenta(tienda, gestion);
+    const cancelada = cuenta(modulo, gestion);
     updateSubscription(cancelada.cuotas[1].id, { status: 'cancelled', cancelled_at: Date.now() });
-    for (const c of [cuenta(tienda), pausada, cancelada, null]) {
+    const sinPagar = cuenta(tienda);
+    updateSubscription(sinPagar.cuotas[0].id, { status: 'paused' });
+    for (const c of [cuenta(modulo), pausada, cancelada, sinPagar, null]) {
       const r = await solicitar(c, c ? {} : { kind: 'quote' });
       expect(r.status, JSON.stringify(r.json)).toBe(200);
       expect(getRequest(r.json.id)!.meta.tienda).toBeUndefined();

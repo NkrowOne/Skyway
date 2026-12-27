@@ -1,7 +1,8 @@
 /**
- * «Gestión de tienda» (Eduardo, 26-12-2026): el cliente nos envía productos, precios y
- * ofertas de su tienda y los añadimos nosotros. Incluye 30 cambios al mes; cada uno de
- * más se cobra al precio del catálogo.
+ * Cambios de una tienda (Eduardo, 26 y 27-12-2026): el cliente nos envía productos,
+ * precios y ofertas y los añadimos nosotros. La cuota de la tienda online incluye 5
+ * cambios al mes; con «Gestión de tienda» son 30. Cada uno de más se cobra al precio
+ * del catálogo. El módulo de tienda, sin la gestión, no incluye ninguno.
  *
  * - Se reconoce por el servicio del catálogo (`service_group`), como en el resto del
  *   panel, y siempre con la cuota de la cuenta: lo que diga la web no basta.
@@ -15,10 +16,13 @@ import { dominioPrincipal } from './dominioprincipal';
 import { inicioDiaMadrid, inicioMesMadrid } from './fechamadrid';
 import type { ProductRow } from './types';
 
-const TIENDAS = ['Tienda online', 'Módulo de tienda'];
+const TIENDA_ONLINE = 'Tienda online';
+const TIENDAS = [TIENDA_ONLINE, 'Módulo de tienda'];
 export const GESTION_TIENDA = 'Gestión de tienda';
-/** Cambios incluidos cada mes con cada cuota. */
+/** Cambios incluidos cada mes con cada cuota de «Gestión de tienda». */
 export const CAMBIOS_MES = 30;
+/** Los que incluye cada cuota de la tienda online sin la gestión. */
+export const CAMBIOS_TIENDA = 5;
 /** En `meta.tienda` de una solicitud. Solo lo pone Skyway (`routes/portal.ts`), tras comprobar la cuota. */
 export const META_TIENDA = 'Gestión incluida';
 
@@ -32,11 +36,13 @@ export interface CambiosTienda {
 }
 
 export interface TiendaDeCuenta {
-  /** Tiene la gestión contratada y en vigor. */
+  /** Puede enviarnos sus cambios: tiene en vigor la gestión o la cuota de la tienda online. */
   managed: boolean;
+  /** Tiene «Gestión de tienda» contratada y en vigor. */
+  gestion: boolean;
   /** Los productos en «Mi tienda», el panel de su tienda. `null` si todavía no tiene dirección. */
   url: string | null;
-  /** Los cambios de este mes. `null` sin la gestión y en una cuenta que no se factura, que no tiene límite. */
+  /** Los cambios de este mes. `null` sin cambios incluidos y en una cuenta que no se factura, que no tiene límite. */
   changes: CambiosTienda | null;
   /** Lo que cuesta contratarla, sin IVA. `null` si no está a la venta o ya la tiene. */
   offer: { priceCents: number; currency: string } | null;
@@ -90,16 +96,19 @@ export function tiendaDeCuenta(workspaceId: string, moneda: string, ahora = Date
   if (cuotas.length === 0) return null;
   const url = urlDeTienda(workspaceId);
   const gestion = cuotas.filter((c) => c.servicio === GESTION_TIENDA && c.status === 'active');
-  if (gestion.length === 0) {
-    const p = aLaVenta('subscription');
-    return { managed: false, url, changes: null, offer: p ? { priceCents: p.price_cents, currency: p.currency.toUpperCase() } : null };
-  }
-  if (getWorkspace(workspaceId)?.billing_exempt) return { managed: true, url, changes: null, offer: null };
-  const included = CAMBIOS_MES * Math.max(1, Math.floor(gestion.reduce((n, c) => n + c.qty, 0)));
+  const contratada = gestion.length > 0;
+  const propias = cuotas.filter((c) => c.servicio === TIENDA_ONLINE && c.status === 'active');
+  const p = contratada ? undefined : aLaVenta('subscription');
+  const offer = p ? { priceCents: p.price_cents, currency: p.currency.toUpperCase() } : null;
+  const con = contratada ? gestion : propias;
+  if (con.length === 0) return { managed: false, gestion: false, url, changes: null, offer };
+  if (getWorkspace(workspaceId)?.billing_exempt) return { managed: true, gestion: contratada, url, changes: null, offer };
+  const included = (contratada ? CAMBIOS_MES : CAMBIOS_TIENDA) * Math.max(1, Math.floor(con.reduce((n, c) => n + c.qty, 0)));
   const used = usadosEn(workspaceId, ahora);
   const extra = aLaVenta('flat_one_off');
   return {
     managed: true,
+    gestion: contratada,
     url,
     changes: {
       included,
@@ -108,7 +117,7 @@ export function tiendaDeCuenta(workspaceId: string, moneda: string, ahora = Date
       extraCents: extra && extra.currency.toUpperCase() === moneda.toUpperCase() ? extra.price_cents : null,
       currency: moneda.toUpperCase(),
     },
-    offer: null,
+    offer,
   };
 }
 
@@ -209,7 +218,7 @@ function crearCargo(f: FilaTienda, qty: number): void {
   const cargo = createPendingCharge({
     workspace_id: f.workspace_id!,
     product_id: p?.id ?? null,
-    label: `${GESTION_TIENDA}: ${qty === 1 ? '1 cambio adicional' : `${qty} cambios adicionales`}${f.numero ? `, solicitud ${f.numero}` : ''}`,
+    label: `Tienda: ${qty === 1 ? '1 cambio adicional' : `${qty} cambios adicionales`}${f.numero ? `, solicitud ${f.numero}` : ''}`,
     kind: 'product',
     qty,
     unit_cents: f.tienda_extra_cents,

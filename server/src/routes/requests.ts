@@ -171,7 +171,7 @@ export async function requestRoutes(app: FastifyInstance): Promise<void> {
  * lo paga con tarjeta o por transferencia. Si está incluido en su contrato, no lleva línea.
  */
 function lineasDeCambio(r: RequestRow): { lines: QuoteLineInput[]; incluido: string } {
-  if (r.meta.tienda === META_TIENDA) return { lines: [], incluido: 'Incluido en su contrato: tiene «Gestión de tienda». No se presupuesta.' };
+  if (r.meta.tienda === META_TIENDA) return { lines: [], incluido: 'Cambios de su tienda, incluidos en su contrato. No se presupuesta.' };
   const hora = tarifaHoraCambios();
   const t = r.kind === 'change' && r.workspaceId ? tarifaCambios(r.workspaceId) : null;
   if (!t || !hora) return { lines: [], incluido: '' };
