@@ -5252,6 +5252,14 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
 
 - Ningún cuerpo de la API del bot lleva el id de la cuenta: la cuenta sale del
   `waId` verificado (`400` si llega `workspaceId`).
+- **Sin teléfono** (`whatsappidentidad.ts`): quien elige un nombre de usuario en WhatsApp puede
+  ocultar su número, y Meta manda entonces solo su identificador (`from_user_id`, `ES.` y cifras).
+  `waId` y las columnas `wa_id` admiten los dos: nunca supongas que son cifras. `whatsapp_usuarios`
+  guarda qué teléfono es de cada identificador, solo a partir de avisos firmados: quien ya se
+  conocía conserva su cuenta, su conversación, sus topes y su baja, y lo de quien no se conocía
+  pasa a su teléfono cuando llega. A quien no lo enseña se le identifica con el código por correo.
+  En la bandeja, `numero` y `telefono` son entonces `@usuario` o «Sin teléfono visible»; en un
+  correo, «usuario ···1234». Se elimina con la conversación y va en la exportación de la cuenta.
 - Verificar un número exige una prueba: el teléfono de la ficha igual al `waId`
   o un código de 6 cifras enviado al correo de facturación (10 minutos, un
   uso). Hasta 3 números por cuenta; un número habla por una sola cuenta.

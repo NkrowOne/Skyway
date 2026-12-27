@@ -37,6 +37,7 @@ import {
   vistaConversacion,
 } from './whatsapp';
 import { encolarSalida, finDelSilencio, leerAjustesWhatsapp, telefonoLegible, type Silencio } from './whatsappavisos';
+import { sinTelefono, usuarioDe } from './whatsappidentidad';
 import { leerAjustesBandeja, type AjustesBandeja } from './whatsappbandejaajustes';
 import { nombreDeNegocio } from './whatsappnegocios';
 import { motivoReservado, retirarDatos } from './whatsappprivacidad';
@@ -299,7 +300,7 @@ const llano = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').
 
 function coincide(f: Fila, busca: string): boolean {
   const ws = f.workspace_id ? getWorkspace(f.workspace_id) : undefined;
-  const pajar = llano([f.nombre_perfil, nombreDeNegocio(f.negocio_slug), ws?.name, ws?.client_code, ws?.contact_name, f.motivo, f.tema, ...etiquetasDe(f)].filter(Boolean).join(' '));
+  const pajar = llano([f.nombre_perfil, usuarioDe(f.wa_id)?.nombre, nombreDeNegocio(f.negocio_slug), ws?.name, ws?.client_code, ws?.contact_name, f.motivo, f.tema, ...etiquetasDe(f)].filter(Boolean).join(' '));
   const cifras = busca.replace(/[\s+().-]/g, '');
   return llano(busca).split(/\s+/).filter(Boolean).every((p) => pajar.includes(p)) || (/^\d{4,}$/.test(cifras) && f.wa_id.includes(cifras));
 }
@@ -383,7 +384,7 @@ export function detalleBandeja(id: string, ahora = Date.now()) {
 /** Quién es: su teléfono y, si es cliente, su ficha. Aparte del detalle porque pregunta a Mailway. */
 export async function fichaBandeja(id: string) {
   const f = exigirFila(id);
-  return { telefono: telefonoLegible(f.wa_id), nombrePerfil: f.nombre_perfil, desde: f.created_at, cuentaId: f.workspace_id, ficha: f.workspace_id ? await fichaComun(f.workspace_id) : null };
+  return { telefono: sinTelefono(f.wa_id) ?? telefonoLegible(f.wa_id), nombrePerfil: f.nombre_perfil, desde: f.created_at, cuentaId: f.workspace_id, ficha: f.workspace_id ? await fichaComun(f.workspace_id) : null };
 }
 
 // ---------- acciones de una persona ----------

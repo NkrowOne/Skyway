@@ -69,6 +69,7 @@ import { nombreDeNegocio, pideQueNoSeLeEscriba, quienAtiende, retiraElPermiso } 
 import { historialDe, servicioOfrecido } from './whatsappservicios';
 import { purgarPruebas } from './whatsappprueba';
 import { cerrarTramo } from './whatsapptramos';
+import { esUsuario, olvidarNombreDeUsuario, olvidarUsuariosSinConversacion, sinTelefono } from './whatsappidentidad';
 import { PLANTILLA_AVISO, PLANTILLA_RESPUESTA } from './whatsappmeta';
 import { id as newId, verifyPassword } from './util';
 import {
@@ -148,6 +149,9 @@ export function normalizarCodigoCliente(texto: string): string | null {
   return CODIGO_CLIENTE_RE.test(codigo) ? codigo : null;
 }
 
+/** «número +34 ··· ·· 12 34» o, si no enseña su teléfono, «usuario ···1234». */
+const numeroOUsuario = (waId: string): string => (esUsuario(waId) ? telefonoEnmascarado(waId) : `número ${telefonoEnmascarado(waId)}`);
+
 // ---------- intentos y bloqueos ----------
 
 export function registrarIntento(tipo: string, clave: string, ahora = Date.now()): void {
@@ -186,7 +190,7 @@ function intentoDeVerificacion(waId: string, ahora = Date.now()): boolean {
     avisarAdminWhatsapp({
       clave: `bloqueo:${waId}:${Math.floor(ahora / DIA)}`,
       urgente: true,
-      texto: `Se ha bloqueado 24 horas el número ${telefonoEnmascarado(waId)} por demasiados intentos de verificación.`,
+      texto: `Se ha bloqueado 24 horas el ${numeroOUsuario(waId)} por demasiados intentos de verificación.`,
     });
     return true;
   }
@@ -305,7 +309,7 @@ function vincular(ws: WorkspaceRow, waId: string, metodo: 'telefono' | 'correo',
       preheader: 'Aviso de seguridad: se ha vinculado un número a tu cuenta.',
       paragraphs: [
         saludoCorreo(ws.contact_name || ws.name),
-        `Se ha vinculado el número ${telefonoEnmascarado(waId)} a tu cuenta de Nubimio para atenderte por WhatsApp. Si no has sido tú, responde a este correo y lo desvincularemos.`,
+        `Se ha vinculado el ${numeroOUsuario(waId)} a tu cuenta de Nubimio para atenderte por WhatsApp. Si no has sido tú, responde a este correo y lo desvincularemos.`,
       ],
       kind: 'whatsapp_vinculado',
       workspaceId: ws.id,
@@ -574,7 +578,7 @@ function quienEs(conv: ConversacionRow): string {
   const ws = cuentaDeNumero(conv.wa_id);
   if (ws) return `${ws.client_code ?? ''} (${ws.name})`;
   const negocio = nombreDeNegocio(conv.negocio_slug);
-  return negocio ? `${negocio}, sin cuenta` : `${telefonoEnmascarado(conv.wa_id)}, sin verificar`;
+  return negocio ? `${negocio}, sin cuenta` : `${sinTelefono(conv.wa_id) ?? telefonoEnmascarado(conv.wa_id)}, sin verificar`;
 }
 
 const CITAR = 'Responde citando este mensaje.';
@@ -1627,7 +1631,7 @@ export async function consultaAdmin(que: Consulta, codigo: string | undefined, a
           `Conversaciones esperando a una persona (${convs.length}):`,
           ...convs.map((c) => {
             const ws = c.workspace_id ? getWorkspace(c.workspace_id) : undefined;
-            return `· ${ws ? `${ws.client_code} ${ws.name}` : (nombreDeNegocio(c.negocio_slug) ?? telefonoEnmascarado(c.wa_id))}: ${c.motivo ?? 'sin motivo'}`;
+            return `· ${ws ? `${ws.client_code} ${ws.name}` : (nombreDeNegocio(c.negocio_slug) ?? sinTelefono(c.wa_id) ?? telefonoEnmascarado(c.wa_id))}: ${c.motivo ?? 'sin motivo'}`;
           }),
         ].join('\n'),
       };
@@ -1693,7 +1697,7 @@ export function vistaConversacion(c: ConversacionRow) {
   );
   return {
     id: c.id,
-    numero: telefonoEnmascarado(c.wa_id),
+    numero: sinTelefono(c.wa_id) ?? telefonoEnmascarado(c.wa_id),
     nombrePerfil: c.nombre_perfil,
     estado: c.estado,
     motivo: c.motivo,
@@ -1797,6 +1801,7 @@ export function purgarWhatsapp(ahora = Date.now()): void {
   );
   negocioRun('DELETE FROM whatsapp_tramos WHERE hasta < ?', ahora - RETENCION_MENSAJES_MS);
   purgarSinCuenta(ahora);
+  olvidarUsuariosSinConversacion();
   negocioRun('DELETE FROM whatsapp_verifications WHERE created_at < ?', ahora - 7 * DIA);
   negocioRun('DELETE FROM whatsapp_intentos WHERE created_at < ?', ahora - 2 * DIA);
   negocioRun('DELETE FROM whatsapp_bloqueos WHERE hasta < ?', ahora - DIA);
@@ -1832,6 +1837,7 @@ function purgarSinCuenta(ahora: number): void {
       negocioRun('DELETE FROM whatsapp_notas WHERE conversation_id = ?', c.id);
       negocioRun('DELETE FROM whatsapp_bandeja WHERE conversation_id = ?', c.id);
       negocioRun('UPDATE whatsapp_conversations SET nombre_perfil = NULL, motivo = NULL WHERE id = ?', c.id);
+      olvidarNombreDeUsuario(c.id);
     });
   }
 }

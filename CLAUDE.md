@@ -307,7 +307,8 @@ identificador nuevo se apunta en `SEGMENTOS`.
 - **WhatsApp** (`whatsappauth.ts`, `whatsapp.ts`, `routes/whatsapp.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.13): la clave `skw_` del
   bot solo abre `RUTAS_WHATSAPP`. Ningún cuerpo del bot lleva el id de la
-  cuenta: sale del `waId` verificado. Toda acción con dinero o buzón se guarda
+  cuenta: sale del `waId` verificado, que puede ser un identificador sin teléfono
+  (`whatsappidentidad.ts`). Toda acción con dinero o buzón se guarda
   en el servidor con un id de un solo uso (10 min) y comprueba la pertenencia
   antes de llamar a Mailway. Lo que se ofrece para contratar está en
   `whatsappservicios.ts`, siempre con el precio del catálogo. A un negocio que contesta a

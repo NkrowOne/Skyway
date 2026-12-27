@@ -7340,6 +7340,8 @@ export function getWorkspaceByClientCode(codigo: string): WorkspaceRow | undefin
  * - `whatsapp_pruebas`: `wamid` de las pruebas firmadas de Meta ya usadas, por
  *   ámbito (`whatsappprueba.ts`): cada una vale una vez. Se purgan a los 20 min.
  * - `whatsapp_ia_usos`: respuestas con IA por día de Madrid y número (topes).
+ * - `whatsapp_usuarios`: qué teléfono es de cada identificador de usuario de Meta. Donde no se
+ *   conoce, el `wa_id` de las demás tablas es ese identificador (`whatsappidentidad.ts`).
  */
 let codigoClienteListo = false;
 
@@ -7459,6 +7461,13 @@ function ensureWhatsappSchema(): void {
       wa_id TEXT NOT NULL,
       n INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY (dia, wa_id)
+    );
+    -- Quién es cada identificador de usuario de WhatsApp (whatsappidentidad.ts). Sin wa_id: no se conoce su teléfono.
+    CREATE TABLE IF NOT EXISTS whatsapp_usuarios (
+      user_id TEXT PRIMARY KEY,
+      wa_id TEXT UNIQUE,
+      username TEXT,
+      updated_at INTEGER NOT NULL
     );
     CREATE TABLE IF NOT EXISTS whatsapp_keys (
       id TEXT PRIMARY KEY,

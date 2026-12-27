@@ -77,11 +77,12 @@ import {
   telefonoLegible,
 } from '../whatsappavisos';
 import { cambiarEstado } from '../whatsappbandeja';
+import { anotarRemitente, esWaId, personaDe } from '../whatsappidentidad';
 
 const DIA_MS = 86_400_000;
 
-/** `waId` de Meta: E.164 sin «+». */
-const waId = z.string().trim().regex(/^[1-9]\d{6,14}$/, 'El número no es válido.');
+/** Quien escribe: su teléfono (E.164 sin «+») o su identificador de usuario, ya como la persona que se conoce. */
+const waId = z.string().trim().refine(esWaId, 'El número no es válido.').transform(personaDe);
 const wamid = z.string().trim().min(1).max(200);
 
 function error(reply: FastifyReply, status: number, code: string, message: string) {
@@ -301,6 +302,8 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
       const firmado = probar(b);
       const { prueba: _prueba, ...entrada } = b;
       const r = transaction(() => {
+        // Antes que la entrada: si ahora se conoce su teléfono, su conversación es la de ese teléfono.
+        anotarRemitente(firmado.remitente);
         // El pie de una fotografía es un mensaje como los demás: «no me interesa» debajo de una imagen también es una baja.
         const pie = firmado.archivo?.pie.slice(0, 4096);
         const recibida = registrarEntrada({ ...entrada, texto: entrada.texto || pie, textoFirmado: firmado.texto || pie || '' });
