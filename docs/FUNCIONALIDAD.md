@@ -4603,16 +4603,17 @@ el Área calcula para él (`facturasDelCliente`, `cuotasDelCliente`, `portalQuot
 | Ruta | Devuelve |
 |---|---|
 | `GET /api/admin/vista/:ws/resumen` | Situación de la cuenta, lo pendiente de pago, puesta en marcha, servicios, dominios, cuotas, facturas, presupuestos y solicitudes |
-| `GET /api/admin/vista/:ws/actividad?before=` | Su Actividad, con sus textos |
+| `GET /api/admin/vista/:ws/actividad?before=` | Su Actividad: los títulos que lee él y, solo en facturación, servicios y solicitudes, el detalle |
 
 - **No se actúa por el cliente**: no hay sesión suya ni cabecera que cambie las rutas del portal. Solo hay `GET`, y
   ninguno escribe, envía un correo ni crea un enlace, un código o un salto.
 - **Quién**: `requireAdmin` y `requireSession`. Un token `sky_`, una clave (`skg_`, `skp_`, `ska_`…) o la sesión de
   un cliente no entran, y las rutas no están en ninguna lista cerrada.
 - **Qué no sale**: buzones, mensajes y conversaciones, documentos, equipo, claves, teléfonos, tarjeta guardada y
-  enlaces de pago. Los datos se copian campo a campo: uno nuevo del Área no aparece aquí hasta que se añade. Mostrar
-  correo, mensajes o conversaciones necesita antes el visto de Legal.
-- **Constancia**: cada apertura se anota en la auditoría interna (`vista_cliente`: quién, qué cuenta y cuándo), que se
+  enlaces de pago. Los datos se copian campo a campo: uno nuevo del Área no aparece aquí hasta que se añade. En la
+  Actividad tampoco salen direcciones de buzón, personas del equipo, asuntos de correos ni comentarios (`CON_DETALLE`).
+  Mostrar correo, mensajes o conversaciones necesita antes el visto de Legal.
+- **Constancia**: cada apertura, también la de la Actividad, se anota en la auditoría interna (`vista_cliente`: quién, qué cuenta y cuándo), que se
   conserva 12 meses (`plazos.ts`). El cliente no la ve en su Actividad.
 - Lo vigila `server/test/vistacliente.test.ts`, que recorre todas las rutas de este apartado: una nueva se comprueba
   sin añadirla.

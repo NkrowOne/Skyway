@@ -16,7 +16,7 @@ import { listWorkspaceAlerts, listWorkspaceProjects } from './db';
 import { portalQuoteSummaries } from './quotes';
 import { portalRequestSummaries } from './requests';
 import { cuotasDelCliente, facturasDelCliente, portalAccount, portalInvoiceView, serviciosDeProyectos } from './routes/portal';
-import { itemParaPortal, workspaceTimeline } from './timeline';
+import { itemParaPortal, type TimelineCategory, workspaceTimeline } from './timeline';
 import type { WorkspaceRow } from './types';
 
 type Situacion = 'activa' | 'suspendida' | 'cancelada' | 'terminada' | 'por_terminar';
@@ -95,8 +95,16 @@ export function vistaDelCliente(ws: WorkspaceRow, ahora = Date.now()) {
 
 export type VistaDelCliente = ReturnType<typeof vistaDelCliente>;
 
-/** Su Actividad, con los mismos textos que lee él: solo lo de la lista blanca de `timeline.ts`. */
+/**
+ * De qué apartados se enseña el detalle: lo que ya está en el resumen. En los demás lleva la dirección
+ * de un buzón o de una persona del equipo, el asunto de un correo, el nombre de una clave o lo que ha
+ * escrito el cliente.
+ */
+const CON_DETALLE: ReadonlySet<TimelineCategory> = new Set(['billing', 'service', 'request']);
+
+/** Su Actividad, con los títulos que lee él (la lista blanca de `timeline.ts`) y sin los datos reservados. */
 export function actividadDelCliente(ws: WorkspaceRow, before?: string) {
   const pagina = workspaceTimeline(ws.id, { audience: 'client', limit: 30, before });
-  return { items: pagina.items.map(itemParaPortal), nextBefore: pagina.nextBefore };
+  const items = pagina.items.map(itemParaPortal).map((it) => ({ ...it, detail: CON_DETALLE.has(it.category) && !it.detail.includes('@') ? it.detail : '' }));
+  return { items, nextBefore: pagina.nextBefore };
 }

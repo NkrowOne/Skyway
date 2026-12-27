@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Outlet, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import {
@@ -1008,6 +1008,31 @@ const CLAVE_PLEGADO = 'skyway-menu-plegado';
  * Nubimio: docs/DISENO.md de Nubimio, «El menú lateral». Si cambia una, cambia en los tres.
  */
 
+/**
+ * El nombre de un apartado con el menú plegado: para el lector de pantalla y, con el teclado, a la vista junto al icono.
+ * Fijo, para que el desplazamiento del menú no lo recorte; su altura la pone `colocarNombre`.
+ */
+const NOMBRE_PLEGADO =
+  'sr-only group-focus-visible:not-sr-only group-focus-visible:fixed group-focus-visible:left-[4.25rem] group-focus-visible:-translate-y-1/2 group-focus-visible:z-50 group-focus-visible:rounded-md group-focus-visible:bg-white group-focus-visible:px-2.5 group-focus-visible:py-1 group-focus-visible:text-[0.8125rem] group-focus-visible:font-medium group-focus-visible:text-[#131928] group-focus-visible:shadow-lg';
+
+/**
+ * Al llegar con el teclado, el menú puede desplazarse para enseñar la fila: el nombre se coloca después, a la altura
+ * en la que ha quedado.
+ */
+function colocarNombre(e: FocusEvent<HTMLAnchorElement>) {
+  const fila = e.currentTarget;
+  if (!fila.matches(':focus-visible')) return;
+  requestAnimationFrame(() => {
+    const nombre = fila.querySelector<HTMLElement>('[data-nombre]');
+    const r = fila.getBoundingClientRect();
+    if (nombre) nombre.style.top = `${r.top + r.height / 2}px`;
+  });
+}
+
+function soltarNombre(e: FocusEvent<HTMLAnchorElement>) {
+  e.currentTarget.querySelector<HTMLElement>('[data-nombre]')?.style.removeProperty('top');
+}
+
 /** Un destino del menú lateral. Recogido, solo el icono, con su nombre al pasar por encima. */
 function FilaLateral({ item, active, plegado }: { item: MenuItem; active: boolean; plegado: boolean }) {
   const clase = cx(
@@ -1020,7 +1045,7 @@ function FilaLateral({ item, active, plegado }: { item: MenuItem; active: boolea
       <span className={cx('shrink-0', active ? 'text-txt' : 'text-subtle group-hover:text-txt')}>{item.icon}</span>
       {plegado ? (
         <>
-          <span className="sr-only">{item.label}</span>
+          <span data-nombre className={NOMBRE_PLEGADO}>{item.label}</span>
           {item.contador && <PuntoContador tone={item.contador.tone} className="absolute right-1.5 top-1.5" />}
         </>
       ) : (
@@ -1036,15 +1061,16 @@ function FilaLateral({ item, active, plegado }: { item: MenuItem; active: boolea
     </>
   );
   const titulo = plegado ? item.label : undefined;
+  const foco = plegado ? { onFocus: colocarNombre, onBlur: soltarNombre } : undefined;
   if (item.externo)
     return (
-      <a href={item.to} target="_blank" rel="noopener" title={titulo} className={clase}>
+      <a href={item.to} target="_blank" rel="noopener" title={titulo} className={clase} {...foco}>
         {cuerpo}
         <span className="sr-only">(se abre en otra pestaña)</span>
       </a>
     );
   return (
-    <Link to={item.to} title={titulo} aria-current={active ? 'page' : undefined} className={clase}>
+    <Link to={item.to} title={titulo} aria-current={active ? 'page' : undefined} className={clase} {...foco}>
       {cuerpo}
     </Link>
   );
