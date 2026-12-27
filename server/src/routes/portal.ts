@@ -975,7 +975,8 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
         // La tarjeta de las renovaciones anuales: cuál es, lo que se autoriza y el próximo cargo avisado.
         autopay: portalAutopay(ws, ahora),
         // Si recibe recomendaciones de otros servicios por correo (desactivadas mientras no las active).
-        offers: { receive: estadoOfertas(ws).state === 'informado' },
+        // `rejected`: se ha opuesto, y tampoco se le mencionan extras en el asistente.
+        offers: { receive: estadoOfertas(ws).state === 'informado', rejected: estadoOfertas(ws).state === 'sin_ofertas' },
         quotes: portalQuoteSummaries(ws.id).slice(0, 50),
         invoices,
         subscriptions,
