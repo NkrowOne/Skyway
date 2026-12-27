@@ -129,6 +129,10 @@ export const quienEs = (c: Pick<Conversacion, 'cuenta' | 'negocio' | 'nombrePerf
 /** Quién es para Nubimio, en una palabra o dos. */
 export const queEs = (c: Pick<Conversacion, 'cuenta' | 'negocio'>): string => (c.cuenta ? 'Cliente' : c.negocio ? 'Negocio con propuesta' : 'Sin identificar');
 
+/** Lo que va bajo el nombre. Quien no tiene nombre ya lleva su teléfono de título: no se repite. */
+export const datosDeCabecera = (c: Pick<Conversacion, 'cuenta' | 'negocio' | 'nombrePerfil' | 'numero'>): string =>
+  [queEs(c), c.cuenta?.codigo ?? c.numero, c.cuenta && c.nombrePerfil].filter((d) => d && d !== quienEs(c)).join(' · ');
+
 /** «FA» de «Floristería Azahar»; de un número, nada: sus cifras no son iniciales. */
 export function iniciales(nombre: string): string {
   const palabras = nombre.split(/[\s·.,/-]+/).filter((p) => /^\p{L}/u.test(p));

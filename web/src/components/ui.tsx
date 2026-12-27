@@ -800,6 +800,12 @@ export function Contador({ n, tone = 'neutral', className }: { n: number; tone?:
   );
 }
 
+/** El contador donde no cabe la cifra (el menú plegado): un punto de su mismo color. */
+export function PuntoContador({ tone = 'neutral', className }: { tone?: keyof typeof CONTADOR_TONO; className?: string }) {
+  const fondo = { neutral: 'bg-txt', warn: 'bg-[#f5b53d]', err: 'bg-[#d92d20]' }[tone];
+  return <span aria-hidden className={cx('size-2 rounded-full ring-2 ring-bg', fondo, className)} />;
+}
+
 // ---------- Skeleton ----------
 export function Skeleton({ className }: { className?: string }) {
   return <div aria-hidden className={cx('skeleton', className)} />;

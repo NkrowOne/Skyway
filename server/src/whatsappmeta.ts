@@ -159,6 +159,8 @@ function puntoNombre(estado: string, limite: string): Punto {
   const clientes = /^TIER_(\d+K?|UNLIMITED)$/.exec(limite)?.[1];
   const tope = clientes ? ` Límite actual: ${clientes === 'UNLIMITED' ? 'sin límite de' : clientes.replace('K', '.000')} clientes nuevos al día.` : '';
   if (estado === 'APPROVED') return { ...base, estado: 'bien', detalle: `Aprobado por Meta.${tope}` };
+  // Así lo deja Meta sin revisarlo: el nombre vale, pero la lista de chats no lo enseña hasta verificar la empresa.
+  if (estado === 'AVAILABLE_WITHOUT_REVIEW') return { ...base, estado: 'aviso', detalle: `Meta lo admite sin revisión. En la lista de chats se muestra el teléfono hasta que Meta verifique la empresa.${tope}` };
   if (estado === 'DECLINED' || estado === 'REJECTED') return { ...base, estado: 'falta', detalle: `Meta lo ha rechazado. Revísalo en el administrador de WhatsApp.${tope}` };
   return { ...base, estado: 'aviso', detalle: `Meta todavía no lo ha aprobado (estado: ${/^[A-Z_]{1,40}$/.test(estado) ? estado : 'desconocido'}). Mientras tanto, se muestra el teléfono.${tope}` };
 }
@@ -220,12 +222,12 @@ async function leerPlantillas(c: Cuenta): Promise<{ ok: true; plantillas: (Json 
   if (!r.ok) return r;
   // El filtro de Meta busca por parte del nombre: se compara entero.
   const plantillas = PLANTILLAS.map((p) => lista(r.datos.data).find((x) => x.name === p.nombre && x.language === 'es'));
-  guardarEstadoPlantillas({ ...estadoPlantillas(), revisado: Date.now(), utiles: PLANTILLAS.filter((_, i) => plantillas[i]?.status === 'APPROVED' && plantillas[i]?.category === 'UTILITY').map((p) => p.nombre) });
+  guardarEstadoPlantillas({ ...estadoPlantillas(), utiles: PLANTILLAS.filter((_, i) => plantillas[i]?.status === 'APPROVED' && plantillas[i]?.category === 'UTILITY').map((p) => p.nombre) });
   return { ok: true, plantillas };
 }
 
-const crearPlantilla = (c: Cuenta, p: PlantillaMeta): Promise<Respuesta> =>
-  graph(c.version, `${c.wabaId}/message_templates`, c.token, {
+async function crearPlantilla(c: Cuenta, p: PlantillaMeta): Promise<Respuesta> {
+  const r = await graph(c.version, `${c.wabaId}/message_templates`, c.token, {
     name: p.nombre,
     language: 'es',
     category: 'UTILITY',
@@ -234,6 +236,11 @@ const crearPlantilla = (c: Cuenta, p: PlantillaMeta): Promise<Respuesta> =>
       ...(p.boton ? [{ type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: p.boton }] }] : []),
     ],
   });
+  const e = estadoPlantillas();
+  const { [p.nombre]: _, ...fallos } = e.fallos;
+  guardarEstadoPlantillas({ ...e, fallos: r.ok ? fallos : { ...fallos, [p.nombre]: r.codigo } });
+  return r;
+}
 
 const CADA_HORA_MS = 3_600_000;
 
@@ -249,13 +256,16 @@ export async function vigilarPlantillas(ahora = Date.now()): Promise<void> {
   const c: Cuenta = { version: a.graphVersion, token, wabaId: a.wabaId };
   const r = await leerPlantillas(c);
   if (!r.ok) return;
+  guardarEstadoPlantillas({ ...estadoPlantillas(), revisado: Date.now() });
   for (const [i, p] of PLANTILLAS.entries()) {
     const marca = `${a.wabaId}:${p.nombre}`;
     const e = estadoPlantillas();
     if (r.plantillas[i] || e.creadas.includes(marca)) continue;
     // Antes de enviarla: una respuesta perdida no la crea dos veces.
     guardarEstadoPlantillas({ ...e, creadas: [...e.creadas, marca] });
-    await crearPlantilla(c, p);
+    const x = await crearPlantilla(c, p);
+    // Sin respuesta de Meta no se sabe si está: la próxima revisión lo ve y, si falta, la crea.
+    if (!x.ok && x.codigo === null) guardarEstadoPlantillas({ ...estadoPlantillas(), creadas: e.creadas });
   }
 }
 
@@ -265,8 +275,9 @@ async function mirarPlantilla(c: Contexto): Promise<Punto> {
   if (!r.ok) return { ...base, estado: 'falta', detalle: fallo(r) };
   const { plantillas } = r;
   if (plantillas.some((p) => p && p.status !== 'APPROVED' && p.status !== 'PENDING')) return { ...base, estado: 'falta', detalle: 'Meta no ha aprobado alguna. Revísala en el administrador de WhatsApp.' };
-  const faltan = plantillas.filter((p) => !p).length;
-  if (faltan) return { ...base, estado: 'falta', detalle: faltan === plantillas.length ? 'No están creadas.' : 'Falta crear una.' };
+  const { fallos } = estadoPlantillas();
+  const faltan = PLANTILLAS.filter((_, k) => !plantillas[k]).map((p) => `${p.nombre}${fallos[p.nombre] ? ` (error ${fallos[p.nombre]} de Meta)` : ''}`);
+  if (faltan.length) return { ...base, estado: 'falta', detalle: faltan.length === plantillas.length ? 'No están creadas.' : `Falta crear ${faltan.join(', ')}.` };
   const publicidad = PLANTILLAS.filter((_, k) => plantillas[k]?.category !== 'UTILITY').map((p) => p.nombre);
   if (publicidad.length) return { ...base, estado: 'aviso', detalle: `Meta considera publicidad ${publicidad.join(', ')}. Skyway no la envía.` };
   if (plantillas.some((p) => p?.status === 'PENDING')) return { ...base, estado: 'aviso', detalle: 'En revisión por Meta.' };

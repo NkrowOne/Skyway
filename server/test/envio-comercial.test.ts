@@ -438,13 +438,18 @@ describe('pedir permiso', () => {
     it.each([
       [RESPUESTAS, 'No me escribáis más. Menuda desfachatez la vuestra.'],
       [RESPUESTAS, 'Dadme de baja de esa página que habéis hecho con mis fotos'],
-      [HOLA, 'No me escribáis más. Menuda desfachatez la vuestra.'],
     ])('con la baja, %s: «%s»', async (buzon, texto) => {
       llega(buzon, { de: 'info@bar-1.es', texto });
       const r = await permiso('bar-2');
       expect(codigos(r)).toEqual(['sin_leer']);
       expect(r.json.error).toContain('un mensaje sin leer: puede ser una queja');
       // La baja no espera a que nadie la lea.
+      expect(deBaja('bar-1')).toBe(true);
+    });
+
+    it('al buzón de envío no llega la IA: la baja queda registrada y no detiene los demás envíos', async () => {
+      llega(HOLA, { de: 'info@bar-1.es', texto: 'No me escribáis más. Menuda desfachatez la vuestra.' });
+      expect((await permiso('bar-2')).status).toBe(200);
       expect(deBaja('bar-1')).toBe(true);
     });
 
@@ -482,24 +487,21 @@ describe('pedir permiso', () => {
       expect(deBaja('bar-1')).toBe(true);
     });
 
-    it('el negocio que escribe a soporte cuenta aunque lo tenga que leer una persona; lo de un cliente, solo hasta leerlo', async () => {
+    it('lo que se deja a una persona no detiene los envíos a los demás negocios', async () => {
       llega(SOPORTE, { de: 'info@bar-1.es', texto: 'Habéis usado mi web sin preguntar a nadie.' });
       llega(SOPORTE, { de: 'cliente@otro-sitio.es', texto: 'Necesito cambiar el horario.' });
       expect((await permiso('bar-2')).json.error).toContain('2 mensajes sin leer: pueden ser una queja');
       negocioRun("UPDATE captacion_respuestas SET ia_estado = 'a_mano', ia_motivo = 'delicada'");
-      expect((await permiso('bar-2')).json.error).toContain('un mensaje sin leer');
-      expect(negocioAll('SELECT slug FROM captacion_respuestas ORDER BY slug')).toEqual([{ slug: null }, { slug: 'bar-1' }]);
-      negocioRun("UPDATE captacion_respuestas SET atendida_at = 1 WHERE slug = 'bar-1'");
       expect((await permiso('bar-2')).status).toBe(200);
     });
 
-    it('al buzón de envío no llega la IA: espera a que una persona lo lea y cierre el aviso', async () => {
-      llega(HOLA, { de: 'info@bar-1.es', texto: 'Habéis usado mi web sin preguntar a nadie.' });
-      expect(codigos(await permiso('bar-2'))).toEqual(['sin_leer']);
-      const aviso = listAlerts({ openOnly: true }).find((a) => a.dedupe_key === 'captacion:envio:persona:bar-1')!;
-      expect(aviso.message).toContain('hasta entonces no sale ningún correo a negocios');
-      expect((await call('POST', `/api/alerts/${aviso.id}/resolve`, admin(), {})).status).toBe(200);
+    it('un mensaje al buzón de envío deja su aviso y no detiene los demás envíos; una queja, sí', async () => {
+      llega(HOLA, { de: 'info@bar-1.es', texto: 'He recibido el correo.' });
       expect((await permiso('bar-2')).status).toBe(200);
+      const aviso = listAlerts({ openOnly: true }).find((a) => a.dedupe_key === 'captacion:envio:persona:bar-1')!;
+      expect(aviso.message).toContain('Los envíos a los demás negocios continúan');
+      llega(HOLA, { de: 'info@bar-1.es', texto: 'Esto es spam, dejad de molestar.' });
+      expect(codigos(await permiso('bar-3'))).toContain('detenido');
     });
 
     it('un correo a un cliente que vuelve por la reputación del servidor también detiene', async () => {

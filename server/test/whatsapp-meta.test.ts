@@ -240,7 +240,7 @@ describe('WhatsApp en Meta', () => {
     expect(fetch).not.toHaveBeenCalled();
 
     guardarAjustesWhatsapp(ajustes);
-    guardarEstadoPlantillas({ revisado: 0, utiles: ['nubimio_avisos'], creadas: [] });
+    guardarEstadoPlantillas({ revisado: 0, utiles: ['nubimio_avisos'], creadas: [], fallos: {} });
     meta.plantillas = { respuesta_nubimio: 'APPROVED' };
     await vigilarPlantillas(T);
     expect(creadas()).toEqual(TODAS.slice(1).map((n) => [`${CUENTA}/message_templates`, n]));
@@ -270,6 +270,30 @@ describe('WhatsApp en Meta', () => {
     expect(estadoPlantillas().utiles).toEqual(['nubimio_avisos']);
   });
 
+  it('dice qué plantilla no admite Meta y con qué error; la que se queda sin respuesta se vuelve a crear', async () => {
+    guardarAjustesWhatsapp({ ...leerAjustesWhatsapp(), activo: true });
+    guardarEstadoPlantillas({ revisado: 0, utiles: [], creadas: [], fallos: {} });
+    const [avisos, consulta] = ['nubimio_avisos', 'nubimio_consulta'];
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init: RequestInit = {}) => {
+      const nombre = init.method === 'POST' ? JSON.parse(String(init.body)).name : '';
+      if (nombre === avisos) return new Response(JSON.stringify({ error: { code: 100, message: 'texto de Meta' } }), { status: 400 });
+      if (nombre === consulta) throw new Error('sin red');
+      return fetchMeta(input, init);
+    }));
+    const T = Date.now() + 40 * 24 * 3_600_000;
+    await vigilarPlantillas(T);
+    const detalle = async () => (await call('GET', '/api/whatsapp/meta', sesion())).json.puntos.find((p: { id: string }) => p.id === 'plantilla').detalle;
+    expect(await detalle()).toBe('Falta crear nubimio_avisos (error 100 de Meta), nubimio_consulta.');
+
+    // Comprobar no retrasa la siguiente revisión: la rechazada espera a una persona y la otra se crea.
+    vi.stubGlobal('fetch', vi.fn(fetchMeta));
+    escrituras = [];
+    await vigilarPlantillas(T);
+    expect(escrituras.map((e) => e.cuerpo.name)).toEqual([consulta]);
+    await call('POST', '/api/whatsapp/meta/preparar', sesion());
+    expect(await detalle()).toBe('En revisión por Meta.');
+  });
+
   it('dice qué plantilla considera Meta publicidad y si el nombre se ve ya en los chats', async () => {
     meta.plantillas = Object.fromEntries(TODAS.map((n) => [n, 'APPROVED']));
     meta.publicidad = ['nubimio_consulta'];
@@ -278,6 +302,9 @@ describe('WhatsApp en Meta', () => {
     meta.publicidad = [];
     expect(await punto('plantilla')).toMatchObject({ estado: 'bien' });
     expect(await punto('nombre')).toMatchObject({ estado: 'aviso', detalle: 'Meta todavía no lo ha aprobado (estado: PENDING_REVIEW). Mientras tanto, se muestra el teléfono. Límite actual: 250 clientes nuevos al día.' });
+    // Lo que devuelve Meta en el número de Nubimio (27-12-2026): el nombre vale y falta verificar la empresa.
+    meta.nombre = 'AVAILABLE_WITHOUT_REVIEW';
+    expect(await punto('nombre')).toMatchObject({ estado: 'aviso', detalle: 'Meta lo admite sin revisión. En la lista de chats se muestra el teléfono hasta que Meta verifique la empresa. Límite actual: 250 clientes nuevos al día.' });
     meta.nombre = 'APPROVED';
     expect(await punto('nombre')).toMatchObject({ estado: 'bien' });
     meta.nombre = 'DECLINED';

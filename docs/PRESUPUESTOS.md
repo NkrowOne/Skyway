@@ -127,9 +127,12 @@ solicitud de origen como hecha.
 La confirmación es **un solo correo** (`correoaceptacion.ts`): el presupuesto aceptado
 en PDF, la versión de cada documento legal aceptado, cómo pagar, la factura en PDF (si
 se ha emitido y «Enviar al emitir» está activo) y el acceso al Área de clientes (si se
-creó el propietario). La factura sale en un correo aparte solo si la cuenta la recibe en
+creó el propietario). Si el contrato de protección de datos se firma solo al aceptar
+(firma automática), su copia y el justificante van también dentro: Skyway espera hasta
+20 segundos a generarlo. La factura sale en un correo aparte solo si la cuenta la recibe en
 otra dirección. Si el correo único no se puede enviar, la factura y el acceso se
-intentan por separado y cada fallo queda avisado.
+intentan por separado y cada fallo queda avisado. La copia del contrato, si no ha podido ir en
+la confirmación, sale en su propio correo como muy tarde una hora después.
 
 Lo que queda por hacer se apunta en la misma transacción que la aceptación
 (`aceptaciones_por_confirmar`, `confirmaciones.ts`) y se borra al terminar: un reinicio o un

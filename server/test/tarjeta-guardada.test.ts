@@ -64,7 +64,7 @@ import {
   closeDb, createInvoice, createPendingCharge, createProduct, createSubscription, createUser, createWorkspaceRow, getInvoice, getWorkspace, initDb, insertApiToken, insertPortalKey, listAudit, negocioAll, negocioGet, negocioRun, reviveDunningSubscriptions, setSetting, setWorkspaceSubscriptionsStatus,
   updateInvoice, updateProduct, updateWorkspace,
 } from '../src/db';
-import { proximasRenovaciones } from '../src/renovaciones';
+import { proximasRenovaciones, recordatoriosRenovacionTick } from '../src/renovaciones';
 import { enlaceStripeFactura, sendInvoiceEmail } from '../src/routes/billing';
 import { generatePortalKey } from '../src/portalauth';
 import { acceptQuote, createQuote, getQuote, getQuoteSettings, quotePublicUrl, saveQuoteSettings, sendQuote } from '../src/quotes';
@@ -674,6 +674,117 @@ describe('lo que frena un cobro', () => {
     suspender(c);
     expect(await proximo()).toBeNull();
     expect(proximasRenovaciones(Date.now(), c.ws).find((r) => r.workspaceId === c.ws)?.cargo).toBeUndefined();
+  });
+
+  it('con la tarjeta guardada hay un solo recordatorio, unos 14 días antes del cargo', async () => {
+    const c = cliente({ dias: 60 });
+    await guardar(c);
+    setBillingAutomation({ emailOnRenewal: true });
+    const recordatorios = () => correos(c, 'Recordatorio: el ');
+    await vivir(100, async () => {
+      await recordatoriosRenovacionTick(Date.now());
+    });
+    expect(recordatorios()).toHaveLength(1);
+    const [r] = recordatorios();
+    expect(r.text).toContain('47,19 €');
+    // El cargo llega después de la renovación: ya no hay plazo sin coste que prometer.
+    expect(r.text).toContain('Si quieres darte de baja, responde a este correo.');
+    const cargo = negocioGet<{ cobrar_at: number }>('SELECT cobrar_at FROM avisos_renovacion WHERE workspace_id = ?', c.ws)!.cobrar_at;
+    expect(cargo - r.at).toBeGreaterThanOrEqual(7 * DAY);
+    expect(cargo - r.at).toBeLessThanOrEqual(15 * DAY);
+    // Los de 30 y 7 días antes de la renovación no salen.
+    expect(negocioAll('SELECT 1 FROM recordatorios_renovacion WHERE workspace_id = ?', c.ws)).toEqual([]);
+    expect(stripe.intentos).toHaveLength(1);
+  });
+
+  describe('el recordatorio antes del cargo', () => {
+    const recordatorios = (c: Cliente) => correos(c, 'Recordatorio: el ');
+    /** Cliente con la tarjeta guardada y el aviso de la renovación ya enviado. */
+    async function avisado(o: Parameters<typeof cliente>[0] = { dias: 60 }): Promise<Cliente> {
+      const c = cliente(o);
+      await guardar(c);
+      await vivir(30);
+      expect(avisos(c)).toHaveLength(1);
+      return c;
+    }
+    /** Vive hasta faltar esos días para el cargo avisado. */
+    const hastaFaltar = async (c: Cliente, dias: number) => {
+      const cargo = negocioGet<{ cobrar_at: number }>('SELECT cobrar_at FROM avisos_renovacion WHERE workspace_id = ?', c.ws)!.cobrar_at;
+      await vivir(Math.max(0, Math.round((cargo - Date.now()) / DAY) - dias));
+    };
+
+    it('si la respuesta del servidor de correo se pierde, no se repite', async () => {
+      const c = await avisado();
+      await hastaFaltar(c, 16);
+      Object.assign(smtp, { caido: true, incierto: true });
+      await vivir(5);
+      Object.assign(smtp, { caido: false, incierto: false });
+      await vivir(5);
+      expect(recordatorios(c)).toEqual([]);
+      expect(negocioGet('SELECT recordado_at FROM avisos_renovacion WHERE workspace_id = ?', c.ws)).not.toEqual({ recordado_at: null });
+    });
+
+    it('si el envío falla claramente, sale cuando vuelve el correo', async () => {
+      const c = await avisado();
+      await hastaFaltar(c, 16);
+      smtp.caido = true;
+      await vivir(5);
+      expect(recordatorios(c)).toEqual([]);
+      smtp.caido = false;
+      await vivir(3);
+      expect(recordatorios(c)).toHaveLength(1);
+    });
+
+    it('un primer aviso devuelto no tiene recordatorio', async () => {
+      const c = await avisado();
+      negocioRun('UPDATE mail_log SET devuelto_at = ? WHERE id = (SELECT correo_id FROM avisos_renovacion WHERE workspace_id = ?)', Date.now(), c.ws);
+      await vivir(40);
+      expect(recordatorios(c)).toEqual([]);
+    });
+
+    it('con un servicio de dos dado de baja, solo se nombra y se suma el otro', async () => {
+      const c = cliente();
+      const web = negocioGet<{ started_at: number; created_at: number }>('SELECT started_at, created_at FROM workspace_subscriptions WHERE workspace_id = ?', c.ws)!;
+      const p = createProduct({ name: `Buzones extra ${c.nombre}`, billing_model: 'subscription', interval: 'yearly', price_cents: 1000, tax_rate: 21, currency: 'EUR' });
+      updateProduct(p.id, { provision: JSON.stringify({ kind: 'none' }) });
+      const extra = createSubscription({ workspace_id: c.ws, product_id: p.id, service_id: null, qty: 1, unit_cents: null, currency: 'EUR', interval: 'yearly', status: 'active', anchor_day: 1, started_at: web.started_at, cancelled_at: null }).id;
+      negocioRun('UPDATE workspace_subscriptions SET created_at = ? WHERE id = ?', web.created_at, extra);
+      await guardar(c);
+      await vivir(30);
+      expect(avisos(c)[0].text).toContain('Buzones extra');
+      negocioRun("UPDATE workspace_subscriptions SET status = 'cancelled', cancelled_at = ? WHERE id = ?", Date.now(), extra);
+      await vivir(40);
+      expect(recordatorios(c)).toHaveLength(1);
+      expect(recordatorios(c)[0].text).not.toContain('Buzones extra');
+      expect(recordatorios(c)[0].text).toContain('47,19 €');
+    });
+
+    it('con la cuota del mes, dice que se cobra además de la renovación', async () => {
+      setBillingAutomation({ monthlyAutopay: true });
+      const c = cliente({ mensual: true });
+      await guardar(c);
+      negocioRun("UPDATE tarjetas_guardadas SET cuota = 1 WHERE workspace_id = ?", c.ws);
+      await vivir(75);
+      expect(recordatorios(c)).toHaveLength(1);
+      expect(recordatorios(c)[0].text).toContain('la cuota del mes');
+    });
+
+    it('con el servicio dado de baja no se recuerda el cargo', async () => {
+      const c = await avisado();
+      negocioRun("UPDATE workspace_subscriptions SET cancelled_at = ?, status = 'cancelled' WHERE workspace_id = ?", Date.now(), c.ws);
+      await vivir(40);
+      expect(recordatorios(c)).toEqual([]);
+    });
+  });
+
+  it('sin la tarjeta, tras el aviso, no sale el recordatorio del cargo', async () => {
+    const c = cliente({ dias: 60 });
+    await guardar(c);
+    await vivir(30);
+    expect(avisos(c)).toHaveLength(1);
+    await api('DELETE', `${c.ruta}/tarjeta`, c.dueno);
+    await vivir(60);
+    expect(correos(c, 'Recordatorio: el ')).toEqual([]);
   });
 
   /** Con la factura emitida y el cobro esperando a los 30 días del aviso. */

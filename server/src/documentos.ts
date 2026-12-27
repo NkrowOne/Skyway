@@ -24,6 +24,7 @@
  * Las aceptaciones por casilla (`legal.ts`) no se duplican aquí: la lista las
  * enseña junto a los documentos.
  */
+import { porConfirmar } from './confirmaciones';
 import crypto from 'crypto';
 import { MAX_PDF_BYTES, archivoCifrado, errorPdf, sha256 } from './archivocifrado';
 import { brandName, canSendMail, contextoMarca, fechaCorreo, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
@@ -1622,6 +1623,9 @@ async function enviarCopia(docId: string): Promise<void> {
   const [pdf, justificante] = await Promise.all([leerFichero(docId, clase), leerFichero(docId, 'justificante')]);
   const url = urlDocumentoCliente(docId);
   const enLinea = aceptadoEnLinea(firmasDe(docId));
+  // Va dentro de la confirmación de la aceptación, para no escribir dos veces. Si esa no sale, sale aquí.
+  const presupuestoId = enLinea ? aceptacionDe(enLinea)?.quote_id : null;
+  if (presupuestoId && porConfirmar(presupuestoId) && Date.now() - (d.firmado_at ?? 0) < ESPERA_CONFIRMACION_MS) return;
   const r = await sendBrandMail({
     to: para,
     kind: 'legal_copy',
@@ -1649,8 +1653,48 @@ async function enviarCopia(docId: string): Promise<void> {
     ],
   });
   if (!r.ok) return;
+  copiaEnviada(docId, para);
+}
+
+/** Lo que se espera a la confirmación: muy por debajo de las 24 horas que da la ley. */
+const ESPERA_CONFIRMACION_MS = 3_600_000;
+
+const aceptacionDe = (f: FirmaRow): { quote_id: string | null } | undefined =>
+  negocioGet<{ quote_id: string | null }>('SELECT quote_id FROM aceptaciones_legales WHERE id = ?', f.prueba_id);
+
+export function copiaEnviada(docId: string, para: string): void {
   negocioRun('UPDATE documentos SET copia_pendiente = 0 WHERE id = ?', docId);
   evento(docId, 'copia_enviada', { nombre: 'Skyway', ip: '' }, `Al correo ${para}`);
+}
+
+/**
+ * El contrato aceptado con un presupuesto cuya copia sigue sin salir, con su
+ * justificante, para adjuntarlo a la confirmación. Null si no lo hay.
+ */
+export async function copiaDeContratoPendiente(presupuestoId: string): Promise<{ docId: string; adjuntos: { filename: string; content: Buffer; contentType: string }[] } | null> {
+  const fila = negocioGet<{ id: string }>(
+    `SELECT d.id FROM documentos d
+       JOIN documento_firmas f ON f.documento_id = d.id AND f.metodo = 'aceptacion'
+       JOIN aceptaciones_legales a ON a.id = f.prueba_id
+      WHERE a.quote_id = ? AND d.estado = 'firmado' AND d.copia_pendiente = 1 LIMIT 1`,
+    presupuestoId,
+  );
+  if (!fila) return null;
+  try {
+    const d = getDocumento(fila.id);
+    const clase: ClaseFichero = ficherosDe(d.id).some((f) => f.clase === 'firmado') ? 'firmado' : 'original';
+    const [pdf, justificante] = await Promise.all([leerFichero(d.id, clase), leerFichero(d.id, 'justificante')]);
+    return {
+      docId: d.id,
+      adjuntos: [
+        { filename: nombreFichero(d, clase), content: pdf, contentType: 'application/pdf' },
+        { filename: nombreFichero(d, 'justificante'), content: justificante, contentType: 'application/pdf' },
+      ],
+    };
+  } catch {
+    // Sin justificante todavía: la copia sale por su cuenta.
+    return null;
+  }
 }
 
 export const nombreFichero = (d: DocumentoRow, clase: ClaseFichero): string =>

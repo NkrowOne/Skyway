@@ -152,7 +152,7 @@ const SEGMENTOS: Record<string, string> = {
   'domain-migrations': 'domain_migrations', products: 'catalog_products', oportunidades: 'captacion_oportunidades',
   preparados: 'correos_preparados', acciones: 'whatsapp_acciones', salida: 'whatsapp_salida', asistentes: 'projects', visits: 'services', reviews: 'services', solicitudes: 'requests', 'google-reviews': 'services', dominios: 'registros_dominio',
   github: 'services', analytics: 'services', webs: 'services', servicios: 'services', despliegues: 'deployments', catalogo: 'catalog_products',
-  minutos: 'minutos_trabajo', cuentas: 'workspaces', correos: 'correos_preparados',
+  minutos: 'minutos_trabajo', cuentas: 'workspaces', vista: 'workspaces', correos: 'correos_preparados',
   'claves-alojamiento': 'alojamiento_keys', log: 'mail_log', accesos: 'services',
   mailboxes: '@m', aliases: '@a', domains: '@d', invites: '@i', 'api-keys': '@k', 'app-passwords': '@w',
 };

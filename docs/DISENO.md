@@ -212,6 +212,9 @@ ventanas 20 px.
   (`enMenu`); en el acceso, dentro del cuadrado azul. El guion es
   `<rect … fill="#0bb5d8"/>` sin radio. Nombre accesible «Skyway, de Nubimio» y
   `translate="no"`.
+- **Las medidas del menú** son las mismas en Mailway y en el panel de Nubimio: `docs/DISENO.md` de Nubimio, «El menú
+  lateral». Se cambian en los tres a la vez.
+- **El logotipo de Nubimio** va en la cabecera del menú, tras el nombre: «Skyway / de nubimio_».
 - **En lo que ve un cliente** («Skyway Web», la página de estado): la firma de
   Nubimio, `Marca`: «nubimio_» y el nombre del producto en peso 500.
 - **«Skyway Web»**: «nubimio_ Skyway Web», letras en tinta y nombre en tinta 2.
