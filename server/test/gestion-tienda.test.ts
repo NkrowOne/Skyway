@@ -108,7 +108,8 @@ describe('gestión de tienda', () => {
     const q = await call('POST', `/api/requests/${r.json.id}/quote`, admin);
     expect(q.status, JSON.stringify(q.json)).toBe(201);
     expect(q.json.quote.lines).toHaveLength(0);
-    expect(JSON.stringify(q.json.quote)).toContain('Cambios de su tienda, incluidos en su contrato');
+    expect(q.json.quote.notesInternal).toContain('Revisa en la ficha de la solicitud los cambios incluidos, los adicionales aceptados y el estado del cargo.');
+    expect(q.json.quote.notesInternal).not.toContain('incluidos en su contrato');
   });
 
   it('la cuota de la tienda online incluye 5 cambios; el sexto se cobra', async () => {
@@ -159,6 +160,51 @@ describe('los 30 cambios del mes', () => {
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     return { c, id: r.json.id as string };
   }
+
+  it('nota interna de tienda: los extras aceptados conservan su circuito sin duplicar líneas ni cargos', async () => {
+    const { c, id } = await conExtra(3);
+    expect(await ficha(id)).toMatchObject({ aceptados: 3, extraCents: 599, cargo: null });
+    const q = await call('POST', `/api/requests/${id}/quote`, admin);
+    expect(q.status, JSON.stringify(q.json)).toBe(201);
+    expect(q.json.quote).toMatchObject({ status: 'draft', lines: [] });
+    expect(q.json.quote.notesInternal).toContain('Los posibles cargos adicionales siguen el circuito de la solicitud; no añadas los mismos conceptos a este presupuesto.');
+    expect(q.json.quote.notesInternal).not.toContain('incluidos en su contrato');
+    expect(cargos(c)).toEqual([]);
+    expect((await call('POST', `/api/requests/${id}/quote`, admin)).json).toMatchObject({ created: false, quote: { id: q.json.quote.id, lines: [] } });
+    // El circuito existente conserva al resolver exactamente el importe y cantidad aceptados.
+    await estado(id, 'done');
+    expect(cargos(c)).toEqual([[3, 599, 1]]);
+    await estado(id, 'done');
+    expect(cargos(c)).toEqual([[3, 599, 1]]);
+  });
+
+  it.each([3800, 5000])('presupuesto con mensaje de %i caracteres: aviso completo y referencia original', async (longitud) => {
+    const c = cuenta(tienda, gestion);
+    expect((await solicitar(c, { message: lineas(CAMBIOS_MES) })).status).toBe(200);
+    const mensaje = ('Producto adicional, descripción: ' + 'x'.repeat(longitud)).slice(0, longitud);
+    const s = await solicitar(c, { message: mensaje, store: { extra: 1, extraCents: 599 } });
+    expect(s.status, JSON.stringify(s.json)).toBe(200);
+    const id = s.json.id as string;
+    expect(await ficha(id)).toMatchObject({ aceptados: 1, extraCents: 599, cargo: null });
+    const q = await call('POST', `/api/requests/${id}/quote`, admin);
+    expect(q.status, JSON.stringify(q.json)).toBe(201);
+    expect(q.json.quote).toMatchObject({ requestId: id, status: 'draft', lines: [] });
+    const notas = q.json.quote.notesInternal as string;
+    expect(notas.length).toBeLessThanOrEqual(4000);
+    expect(notas).toMatch(/^Revisa en la ficha de la solicitud los cambios incluidos, los adicionales aceptados y el estado del cargo\. Los posibles cargos adicionales siguen el circuito de la solicitud; no añadas los mismos conceptos a este presupuesto\./);
+    expect(notas).toContain(`Solicitud original ${s.json.numero ?? id}`);
+    expect(notas).toContain(mensaje.slice(0, 100));
+    expect(notas).toContain('[Texto abreviado. Consulta la solicitud original para ver el mensaje completo.]');
+    const original = await call('GET', `/api/requests/${id}`, admin);
+    expect(original.status).toBe(200);
+    expect(original.json.request.message).toBe(mensaje);
+    expect(cargos(c)).toEqual([]);
+    expect((await call('POST', `/api/requests/${id}/quote`, admin)).json).toMatchObject({ created: false, quote: { id: q.json.quote.id, lines: [] } });
+    await estado(id, 'done');
+    expect(cargos(c)).toEqual([[1, 599, 1]]);
+    await estado(id, 'done');
+    expect(cargos(c)).toEqual([[1, 599, 1]]);
+  });
 
   it('cuenta uno por línea y dice los que quedan', async () => {
     expect(contarCambios('Camiseta, 10 €\n\n - \nGorra, 5 €\n')).toBe(2);
