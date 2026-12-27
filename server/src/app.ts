@@ -242,7 +242,8 @@ export function buildApp(): FastifyInstance {
         "base-uri 'self'",
         "object-src 'none'",
         "frame-ancestors 'none'",
-        "img-src 'self' data:",
+        // `blob:`, solo para las imágenes del visor, que el navegador crea con el tipo que dicen sus bytes.
+        "img-src 'self' data: blob:",
         // Los audios de WhatsApp, que sirve el propio panel.
         "media-src 'self'",
         "font-src 'self' data:",
