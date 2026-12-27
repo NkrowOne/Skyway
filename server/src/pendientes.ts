@@ -680,7 +680,7 @@ function recogerAprobaciones(ahora: number): Borrador[] {
     grupo: 'plataforma',
     gravedad: 'atencion',
     titulo: `Por aprobar: ${recorta(a.titulo, 100)}`,
-    detalle: 'No se hace nada hasta que lo apruebes.',
+    detalle: 'La acción no se ejecutará sin tu aprobación.',
     cuenta: null,
     enlace: `/approvals?id=${a.id}`,
     accion: 'Revisar y decidir',

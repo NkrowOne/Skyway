@@ -575,7 +575,7 @@ function Claves({ q }: { q: UseQueryResult<{ keys: PortalKey[] }> }) {
     mutationFn: (id: string) => api.del(`/portal-admin/keys/${id}`),
     onSuccess: () => {
       setRevocando(null);
-      toast('La clave se ha revocado y ya no funciona', 'ok');
+      toast('La clave se ha revocado y ya no es válida', 'ok');
       queryClient.invalidateQueries({ queryKey: ['portal-keys'] });
     },
     onError: (err: Error) => toast(err.message, 'err'),
@@ -716,7 +716,7 @@ function PanelNubimio({ q }: { q: UseQueryResult<{ keys: PortalKey[] }> }) {
     mutationFn: (id: string) => api.del(`/gestion-admin/keys/${id}`),
     onSuccess: () => {
       setRevocando(null);
-      toast('La clave se ha revocado y ya no funciona', 'ok');
+      toast('La clave se ha revocado y ya no es válida', 'ok');
       refrescar();
     },
     onError: (err: Error) => toast(err.message, 'err'),
@@ -881,7 +881,7 @@ function ClavesCaptacion() {
     mutationFn: (id: string) => api.del(`/captacion-admin/keys/${id}`),
     onSuccess: () => {
       setRevocando(null);
-      toast('La clave se ha revocado y ya no funciona', 'ok');
+      toast('La clave se ha revocado y ya no es válida', 'ok');
       refrescar();
     },
     onError: (err: Error) => toast(err.message, 'err'),
