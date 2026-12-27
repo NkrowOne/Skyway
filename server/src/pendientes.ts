@@ -35,7 +35,7 @@ import { FilaRespuesta, textoAviso, vistaBuzones } from './captacionrespuestas';
 import { getBillingProfile } from './company';
 import { vendeIa } from './conexiones';
 import { getFallbackSmtp, getMailTransport, mailReady, motivoDeEnvio, smtpConfigured } from './correo';
-import { getInvoice, getSetting, negocioAll, negocioGet, setSetting } from './db';
+import { getInvoice, getSetting, getWorkspace, negocioAll, negocioGet, setSetting } from './db';
 import { hostDisk } from './disk';
 import { encargosPorAprobar } from './encargosweb';
 import { paradaIaInterna } from './iainterna';
@@ -57,6 +57,7 @@ import { MILLARES_SIEMPRE, safeParse } from './util';
 import { plazosFiscalesPendientes } from './plazosfiscales';
 import { DIAS_AVISO_CERTIFICADO, DIAS_URGENTE_CERTIFICADO, FALLOS_PARA_AVISAR } from './vigiladominios';
 import { estadoTopeIa } from './topeia';
+import { esperaAutorizacion } from './trasladocom';
 
 export type Gravedad = 'urgente' | 'atencion' | 'info';
 
@@ -394,6 +395,9 @@ function recogerTraslados(ahora: number): { items: Borrador[]; lleno: boolean } 
     }
     const cobrado = f.paid_at != null || f.inv_status === 'paid' || c.lines.every((l) => l.unitCents === 0);
     if (!cobrado || faltan === 0) return [];
+    // El de un .com preparado es automático: solo espera a una persona si nadie lo ha autorizado.
+    const com = esperaAutorizacion(f.id, f.workspace_id ? getWorkspace(f.workspace_id) : undefined);
+    if (com && !com.espera) return [];
     const desde = f.paid_at ?? f.accepted_at ?? ahora;
     return [
       {
@@ -401,11 +405,13 @@ function recogerTraslados(ahora: number): { items: Borrador[]; lleno: boolean } 
         tipo: 'traslado_dominio',
         grupo: 'servicios',
         gravedad: 'atencion',
-        titulo: `Traslado de dominio por hacer: ${f.number} · ${f.customer_name}`,
-        detalle: `${f.paid_at != null || f.inv_status === 'paid' ? 'Pagado' : 'Aceptado'} ${hace(desde, ahora)}. Solicita al cliente el código de transferencia, traslada el dominio y añádelo a su cuenta: desde ese momento, Skyway cobra y renueva su cuota.`,
+        titulo: com ? `Traslado por autorizar: ${com.dominio} · ${f.customer_name}` : `Traslado de dominio por hacer: ${f.number} · ${f.customer_name}`,
+        detalle: com
+          ? `Pagado ${hace(desde, ahora)}. Autorízalo en «Área de clientes → Traslado automático de un solo dominio»: al hacerlo, se le solicita el código y el traslado es automático.`
+          : `${f.paid_at != null || f.inv_status === 'paid' ? 'Pagado' : 'Aceptado'} ${hace(desde, ahora)}. Solicita al cliente el código de transferencia, traslada el dominio y añádelo a su cuenta: desde ese momento, Skyway cobra y renueva su cuota.`,
         cuenta: cuentaDe(f.workspace_id, f.ws_name),
-        enlace: `/quotes/${f.id}`,
-        accion: 'Abrir el presupuesto',
+        enlace: com ? '/client-area#autoservicio' : `/quotes/${f.id}`,
+        accion: com ? 'Autorizar el traslado' : 'Abrir el presupuesto',
         desde,
         omitible: true,
       },

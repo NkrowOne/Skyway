@@ -385,6 +385,7 @@ const AUTOSERVICIO: { key: keyof PortalSelfService; titulo: string; texto: strin
   { key: 'hosting', titulo: 'Alojamiento', texto: 'Reiniciar sus webs, ver su registro y crear claves de alojamiento.' },
   { key: 'domains', titulo: 'DNS', texto: 'Añadir registros a sus dominios y eliminar los que haya añadido.' },
   { key: 'transfers', titulo: 'Traslado automático de dominios .es', texto: 'Solicitar el traslado al registrador con el código del cliente. Desactivado, el traslado se solicita con un presupuesto.' },
+  { key: 'transfersCom', titulo: 'Traslado automático de dominios .com', texto: 'Solicitar el traslado con el código del cliente cuando ha pagado el presupuesto. Desactivado, cada dominio se autoriza antes aquí.' },
 ];
 
 function Autoservicio({ q }: { q: UseQueryResult<PortalSettings> }) {
@@ -420,10 +421,10 @@ function Autoservicio({ q }: { q: UseQueryResult<PortalSettings> }) {
                 <span className="block text-sm">{o.titulo}</span>
                 <span className="block text-xs text-subtle">{o.texto}</span>
               </span>
-              <Toggle checked={actual[o.key]} disabled={guardar.isPending} onChange={(v) => guardar.mutate({ [o.key]: v })} label={`${o.titulo}: ${o.texto}`} />
+              <Toggle checked={actual[o.key] ?? false} disabled={guardar.isPending} onChange={(v) => guardar.mutate({ [o.key]: v })} label={`${o.titulo}: ${o.texto}`} />
             </label>
           ))}
-          {!actual.transfers && q.data?.transferDomains && <TrasladoDeUnDominio autorizados={q.data.transferDomains} />}
+          {!(actual.transfers && actual.transfersCom) && q.data?.transferDomains && <TrasladoDeUnDominio autorizados={q.data.transferDomains} />}
         </div>
       )}
     </section>
@@ -458,8 +459,8 @@ function TrasladoDeUnDominio({ autorizados }: { autorizados: NonNullable<PortalS
   return (
     <div className="flex flex-col gap-2 px-4 py-3">
       <span className="min-w-0">
-        <span className="block text-sm">Traslado automático de un solo dominio .es</span>
-        <span className="block text-xs text-subtle">Vale para una cuenta y una vez: sale de la lista cuando el cliente solicita su traslado.</span>
+        <span className="block text-sm">Traslado automático de un solo dominio</span>
+        <span className="block text-xs text-subtle">Vale para una cuenta y una vez. Un .es sale de la lista al solicitarse su traslado; un .com, al terminar.</span>
       </span>
       {autorizados.map((t) => (
         <div key={t.dominio} className="flex items-center justify-between gap-3">
@@ -479,7 +480,7 @@ function TrasladoDeUnDominio({ autorizados }: { autorizados: NonNullable<PortalS
           autorizar.mutate();
         }}
       >
-        <input className="input min-w-0 sm:flex-1" value={dominio} onChange={(e) => setDominio(e.target.value)} placeholder="tunegocio.es" aria-label="Dominio .es" autoCapitalize="none" autoComplete="off" spellCheck={false} />
+        <input className="input min-w-0 sm:flex-1" value={dominio} onChange={(e) => setDominio(e.target.value)} placeholder="tunegocio.com" aria-label="Dominio .es o .com" autoCapitalize="none" autoComplete="off" spellCheck={false} />
         <select className="input min-w-0 sm:flex-1" value={cuenta} onChange={(e) => setCuenta(e.target.value)} aria-label="Cuenta del cliente">
           <option value="">Selecciona la cuenta</option>
           {cuentas.data?.workspaces.map((w) => (

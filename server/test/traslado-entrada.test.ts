@@ -1293,7 +1293,7 @@ describe('un dominio autorizado para una cuenta, con el general desactivado', ()
 
   it('se autoriza de uno en uno, a una cuenta con el contrato aceptado, y la actividad dice cuál', async () => {
     const c = cuenta();
-    expect((await autorizar('otro.com', c.ws.id)).status).toBe(400);
+    expect((await autorizar('otro.net', c.ws.id)).status).toBe(400);
     expect((await autorizar('prueba.es', 'ws_no_existe')).status).toBe(404);
     expect((await autorizar('prueba.es', cuenta({ contrato: false }).ws.id)).json.code).toBe('transfer_contract');
     expect((await autorizar('prueba.es', c.ws.id, { authorization: `Bearer ${clave}` })).status).toBe(401);

@@ -13,7 +13,7 @@ import {
   brandLogo,
   brandName,
   canSendMail,
-  DOMINIO_ES_RE,
+  DOMINIO_TRASLADABLE_RE,
   getPortalSettings,
   hasCustomBrandLogo,
   MAX_LOGO_BYTES,
@@ -65,7 +65,7 @@ const settingsSchema = z
     skywayUrl: urlOVacia('La dirección del panel debe empezar por https:// (o http://) y no contener parámetros.').optional(),
     // Qué gestiona el propio cliente: claves de IA, buzones y alias, su equipo, su alojamiento y sus dominios.
     selfService: z
-      .object({ ai: z.boolean().optional(), mail: z.boolean().optional(), team: z.boolean().optional(), hosting: z.boolean().optional(), domains: z.boolean().optional(), transfers: z.boolean().optional() })
+      .object({ ai: z.boolean().optional(), mail: z.boolean().optional(), team: z.boolean().optional(), hosting: z.boolean().optional(), domains: z.boolean().optional(), transfers: z.boolean().optional(), transfersCom: z.boolean().optional() })
       .strict()
       .optional(),
   })
@@ -107,10 +107,10 @@ export async function portalAdminRoutes(app: FastifyInstance): Promise<void> {
     return settingsView();
   });
 
-  // Traslado automático de un .es concreto para una cuenta concreta, con el general desactivado. De uno en uno y no
+  // Traslado automático de un dominio concreto para una cuenta concreta, con el general desactivado. De uno en uno y no
   // con el resto de ajustes, para que la actividad diga cuál y una pantalla antigua no devuelva uno ya usado.
   app.put('/api/portal-admin/transfer-domains', { preHandler: requireAdminSinGestion }, async (req, reply) => {
-    const parsed = z.object({ dominio: z.string().trim().toLowerCase().regex(DOMINIO_ES_RE, 'Escribe un dominio .es, sin «www».'), cuenta: z.string().min(1).max(80) }).strict().safeParse(req.body ?? {});
+    const parsed = z.object({ dominio: z.string().trim().toLowerCase().regex(DOMINIO_TRASLADABLE_RE, 'Escribe un dominio .es o .com, sin «www».'), cuenta: z.string().min(1).max(80) }).strict().safeParse(req.body ?? {});
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues.map((i) => i.message).join('; '), code: 'validation' });
     const ws = getWorkspace(parsed.data.cuenta);
     if (!ws) return reply.code(404).send({ error: 'La cuenta no existe.', code: 'not_found' });

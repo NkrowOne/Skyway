@@ -19,6 +19,7 @@ import { alertaAbierta, negocioAll, negocioGet } from './db';
 import { fechaLargaMadrid } from './fechamadrid';
 import { MailwayError, applyCloudflare } from './mailway';
 import { RegistradorError, abrirZonaCliente, comprobarZonaCliente, eliminarZonaPendiente, registradorConfigurado, zonaClienteActiva } from './registrador';
+import { cederZona, dominiosDelTraslado, zonaDelTraslado } from './trasladodns';
 import { safeParse } from './util';
 
 interface Servidores {
@@ -75,7 +76,7 @@ function avisarZonaRechazada(a: AltaRow, dominio: string, motivo: string): void 
 
 /** No se ofrece con el DNS en Cloudflare: allí se ven direcciones de su proxy, y copiarlas dejaría la web sin servicio. */
 const puedePedirlos = (a: AltaRow, proveedor: ProveedorDns | null): boolean =>
-  a.modo === 'propio' && a.estado === 'esperando_dns' && !!a.dominio && !servidoresActivos(a) && proveedor !== 'cloudflare' && !!tokenCloudflareGuardado() && registradorConfigurado('com');
+  a.modo === 'propio' && a.estado === 'esperando_dns' && !!a.dominio && !servidoresActivos(a) && (proveedor !== 'cloudflare' || zonaDelTraslado(a.workspace_id, a.dominio) !== null) && !!tokenCloudflareGuardado() && registradorConfigurado('com');
 
 const clienteCf = (): CloudflareClient => {
   const token = tokenCloudflareGuardado();
@@ -111,6 +112,13 @@ async function prepararZona(a: AltaRow): Promise<AltaRow> {
       avisarDominioDudoso(a, dominio, 'Ha solicitado cambiar los servidores DNS, y otra cuenta tiene ese dominio o lo ha solicitado.');
       throw noDisponibles();
     }
+    // Está trasladando ese mismo dominio y sus registros ya están aquí: los pone él desde su Área, no se copian otra vez.
+    const suya = zonaDelTraslado(a.workspace_id, dominio);
+    if (suya?.activa) {
+      cederZona(a.workspace_id, dominio, a.id);
+      registrarEventoAlta(a.id, 'servidores', `${dominio} ya tiene su DNS en Nubimio por su traslado.`);
+      return actualizarAlta(a.id, { zona_id: suya.id, servidores: JSON.stringify({ nameServers: suya.nameServers, copiados: suya.copiados, copiadoAt: Date.now() } satisfies Servidores) });
+    }
     if (zonasPedidas(a) >= MAX_ZONAS) throw noDisponibles();
     const cf = clienteCf();
     if (await tieneDnssec(dominio)) {
@@ -119,7 +127,7 @@ async function prepararZona(a: AltaRow): Promise<AltaRow> {
     const registros = await leerRegistros(dominio);
     // Una zona que ya existe y que no abrió esta alta es de otro: nunca se toca.
     const zona = await abrirZonaCliente(dominio, {
-      zonaId: a.zona_id,
+      zonaId: a.zona_id ?? suya?.id ?? null,
       pedida: a.zona_pedida === dominio,
       anotar: (pedida) => void actualizarAlta(a.id, { zona_pedida: pedida ? dominio : null }),
       ajena: (zonaId) => zonaAsignada(zonaId, a.id),
@@ -135,6 +143,7 @@ async function prepararZona(a: AltaRow): Promise<AltaRow> {
     }
     if (!a.zona_id) registrarEventoAlta(a.id, 'servidores_pedidos', `Zona creada en Cloudflare para ${dominio}.`);
     actualizarAlta(a.id, { zona_id: zona.id });
+    if (suya) cederZona(a.workspace_id, dominio, a.id);
     await copiarEnZona(cf, zona.id, registros);
     registrarEventoAlta(a.id, 'servidores', `El cliente elige cambiar los servidores DNS de ${dominio}. Copiados ${registros.length} registros.`);
     return guardar(a, zona, registros);
@@ -364,18 +373,20 @@ export function vistaServidores(a: AltaRow, proveedor: ProveedorDns | null) {
 
 type FilaConectado = Pick<AltaRow, 'id' | 'dominio'>;
 const CONECTADOS = `SELECT id, dominio FROM altas_web WHERE workspace_id = ? AND modo = 'propio' AND servidores_at IS NOT NULL AND mail_domain_id IS NOT NULL AND estado <> 'cancelada' AND NOT ${REGISTRADO_POR_OTRA}`;
-const comoDominio = (f: FilaConectado) => ({ id: f.id, dominio: f.dominio!, dnssec: { activado: false, estado: 'no_disponible' as const }, externo: true });
+const comoDominio = (f: Pick<FilaConectado, 'id'> & { dominio: string | null }) => ({ id: f.id, dominio: f.dominio!, dnssec: { activado: false, estado: 'no_disponible' as const }, externo: true });
 
 /** Los dominios de la cuenta: los registrados con Nubimio y los propios con el DNS aquí (`externo`), cuya propiedad se comprobó. */
 export function dominiosConDns(workspaceId: string): (DominioDeCuenta & { externo?: boolean })[] {
   const suyos = dominiosDeCuenta(workspaceId);
   const conectados = negocioAll<FilaConectado>(CONECTADOS, workspaceId).filter((f) => !suyos.some((d) => d.dominio === f.dominio));
-  return [...suyos, ...conectados.map(comoDominio)];
+  // Los que está trasladando y ya usan estos servidores: hasta que lleguen también administra sus registros.
+  const enCamino = dominiosDelTraslado(workspaceId).filter((t) => ![...suyos, ...conectados].some((d) => d.dominio === t.dominio));
+  return [...suyos, ...[...conectados, ...enCamino].map(comoDominio)];
 }
 
 export function dominioConDns(workspaceId: string, id: string): DominioDeCuenta | undefined {
   const d = dominioDeCuenta(workspaceId, id);
   if (d) return d;
-  const f = negocioGet<FilaConectado>(`${CONECTADOS} AND id = ?`, workspaceId, id);
+  const f = negocioGet<FilaConectado>(`${CONECTADOS} AND id = ?`, workspaceId, id) ?? dominiosDelTraslado(workspaceId).find((t) => t.id === id);
   return f && comoDominio(f);
 }

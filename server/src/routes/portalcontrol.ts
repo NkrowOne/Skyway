@@ -30,7 +30,7 @@ import { dominioConDns } from '../altaservidores';
 import { DominioDeCuenta } from '../dnssec';
 import { EMPRESAS_DOMINIO } from '../empresadominio';
 import { portalAudit, portalAuth, portalError, requirePortalOwner, portalClient } from '../portalauth';
-import { TrasladoError, cambiarCodigo, olvidarPreparado, pedirTraslado, prepararTraslado, trasladosDeCuenta } from '../trasladoentrada';
+import { TrasladoError, cambiarCodigo, olvidarPreparado, pedirTraslado, prepararServidores, prepararTraslado, trasladosDeCuenta } from '../trasladoentrada';
 import { dentroDelLimite, rateLimit } from '../ratelimit';
 import { skywayPublicUrl } from '../sso';
 import type { UserRow, WorkspaceRow } from '../types';
@@ -63,6 +63,8 @@ const limiteCodigo = rateLimit({ max: 10, windowMs: 24 * HORA_MS, key: (req) => 
 
 /** Cada comprobación consulta el registro del dominio. */
 const limitePreparar = rateLimit({ max: 30, windowMs: HORA_MS, key: (req) => `preparar:${req.portalWorkspace?.id ?? ''}`, code: 'rate_limited' });
+/** El cliente vuelve a comprobarlo mientras cambia sus servidores: con su propio tope, no le impide empezar otro. */
+const limiteServidores = rateLimit({ max: 30, windowMs: HORA_MS, key: (req) => `servidores:${req.portalWorkspace?.id ?? ''}`, code: 'rate_limited' });
 
 const dominioSchema = z.string().trim().min(4).max(253);
 const prepararSchema = z.object({ dominio: dominioSchema, empresa: z.enum([...EMPRESAS_DOMINIO, 'otra']).optional() }).strict();
@@ -79,6 +81,8 @@ const traerSchema = z
     cuotaCents: z.number().int().min(0),
     // El titular tiene que ser el cliente (Legal): lo declara al pedirlo.
     titular: z.literal(true),
+    // Un .com con sus servidores DNS ya preparados. Solo lo envía una web que conoce ese paso.
+    guiado: z.boolean().optional(),
   })
   .strict();
 
@@ -269,6 +273,14 @@ export async function portalControlRoutes(app: FastifyInstance): Promise<void> {
     return { preparado: await prepararTraslado(ws, body.dominio, req.portalUser!.email, body.empresa) };
   });
 
+  // El segundo, solo en un .com: prepara sus servidores DNS y comprueba si ya los ha cambiado.
+  app.post('/api/portal/accounts/:ws/traslados/servidores', async (req, reply) => {
+    if (!autoservicio(reply, 'domains')) return reply;
+    const body = parseBody(z.object({ dominio: dominioSchema }).strict(), req.body, reply);
+    if (!body || !(await dentroDelLimite(req, reply, limiteServidores))) return reply;
+    return { preparado: await prepararServidores(req.portalWorkspace!, body.dominio, req.portalUser!.email) };
+  });
+
   app.delete('/api/portal/accounts/:ws/traslados/preparar', async (req, reply) => {
     const body = parseBody(z.object({ dominio: dominioSchema }).strict(), req.body, reply);
     if (!body) return reply;
@@ -282,19 +294,19 @@ export async function portalControlRoutes(app: FastifyInstance): Promise<void> {
     if (!body || !(await dentroDelLimite(req, reply, limiteTraer))) return reply;
     const { ip, ua } = portalClient(req);
     const quien = { id: req.portalUser!.id, correo: req.portalUser!.email, nombre: ws.contact_name?.trim() || req.portalUser!.email, ip, ua };
-    const t = await pedirTraslado(ws, { dominio: body.dominio, caducaPronto: body.caducaPronto, caducaMs: body.caduca ? Date.parse(body.caduca) : undefined, codigo: body.codigo, cuotaCents: body.cuotaCents }, quien);
+    const t = await pedirTraslado(ws, { dominio: body.dominio, caducaPronto: body.caducaPronto, caducaMs: body.caduca ? Date.parse(body.caduca) : undefined, codigo: body.codigo, cuotaCents: body.cuotaCents, guiado: body.guiado }, quien);
     portalAudit(req, 'portal_domain_transfer_in', { type: 'workspace', id: ws.id, detail: `${t.dominio}: ${t.presupuesto ? 'con presupuesto' : 'pedido al registrador'}` });
     reply.code(201);
     return { traslado: t };
   });
 
-  // El registro no ha aceptado el código: se envía otro para el mismo traslado.
+  // El registro no ha aceptado el código: se envía otro para el mismo traslado. En un .com ya pagado, también el primero.
   app.post('/api/portal/accounts/:ws/traslados/codigo', async (req, reply) => {
     if (!autoservicio(reply, 'domains')) return reply;
     const ws = req.portalWorkspace!;
     const body = parseBody(codigoSchema, req.body, reply);
     if (!body || !(await dentroDelLimite(req, reply, limiteCodigo))) return reply;
-    const t = await cambiarCodigo(ws, body.dominio, body.codigo);
+    const t = await cambiarCodigo(ws, body.dominio, body.codigo, req.portalUser!.email);
     portalAudit(req, 'portal_domain_transfer_retry', { type: 'workspace', id: ws.id, detail: t.dominio });
     return { traslado: t };
   });
