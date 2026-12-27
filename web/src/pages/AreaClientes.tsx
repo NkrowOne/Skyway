@@ -528,8 +528,9 @@ function TrasladosCom() {
         <div key={`${t.cuenta} ${t.dominio}`} className="flex items-center justify-between gap-3">
           <span className="min-w-0">
             <span className="block truncate text-sm" translate="no">{t.dominio}</span>
-            <span className="block truncate text-xs text-subtle">
-              {t.nombre} · {fecha(t.desde)}
+            <span className="flex gap-1 text-xs text-subtle">
+              <span className="truncate">{t.nombre}</span>
+              <span className="shrink-0">· {fecha(t.desde)}</span>
             </span>
             <StatusBadge size="sm" className="mt-1" {...TRASLADO_COM[t.situacion]} />
           </span>

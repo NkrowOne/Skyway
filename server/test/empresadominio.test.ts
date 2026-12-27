@@ -122,7 +122,7 @@ describe('.com', () => {
   });
   it('lo que impide trasladarlo: DNSSEC, el rescate, una retención y la renovación que se anula', () => {
     const com = (o: Parameters<typeof rdap>[0] & { dnssec?: unknown }) => leerRdap({ ...rdap(o), secureDNS: o?.dnssec }).com;
-    expect(com({})).toEqual({ dnssec: false, caducado: false, retenido: false, renovadoHastaMs: null });
+    expect(com({})).toEqual({ dnssec: false, caducado: false, retenido: false, renovadoHastaMs: null, cambiadoMs: null });
     expect(com({ dnssec: { delegationSigned: true } })?.dnssec).toBe(true);
     // En rescate, el registro ya puede mostrar la fecha del año siguiente.
     expect(com({ caduca: 330, estado: ['redemption period', 'pending delete'] })?.caducado).toBe(true);

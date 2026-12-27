@@ -109,6 +109,8 @@ export interface DatosDominio {
 export interface DatosCom {
   /** Tiene DNSSEC publicado: con él no se pueden cambiar sus servidores DNS ni trasladarlo. */
   dnssec: boolean;
+  /** El último cambio en el registro: retirar DNSSEC es uno, y el registro no dice cuál ha sido. */
+  cambiadoMs: number | null;
   /** Ha caducado y está en rescate o por eliminar, aunque el registro ya muestre otra fecha. */
   caducado: boolean;
   /** Lo impide el registro o su empresa actual (retenido, suspendido o ya en otro traslado): no lo resuelve desbloquearlo. */
@@ -178,6 +180,7 @@ export function leerRdap(cuerpo: unknown, ahora = Date.now()): DatosDominio {
     dnsAparte: conDnsAparte(ns),
     com: {
       dnssec: d.secureDNS?.delegationSigned === true,
+      cambiadoMs: evento('last changed'),
       caducado: estados.some((e) => RESCATE.includes(e)),
       retenido: estados.some((e) => RETENIDO.includes(e)),
       renovadoHastaMs: estados.includes('auto renew period') && caducaMs !== null ? unAnioAntes(caducaMs) + GRACIA_RENOVACION_DIAS * DIA : null,

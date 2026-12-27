@@ -14,7 +14,7 @@ import { CloudflareClient, CloudflareError } from './cloudflare';
 import { tokenCloudflareGuardado } from './cloudflareconfig';
 import { negocioAll, negocioGet, negocioRun, getWorkspace } from './db';
 import { direccionDeAviso } from './direccionaviso';
-import { DnsPropioError, RegistroCopiado, copiarEnZona, leerRegistros, leerServidores, proveedorDe, servidoresActuales, tieneDnssec, usaServidores } from './dnspropio';
+import { DnsPropioError, RegistroCopiado, copiarEnZona, leerRegistros, leerServidores, proveedorDe, servidoresActuales, sigueFirmado, tieneDnssec, usaServidores } from './dnspropio';
 import { constaEnOtraCuenta } from './dominiodeotra';
 import type { DatosDominio, EmpresaDominio } from './empresadominio';
 import { fechaLargaMadrid } from './fechamadrid';
@@ -202,17 +202,26 @@ function mirar(ws: WorkspaceRow, f: FilaDns, datos: DatosDominio, ahora: number)
  * Que un servidor DNS ya no lo vea no dice nada de los demás: cada uno lo recuerda un día desde que lo leyó, y durante
  * ese tiempo rechazaría los servidores nuevos. Se cuenta desde que deja de constar en el registro.
  */
-async function dnssecDe(f: FilaDns, publicado: boolean, ahora: number): Promise<Pick<FilaDns, 'dnssec' | 'dnssec_fuera_at'>> {
-  if (publicado) return { dnssec: 'activo', dnssec_fuera_at: null };
+async function dnssecDe(f: FilaDns, com: DatosDominio['com'], ahora: number): Promise<Pick<FilaDns, 'dnssec' | 'dnssec_fuera_at'>> {
+  if (com?.dnssec) return { dnssec: 'activo', dnssec_fuera_at: null };
   const seRecuerda = await tieneDnssec(f.dominio);
-  const fuera = f.dnssec_fuera_at ?? (f.dnssec || seRecuerda ? ahora : null);
+  const fuera = f.dnssec_fuera_at ?? (f.dnssec || seRecuerda ? ahora : await retiradoAntes(f, com?.cambiadoMs ?? null, ahora));
   if (fuera === null || (!seRecuerda && ahora - fuera >= OLVIDO_DNSSEC_MS)) return { dnssec: null, dnssec_fuera_at: null };
   return { dnssec: 'quitando', dnssec_fuera_at: fuera };
 }
 
+/**
+ * Lo retiró antes de escribir aquí su dominio: nunca se ha visto publicado. Se sospecha con el registro cambiado hace
+ * menos de un día y sus servidores firmando todavía. Con los nuestros ya dados no se mira: el último cambio sería ese.
+ */
+async function retiradoAntes(f: FilaDns, cambiadoMs: number | null, ahora: number): Promise<number | null> {
+  if (cambiadoMs === null || ahora - cambiadoMs >= OLVIDO_DNSSEC_MS || f.activa_at !== null || servidoresDe(f)) return null;
+  return (await sigueFirmado(f.dominio)) ? cambiadoMs : null;
+}
+
 async function avanzar(ws: WorkspaceRow, leida: FilaDns, datos: DatosDominio, ahora: number): Promise<void> {
   const { dominio } = leida;
-  const { dnssec, dnssec_fuera_at } = await dnssecDe(leida, datos.com?.dnssec === true, ahora);
+  const { dnssec, dnssec_fuera_at } = await dnssecDe(leida, datos.com, ahora);
   let f = cambiar(dnsDe(ws.id, dominio) ?? leida, { dnssec, dnssec_fuera_at });
   // El alta ha soltado su zona (otro dominio, o retirada por no usarse). Si el dominio ya la usa, sigue siendo la de este traslado.
   if (f.alta_id && !negocioGet('SELECT 1 FROM altas_web WHERE id = ? AND zona_id = ? AND lower(dominio) = ?', f.alta_id, f.zona_id, dominio)) {
