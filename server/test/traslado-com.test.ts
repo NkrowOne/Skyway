@@ -12,7 +12,7 @@ const CODIGO = 'Codigo-Muy$ecreto-1';
 const NUESTROS = ['ada.ns.cloudflare.com', 'bob.ns.cloudflare.com'];
 const SUYOS = ['ns1.dinahosting.com', 'ns2.dinahosting.com'];
 
-const falso = vi.hoisted(() => ({ correos: [] as any[], avisos: [] as any[], sinCorreo: false, ns: [] as string[] | null, nsDe: {} as Record<string, string[]>, dnssecEnMemoria: false, firmado: false, registros: [] as any[], ocultos: {} as Record<string, any[]>, ilegible: false, lecturas: 0 }));
+const falso = vi.hoisted(() => ({ correos: [] as any[], avisos: [] as any[], sinCorreo: false, ns: [] as string[] | null, nsDe: {} as Record<string, string[]>, dnssecEnMemoria: false, firmado: false, registros: [] as any[], ocultos: {} as Record<string, any[]>, ilegible: false, lecturas: 0, antesDeLeer: null as null | ((otros: string[]) => Promise<void>) }));
 vi.mock('../src/dnspropio', async (o) => {
   const real = await o<typeof import('../src/dnspropio')>();
   return {
@@ -24,6 +24,7 @@ vi.mock('../src/dnspropio', async (o) => {
     // Los `ocultos` solo se encuentran si se pregunta por su nombre.
     leerRegistros: async (_d: string, otros: string[] = []) => {
       falso.lecturas += 1;
+      await falso.antesDeLeer?.(otros);
       if (falso.ilegible) throw new real.DnsPropioError('no contesta');
       return [...falso.registros, ...otros.flatMap((n) => falso.ocultos[n] ?? [])];
     },
@@ -68,6 +69,7 @@ const cf = {
   caida: false,
   zonaRechazada: false,
   alComprobar: null as (() => void) | null,
+  siguienteRegistro: 0,
 };
 let rdap: Record<string, unknown> = {};
 const registro = (o: { alta?: number; caduca?: number; estados?: string[]; dnssec?: boolean; registrador?: string; cambiado?: number } = {}) => ({
@@ -101,7 +103,9 @@ async function fetchDoble(entrada: any, init: RequestInit = {}): Promise<Respons
     if (zona[2] === '/activation_check') return bien({ id: z.id });
     if (zona[2] === '/dns_records') return responder({ success: true, result: z.registros, result_info: { page: 1, total_pages: 1 } });
     if (zona[2] === '/dns_records/batch') {
-      const posts = (cuerpo.posts ?? []).map((r: any, i: number) => ({ id: `r${z.registros.length + i}`, content: '', ...r }));
+      const borrar = new Set((cuerpo.deletes ?? []).map((r: any) => r.id));
+      z.registros = z.registros.filter((r) => !borrar.has(r.id));
+      const posts = (cuerpo.posts ?? []).map((r: any) => ({ id: `r${cf.siguienteRegistro++}`, content: '', ...r }));
       z.registros.push(...posts);
       return bien({ posts });
     }
@@ -203,8 +207,8 @@ afterAll(async () => {
 });
 beforeEach(() => {
   for (const t of ['traslados_dns', 'traslados_preparados', 'traslados_entrada']) negocioRun(`DELETE FROM ${t}`);
-  Object.assign(falso, { correos: [], avisos: [], sinCorreo: false, ns: SUYOS, nsDe: {}, dnssecEnMemoria: false, firmado: false, ilegible: false, lecturas: 0, ocultos: {}, registros: [{ tipo: 'A', nombre: 'x.com', valor: '192.0.2.10' }, { tipo: 'MX', nombre: 'x.com', valor: 'mx.dinahosting.com', prioridad: 10 }] });
-  Object.assign(cf, { zonas: new Map(), comprobaciones: [], solicitudes: [], motivos: [], buenos: [CODIGO], precio: '8.57', estado: null, registrado: null, fallo: '', caida: false, zonaRechazada: false, alComprobar: null });
+  Object.assign(falso, { correos: [], avisos: [], sinCorreo: false, ns: SUYOS, nsDe: {}, dnssecEnMemoria: false, firmado: false, ilegible: false, lecturas: 0, antesDeLeer: null, ocultos: {}, registros: [{ tipo: 'A', nombre: 'x.com', valor: '192.0.2.10' }, { tipo: 'MX', nombre: 'x.com', valor: 'mx.dinahosting.com', prioridad: 10 }] });
+  Object.assign(cf, { zonas: new Map(), comprobaciones: [], solicitudes: [], motivos: [], buenos: [CODIGO], precio: '8.57', estado: null, registrado: null, fallo: '', caida: false, zonaRechazada: false, alComprobar: null, siguienteRegistro: 0 });
   rdap = registro();
   savePortalSettings({ publicUrl: 'https://nubimio.test', selfService: { domains: true, transfers: false, transfersCom: false }, transferDomains: [] });
 });
@@ -612,6 +616,96 @@ describe('la copia de sus registros', () => {
     falso.ns = NUESTROS;
     await servidores(c, 'falta.com');
     expect((await servidores(c, 'falta.com', { nombre: 'pedidos-2026' })).json.code).toBe('transfer_dns_closed');
+  });
+
+  /** Mantiene una lectura abierta para intercalar otra petición sin acceso a DNS real. */
+  const detenerLectura = (coincide: (otros: string[]) => boolean) => {
+    let empezar!: () => void;
+    let seguir!: () => void;
+    const empezada = new Promise<void>((resolver) => { empezar = resolver; });
+    const permiso = new Promise<void>((resolver) => { seguir = resolver; });
+    falso.antesDeLeer = async (otros) => {
+      if (!coincide(otros)) return;
+      empezar();
+      await permiso;
+    };
+    return { empezada, seguir };
+  };
+  const dejarPasar = (p: Promise<unknown>) => Promise.race([p, new Promise<void>((resolver) => setTimeout(resolver, 100))]);
+
+  it('dos nombres añadidos a la vez conservan ambos en el estado y en la zona', async () => {
+    const d = 'dos-nombres.com';
+    const c = await empezado(d);
+    falso.ocultos = {
+      tienda: [{ tipo: 'A', nombre: `tienda.${d}`, valor: '192.0.2.77' }],
+      correo: [{ tipo: 'A', nombre: `correo.${d}`, valor: '192.0.2.78' }],
+    };
+    const lectura = detenerLectura((otros) => otros.includes('tienda'));
+    const a = servidores(c, d, { nombre: 'tienda' });
+    await lectura.empezada;
+    const b = servidores(c, d, { nombre: 'correo' });
+    await dejarPasar(b);
+    lectura.seguir();
+    expect((await Promise.all([a, b])).map((r) => r.status)).toEqual([200, 200]);
+    const copia = JSON.parse(dns(d).servidores);
+    expect(copia.nombres.sort()).toEqual(['correo', 'tienda']);
+    expect(copia.copiados.map((x: any) => x.nombre)).toEqual(expect.arrayContaining([`tienda.${d}`, `correo.${d}`]));
+    expect(cf.zonas.get(`zona-${d}`)!.registros.map((x) => x.name)).toEqual(expect.arrayContaining([`tienda.${d}`, `correo.${d}`]));
+    negocioRun('UPDATE traslados_dns SET servidores = ? WHERE dominio = ?', JSON.stringify({ ...copia, copiadoAt: Date.now() - 2 * DAY }), d);
+    await trasladosEntradaTick(Date.now(), true);
+    expect(JSON.parse(dns(d).servidores).nombres.sort()).toEqual(['correo', 'tienda']);
+    expect(cf.zonas.get(`zona-${d}`)!.registros.map((x) => x.name)).toEqual(expect.arrayContaining([`tienda.${d}`, `correo.${d}`]));
+  });
+
+  it('una revisión que coincide con otra copia no aprueba registros distintos a los que vio', async () => {
+    const d = 'revision.com';
+    const c = await empezado(d);
+    falso.ocultos = { correo: [{ tipo: 'A', nombre: `correo.${d}`, valor: '192.0.2.78' }] };
+    const lectura = detenerLectura((otros) => otros.includes('correo'));
+    const agregar = servidores(c, d, { nombre: 'correo' });
+    await lectura.empezada;
+    const revisar = servidores(c, d, { revisada: true });
+    await dejarPasar(revisar);
+    lectura.seguir();
+    expect((await Promise.all([agregar, revisar])).map((r) => r.status)).toEqual([200, 200]);
+    expect((await llamar(c, 'GET', 'traslados')).json.preparados[0].com.revisada).toBe(false);
+    expect((await servidores(c, d, { revisada: true })).json.preparado.com.revisada).toBe(true);
+    // Un repaso sin cambios no exige otra revisión.
+    let copia = JSON.parse(dns(d).servidores);
+    negocioRun('UPDATE traslados_dns SET servidores = ? WHERE dominio = ?', JSON.stringify({ ...copia, copiadoAt: Date.now() - 2 * DAY }), d);
+    await trasladosEntradaTick(Date.now(), true);
+    expect((await llamar(c, 'GET', 'traslados')).json.preparados[0].com.revisada).toBe(true);
+    // Si cambia un registro del DNS anterior, hay que volver a confirmar.
+    falso.ocultos.correo[0].valor = '192.0.2.79';
+    copia = JSON.parse(dns(d).servidores);
+    negocioRun('UPDATE traslados_dns SET servidores = ? WHERE dominio = ?', JSON.stringify({ ...copia, copiadoAt: Date.now() - 2 * DAY }), d);
+    await trasladosEntradaTick(Date.now(), true);
+    expect((await llamar(c, 'GET', 'traslados')).json.preparados[0].com.revisada).toBe(false);
+  });
+
+  it('la copia periódica y una adición pendiente respetan los mismos nombres', async () => {
+    const d = 'repaso-copia.com';
+    const c = await empezado(d);
+    falso.ocultos = { correo: [{ tipo: 'A', nombre: `correo.${d}`, valor: '192.0.2.78' }] };
+    const lectura = detenerLectura((otros) => otros.includes('correo'));
+    const detenerAdicion = falso.antesDeLeer!;
+    const agregar = servidores(c, d, { nombre: 'correo' });
+    await lectura.empezada;
+    const copia = JSON.parse(dns(d).servidores);
+    negocioRun('UPDATE traslados_dns SET servidores = ? WHERE dominio = ?', JSON.stringify({ ...copia, copiadoAt: Date.now() - 2 * DAY }), d);
+    // Si la pasada leyera la copia antigua, la detenemos antes de que pueda escribirla.
+    const periodo = detenerLectura((otros) => !otros.includes('correo'));
+    const detenerRepaso = falso.antesDeLeer!;
+    falso.antesDeLeer = async (otros) => { await detenerAdicion(otros); await detenerRepaso(otros); };
+    const repasar = trasladosEntradaTick(Date.now(), true);
+    await dejarPasar(periodo.empezada);
+    lectura.seguir();
+    const resultado = await agregar;
+    periodo.seguir();
+    expect(resultado.status).toBe(200);
+    await repasar;
+    expect(JSON.parse(dns(d).servidores).nombres).toEqual(['correo']);
+    expect(cf.zonas.get(`zona-${d}`)!.registros.map((x) => x.name)).toContain(`correo.${d}`);
   });
 
   it('mientras se traslada no puede eliminar lo que no podría volver a crear', async () => {
