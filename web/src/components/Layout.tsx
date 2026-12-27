@@ -1008,6 +1008,13 @@ const CLAVE_PLEGADO = 'skyway-menu-plegado';
  * Nubimio: docs/DISENO.md de Nubimio, «El menú lateral». Si cambia una, cambia en los tres.
  */
 
+/**
+ * El nombre de un apartado con el menú plegado: para el lector de pantalla y, con el teclado, a la vista junto al icono.
+ * Fijo y sin `top`: se queda a la altura de su fila y el desplazamiento del menú no lo recorta.
+ */
+const NOMBRE_PLEGADO =
+  'sr-only group-focus-visible:not-sr-only group-focus-visible:fixed group-focus-visible:left-[4.25rem] group-focus-visible:z-50 group-focus-visible:rounded-md group-focus-visible:bg-white group-focus-visible:px-2.5 group-focus-visible:py-1 group-focus-visible:text-[0.8125rem] group-focus-visible:font-medium group-focus-visible:text-[#131928] group-focus-visible:shadow-lg';
+
 /** Un destino del menú lateral. Recogido, solo el icono, con su nombre al pasar por encima. */
 function FilaLateral({ item, active, plegado }: { item: MenuItem; active: boolean; plegado: boolean }) {
   const clase = cx(
@@ -1020,7 +1027,7 @@ function FilaLateral({ item, active, plegado }: { item: MenuItem; active: boolea
       <span className={cx('shrink-0', active ? 'text-txt' : 'text-subtle group-hover:text-txt')}>{item.icon}</span>
       {plegado ? (
         <>
-          <span className="sr-only">{item.label}</span>
+          <span className={NOMBRE_PLEGADO}>{item.label}</span>
           {item.contador && <PuntoContador tone={item.contador.tone} className="absolute right-1.5 top-1.5" />}
         </>
       ) : (
