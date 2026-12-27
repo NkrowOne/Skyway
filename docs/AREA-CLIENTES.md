@@ -150,10 +150,11 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 | `POST /api/portal/accounts/:ws/dominios/:id/codigo-traslado` | `{ confirmar }` (el nombre del dominio) → `{ estado: 'enviado', correo }` (tapado) o `{ estado: 'en_preparacion' }` si hay que obtenerlo a mano. Ver «El control del cliente» |
 | `GET /api/portal/accounts/:ws/dominios/:id/dns` | `{ dominio, gestion, disponible, registros: [{ id, tipo, nombre, valor, prioridad, propio }] }`. `disponible: false` si su DNS no está en una zona de Nubimio |
 | `POST /api/portal/accounts/:ws/dominios/:id/dns` · `DELETE …/dns/:registro` | `{ tipo, nombre, valor, prioridad? }` → `{ registro }`; se elimina solo lo que añadió el cliente (`propio`) |
-| `GET /api/portal/accounts/:ws/traslados` | `{ gestion, automatico, moneda, margenDias, extensiones: [{ extension, cuotaCents }], traslados: [{ id, dominio, estado, presupuesto, desde, empresa, codigo, lento, hasta }], preparados }`. `estado`: `por_aceptar`, `por_pagar`, `en_curso`, `hecho`, `fallido` o `cancelado`. `preparados`: los que ha empezado y no ha solicitado |
-| `POST /api/portal/accounts/:ws/traslados/preparar` · `DELETE …` | `{ dominio, empresa? }` → `{ preparado: { dominio, empresa, opciones, segura, caduca, bloqueado, dnsAparte, modo, faltan, desde } }` · `{ dominio }` → `{ ok }`. Ver «Traer un dominio» |
+| `GET /api/portal/accounts/:ws/traslados` | `{ gestion, automatico, moneda, margenDias, extensiones: [{ extension, cuotaCents }], traslados: [{ id, dominio, estado, presupuesto, desde, empresa, codigo, lento, hasta, com }], preparados }`. `estado`: `por_aceptar`, `por_pagar`, `en_curso`, `hecho`, `fallido` o `cancelado`. `preparados`: los que ha empezado y no ha solicitado |
+| `POST /api/portal/accounts/:ws/traslados/preparar` · `DELETE …` | `{ dominio, empresa? }` → `{ preparado: { dominio, empresa, opciones, segura, caduca, bloqueado, dnsAparte, modo, faltan, desde, com } }` · `{ dominio }` → `{ ok }`. `com`: solo en un .com que se puede trasladar automáticamente. Ver «Traer un dominio» |
+| `POST /api/portal/accounts/:ws/traslados/servidores` | `{ dominio }` → `{ preparado }`. En un .com con `com`: crea su zona, copia sus registros y dice si ya usa los servidores DNS de Nubimio. Se puede repetir (30 por hora). Errores: `409 transfer_too_many`, `502 transfer_dns_failed`, `transfer_unavailable`. Ver «Traer un .com» |
 | `POST /api/portal/accounts/:ws/traslados/codigo` | `{ dominio, codigo }` → `{ traslado }`. Otro código para un traslado con `codigo: 'no_valido'`. Diez al día por cuenta. Exige lo mismo que solicitarlo: cuenta activa, sin deuda y lejos de la caducidad. Errores: `404 transfer_not_found`, `409 transfer_code_sent`, `transfer_code_same` (es el mismo que no se ha aceptado; si se repite, se envía), `transfer_rejected`, `transfer_not_available`, `transfer_expired`, `502 transfer_unavailable` |
-| `POST /api/portal/accounts/:ws/traslados` | `{ dominio, caducaPronto?, codigo?, cuotaCents, titular: true }` → `201 { traslado }`. `caducaPronto`, obligatoria en un .es: si caduca en `margenDias` días (`400 transfer_expiry` sin ella). Se admite aún `caduca` (AAAA-MM-DD), de una web anterior. Cinco al día por cuenta. Ver «Traer un dominio» |
+| `POST /api/portal/accounts/:ws/traslados` | `{ dominio, caducaPronto?, codigo?, cuotaCents, titular: true, guiado? }` → `201 { traslado }`. `guiado: true`: un .com ya preparado, sin el código (ver «Traer un .com»). `caducaPronto`, obligatoria en un .es: si caduca en `margenDias` días (`400 transfer_expiry` sin ella). Se admite aún `caduca` (AAAA-MM-DD), de una web anterior. Cinco al día por cuenta. Ver «Traer un dominio» |
 | `GET /api/portal/accounts/:ws/servicios` | `{ gestion, servicios: [{ id, nombre, proyecto, clase, estado, desde, dominios, ultimaPublicacion, gestionable }] }`, con el estado real del momento |
 | `POST /api/portal/accounts/:ws/servicios/:id/reiniciar` · `GET …/registro` | `{ ok }` · `{ lineas: [{ at, texto }], hayMas }` |
 | `GET`, `POST /api/portal/accounts/:ws/claves-alojamiento` · `POST …/:id/renovar` · `DELETE …/:id` | Claves `skl_`: `{ nombre, reiniciar, dias }` → `{ secreto, clave }`; el secreto, solo en esa respuesta |
@@ -291,10 +292,11 @@ Su alojamiento, sus dominios y sus claves de alojamiento (`routes/portalcontrol.
     un .com lo dice el registro. Un .es que no caduca en ese plazo, con el contrato aceptado y con el DNS fuera de la
     empresa del dominio se pide a Dondominio con el código del cliente, a su nombre y con los
     servidores DNS que ya tiene; al llegar (se comprueba cada 30 minutos) entra en su cuenta con la
-    cuota que aceptó, desde su caducidad. El resto (todos los .com, un .es que caduca pronto, sin
-    contrato o con el DNS en su empresa) va con un presupuesto que se envía al momento y, pagado, el
-    traslado lo hace una persona: Cloudflare no lo permite por su API, y el DNS de la empresa puede
-    dejar de contestar cuando el dominio se va, así que antes hay que copiar sus registros.
+    cuota que aceptó, desde su caducidad. Un .com preparado va
+    con presupuesto y después automáticamente (ver «Traer un .com»). El resto (un .es que caduca pronto, sin
+    contrato o con el DNS en su empresa, y un .com que no se puede preparar) va con un presupuesto que se envía
+    al momento y, pagado, el traslado lo hace una persona: el DNS de la empresa puede dejar de contestar cuando
+    el dominio se va, así que antes hay que copiar sus registros.
   - *Si respondió «No» sin ser así*, no tiene que hacer nada más. Con 30 días o menos, Dondominio lo renueva
     al trasladarlo y lo cobra (`coste_cents`): al llegar, la factura de ese año sale en la siguiente pasada
     (`anio_sub_id`, `borradorRenovacionDominio`) y se le dice en el correo (Legal, 26-12-2026: nunca en la del mes, que
@@ -345,6 +347,38 @@ Su alojamiento, sus dominios y sus claves de alojamiento (`routes/portalcontrol.
     código enviado se compara con una huella que solo está en memoria. Si Dondominio lo
     tiene guardado no se puede saber: con el traslado pendiente, `domain/getauthcode` responde error 300 (26-12-2026). Si Dondominio lo da por cancelado,
     se le dice ese día y puede volver a solicitarlo.
+- **Traer un .com** (`trasladodns.ts` antes de cobrar y `trasladocom.ts` después; Eduardo, 27-12-2026). Cloudflare
+  admite traslados de entrada por su API desde el 30-9-2026 (beta), y solo de un dominio que ya use los servidores
+  DNS de su zona. Nadie paga un traslado que no se puede hacer: todo lo que se puede saber se comprueba antes.
+  - *Lo que dice el registro* (`exigirTrasladable`, al escribir el dominio y otra vez al solicitarlo y con el código):
+    más de 60 días desde su registro o último traslado (`transfer_recent`, con `desde`), sin caducar ni en rescate
+    (`transfer_expired`), a más de 15 días de caducar (`transfer_expiring`), sin retener (`transfer_not_allowed`) y
+    fuera de los 45 días siguientes a renovarse al caducar, en los que perdería ese año (`transfer_renewed`, con
+    `desde`). El cambio de titular reciente no lo publica el registro: lo dice Cloudflare antes de cobrar.
+  - *El DNS* (`POST …/traslados/servidores`). `com` es `{ dnssec, nameServers, copiados, cambio }`. Con DNSSEC
+    (`activo`, o `quitando` mientras se siga viendo) no se le dan los servidores: su dominio dejaría de funcionar al
+    cambiarlos. Sin él, se crea la zona, se copian sus registros y salen los dos `nameServers` y lo `copiados`.
+    `cambio`: `pendiente`, `visto` (ya los ha cambiado y Cloudflare lo comprueba) o `activo`. Hasta que los cambia, la
+    copia se repasa cada día. Si lo deja a medias se le escribe cuando ya puede continuar; sin cambiarlos en 30 días, la
+    zona se retira con un aviso una semana antes. Una zona que alguien usa nunca se elimina. Si la cuenta tiene un alta
+    con ese dominio, comparten zona. Con el DNS aquí, sus registros se administran en «Dominios» (`externo: true`).
+  - *Cuándo lo hace una persona*. `com` es `null` y queda el presupuesto de siempre, sin decir por qué: su empresa no deja
+    cambiar los servidores DNS (Wix, Shopify), el DNS está en otra cuenta de Cloudflare, el dominio consta en otra
+    cuenta de Nubimio, Cloudflare rechaza la zona o el traslado cuesta más que el máximo por dominio (`topeDominioCents`).
+  - *Solicitarlo* (`guiado: true`). Exige el DNS activo (`transfer_dns_pending`), sin DNSSEC (`transfer_dnssec`),
+    desbloqueado (`transfer_locked`) y los datos del titular. Cloudflare confirma sin el código que lo admite y cuánto
+    cuesta; solo entonces sale el presupuesto. Una web que no envía `guiado` sigue con la persona.
+  - *El código* (`POST …/traslados/codigo`), con el presupuesto pagado (`transfer_unpaid`) y autorizado
+    (`transfer_review`). Cloudflare lo comprueba al momento: si no vale (`transfer_code_invalid`) no se solicita nada y
+    puede corregirlo. Una solicitud sin respuesta no se repite: se pregunta por ella, y si a los diez minutos no consta
+    se le solicita el código otra vez. Nunca se guarda, se registra ni se devuelve, tampoco lo que Cloudflare repite de él.
+  - *El seguimiento*. `traslado.com` es `{ paso, rechazado }`: `presupuesto`, `revision` (pagado, por autorizar), `codigo`,
+    `solicitado` o `aceptar` (tiene que confirmarlo en un correo de Cloudflare). `rechazado`: `codigo` o `traslado`; escribe
+    otro sin pagar de nuevo. Se pregunta en cada pasada, y al terminar entra en su cuenta con la cuota desde su nueva
+    caducidad. A los 15 días sin terminar, o si no se puede añadir en un día, se avisa a la administración.
+  - *Autorizarlo*. «Traslado automático de dominios .com» nace apagado: mientras lo esté, cada dominio lo autoriza una
+    persona, como en un .es. Se avisa a la administración al solicitarlo el cliente y otra vez al pagarlo, y queda en
+    «Pendientes». En cualquier punto lo puede terminar una persona: al añadirlo desde la ficha del cliente, se da por hecho.
 - **Llevarse el dominio** (`codigotraslado.ts`). El código se envía por correo a su
   titular y nunca va en la respuesta. No lo retienen una deuda, el fin del contrato ni el
   interruptor. Antes retira DNSSEC. Si el registrador no lo da por su API (los .com de
