@@ -521,7 +521,7 @@ function TrasladosCom() {
     <div className="flex flex-col gap-2 px-4 py-3">
       <span className="min-w-0">
         <span className="block text-sm">Traslados de dominios .com</span>
-        <span className="block text-xs text-subtle">Cierra el que no vaya a continuar: el cliente no podrá solicitarlo con ese presupuesto.</span>
+        <span className="block text-xs text-subtle">Cierra los traslados que no vayan a continuar: el cliente no podrá solicitarlos con ese presupuesto.</span>
       </span>
       {q.data.transfers.map((t) => (
         <div key={`${t.cuenta} ${t.dominio}`} className="flex items-center justify-between gap-3">

@@ -466,7 +466,7 @@ async function avisarServidores(f: FilaDns, s: Servidores): Promise<void> {
     heading: 'Cambia los servidores DNS',
     paragraphs: [
       `DNSSEC ya no aparece en ${f.dominio}. **El siguiente paso para trasladarlo es cambiar sus servidores DNS en ${enEmpresa(f)}.** En tu Área de clientes tienes los dos que debes utilizar y cómo hacerlo.`,
-      'Antes, revisa allí la copia de sus registros: es lo que mantiene en marcha tu web y tu correo.',
+      'Antes, revisa allí la copia de sus registros: de ella depende que tu web y tu correo sigan funcionando.',
     ],
     details: [{ label: 'Dominio', value: f.dominio }],
     action: url ? { label: 'Continuar con el traslado', url } : undefined,
