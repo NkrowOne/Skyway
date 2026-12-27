@@ -156,7 +156,7 @@ export function prepararGestion(ws: WorkspaceRow, tipo: TipoGestion, texto: stri
     const n = cambios?.cambios ?? 0;
     const cuenta =
       extra > 0
-        ? `${extra === 1 ? 'Un cambio supera' : `${extra} cambios superan`} los incluidos este mes: ${extra === 1 ? 'cuesta' : 'cada uno cuesta'} ${euros(extraCents)}, más IVA, y se ${extra === 1 ? 'incluirá' : 'incluirán'} en tu próxima factura.`
+        ? `${extra === 1 ? 'Un cambio supera' : `${extra} cambios superan`} los incluidos este mes: ${extra === 1 ? 'cuesta' : 'cada uno cuesta'} ${euros(extraCents)}, más IVA. Tu próxima factura incluirá ${extra === 1 ? 'el cambio adicional' : 'los cambios adicionales'}.`
         : n > 0
           ? `${n === 1 ? 'Este cambio está incluido' : `Estos ${n} cambios están incluidos`} en tu contrato.`
           : 'Estos cambios están incluidos en tu contrato.';

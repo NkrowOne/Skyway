@@ -168,7 +168,7 @@ describe('lo que se solicita', () => {
     // Lo que diga el bot sobre el precio no vale: lo pone Skyway.
     const treinta = Array.from({ length: 30 }, (_, i) => `Producto ${i + 1}, 5 €`).join('\n');
     const dos = await proponerAccion(wa, 'cambio_tienda', { texto: treinta, aceptado: { extra: 0, extraCents: 0 } });
-    expect(dos.resumen).toMatch(/2 cambios superan los incluidos este mes: cada uno cuesta 5,99\s€, más IVA, y se incluirán en tu próxima factura\./);
+    expect(dos.resumen).toMatch(/2 cambios superan los incluidos este mes: cada uno cuesta 5,99\s€, más IVA\. Tu próxima factura incluirá los cambios adicionales\./);
     // Entre el resumen y el botón se han gastado más: no se cobra otra cosa.
     negocioRun('UPDATE requests SET tienda_cambios = 10 WHERE workspace_id = ?', ws.id);
     const cambiada = await confirmarAccion(dos.id, wa);

@@ -589,7 +589,7 @@ describe('ficha común y acciones', () => {
     });
     expect(a.status, a.raw).toBe(200);
     const hecho = await call('POST', `/api/whatsapp/bot/acciones/${a.json.id}/confirmar`, bot(), mensaje('34600112233', { boton: `acc:${a.json.id}` }));
-    expect(hecho.json.texto).toBe('✅ *Alias creado*\n\n*Alias:* pedidos@ruiz.test\n*Sus mensajes llegarán a:* tienda@ruiz.test');
+    expect(hecho.json.texto).toBe('✅ *Alias creado*\n\n*Alias:* pedidos@ruiz.test\n*Destino de los mensajes:* tienda@ruiz.test');
     expect(escrituras('/api/aliases')[0].body).toEqual({ domainId: 'dom_a', localPart: 'pedidos', destinations: ['tienda@ruiz.test'] });
   });
 
