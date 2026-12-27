@@ -1292,7 +1292,7 @@ export async function confirmarAccion(id: string, waId: string, ahora = Date.now
     const texto =
       err instanceof AltaError || err instanceof CuentaCorreoError || err instanceof WhatsappError || err instanceof QuoteError
         ? err.message
-        : 'No se ha podido completar en este momento. Una persona del equipo lo revisará.';
+        : 'No se ha podido completar en este momento. El personal de Nubimio lo revisará.';
     resultado = { resultado: 'no_disponible', texto };
   }
   negocioRun('UPDATE whatsapp_acciones SET resultado = ? WHERE id = ?', resultado.resultado, a.id);

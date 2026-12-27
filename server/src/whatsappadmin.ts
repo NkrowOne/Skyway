@@ -96,9 +96,9 @@ function resumen(ahora: number): RespuestaAdmin {
 
 function pendientes(): RespuestaAdmin {
   const convs = esperanPersona();
-  if (!convs.length) return { texto: 'No hay conversaciones esperando a una persona.' };
+  if (!convs.length) return { texto: 'No hay conversaciones pendientes de respuesta.' };
   return {
-    texto: [`${cuantas(convs.length, 'conversación espera', 'conversaciones esperan')} a una persona:`, ...lineas(convs.map((c) => `${quienEs(c)}: ${c.motivo ?? 'sin motivo'}`)), '', 'Elige una para leerla y responder.'].join('\n'),
+    texto: [`${cuantas(convs.length, 'conversación pendiente', 'conversaciones pendientes')} de respuesta:`, ...lineas(convs.map((c) => `${quienEs(c)}: ${c.motivo ?? 'sin motivo'}`)), '', 'Elige una para leerla y responder.'].join('\n'),
     filas: convs.slice(0, FILAS).map((c) => ({ id: idConsulta('conversacion', c.id), titulo: c.workspace_id ? (getWorkspace(c.workspace_id)?.name ?? quienEs(c)) : quienEs(c), descripcion: c.motivo ?? undefined })),
   };
 }
