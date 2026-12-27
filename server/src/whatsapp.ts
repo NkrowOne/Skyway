@@ -71,6 +71,7 @@ import { nombreDeNegocio, pideQueNoSeLeEscriba, quienAtiende, retiraElPermiso } 
 import { historialDe, servicioOfrecido } from './whatsappservicios';
 import { purgarPruebas } from './whatsappprueba';
 import { cerrarTramo } from './whatsapptramos';
+import { formaDeBotones, leerForma, textosDeForma, type Forma } from './whatsappforma';
 import { esUsuario, olvidarNombreDeUsuario, olvidarUsuariosSinConversacion, sinTelefono } from './whatsappidentidad';
 import { PLANTILLA_ADMINISTRACION, PLANTILLA_RESPUESTA, vigilarPlantillas } from './whatsappmeta';
 import { patronesUtiles, plantillaDeTexto, plantillaUtil } from './whatsappplantillas';
@@ -445,6 +446,8 @@ export interface MensajeRow {
   texto: string;
   wamid: string | null;
   cita_wamid: string | null;
+  /** Sus botones, su lista o sus tarjetas, en JSON (`whatsappforma.ts`). */
+  forma: string | null;
   created_at: number;
 }
 
@@ -485,10 +488,10 @@ function asegurarConversacion(waId: string, ahora: number, nombrePerfil?: string
   return { conv: conversacionDe(waId)!, nueva: false };
 }
 
-function anotarMensaje(m: Omit<MensajeRow, 'id' | 'created_at'>, ahora: number): boolean {
+function anotarMensaje(m: Omit<MensajeRow, 'id' | 'created_at' | 'forma'> & { forma?: Forma | null }, ahora: number): boolean {
   const n = negocioRun(
-    `INSERT OR IGNORE INTO whatsapp_messages (id, conversation_id, wa_id, direccion, autor, tipo, texto, wamid, cita_wamid, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT OR IGNORE INTO whatsapp_messages (id, conversation_id, wa_id, direccion, autor, tipo, texto, wamid, cita_wamid, forma, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     newId('wam'),
     m.conversation_id,
     m.wa_id,
@@ -498,6 +501,7 @@ function anotarMensaje(m: Omit<MensajeRow, 'id' | 'created_at'>, ahora: number):
     m.texto.slice(0, 4096),
     m.wamid,
     m.cita_wamid,
+    m.forma ? JSON.stringify(textosDeForma(m.forma, retirarDatos)) : null,
     ahora,
   );
   if (n === 1) {
@@ -738,9 +742,9 @@ export function registrarEntrada(e: Entrada, ahora = Date.now()) {
 }
 
 /** Constancia de lo que el bot ha enviado por su cuenta. */
-export function registrarSalidaDelBot(m: { waId: string; wamid?: string; tipo: string; texto: string }, ahora = Date.now()): void {
+export function registrarSalidaDelBot(m: { waId: string; wamid?: string; tipo: string; texto: string; forma?: Forma }, ahora = Date.now()): void {
   const { conv } = asegurarConversacion(m.waId, ahora);
-  anotarMensaje({ conversation_id: conv.id, wa_id: m.waId, direccion: 'out', autor: 'bot', tipo: m.tipo, texto: retirarDatos(m.texto), wamid: m.wamid ?? null, cita_wamid: null }, ahora);
+  anotarMensaje({ conversation_id: conv.id, wa_id: m.waId, direccion: 'out', autor: 'bot', tipo: m.tipo, texto: retirarDatos(m.texto), wamid: m.wamid ?? null, cita_wamid: null, forma: m.forma }, ahora);
 }
 
 /** Lo que espera el aviso de una derivación a su resumen: pasado este tiempo, sale sin él. */
@@ -1683,7 +1687,7 @@ export function marcarSalida(id: string, r: { estado: 'enviado' | 'fallido' | 'i
       if ((numero?.id ?? null) === f.numero_id_envio && (f.tipo !== 'aviso_admin' || esNumeroAdmin(f.wa_id))) {
         const { conv } = asegurarConversacion(f.wa_id, ahora);
         const autor = f.tipo === 'respuesta' ? 'persona' : 'sistema';
-        anotarMensaje({ conversation_id: f.conversation_id && f.tipo === 'respuesta' ? f.conversation_id : conv.id, wa_id: f.wa_id, direccion: 'out', autor, tipo: f.tipo, texto: f.texto, wamid: r.wamid!, cita_wamid: null }, ahora);
+        anotarMensaje({ conversation_id: f.conversation_id && f.tipo === 'respuesta' ? f.conversation_id : conv.id, wa_id: f.wa_id, direccion: 'out', autor, tipo: f.tipo, texto: f.texto, wamid: r.wamid!, cita_wamid: null, forma: formaDeBotones(f.botones) }, ahora);
       }
     });
     if (f.error === SALIDA_INCIERTA) avisarSalidasInciertas();
@@ -1838,7 +1842,7 @@ export function listarConversaciones(filtro: { estado?: string; limite?: number 
 export function mensajesDe(conversacionId: string, limite = 200) {
   return negocioAll<MensajeRow>('SELECT * FROM whatsapp_messages WHERE conversation_id = ? ORDER BY created_at DESC LIMIT ?', conversacionId, limite)
     .reverse()
-    .map((m) => ({ id: m.id, direccion: m.direccion, autor: m.autor, tipo: m.tipo, texto: m.texto, fecha: m.created_at }));
+    .map((m) => ({ id: m.id, direccion: m.direccion, autor: m.autor, tipo: m.tipo, texto: m.texto, forma: leerForma(m.forma), fecha: m.created_at }));
 }
 
 // ---------- topes de IA ----------

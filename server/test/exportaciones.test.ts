@@ -197,6 +197,9 @@ beforeAll(async () => {
   negocioRun(
     "INSERT INTO whatsapp_messages (id, conversation_id, wa_id, direccion, autor, tipo, texto, created_at) VALUES ('wam_1', 'wac_1', '34600000000', 'in', 'cliente', 'text', 'Hola, ¿abrís mañana?', 2)",
   );
+  negocioRun(
+    "INSERT INTO whatsapp_messages (id, conversation_id, wa_id, direccion, autor, tipo, texto, forma, created_at) VALUES ('wam_4', 'wac_1', '34600000000', 'out', 'bot', 'botones', 'Elige', '{\"botones\":[\"Ver los servicios\"]}', 2)",
+  );
   // Una nota de la cuenta y otra de cuando el número era de otra.
   for (const [id, cuenta, texto] of [['wan_1', wsA.id, 'Prefiere las tardes'], ['wan_2', wsB.id, 'NOTA-DE-OTRA-CUENTA']]) {
     negocioRun("INSERT INTO whatsapp_notas (id, conversation_id, workspace_id, texto, autor, created_at) VALUES (?, 'wac_1', ?, ?, 'admin@nubimio.test', 4)", id, cuenta, texto);
@@ -320,6 +323,12 @@ describe('exportación pedida por el propietario', () => {
     for (const secreto of ['NOTA-INTERNA-SECRETA', 'BORRADOR-SECRETO', 'NOTA-DE-SOLICITUD-SECRETA', 'VALOR-DE-VARIABLE-SECRETO', 'dueno@b.test', 'password', '$scrypt']) {
       expect(todo, secreto).not.toContain(secreto);
     }
+  });
+
+  it('whatsapp.json lleva también los botones que acompañaban a un mensaje', () => {
+    const mensajes = JSON.parse(zip.get('whatsapp.json')!.toString()).conversaciones[0].mensajes;
+    expect(mensajes.find((m: Json) => m.tipo === 'botones')).toMatchObject({ texto: 'Elige', forma: { botones: ['Ver los servicios'] } });
+    expect(mensajes[0]).not.toHaveProperty('forma');
   });
 
   it('whatsapp.json no lleva códigos de verificación ni PIN', () => {
