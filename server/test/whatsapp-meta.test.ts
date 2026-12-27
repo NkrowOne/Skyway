@@ -240,7 +240,7 @@ describe('WhatsApp en Meta', () => {
     expect(fetch).not.toHaveBeenCalled();
 
     guardarAjustesWhatsapp(ajustes);
-    guardarEstadoPlantillas({ revisado: 0, utiles: ['nubimio_avisos'], creadas: [] });
+    guardarEstadoPlantillas({ revisado: 0, utiles: ['nubimio_avisos'], creadas: [], fallos: {} });
     meta.plantillas = { respuesta_nubimio: 'APPROVED' };
     await vigilarPlantillas(T);
     expect(creadas()).toEqual(TODAS.slice(1).map((n) => [`${CUENTA}/message_templates`, n]));
@@ -268,6 +268,30 @@ describe('WhatsApp en Meta', () => {
     guardarSecretoWhatsapp('token', 'otro');
     await vigilarPlantillas(T);
     expect(estadoPlantillas().utiles).toEqual(['nubimio_avisos']);
+  });
+
+  it('dice qué plantilla no admite Meta y con qué error; la que se queda sin respuesta se vuelve a crear', async () => {
+    guardarAjustesWhatsapp({ ...leerAjustesWhatsapp(), activo: true });
+    guardarEstadoPlantillas({ revisado: 0, utiles: [], creadas: [], fallos: {} });
+    const [avisos, consulta] = ['nubimio_avisos', 'nubimio_consulta'];
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init: RequestInit = {}) => {
+      const nombre = init.method === 'POST' ? JSON.parse(String(init.body)).name : '';
+      if (nombre === avisos) return new Response(JSON.stringify({ error: { code: 100, message: 'texto de Meta' } }), { status: 400 });
+      if (nombre === consulta) throw new Error('sin red');
+      return fetchMeta(input, init);
+    }));
+    const T = Date.now() + 40 * 24 * 3_600_000;
+    await vigilarPlantillas(T);
+    const detalle = async () => (await call('GET', '/api/whatsapp/meta', sesion())).json.puntos.find((p: { id: string }) => p.id === 'plantilla').detalle;
+    expect(await detalle()).toBe('Falta crear nubimio_avisos (error 100 de Meta), nubimio_consulta.');
+
+    // Comprobar no retrasa la siguiente revisión: la rechazada espera a una persona y la otra se crea.
+    vi.stubGlobal('fetch', vi.fn(fetchMeta));
+    escrituras = [];
+    await vigilarPlantillas(T);
+    expect(escrituras.map((e) => e.cuerpo.name)).toEqual([consulta]);
+    await call('POST', '/api/whatsapp/meta/preparar', sesion());
+    expect(await detalle()).toBe('En revisión por Meta.');
   });
 
   it('dice qué plantilla considera Meta publicidad y si el nombre se ve ya en los chats', async () => {
