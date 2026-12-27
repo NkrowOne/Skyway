@@ -18,7 +18,6 @@
 import dns from 'dns';
 import { contactoDe } from './captacionficha';
 import { ajuste, respuestasCaptacionTick, type UsoLeido } from './captacionrespuestas';
-import { AVISO_PERSONA } from './captacionrebotes';
 import { getCaptacionOportunidad, getSetting, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, setSetting, transaction } from './db';
 import { getServerIp, getServerIpv6 } from './domains';
 import { ENTRE_CORREOS_MS, lunesDe, maximoPorProveedor, sumarDias, topesDe, type Servidor, type Tope } from './enviocomercialtopes';
@@ -187,17 +186,13 @@ const LECTURA_VALE_MS = 10 * MINUTO_MS;
 const BUZONES: Readonly<Record<UsoLeido, string>> = { envio: 'de envío', captacion: 'de respuestas', soporte: 'general', clientes: 'de clientes' };
 
 /**
- * Lo que ha escrito alguien y todavía no ha leído ni la IA ni una persona. En el de soporte también
- * escriben los clientes: lo que se deja a una persona solo cuenta si es de un negocio con propuesta.
+ * Lo recién llegado que la IA todavía no ha leído: puede ser una queja que las reglas no reconocen. Lo que ya
+ * ha leído, o ha dejado para una persona, no detiene a los demás: una respuesta solo detiene los envíos a su
+ * negocio, que además recibe un único correo (Eduardo, 27-12-2026). Tampoco lo que llega al buzón de envío.
+ * Una queja detiene todo por su parada (`vigilarCorreo` y `vigilarEnvio`).
  */
 const mensajesSinLeer = (): number =>
-  negocioGet<{ n: number }>(
-    `SELECT (SELECT count(*) FROM captacion_respuestas WHERE atendida_at IS NULL AND tipo <> 'automatica' AND ia_estado IS NOT 'hecha'
-        AND (uso = 'captacion' OR slug IS NOT NULL OR ia_estado IS NOT 'a_mano'))
-      + (SELECT count(*) FROM alerts WHERE resolved_at IS NULL AND substr(dedupe_key, 1, ?) = ?) AS n`,
-    AVISO_PERSONA.length,
-    AVISO_PERSONA,
-  )!.n;
+  negocioGet<{ n: number }>("SELECT count(*) AS n FROM captacion_respuestas WHERE atendida_at IS NULL AND tipo <> 'automatica' AND (ia_estado IS NULL OR ia_estado = 'error')")!.n;
 
 function motivosComunes(now: number): Motivo[] {
   const motivos: Motivo[] = paradasVivas(now).map((p) => ({ code: 'detenido', texto: QUE_HA_PASADO[p.causa] }));

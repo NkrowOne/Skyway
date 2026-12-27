@@ -77,6 +77,7 @@ async function call(method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, head
 // ---------- el buzón ----------
 
 interface CorreoFalso {
+  nombre?: string;
   id: string;
   buzon: string;
   de: string;
@@ -118,7 +119,7 @@ async function jmapFalso(url: string, init?: RequestInit): Promise<Response> {
       .filter((c) => c.buzon === usuario && pedidos.includes(c.id))
       .map((c) => ({
         id: c.id,
-        from: [{ email: c.de }],
+        from: [{ email: c.de, name: c.nombre }],
         to: (c.para ?? []).map((email) => ({ email })),
         subject: c.asunto,
         receivedAt: new Date(c.at).toISOString(),
@@ -604,6 +605,21 @@ describe('respuestas que no encajan solas', () => {
     expect((await pendientes()).some((x) => x.slug === 'ausente')).toBe(false);
     expect(getCaptacionOportunidad('ausente')!.respondio_at).toBeNull();
   });
+
+  it('un falso banco que pide confirmar datos va a «Spam», sin plazo; una petición de verdad sigue pendiente', async () => {
+    const texto = 'Confirme sus datos o su cuenta quedará restringida. Puede ejercer sus derechos de protección de datos.';
+    const malo = llega({ de: 'lauren@web.sendat.test', nombre: 'CaixaBank', buzon: SOPORTE, asunto: 'Aviso de seguridad', texto, refs: [] });
+    const bueno = llega({ de: 'ana@otra.test', nombre: 'Ana Santander', buzon: SOPORTE, asunto: 'Mis datos', texto: 'Quiero que borréis mis datos personales.', refs: [] });
+    await respuestasCaptacionTick();
+    const fila = (id: string) => negocioAll<Json>('SELECT categoria, atendida_at, ia_motivo, tipo, uso FROM captacion_respuestas WHERE jmap_id = ?', id)[0];
+    const [falso, real] = [fila(malo), fila(bueno)];
+    expect(falso).toMatchObject({ categoria: 'spam', ia_motivo: null });
+    expect(falso.atendida_at).not.toBeNull();
+    expect(real).toMatchObject({ atendida_at: null, ia_motivo: 'datos' });
+    // Fuera, para que no cuenten en el cierre de las propuestas, que se prueba después.
+    jmap.correos = jmap.correos.filter((c) => c.id !== malo && c.id !== bueno);
+    negocioRun('DELETE FROM captacion_respuestas WHERE jmap_id IN (?, ?)', malo, bueno);
+  });
 });
 
 describe('correos automáticos', () => {
@@ -693,6 +709,16 @@ describe('correos automáticos', () => {
     expect(fila(id)).toMatchObject({ tipo: 'automatica', ia_motivo: null, atendida_at: expect.any(Number), enviada_at: null });
     expect(listAlerts({ openOnly: true }).find((a) => a.dedupe_key === 'captacion:automaticos:captacion')?.title).toBe('1 correo automático apartado de Respuestas');
     expect(mw.calls.filter((p) => p.path === '/v1/send')).toHaveLength(antes);
+  });
+});
+
+describe('correos nuestros', () => {
+  it('uno enviado desde una dirección nuestra no queda pendiente, no abre plazo y no pasa por la IA', async () => {
+    llega({ de: SOPORTE, buzon: SOPORTE, asunto: 'Prueba', texto: 'Quiero que borréis mis datos personales.' });
+    await respuestasCaptacionTick();
+    const f = negocioAll<Json>('SELECT tipo, atendida_at, ia_motivo FROM captacion_respuestas ORDER BY rowid DESC LIMIT 1')[0];
+    expect(f).toMatchObject({ tipo: 'automatica', ia_motivo: null });
+    expect(f.atendida_at).not.toBeNull();
   });
 });
 

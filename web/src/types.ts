@@ -1261,6 +1261,8 @@ export interface Alert {
   reintentable?: boolean;
   /** Pantalla del panel donde se arregla; null si es algo del servidor. */
   enlace?: string | null;
+  /** Si se resuelve en el panel de Nubimio, su dirección allí. */
+  enNubimio?: string | null;
   /** El tipo en palabras; null en uno sin nombre. */
   nombre?: string | null;
 }

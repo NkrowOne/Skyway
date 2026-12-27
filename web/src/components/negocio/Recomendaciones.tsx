@@ -94,7 +94,19 @@ export function AjustesRecomendaciones() {
   // Sin el orden de las webs: quitar una y volver a marcarla no es un cambio.
   const comparable = (a: Ajustes) => JSON.stringify({ ...a, productosWeb: [...a.productosWeb].sort() });
   const cambia = !!form && !!guardados && comparable(form) !== comparable(guardados);
-  useGuardarEnBarra({ pendiente: cambia, guardando: guardar.isPending, guardar: () => guardar.mutate(form!), descartar: () => setForm(guardados!) });
+  // Lo mismo que admite el servidor: sin esto solo dice «Revisa los datos enviados.» y no marca el campo.
+  const importeNoVale = (cents: number) => cents < 100 || cents > 100_000;
+  const errInvitado = form && (form.invitadoCents < 0 || form.invitadoCents > 100_000) ? 'Entre 0 y 1000' : null;
+  const errCondiciones = form && !/^\d{1,3}\.\d{1,3}$/.test(form.condiciones.trim()) ? 'La versión tiene el formato 1.0' : null;
+  const errPremios = !!form && form.productosWeb.some((id) => id in form.premios && importeNoVale(form.premios[id]));
+  useGuardarEnBarra({
+    pendiente: cambia,
+    valido: !errInvitado && !errCondiciones && !errPremios,
+    guardando: guardar.isPending,
+    // Un importe que no vale en una web sin marcar no se ve: no se envía.
+    guardar: () => guardar.mutate({ ...form!, premios: Object.fromEntries(Object.entries(form!.premios).filter(([id, c]) => form!.productosWeb.includes(id) || !importeNoVale(c))) }),
+    descartar: () => setForm(guardados!),
+  });
   const lista = q.data?.recomendaciones ?? [];
   // Con lo guardado y no con lo marcado: una casilla no cambia de sitio al pulsarla.
   const { webs, extras } = websDelCatalogo(q.data?.productos ?? [], guardados?.productosWeb ?? []);
@@ -107,9 +119,10 @@ export function AjustesRecomendaciones() {
       {servicios.map(({ servicio, ids }) => {
         const demas = form!.productosWeb.filter((id) => !ids.includes(id));
         const marcado = demas.length < form!.productosWeb.length;
+        const mal = marcado && importeNoVale(Math.round(importeDe(ids) * 100));
         return (
-          <li key={servicio} className="flex min-h-11 items-center justify-between gap-3">
-            <label className="flex min-w-0 items-center gap-2 text-sm text-sub">
+          <li key={servicio} className="flex min-h-11 flex-wrap items-center justify-between gap-x-3">
+            <label className="flex min-w-0 flex-1 items-center gap-2 text-sm text-sub">
               <input type="checkbox" checked={marcado} onChange={(e) => setForm({ ...form!, productosWeb: e.target.checked ? [...demas, ...ids] : demas })} />
               <span className="min-w-0 break-words">{servicio}</span>
             </label>
@@ -122,11 +135,17 @@ export function AjustesRecomendaciones() {
                   max={1000}
                   step="0.01"
                   aria-label={`Importe para quien invita con ${servicio}, en euros sin IVA`}
+                  aria-invalid={mal}
                   value={importeDe(ids)}
                   onChange={(e) => ponerImporte(ids, e.target.value)}
                 />
                 <span className="w-8 text-xs text-subtle">€</span>
               </span>
+            )}
+            {mal && (
+              <p role="alert" className="w-full pb-1 text-right text-xs text-err">
+                Entre 1 y 1000
+              </p>
             )}
           </li>
         );
@@ -155,7 +174,7 @@ export function AjustesRecomendaciones() {
           <Fila titulo="Programa activo" ayuda="Publica las condiciones en la web y muestra el enlace a los clientes que pueden participar. Al desactivarlo, el saldo concedido se conserva.">
             <Toggle checked={form.activo} onChange={(activo) => setForm({ ...form, activo })} label="Programa de invitaciones activo" />
           </Fila>
-          <Fila titulo="Descuento para el invitado" ayuda={form.desde ? 'En su primer pago, sin IVA. Cambiarlo exige una versión nueva de las condiciones.' : 'En su primer pago, sin IVA. Con 0 no hay descuento.'}>
+          <Fila titulo="Descuento para el invitado" error={errInvitado} ayuda={form.desde ? 'En su primer pago, sin IVA. Cambiarlo exige una versión nueva de las condiciones.' : 'En su primer pago, sin IVA. Con 0 no hay descuento.'}>
             <input
               className="input tnum w-20 text-right"
               type="number"
@@ -163,13 +182,14 @@ export function AjustesRecomendaciones() {
               max={1000}
               step="0.01"
               aria-label="Descuento del negocio invitado, en euros sin IVA"
+              aria-invalid={!!errInvitado}
               value={form.invitadoCents / 100}
               onChange={(e) => setForm({ ...form, invitadoCents: Math.round(Number(e.target.value) * 100) })}
             />
             <span className="w-8 text-xs text-subtle">€</span>
           </Fila>
-          <Fila titulo="Versión de las condiciones" ayuda={form.desde ? `Vigentes desde el ${fecha(form.desde)}.` : 'La fecha es la de la primera activación.'}>
-            <input className="input w-20 text-right" aria-label="Versión de las condiciones" value={form.condiciones} onChange={(e) => setForm({ ...form, condiciones: e.target.value })} />
+          <Fila titulo="Versión de las condiciones" error={errCondiciones} ayuda={form.desde ? `Vigentes desde el ${fecha(form.desde)}.` : 'La fecha es la de la primera activación.'}>
+            <input className="input w-20 text-right" aria-label="Versión de las condiciones" aria-invalid={!!errCondiciones} value={form.condiciones} onChange={(e) => setForm({ ...form, condiciones: e.target.value })} />
             <span className="w-8" />
           </Fila>
           <fieldset className="px-4 py-3">
@@ -205,7 +225,7 @@ export function AjustesRecomendaciones() {
                   )}
                 </p>
                 <p className="text-xs text-subtle">
-                  {fecha(r.creadaEn)} · {fmtMoney(r.descuentoCents)}
+                  {fecha(r.creadaEn)} · {r.estado === 'indicada' ? 'hasta ' : ''}{fmtMoney(r.descuentoCents)}
                   {r.gastadoCents > 0 && r.estado === 'concedida' ? `, gastados ${fmtMoney(r.gastadoCents)}` : ''}
                   {r.motivo ? ` · ${r.motivo}` : ''}
                 </p>

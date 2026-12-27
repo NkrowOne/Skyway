@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   ChevronRight,
   Download,
+  Eye,
   ExternalLink,
   File as FileIcon,
   FileCode2,
@@ -37,6 +38,8 @@ import AccesoWeb from '../web-estatica/AccesoWeb';
 import OpcionesWeb from '../web-estatica/OpcionesWeb';
 import ZonaSubida from '../web-estatica/ZonaSubida';
 import { Button, ConfirmModal, EmptyState, ErrorState, Field, Modal, Skeleton, useToast } from '../ui';
+import { VisorImagenes } from '../VisorImagenes';
+import { pareceImagen } from '../../visor';
 
 interface Fila {
   name: string;
@@ -139,6 +142,7 @@ export default function SiteTab({
   const toast = useToast();
   const queryClient = useQueryClient();
   const [dir, setDir] = useState('');
+  const [viendo, setViendo] = useState<number | null>(null);
   const [subida, setSubida] = useState<ProgresoSubida | null>(null);
   const [subiendoZip, setSubiendoZip] = useState(false);
   const [zipPendiente, setZipPendiente] = useState<File | null>(null);
@@ -173,6 +177,9 @@ export default function SiteTab({
   }, [site, dir]);
 
   const filas = useMemo(() => (site ? filasDe(site, dir) : []), [site, dir]);
+  const imagenes = filas
+    .filter((f) => !f.dir && pareceImagen(f.name))
+    .map((f) => ({ nombre: f.name, bytes: f.size, url: `/api/services/${serviceId}/site/file?path=${encodeURIComponent(f.path)}` }));
 
   const publicar = useMutation({
     mutationFn: () => api.post<{ deployment: Deployment | null }>(`/services/${serviceId}/site/publish`),
@@ -451,10 +458,11 @@ export default function SiteTab({
                 return (
                   <div
                     key={fila.path}
-                    className="group flex items-center gap-2 border-b border-line/60 px-3 py-2 text-xs last:border-b-0 hover:bg-surface2"
+                    // En el móvil, el nombre va en su línea: con los botones al lado no le queda sitio.
+                    className="group flex items-center gap-2 border-b border-line/60 px-3 py-2 text-xs last:border-b-0 hover:bg-surface2 max-sm:flex-wrap"
                   >
                     {fila.dir ? (
-                      <button onClick={() => setDir(fila.path)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
+                      <button onClick={() => setDir(fila.path)} className="flex min-w-0 flex-1 items-center gap-2 text-left max-sm:basis-full">
                         <Folder size={14} className="shrink-0 text-acc-soft" aria-hidden />
                         <span className="truncate font-mono text-sub group-hover:text-txt">{fila.name}</span>
                         <span className="shrink-0 text-micro text-subtle">
@@ -462,7 +470,7 @@ export default function SiteTab({
                         </span>
                       </button>
                     ) : (
-                      <div className="flex min-w-0 flex-1 items-center gap-2">
+                      <div className="flex min-w-0 flex-1 items-center gap-2 max-sm:basis-full">
                         {/\.html?$/i.test(fila.name) ? (
                           <FileCode2 size={14} className="shrink-0 text-subtle" aria-hidden />
                         ) : (
@@ -474,8 +482,8 @@ export default function SiteTab({
                         )}
                       </div>
                     )}
-                    <span className="tnum w-16 shrink-0 text-right text-micro text-subtle">{fmtBytes(fila.size)}</span>
-                    <div className="flex shrink-0 items-center gap-0.5 max-sm:gap-1">
+                    <span className="tnum w-16 shrink-0 text-right text-micro text-subtle max-sm:w-auto max-sm:pl-[1.375rem]">{fmtBytes(fila.size)}</span>
+                    <div className="flex shrink-0 items-center gap-0.5 max-sm:ml-auto max-sm:gap-1">
                       {!fila.dir && domain && site.published && (
                         <a
                           href={urlPublica(domain, fila.path)}
@@ -497,6 +505,16 @@ export default function SiteTab({
                           aria-label={`Editar ${fila.name}`}
                         >
                           {abriendo === fila.path ? <Loader2 size={13} className="animate-spin" /> : <SquarePen size={13} />}
+                        </button>
+                      )}
+                      {!fila.dir && pareceImagen(fila.name) && (
+                        <button
+                          onClick={() => setViendo(imagenes.findIndex((i) => i.nombre === fila.name))}
+                          className="rounded-md p-1 text-subtle transition-colors hover:bg-bg hover:text-txt max-sm:p-2.5"
+                          title="Ver"
+                          aria-label={`Ver ${fila.name}`}
+                        >
+                          <Eye size={13} />
                         </button>
                       )}
                       {!fila.dir && (
@@ -572,6 +590,8 @@ export default function SiteTab({
       <Plegable titulo="Acceso con credenciales" resumen={site.access ? `Usuario: ${site.access.username}` : 'Sin credenciales'}>
         <AccesoWeb serviceId={serviceId} site={site} onChanged={refrescar} />
       </Plegable>
+
+      {viendo !== null && <VisorImagenes imagenes={imagenes} indice={viendo} onIndice={setViendo} onClose={() => setViendo(null)} />}
 
       {/* ZIP: añadir o sustituir. No es un ConfirmModal porque son dos acciones, no una confirmación. */}
       <Modal open={!!zipPendiente} onClose={() => setZipPendiente(null)} title="Subir un ZIP">

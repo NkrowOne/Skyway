@@ -24,11 +24,12 @@ import { closeDb, createUser, createWorkspaceRow, deleteWorkspace, initDb, inser
 import { RUTAS_GESTION } from '../src/gestionauth';
 import type { WorkspaceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
-import { cambiarAvisos, cerrarConversacion, derivar, marcarSalida, purgarWhatsapp, quitarNumero, registrarEntrada, registrarIntento, responderACliente, tomarSalida, verificarNumero } from '../src/whatsapp';
+import { ESPERA_RESUMEN_MS, cambiarAvisos, cerrarConversacion, derivar, getConversacion, marcarSalida, purgarWhatsapp, quitarNumero, registrarEntrada, registrarIntento, responderACliente, tomarSalida, verificarNumero } from '../src/whatsapp';
 import { guardarAjustesWhatsapp, leerAjustesWhatsapp, encolarSalida } from '../src/whatsappavisos';
 import { bandejaTick, cambiarEstado, detalleBandeja, escribirPrimero, horaDelRecordatorio, listaBandeja, mantenerAbierta } from '../src/whatsappbandeja';
 import { AJUSTES_BANDEJA_POR_DEFECTO, guardarAjustesBandeja } from '../src/whatsappbandejaajustes';
-import { bandejaWhatsappTick } from '../src/whatsappresumen';
+import { bandejaWhatsappTick, resumirParaAviso } from '../src/whatsappresumen';
+import { historialDe } from '../src/whatsappservicios';
 import { plantillasAprobadas } from './plantillaswhatsapp';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
@@ -121,6 +122,34 @@ describe('montones', () => {
     expect(vista(id, T0 + 5 * HORA).monton).toBe('resueltas');
   });
 
+  it('si vuelve al asistente sin que nadie responda, sigue por responder hasta que la atienda una persona', () => {
+    const id = escribe('34600000001', 'Tengo una enfermedad y quiero contaros mi caso', T0);
+    derivar('34600000001', 'Consulta que requiere la respuesta de una persona', T0 + 1);
+    escribe('34600000001', 'Hola', T0 + 25 * HORA);
+    // La contesta el asistente, y lo reservado ya no está entre lo que lee la IA.
+    expect(getConversacion(id)!.estado).toBe('bot');
+    expect(JSON.stringify(historialDe('34600000001', '', T0 + 25 * HORA))).not.toContain('enfermedad');
+    const fila = vista(id, T0 + 25 * HORA);
+    expect([fila.monton, fila.motivo, fila.esperaDesde]).toEqual(['por_responder', 'Consulta que requiere la respuesta de una persona', T0 + 1]);
+    const { recuento } = listaBandeja({}, T0 + 25 * HORA);
+    expect([recuento.por_responder, recuento.asistente]).toEqual([1, 0]);
+    expect(listaBandeja({ monton: 'asistente' }).conversaciones).toHaveLength(0);
+    expect(listaBandeja({ monton: 'por_responder' }).conversaciones.map((c) => c.id)).toEqual([id]);
+    // Sin una respuesta del equipo no hay recordatorio ni cierre.
+    expect(bandejaTick(T0 + 90 * HORA)).toEqual({ recordadas: 0, cerradas: 0 });
+    responderACliente(id, 'Hola, ya lo miramos.', T0 + 26 * HORA);
+    expect(vista(id, T0 + 26 * HORA).monton).toBe('en_espera');
+    escribe('34600000001', 'Gracias', T0 + 90 * HORA);
+    expect(vista(id, T0 + 90 * HORA).monton).toBe('asistente');
+    // Devuelta por una persona o resuelta, deja de esperar.
+    derivar('34600000001', 'Otra', T0 + 91 * HORA);
+    escribe('34600000001', 'Hola', T0 + 117 * HORA);
+    expect(vista(id, T0 + 117 * HORA).monton).toBe('por_responder');
+    cambiarEstado(id, 'resuelta', T0 + 118 * HORA);
+    escribe('34600000001', 'Hola', T0 + 119 * HORA);
+    expect(vista(id, T0 + 119 * HORA).monton).toBe('asistente');
+  });
+
   it('una respuesta que Meta rechaza vuelve a «por responder» y se ve que no ha salido', () => {
     const id = escribe('34600000001', 'Hola', T0);
     derivar('34600000001', 'Pide una persona', T0 + 1);
@@ -132,6 +161,14 @@ describe('montones', () => {
     const d = detalleBandeja(id, T0 + 4 * HORA);
     expect(d.conversacion.monton).toBe('por_responder');
     expect(d.envios).toMatchObject([{ tipo: 'respuesta', estado: 'no_enviado' }]);
+  });
+
+  it('en la lista se lee lo último que se han dicho, no lo que anota Skyway', () => {
+    const id = escribe('34600000177', 'Quiero cambiar el teléfono de mi web', T0);
+    derivar('34600000177', 'El cliente ha pedido hablar con una persona', T0 + 1000);
+    expect(negocioAll("SELECT id FROM whatsapp_messages WHERE conversation_id = ? AND autor = 'sistema'", id).length).toBeGreaterThan(0);
+    const fila = listaBandeja({ monton: 'por_responder' }, T0 + 2000).conversaciones.find((c) => c.id === id);
+    expect(fila).toMatchObject({ ultimoTexto: 'Quiero cambiar el teléfono de mi web', ultimoAutor: 'cliente' });
   });
 
   it('ordena por prioridad y por quien más espera, cuenta cada montón y busca en todos', () => {
@@ -166,6 +203,8 @@ describe('recordatorio y cierre automáticos', () => {
     expect(salen).toHaveLength(1);
     expect(salen[0].texto).toMatch(/^Hola, Ana\. ¿Necesitas ayuda con algo más/);
     expect(salen[0].plantilla).toBeUndefined();
+    // El recordatorio sí es lo último que ha recibido el cliente.
+    expect(vista(id, T0 + 23 * HORA)).toMatchObject({ ultimoAutor: 'sistema', ultimoTexto: expect.stringContaining('¿Necesitas ayuda con algo más') });
     expect(vista(id, T0 + 23 * HORA)).toMatchObject({ monton: 'en_espera', recordatorioEnviado: T0 + 22 * HORA, recordatorioPrevisto: null, cierrePrevisto: T0 + 49 * HORA });
     expect(bandejaTick(T0 + 48 * HORA).cerradas).toBe(0);
     expect(bandejaTick(T0 + 49 * HORA).cerradas).toBe(1);
@@ -411,6 +450,7 @@ describe('escribir primero', () => {
     // Lo que se guarda y se ve en la bandeja es lo que le llega. Nunca su código: basta para vincularse con el teléfono de la ficha.
     expect(m.texto).toBe('Cuenta de Panadería 002 en Nubimio: hemos revisado la consulta que enviaste. Responde a este mensaje y te indicaremos el resultado.');
     expect(JSON.stringify(m)).not.toMatch(/NB-/);
+    expect(vista(id, T0 + 2)).toMatchObject({ ultimoAutor: 'persona' });
     escribe('34600000002', 'Dime', T0 + 30 * HORA);
     expect(vista(id, T0 + 30 * HORA).monton).toBe('por_responder');
   });
@@ -532,6 +572,93 @@ describe('resumen con IA', () => {
     for (const min of [5, 6, 7]) await bandejaWhatsappTick(T0 + min * 60_000);
     ia.respuesta = antes;
     expect(ia.preguntas).toHaveLength(1);
+  });
+
+  describe('el aviso a la administración lleva el resumen', () => {
+    const avisoDe = () => negocioGet<{ texto: string; botones: string; no_antes_de: number }>("SELECT texto, botones, no_antes_de FROM whatsapp_salida WHERE tipo = 'aviso_admin' ORDER BY rowid DESC LIMIT 1")!;
+    const pasa = (w: string, texto: string) => {
+      escribe(w, texto, T0);
+      return derivar(w, 'El asistente no ha podido resolver su consulta', T0 + 1, true);
+    };
+
+    it('espera unos segundos, dice quién es, por qué y qué necesita, y no se resume dos veces', async () => {
+      vi.useFakeTimers({ now: T0 + 1, toFake: ['Date'] });
+      const espera = pasa('34600000001', 'Quiero que la web diga que abrimos los sábados')!;
+      // En la cola desde el principio: si Skyway se apaga ahora, sale con los últimos mensajes.
+      expect(avisoDe().no_antes_de).toBe(T0 + 1 + ESPERA_RESUMEN_MS);
+      expect(avisoDe().texto).toContain('«Quiero que la web diga que abrimos los sábados»');
+      await resumirParaAviso(espera, T0 + 5000);
+      expect(avisoDe().no_antes_de).toBe(T0 + 1);
+      vi.useRealTimers();
+      expect(avisoDe().texto).toBe(`*${ws.name}* (${ws.client_code}) espera tu respuesta.\n\nMotivo: El asistente no ha podido resolver su consulta.\n\n*Resumen:* Pide cambiar el horario de su web.\n\nResponde citando este mensaje.`);
+      expect(JSON.parse(avisoDe().botones).map((b: { titulo: string }) => b.titulo)).toEqual(['Ver la conversación', 'Volver al asistente']);
+      await bandejaWhatsappTick(T0 + 5 * 60_000);
+      expect(ia.preguntas).toHaveLength(1);
+    });
+
+    it('si la IA falla o el ajuste está desactivado, sale con sus últimos mensajes', async () => {
+      const antes = ia.respuesta;
+      ia.respuesta = new Error('caída');
+      await resumirParaAviso(pasa('34600000001', 'No llegan los correos')!, T0 + 5000);
+      ia.respuesta = antes;
+      expect(avisoDe().texto).toContain('*Sus últimos mensajes:*\n«No llegan los correos»');
+      guardarAjustesBandeja({ resumenAutomatico: false });
+      cliente('34600000002');
+      await resumirParaAviso(pasa('34600000002', 'Otra consulta')!, T0 + 5000);
+      expect(avisoDe().texto).toContain('«Otra consulta»');
+      expect(ia.preguntas).toHaveLength(1);
+    });
+
+    it('lo reservado no lleva ni resumen ni texto, y quien no tiene cuenta no pasa por la IA', async () => {
+      await resumirParaAviso(pasa('34600000001', 'Quiero que borréis mis datos personales')!, T0 + 5000);
+      expect(avisoDe().texto).toContain('Consulta reservada, sin resumen');
+      expect(avisoDe().texto).not.toContain('borréis');
+      expect(pasa('34600000008', '¿Cuánto cuesta una web para una clínica dental?')).toBeNull();
+      expect(avisoDe().texto).toContain('¿Cuánto cuesta una web');
+      expect(ia.preguntas).toHaveLength(0);
+    });
+
+    it('si algún mensaje nombra una contraseña, ni se cita ni se resume; un código suelto se oculta', async () => {
+      escribe('34600000001', `${'No entro en el correo. '.repeat(30)}La contraseña es esta`, T0 - 2000);
+      await resumirParaAviso(pasa('34600000001', 'girasol')!, T0 + 5000);
+      expect(avisoDe().texto).toContain('Consulta reservada, sin resumen');
+      expect(avisoDe().texto).not.toMatch(/girasol|No entro/);
+      expect(ia.preguntas).toHaveLength(0);
+      cliente('34600000002');
+      escribe('34600000002', 'El código de verificación no llega', T0 - 2000);
+      await resumirParaAviso(pasa('34600000002', 'Me sale 482913')!, T0 + 5000);
+      expect(JSON.stringify(ia.preguntas)).toContain('no llega');
+      expect(JSON.stringify(ia.preguntas)).not.toContain('482913');
+    });
+
+    it('«hablar con una persona» no es un rechazo de la IA; quien la rechaza sale con sus mensajes y sin resumen', async () => {
+      escribe('34600000001', 'La web no muestra el *horario* de\n«verano»', T0 - 2000);
+      const espera = pasa('34600000001', 'Quiero hablar con una persona')!;
+      expect(avisoDe().texto).toContain('«La web no muestra el horario de · verano»\n«Quiero hablar con una persona»');
+      await resumirParaAviso(espera, T0 + 5000);
+      expect(avisoDe().texto).toContain('*Resumen:*');
+      cliente('34600000002');
+      escribe('34600000002', 'La web no carga', T0 - 2000);
+      await resumirParaAviso(pasa('34600000002', 'No quiero hablar con un bot, quiero hablar con una persona')!, T0 + 5000);
+      expect(avisoDe().texto).toContain('«La web no carga»');
+      expect(avisoDe().texto).not.toContain('*Resumen:*');
+      expect(ia.preguntas).toHaveLength(1);
+    });
+
+    it('una reclamación sin resolver sigue siendo reservada aunque ya no esté entre los mensajes', () => {
+      escribe('34600000001', 'Voy a poner una reclamación', T0 - 3 * DIA);
+      pasa('34600000001', '¿Hay novedades?');
+      expect(avisoDe().texto).toContain('Consulta reservada, sin resumen');
+    });
+
+    it('si el número cambia de cuenta mientras se resume, el resumen no sale', async () => {
+      const espera = pasa('34600000001', 'Mi web no carga')!;
+      const otra = createWorkspaceRow('Otra cuenta');
+      const enCurso = resumirParaAviso(espera, T0 + 5000);
+      negocioRun('UPDATE whatsapp_conversations SET workspace_id = ? WHERE id = ?', otra.id, espera.conversationId);
+      await enCurso;
+      expect(avisoDe().texto).not.toContain('*Resumen:*');
+    });
   });
 
   it('una respuesta fuera del esquema se descarta', async () => {

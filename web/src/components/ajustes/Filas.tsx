@@ -6,7 +6,7 @@ import { cx } from '../../utils';
 export function Grupo({ titulo, children }: { titulo: string; children: React.ReactNode }) {
   return (
     <div role="group" aria-label={titulo} className="border-t border-line first:border-t-0">
-      <h3 className="px-4 pb-0.5 pt-3.5 text-xs font-semibold text-acc-soft">{titulo}</h3>
+      <h3 className="px-4 pb-0.5 pt-3.5 text-xs font-semibold text-subtle">{titulo}</h3>
       <div className="divide-y divide-line">{children}</div>
     </div>
   );

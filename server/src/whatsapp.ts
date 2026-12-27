@@ -64,7 +64,7 @@ import { accountCurrency } from './routes/launch';
 import { serviciosDeProyectos } from './routes/portal';
 import { InvoiceRow, WorkspaceRow } from './types';
 import { RETENCION_SIN_CUENTA_MS, TEXTO_HECHA, avisarAlTitular, prepararGestion, registrarGestion } from './whatsappgestiones';
-import { DATO_RETIRADO, admiteBuzones, motivoReservado, retirarDatos } from './whatsappprivacidad';
+import { DATO_RETIRADO, admiteBuzones, motivoReservado, nombraClave, retirarDatos, sinAccesos } from './whatsappprivacidad';
 import { nombreDeNegocio, pideQueNoSeLeEscriba, quienAtiende, retiraElPermiso } from './whatsappnegocios';
 import { historialDe, servicioOfrecido } from './whatsappservicios';
 import { purgarPruebas } from './whatsappprueba';
@@ -76,6 +76,7 @@ import { id as newId, verifyPassword } from './util';
 import {
   Boton,
   avisarAdminWhatsapp,
+  encolarAvisoAdmin,
   encolarSalida,
   leerAjustesWhatsapp,
   normalizarTelefono,
@@ -423,9 +424,14 @@ export interface ConversacionRow {
   baja_at: number | null;
   /** Una reclamación o una petición sobre sus datos, hasta que una persona la resuelve. */
   prioritaria_at: number | null;
+  /** Volvió al asistente sin que nadie respondiera: la contesta él, pero sigue pendiente para una persona (Legal, 27-12-2026). */
+  sin_atender: number | null;
   created_at: number;
   updated_at: number;
 }
+
+/** Las que esperan a una persona, también si mientras tanto las contesta el asistente. */
+export const ESPERA_PERSONA = "(estado = 'persona' OR (estado = 'bot' AND sin_atender IS NOT NULL))";
 
 export interface MensajeRow {
   id: string;
@@ -534,7 +540,7 @@ export function textoSinPin(waId: string, texto: string): string {
 }
 
 /** Sin mensajes de nadie durante este tiempo, la conversación derivada vuelve al asistente: antes, si nadie la ha atendido. */
-const VUELTA_SIN_ATENDER_MS = 12 * HORA;
+const VUELTA_SIN_ATENDER_MS = 24 * HORA;
 const VUELTA_ATENDIDA_MS = 48 * HORA;
 /** Desde aquí, a quien sigue escribiendo sin respuesta se le dice que está pendiente. */
 const PENDIENTE_MS = 30 * 60_000;
@@ -606,20 +612,21 @@ export const botonVolver = (conv: ConversacionRow): Boton => ({ id: `cerrar:${co
  * Aviso a la administración sobre una conversación, con freno por hora. De noche
  * solo suena por un cliente; lo demás espera al final del horario de silencio.
  */
-function avisarConversacion(conv: ConversacionRow, tipo: 'derivada' | 'mensaje', texto: string, ahora: number, conRespuesta = true): void {
+function avisarConversacion(conv: ConversacionRow, tipo: 'derivada' | 'mensaje', texto: string, ahora: number, conRespuesta = true, extra: { botones?: Boton[]; noAntesDe?: number } = {}): string | null {
   const cliente = !!cuentaDeNumero(conv.wa_id);
   const tope = tipo === 'derivada' ? AVISOS_DERIVADA_HORA : AVISOS_MENSAJE_HORA;
   const intento = `aviso_${tipo}`;
   const enviados = contarIntentos(intento, conv.id, ahora - HORA);
-  if (enviados >= tope || (!cliente && contarIntentos('aviso_sin_cuenta', 'todos', ahora - HORA) >= AVISOS_SIN_CUENTA_HORA)) return;
+  if (enviados >= tope || (!cliente && contarIntentos('aviso_sin_cuenta', 'todos', ahora - HORA) >= AVISOS_SIN_CUENTA_HORA)) return null;
   registrarIntento(intento, conv.id, ahora);
   if (!cliente) registrarIntento('aviso_sin_cuenta', 'todos', ahora);
   const ultimo = tipo === 'mensaje' && enviados + 1 === tope ? 'Durante la próxima hora, sus mensajes solo se mostrarán en la bandeja de Skyway.\n\n' : '';
-  avisarAdminWhatsapp({
+  return encolarAvisoAdmin({
     urgente: cliente,
     conversationId: conv.id,
     texto: `${texto}\n\n${ultimo}${conRespuesta ? CITAR : ''}`.trim(),
-    botones: conRespuesta ? [botonVolver(conv)] : undefined,
+    botones: conRespuesta ? [...(extra.botones ?? []), botonVolver(conv)] : undefined,
+    noAntesDe: extra.noAntesDe,
   });
 }
 
@@ -644,7 +651,7 @@ function atenderSinCuenta(conv: ConversacionRow, e: Entrada, texto: string, prim
     if (conv.estado === 'persona') {
       avisarConversacion(getConversacion(conv.id)!, 'mensaje', `${quienEs(getConversacion(conv.id)!)} ha solicitado que no se le escriba: «${texto.slice(0, 200)}». No le respondas.`, ahora, false);
     }
-    negocioRun("UPDATE whatsapp_conversations SET estado = 'cerrada', persona_fija = 1, motivo = NULL, updated_at = ? WHERE id = ?", ahora, conv.id);
+    negocioRun("UPDATE whatsapp_conversations SET estado = 'cerrada', persona_fija = 1, motivo = NULL, sin_atender = NULL, updated_at = ? WHERE id = ?", ahora, conv.id);
     return true;
   }
   if (conv.estado === 'persona') {
@@ -701,7 +708,8 @@ export function registrarEntrada(e: Entrada, ahora = Date.now()) {
       const plazo = bandeja.cierreAutomatico ? Math.max(VUELTA_ATENDIDA_MS, bandeja.cierreHoras * HORA) : VUELTA_ATENDIDA_MS;
       if (ahora - ultimaActividad(conv) >= (atendida ? plazo : VUELTA_SIN_ATENDER_MS)) {
         cerrarConversacion(conv.id, 'bot', ahora);
-        anotarSistema(conv, atendida ? `Vuelve al asistente tras ${plazo / HORA} horas sin mensajes.` : 'Vuelve al asistente: en 12 horas no ha respondido ninguna persona.', ahora);
+        if (!atendida) negocioRun('UPDATE whatsapp_conversations SET sin_atender = 1, motivo = ? WHERE id = ?', conv.motivo, conv.id);
+        anotarSistema(conv, atendida ? `Vuelve al asistente tras ${plazo / HORA} horas sin mensajes.` : `Conversación devuelta al asistente: ninguna persona ha respondido en ${VUELTA_SIN_ATENDER_MS / HORA} horas.`, ahora);
         if (!atendida) avisarAdminWhatsapp({ conversationId: conv.id, texto: `La conversación de ${quienEs(conv)} ha vuelto al asistente sin que ninguna persona haya respondido.\n\n${CITAR}` });
       }
     }
@@ -733,13 +741,63 @@ export function registrarSalidaDelBot(m: { waId: string; wamid?: string; tipo: s
   anotarMensaje({ conversation_id: conv.id, wa_id: m.waId, direccion: 'out', autor: 'bot', tipo: m.tipo, texto: retirarDatos(m.texto), wamid: m.wamid ?? null, cita_wamid: null }, ahora);
 }
 
-/** El cliente pide una persona: la conversación pasa a `persona` y se avisa a Eduardo. */
-export function derivar(waId: string, motivoRecibido: string, ahora = Date.now()): void {
-  const motivo = retirarDatos(motivoRecibido);
-  const { conv } = asegurarConversacion(waId, ahora);
-  negocioRun("UPDATE whatsapp_conversations SET estado = 'persona', motivo = ?, derivada_at = ?, updated_at = ? WHERE id = ?", motivo.slice(0, 500), ahora, ahora, conv.id);
-  anotarSistema(conv, `Derivada a una persona: ${motivo.slice(0, 500)}`, ahora);
-  avisarConversacion(conv, 'derivada', `${conv.workspace_id ? 'Cliente ' : ''}${quienEs(conv)} pide hablar con una persona: ${motivo.slice(0, 500)}`, ahora);
+/** Lo que espera el aviso de una derivación a su resumen: pasado este tiempo, sale sin él. */
+export const ESPERA_RESUMEN_MS = 45_000;
+/** Sin resumen, quien atiende recibe los últimos mensajes. */
+const ULTIMOS_EN_AVISO = 3;
+const MAX_ULTIMO = 300;
+/** Un mensaje con botones admite 1.024 caracteres. */
+const MAX_AVISO_DERIVADA = 950;
+
+/** El aviso de una derivación que espera el resumen de la conversación (`whatsappresumen.ts`). */
+export interface AvisoEnEspera {
+  avisoId: string;
+  conversationId: string;
+  motivo: string;
+}
+
+/**
+ * Lo que recibe quien atiende: quién es, por qué le llega y qué necesita. Sin
+ * resumen, lo último que ha escrito; de lo reservado o de una contraseña, solo que lo
+ * es. A quien no quiere una IA lo lee una persona: sus mensajes sí van.
+ */
+export function textoDerivada(conv: ConversacionRow, motivo: string, resumen: string | null, ahora = Date.now()): string {
+  const ws = cuentaDeNumero(conv.wa_id) ?? undefined;
+  const quien = ws ? `*${ws.name}* (${ws.client_code ?? 'sin código'})` : `*${quienEs(conv)}*`;
+  const partes = [`${quien} espera tu respuesta.`, `Motivo: ${motivo.replace(/[.\s]+$/, '')}.`];
+  if (resumen) partes.push(`*Resumen:* ${resumen}`);
+  else {
+    const historial = historialDe(conv.wa_id, '', ahora, true);
+    const textos = historial.map((m) => m.texto);
+    const reservado = (t: string, i: number) => historial[i].escrito && ![null, 'ia'].includes(motivoReservado(t, ws));
+    // En una línea y sin los signos del aviso: lo que escribe el cliente no puede parecer nuestro.
+    const escritos = sinAccesos(textos).filter((_, i) => historial[i].escrito).map((t) => enUnaLinea(t.replace(/[*«»]/g, ''))).filter(Boolean);
+    if (conv.prioritaria_at !== null || nombraClave(textos) || textos.some(reservado)) partes.push('Consulta reservada, sin resumen. Revísala en la conversación.');
+    else if (escritos.length) partes.push(['*Sus últimos mensajes:*', ...escritos.slice(-ULTIMOS_EN_AVISO).map((t) => `«${t.length > MAX_ULTIMO ? `${t.slice(0, MAX_ULTIMO - 1)}…` : t}»`)].join('\n'));
+  }
+  return partes.join('\n\n').slice(0, MAX_AVISO_DERIVADA);
+}
+
+/** Abre la conversación en el chat de la administración: la misma consulta que su menú (`idConsulta`), con su PIN. */
+const botonVer = (conv: ConversacionRow): Boton => ({ id: `admin:conversacion:${conv.id}`, titulo: 'Ver la conversación' });
+
+/**
+ * La conversación pasa a `persona` y se avisa a Eduardo con lo que necesita quien
+ * escribe. Con `conResumen`, el aviso de un cliente espera unos segundos a que
+ * esté: devuelve cuál es. Ya está en la cola: si el resumen no llega, sale igual.
+ */
+export function derivar(waId: string, motivoRecibido: string, ahora = Date.now(), conResumen = false): AvisoEnEspera | null {
+  const motivo = retirarDatos(motivoRecibido).slice(0, 500);
+  const conversationId = asegurarConversacion(waId, ahora).conv.id;
+  negocioRun("UPDATE whatsapp_conversations SET estado = 'persona', motivo = ?, derivada_at = ?, updated_at = ? WHERE id = ?", motivo, ahora, ahora, conversationId);
+  const conv = getConversacion(conversationId)!;
+  anotarSistema(conv, `Derivada a una persona: ${motivo}`, ahora);
+  const espera = conResumen && !!cuentaDeNumero(waId);
+  const avisoId = avisarConversacion(conv, 'derivada', textoDerivada(conv, motivo, null, ahora), ahora, true, {
+    botones: [botonVer(conv)],
+    noAntesDe: espera ? ahora + ESPERA_RESUMEN_MS : undefined,
+  });
+  return espera && avisoId ? { avisoId, conversationId, motivo } : null;
 }
 
 export function avisosDelNumero(waId: string): boolean {
@@ -1653,7 +1711,7 @@ export function cerrarConversacion(conversacionId: string, estado: 'bot' | 'cerr
   const conv = getConversacion(conversacionId);
   if (!conv) throw noEncontrado();
   if (estado === 'cerrada' && conv.prioritaria_at !== null) for (const dias of DIAS_AVISO_PETICION) resolveAlertsByDedupe(claveAvisoPeticion(conv, dias));
-  negocioRun("UPDATE whatsapp_conversations SET estado = ?, motivo = NULL, persona_fija = CASE WHEN negocio_slug IS NULL THEN 0 ELSE persona_fija END, prioritaria_at = CASE WHEN ? = 'cerrada' THEN NULL ELSE prioritaria_at END, updated_at = ? WHERE id = ?", estado, estado, ahora, conv.id);
+  negocioRun("UPDATE whatsapp_conversations SET estado = ?, motivo = NULL, sin_atender = NULL, persona_fija = CASE WHEN negocio_slug IS NULL THEN 0 ELSE persona_fija END, prioritaria_at = CASE WHEN ? = 'cerrada' THEN NULL ELSE prioritaria_at END, updated_at = ? WHERE id = ?", estado, estado, ahora, conv.id);
   return getConversacion(conv.id)!;
 }
 
@@ -1777,7 +1835,7 @@ export const SIN_CUENTA = 'sin:';
  */
 export function usarIa(waId: string, mensaje: { wamid: string; texto: string }, ahora = Date.now()): UsoIa {
   const ws = cuentaDeNumero(waId) ?? undefined;
-  const delCliente = historialDe(waId, mensaje.wamid, ahora).filter((m) => m.escrito).map((m) => m.texto);
+  const delCliente = historialDe(waId, mensaje.wamid, ahora, true).filter((m) => m.escrito).map((m) => m.texto);
   if ([mensaje.texto, ...delCliente].some((t) => motivoReservado(t, ws))) return { permitido: false, motivo: 'persona' };
   const a = leerAjustesWhatsapp();
   const dia = diaMadrid(ahora);

@@ -216,25 +216,29 @@ async function avisarVersionHeredada(a: AceptacionLegalRow, autorizacion: Autori
   });
 }
 
-let enMarcha = false;
+let enMarcha: Promise<void> | null = null;
 /** Se ha aceptado otro presupuesto mientras tanto: se da otra pasada al acabar. */
 let repetir = false;
 
-/** Genera los contratos aceptados que faltan. Se llama tras cada aceptación y desde el planificador. Nunca lanza ni se solapa. */
-export async function contratosAutomaticosTick(ahora = Date.now()): Promise<void> {
+/**
+ * Genera los contratos aceptados que faltan. Se llama tras cada aceptación y desde el planificador. Nunca lanza ni se
+ * solapa: quien llega con una pasada en marcha espera a que acabe, con la suya incluida.
+ */
+export function contratosAutomaticosTick(ahora = Date.now()): Promise<void> {
   repetir = true;
-  if (enMarcha) return;
-  enMarcha = true;
-  try {
-    while (repetir) {
-      repetir = false;
-      await generarPendientes(ahora);
+  enMarcha ??= (async () => {
+    try {
+      while (repetir) {
+        repetir = false;
+        await generarPendientes(ahora);
+      }
+    } catch {
+      /* se repite en la siguiente pasada */
+    } finally {
+      enMarcha = null;
     }
-  } catch {
-    /* se repite en la siguiente pasada */
-  } finally {
-    enMarcha = false;
-  }
+  })();
+  return enMarcha;
 }
 
 async function generarPendientes(ahora: number): Promise<void> {

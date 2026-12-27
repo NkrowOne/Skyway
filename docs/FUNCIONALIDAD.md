@@ -1921,7 +1921,11 @@ aplican **en caliente**.
 
 Una base de MySQL con un límite de hasta 1024 MB arranca sin `performance_schema`
 (`--performance-schema=OFF`, `templates.ts`): con la configuración de serie ocupa
-unos 235 MB. Se aplica al desplegarla.
+unos 235 MB. Hasta 512 MB, además, arranca sin el protocolo X y con memorias
+pequeñas (búfer de InnoDB de un octavo del límite, 400 tablas abiertas y 60
+conexiones a la vez): con la tienda de muestra pasó de unos 470 MB a unos 160, con
+la misma velocidad. Se aplica al desplegarla. Si una aplicación necesita más
+conexiones, hay que subir el límite por encima de 512 MB y desplegar la base.
 
 | Opción | git | image | database | Notas |
 | --- | --- | --- | --- | --- |
@@ -2859,6 +2863,9 @@ publicar hasta pulsar «Publicar».
     (`alertasnombre.ts`): un tipo nuevo se apunta en los dos
     (`server/test/alertas-destino.test.ts`). `GET /api/alerts` los envía como
     `enlace` y `nombre`; `null` si no hay pantalla o nombre.
+    Lo que se resuelve en el panel de Nubimio (los mensajes de los buzones y el envío de
+    propuestas) lleva además `enNubimio`, su dirección allí, y el panel abre esa; igual en
+    `/api/pendientes` (`enlacenubimio.ts`). `enlace` no cambia: lo convierte la web de Nubimio.
   - **Su texto dice qué ha pasado y qué hacer**, en español y sin palabras internas (opciones de
     Docker, códigos de red, disparadores): lo exige la misma prueba. Lo que solo sirve para
     buscar, como la sesión de Stripe, va al final de la explicación.
@@ -3665,7 +3672,7 @@ la prueba de Ajustes) pasa por `deliverMail`. Nunca lanza y deja una fila en
 - **Idempotencia**: cada envío lleva `Idempotency-Key`. Los que pueden repetirse
   traen una clave determinista (la factura, `invoice:<id>:<número>`, no se duplica
   en Mailway en 24 h; un reenvío manual usa otra) y el resto, una aleatoria.
-- **Límites de Mailway**: hasta 5 adjuntos, 10 MB en total y tipos admitidos
+- **Límites de Mailway**: hasta 8 adjuntos, 10 MB en total y tipos admitidos
   (PDF, calendario, texto, CSV, JSON, PNG, JPEG, GIF y WebP); fuera de eso,
   Mailway no se usa y se pasa al SMTP si procede.
 - **Tipos de correo** (`mail_log.kind`): `quote`, `quote_accepted`,
@@ -4134,8 +4141,16 @@ esa copia nace atendida (`esCopiaDeCaptacion`), porque ya se trata en captación
   asunto, el texto y el HTML son los mismos. Si algo falla, quedan pendientes.
   Solo se marcan los que envían `soloSkyway: true`, que **nunca** se pone en un
   aviso con texto o nombre de otra persona («Solicitud nueva», un motivo de rechazo…).
-- Lo demás que venga de una dirección nuestra queda pendiente y con su alerta,
-  pero sin correo: si el aviso llega al mismo buzón, no acabaría nunca.
+- El resto de correos nuestros también nace atendido, en «Automáticas»: no lo lee
+  la IA, no avisa y no abre ningún plazo (`correoDeLaCasa`; Eduardo, 27-12-2026).
+  Es nuestro si viene de una dirección nuestra y nuestro servidor lo ha comprobado
+  (DMARC) o ha nacido en él: el «De» solo no basta. Uno sin comprobar queda
+  pendiente y con su alerta, pero sin correo. Lo que llega por el formulario de la
+  web está en «Solicitudes», con su plazo, aunque su copia por correo se cierre.
+  Un reenvío nuestro con una petición de datos o una reclamación sigue pendiente.
+- Quien dice ser un banco u otra empresa conocida, escribe desde otro dominio y
+  pide actuar va a «Spam», sin IA ni plazo, salvo que ya tenga relación con la
+  casa (`suplantacion.ts`; las marcas son las de Mailway). Se puede recuperar.
 - Si un buzón lleva más de una hora sin poder leerse, se abre la alerta
   `captacion_buzon_sin_leer`, que se cierra con la primera lectura correcta.
 - Cada respuesta se une a su oportunidad por el correo del negocio o, si
@@ -4270,8 +4285,8 @@ envía las propuestas. Se conecta igual que los otros dos y no tiene clave para
 contestar. La orden de envío de Nubimio pregunta antes de cada correo: un rebote
 definitivo detiene el día. Un aviso de retraso no lo detiene; en la duda, cuenta
 como definitivo. Si alguien escribe a ese buzón, sale un aviso, y
-si pide la baja, se registra. Mientras el aviso siga abierto no sale ningún correo
-a negocios: ese buzón no lo lee la IA. `captacion_envio` guarda el tipo, el negocio y la
+si pide la baja, se registra. El aviso queda abierto hasta que una persona lo lee;
+los envíos a los demás negocios continúan. `captacion_envio` guarda el tipo, el negocio y la
 fecha, nunca el texto ni la dirección.
 
 Los correos a clientes vuelven al buzón de soporte, su remitente
@@ -4297,12 +4312,12 @@ donde están los clientes, y el aparte. Lo que detiene a uno detiene a los dos.
 - Entre dos correos del mismo servidor pasan tres minutos (`ENTRE_CORREOS_MS`), y como
   mucho la mitad del día va al mismo servicio de correo (Google, Microsoft…), que sale
   del registro MX del dominio de quien lo recibe.
-- Tampoco sale ninguno con un mensaje sin leer (`mensajesSinLeer`): lo que llega a
-  respuestas o a soporte espera a la IA o a una persona, y lo del buzón de envío, a
-  que se cierre su aviso. Una baja que dice algo más (`diceAlgoMas`: ni la baja, ni un
-  saludo, ni las gracias) se registra igual y espera a que se lea, porque puede ser una
-  queja sin ninguna palabra conocida (Auditoría, A-34). A soporte también escriben los
-  clientes: lo que la IA deja a una persona solo cuenta si es de un negocio con propuesta.
+- Tampoco sale ninguno mientras haya un mensaje de respuestas o de soporte que la IA
+  todavía no ha leído (`mensajesSinLeer`): puede ser una queja sin ninguna palabra
+  conocida (Auditoría, A-34). Lo que ya ha leído o ha dejado para una persona, y lo
+  del buzón de envío, no detiene a los demás: una respuesta solo detiene los envíos
+  a su negocio, que además recibe un único correo (Eduardo, 27-12-2026). Una queja
+  detiene todo por su parada.
 - Los topes van en el código, con las fechas de Ventas. Por encima de `TOTAL_CONFORME`
   (20 a la semana) no se activa ningún paso: subir esa cifra es lo que lo hace, en
   un PR con las condiciones de Legal y de Ciberseguridad cumplidas. Un tope no
@@ -4867,7 +4882,8 @@ seguir: repetir no duplica nada.
   no cambian nada; llegan enteras a la administración, también las que envía otra
   dirección, con ese aviso.
 - **Correo de primeros pasos** (`correobienvenida.ts`): uno por cuenta, a los 7 días de
-  terminar el alta. Solo nombra los buzones sin configurar (`configuredAt` de Mailway).
+  terminar el alta, y solo si queda algún buzón sin configurar (`configuredAt` de
+  Mailway): con todos configurados no se envía. Nombra los que faltan.
   Con la cuenta suspendida o Mailway sin responder se repite cada 6 horas durante 3
   días; después, o con el contrato terminado, no se envía. Si el cliente no lo quiere:
   `POST /api/altas-web/:id/primeros-pasos` `{ enviar: false }` (`primeros_pasos`).
@@ -4917,6 +4933,8 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
   aviso; reservada antes de enviar). Uno que no sale se reintenta hasta 5 veces,
   como mucho cada hora, con alerta interna. Si el de 30 días no llegó a salir
   (ajuste activado tarde), no se manda con retraso. Cuentas canceladas, no.
+  Con el cargo en la tarjeta ya anunciado, estos dos no salen: en su lugar va uno
+  solo antes del cargo (§6.11.2).
 - **Vencimiento**: la factura de la renovación sigue las etapas de impago
   normales (§ facturación): a los `dunningGraceDays` se paran la web y el correo.
   La del dominio, no.
@@ -5095,6 +5113,13 @@ Contrato con la web, en [AREA-CLIENTES.md](AREA-CLIENTES.md), «Tarjeta guardada
    también con 30 días. Si sale tarde, el cargo se retrasa hasta 20 días para respetar los
    30, la factura vence ese día y la baja se admite hasta él; si haría falta más, ese año se paga con el
    enlace.
+   Unos 14 días antes del cargo sale un único recordatorio con el importe y cómo
+   darse de baja (norma de las marcas de tarjeta: entre 7 y 30 días antes), también
+   con «Recordar las renovaciones anuales» apagado. No sale si hay baja, si el
+   primer aviso ha vuelto, o si la factura ya está pagada o no se va a cobrar. Un
+   servicio dado de baja no se nombra ni se suma, y con la cuota del mes se dice
+   que se cobra junto a ella. Se anota al empezar a enviar: si la respuesta del
+   servidor de correo se pierde, no se repite.
 3. **Precio** (`cuotas_vigentes`). Una subida solo se aplica con su aviso
    enviado 30 días antes, haya tarjeta o no. Sin él, ese año se factura el precio
    anterior y se avisa a la administración. Una rebaja se aplica siempre.
@@ -5447,11 +5472,19 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
   - A la administración se la llama con `nubimio_avisos`, una para todos los avisos que esperan y
     como mucho cada 4 horas. Al pulsar «Ver los avisos» se abre el chat y salen como mensajes
     normales, sin coste. Esperan 30 como mucho, y lo que nadie ha podido leer en 7 días ya no sale.
+- **Aviso de una derivación** (Eduardo, 27-12-2026): dice quién es, el motivo y qué necesita, con
+  los botones «Ver la conversación» (con su PIN) y «Volver al asistente». El de un cliente entra en la cola retenido 45 segundos
+  (`ESPERA_RESUMEN_MS`) mientras la IA interna hace su resumen (`resumirParaAviso`, el mismo que se ve en la
+  bandeja y con sus mismas reglas). Si no llega, o es de quien no tiene cuenta, sale con sus tres
+  últimos mensajes; de lo reservado, solo que lo es, igual que si algún mensaje nombra una
+  contraseña (`nombraClave`). Los códigos y las claves que queden se ocultan (`sinAccesos`).
 - **Conversación con una persona**: cada mensaje del cliente se reenvía al número de la
   administración, que contesta citándolo. Freno por hora: 2 avisos de derivación y 20
   mensajes por conversación, y 40 entre todos los números sin cuenta. De noche solo suena
-  por un cliente. Vuelve al asistente tras 12 horas sin mensajes si nadie ha contestado
-  (con un aviso) y tras 48 si sí; cuenta también una respuesta que espera en la cola.
+  por un cliente. Vuelve al asistente tras 24 horas sin mensajes si nadie ha contestado
+  (con un aviso) y tras 48 si sí; cuenta también una respuesta que espera en la cola. Sin
+  atender (`sin_atender`), sigue «por responder» en la bandeja y en el menú de la administración
+  hasta que una persona la conteste, la resuelva o la devuelva al asistente (Legal, 27-12-2026).
 - **Quien no tiene cuenta** (`whatsappnegocios.ts`): los negocios con una propuesta
   enviada se reconocen por el teléfono de su ficha o de su web y los atiende siempre una
   persona; el bot no les escribe. Su «no» registra la baja sin contestar, con las mismas
@@ -5475,6 +5508,12 @@ las etiquetas, el tema y el resumen se vacían.
   conversación vuelve a `por_responder`. Atenderla sin escribir no cuenta: el cliente sigue
   esperando y no se cierra. Orden: lo prioritario (reclamaciones y derechos sobre
   los datos) y después quien más tiempo espera.
+- **Pantalla** (`web/src/components/whatsapp/`): lista, conversación y ficha del cliente; en el
+  móvil, una cada vez. El montón, la búsqueda y la conversación abierta van en la dirección
+  (`?monton=&id=`). En la lista, `ultimoTexto` es lo último que se han dicho el cliente y
+  Nubimio, nunca lo que anota Skyway («Derivada a una persona»). En rojo, lo prioritario y lo
+  que espera más de una hora. Los ajustes, en `?ver=ajustes`. El menú se queda como lo tenga
+  cada persona, igual que en las demás páginas.
 - **Recordatorio y cierre** (`bandejaTick`, solo en el servidor activo): únicamente si lo
   último es nuestro y la atiende una persona. Un recordatorio a las 20 h del último mensaje del
   cliente, dentro de las 24 h de Meta, fuera del silencio y no antes de 4 h desde la respuesta;
@@ -5547,7 +5586,7 @@ clave, con las reglas de `managedenv`: una variable puesta a mano gana):
 | `POST /ia` | Con prueba (un texto). Cuenta un uso de la IA si quedan: `{ permitido, texto?, motivo? }`. |
 | `POST /acciones` | Con prueba. `{ tipo, params }`: propone una acción; devuelve su id y el resumen a confirmar. |
 | `POST /acciones/:id/confirmar` | Con prueba del botón `acc:<id>`: la ejecuta una vez: `{ resultado, texto, url?, boton? }` (`boton`, el título del botón que abre `url`). |
-| `POST /derivar` | Con prueba. `{ motivo }`: pasa a atención personal y avisa a la administración. |
+| `POST /derivar` | Con prueba. `{ motivo }`: pasa a atención personal y avisa a la administración, con un resumen si es de un cliente. |
 | `POST /volver` | Con prueba: el propio cliente escribe «menú» o pulsa «Volver al asistente». La conversación vuelve a `bot`. `entrada` avisa con `conversacion.pendiente` si nadie ha contestado en 30 minutos. |
 | `POST /avisos` | Con prueba. `{ activar }`: avisos de la cuenta por WhatsApp. |
 | `GET /salida`, `POST /salida/:id` | Cola de salida y su resultado (`enviado`/`fallido`). |

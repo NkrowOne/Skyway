@@ -36,14 +36,16 @@ export function plantillaDeTexto(texto: string): { nombre: string; negocio: stri
 
 const AJUSTE = 'whatsapp_plantillas';
 interface Estado {
-  /** Última lectura en Meta. */
+  /** Última revisión de cada hora (`vigilarPlantillas`). */
   revisado: number;
   /** Aprobadas y de servicio. */
   utiles: string[];
   /** Las que Skyway ya ha enviado a revisión, con su cuenta de Meta. */
   creadas: string[];
+  /** Las que Meta no ha admitido al crearlas, con el código de su error. */
+  fallos: Record<string, number | null>;
 }
-export const estadoPlantillas = (): Estado => ({ revisado: 0, utiles: [], creadas: [], ...safeParse<Partial<Estado>>(getSetting(AJUSTE), {}) });
+export const estadoPlantillas = (): Estado => ({ revisado: 0, utiles: [], creadas: [], fallos: {}, ...safeParse<Partial<Estado>>(getSetting(AJUSTE), {}) });
 export const guardarEstadoPlantillas = (e: Estado): void => setSetting(AJUSTE, JSON.stringify(e));
 export const plantillaUtil = (nombre: string): boolean => estadoPlantillas().utiles.includes(nombre);
 /** Cómo empieza, en SQL, lo que hoy puede salir con una plantilla de cliente. */

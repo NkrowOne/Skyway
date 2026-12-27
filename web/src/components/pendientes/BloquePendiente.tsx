@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { ArrowRight, CheckCircle2, ChevronDown, Circle, CircleDashed } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, CheckCircle2, ChevronDown, Circle, CircleDashed } from 'lucide-react';
 import { api } from '../../api';
 import { cx } from '../../utils';
+import { EnlaceDestino, saleASuPanel } from '../EnlaceDestino';
 import { Chip, ErrorState, IconoEstado, Skeleton, StatusBadge, useToast } from '../ui';
 import { CLAVE_PENDIENTES, GRUPOS, Pendiente, textoTotales, usePendientes, useResumenDiario } from './tipos';
 
@@ -50,9 +51,9 @@ function Fila({ p, onOmitir, ocupado }: { p: Pendiente; onOmitir: (p: Pendiente)
             {p.omitido ? 'Recuperar' : p.tipo === 'correo_fallido' || p.tipo === 'correo_devuelto' ? 'Dar por revisado' : 'Omitir'}
           </button>
         )}
-        <Link to={p.enlace} className={ENLACE}>
-          {p.accion} <ArrowRight size={13} aria-hidden />
-        </Link>
+        <EnlaceDestino destino={p} className={ENLACE}>
+          {p.accion} {saleASuPanel(p) ? <ArrowUpRight size={13} aria-hidden /> : <ArrowRight size={13} aria-hidden />}
+        </EnlaceDestino>
       </div>
     </li>
   );

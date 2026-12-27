@@ -203,19 +203,20 @@ describe('avisos a quien atiende', () => {
     expect(avisos()[0].no_antes_de).toBeGreaterThan(noche + 6 * HORA);
   });
 
-  it('vuelve al asistente a las 12 h sin atender, con aviso; atendida, a las 48 h', () => {
+  it('vuelve al asistente a las 24 h sin atender, con aviso; atendida, a las 48 h', () => {
     const ws = createWorkspaceRow('Panadería', { billing_email: 'hola@panaderia.test' });
     negocioRun("INSERT INTO whatsapp_numbers (id, workspace_id, wa_id, method, verified_at, created_at) VALUES ('wan_1', ?, '34615000001', 'correo', 0, 0)", ws.id);
     escribe('34615000001', 'Hola');
     derivar('34615000001', 'Pide una persona', T0);
-    expect(escribe('34615000001', 'Hola', T0 + 13 * HORA).conversacion.estado).toBe('bot');
+    expect(escribe('34615000001', '¿Hay novedades?', T0 + 20 * HORA).conversacion.estado).toBe('persona');
+    expect(escribe('34615000001', 'Hola', T0 + 45 * HORA).conversacion.estado).toBe('bot');
     expect(avisos().some((a) => a.texto.includes('sin que ninguna persona haya respondido'))).toBe(true);
-    derivar('34615000001', 'Pide una persona', T0 + 14 * HORA);
-    const conv = getConversacion(escribe('34615000001', 'Hola', T0 + 14 * HORA).conversacion.id)!;
+    derivar('34615000001', 'Pide una persona', T0 + 46 * HORA);
+    const conv = getConversacion(escribe('34615000001', 'Hola', T0 + 46 * HORA).conversacion.id)!;
     // En la cola todavía: cuenta igual.
-    responderACliente(conv.id, 'Lo miro mañana.', T0 + 15 * HORA);
-    expect(escribe('34615000001', 'Gracias', T0 + 40 * HORA).conversacion.estado).toBe('persona');
-    expect(escribe('34615000001', 'Hola', T0 + 89 * HORA).conversacion.estado).toBe('bot');
+    responderACliente(conv.id, 'Lo miro mañana.', T0 + 47 * HORA);
+    expect(escribe('34615000001', 'Gracias', T0 + 72 * HORA).conversacion.estado).toBe('persona');
+    expect(escribe('34615000001', 'Hola', T0 + 121 * HORA).conversacion.estado).toBe('bot');
   });
 });
 

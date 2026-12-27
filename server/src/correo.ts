@@ -379,7 +379,7 @@ export function enviosDesde(desde: number, estado: 'sent' | 'failed' | null, lim
 // ---------------------------------------------------------------------------
 
 /** Límites de la API de envío de Mailway (docs/API.md de Mailway §1.2 y §1.3). */
-const MAX_ADJUNTOS = 5;
+const MAX_ADJUNTOS = 8;
 const MAX_BYTES_ADJUNTOS = 10 * 1024 * 1024;
 const TIPOS_ADJUNTO = new Set([
   'application/pdf',

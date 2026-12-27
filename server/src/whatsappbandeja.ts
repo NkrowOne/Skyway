@@ -24,6 +24,7 @@ import { id as newId, safeParse, sumarMeses } from './util';
 import {
   ConversacionRow,
   DIAS_AVISO_PETICION,
+  ESPERA_PERSONA,
   RETENCION_MENSAJES_MS,
   WhatsappError,
   avisosDelNumero,
@@ -118,7 +119,7 @@ function anotar(id: string, cambios: Partial<BandejaRow>): void {
 const atendidaHasta = (f: Fila): number => Math.max(f.persona_at ?? 0, f.enviando_at ?? 0, f.atendida_at);
 
 function montonDe(f: Fila): Monton {
-  if (f.estado === 'bot') return 'asistente';
+  if (f.estado === 'bot') return f.sin_atender === null ? 'asistente' : 'por_responder';
   if (f.estado === 'cerrada') return 'resueltas';
   return (f.last_inbound_at ?? 0) > atendidaHasta(f) ? 'por_responder' : 'en_espera';
 }
@@ -270,6 +271,19 @@ function purgarBandeja(ahora: number): void {
 
 const etiquetasDe = (f: Pick<BandejaRow, 'etiquetas'>): string[] => safeParse<string[]>(f.etiquetas, []);
 
+/**
+ * Lo último que se han dicho. Lo que anota Skyway («Derivada a una persona…») llega siempre
+ * después del mensaje del cliente, y en la lista taparía lo que pide.
+ */
+function loUltimo(id: string) {
+  const m = negocioGet<{ texto: string; autor: string; tipo: string }>(
+    "SELECT texto, autor, tipo FROM whatsapp_messages WHERE conversation_id = ? AND tipo <> 'derivacion' ORDER BY created_at DESC LIMIT 1",
+    id,
+  );
+  // Lo que escribe primero el equipo se guarda como del sistema, porque sale con una plantilla.
+  return m ? { ultimoTexto: m.texto.slice(0, 200), ultimoAutor: m.tipo === 'aviso_cliente' ? 'persona' : m.autor } : {};
+}
+
 function vistaFila(f: Fila, a: AjustesBandeja, silencio: Silencio, ahora: number) {
   const monton = montonDe(f);
   const plazos = plazosDe(f, a, silencio, ahora);
@@ -280,6 +294,7 @@ function vistaFila(f: Fila, a: AjustesBandeja, silencio: Silencio, ahora: number
       : null;
   return {
     ...vistaConversacion(f),
+    ...loUltimo(f.id),
     monton,
     prioritaria: esPrioritaria(f, ahora),
     /** Desde cuándo espera el cliente una respuesta. */
@@ -314,8 +329,8 @@ const MAX_LEIDAS = 2000;
 
 /** Las que atiende el equipo y cuántas hay en cada montón. Las órdenes de la administración al bot no son la conversación de un cliente. */
 function contar(adminNumber: string): { atendidas: Fila[]; recuento: Record<Monton, number> } {
-  const cuantas = (estado: string) => negocioGet<{ n: number }>('SELECT COUNT(*) AS n FROM whatsapp_conversations WHERE estado = ? AND wa_id <> ?', estado, adminNumber)!.n;
-  const atendidas = negocioAll<Fila>(`SELECT ${CAMPOS} WHERE c.estado = 'persona' AND c.wa_id <> ?`, adminNumber);
+  const cuantas = (estado: string) => negocioGet<{ n: number }>(`SELECT COUNT(*) AS n FROM whatsapp_conversations WHERE estado = ? AND NOT ${ESPERA_PERSONA} AND wa_id <> ?`, estado, adminNumber)!.n;
+  const atendidas = negocioAll<Fila>(`SELECT ${CAMPOS} WHERE ${ESPERA_PERSONA} AND c.wa_id <> ?`, adminNumber);
   const porResponder = atendidas.filter((f) => montonDe(f) === 'por_responder').length;
   return { atendidas, recuento: { por_responder: porResponder, en_espera: atendidas.length - porResponder, asistente: cuantas('bot'), resueltas: cuantas('cerrada') } };
 }
@@ -330,7 +345,7 @@ export function listaBandeja(q: { monton?: Monton; buscar?: string; etiqueta?: s
   const { atendidas, recuento } = contar(adminNumber);
 
   const deEstado = (estado: string) =>
-    negocioAll<Fila>(`SELECT ${CAMPOS} WHERE c.estado = ? AND c.wa_id <> ? ORDER BY COALESCE(c.last_message_at, c.created_at) DESC LIMIT ?`, estado, adminNumber, q.buscar || q.etiqueta ? MAX_LEIDAS : MAX_LISTA + 1);
+    negocioAll<Fila>(`SELECT ${CAMPOS} WHERE c.estado = ? AND NOT ${ESPERA_PERSONA} AND c.wa_id <> ? ORDER BY COALESCE(c.last_message_at, c.created_at) DESC LIMIT ?`, estado, adminNumber, q.buscar || q.etiqueta ? MAX_LEIDAS : MAX_LISTA + 1);
   const filas = [
     ...(!q.monton || q.monton === 'por_responder' || q.monton === 'en_espera' ? atendidas.filter((f) => !q.monton || montonDe(f) === q.monton) : []),
     ...(!q.monton || q.monton === 'asistente' ? deEstado('bot') : []),
@@ -507,11 +522,21 @@ export function escribirPrimero(m: { conversacionId: string; plantilla: Plantill
 
 export const TEMAS = ['Web', 'Correo', 'Dominio', 'Factura', 'Presupuesto', 'Cambio', 'Otro'] as const;
 
+/** Con los ajustes activados y nada reservado (Legal): ni a quien ha dicho que no. */
+const admiteResumen = (f: Fila, ahora: number): boolean => !esPrioritaria(f, ahora) && !reservaDe(f, ahora).motivo && !noEscribirle(f, ahora);
+const hayResumenes = (): boolean => leerAjustesBandeja().resumenAutomatico && leerAjustesWhatsapp().activo;
+
+/** La conversación que acaba de pasar a una persona, si se puede resumir ya. */
+export function paraResumirAhora(id: string, ahora = Date.now()): ConversacionRow | null {
+  const f = hayResumenes() ? filaDe(id) : undefined;
+  return f && f.estado === 'persona' && f.workspace_id && admiteResumen(f, ahora) ? f : null;
+}
+
 /** Conversaciones por responder cuyo resumen falta o se ha quedado antiguo. Nunca lo reservado. */
 export function pendientesDeResumen(limite: number, ahora = Date.now()): ConversacionRow[] {
-  if (!leerAjustesBandeja().resumenAutomatico || !leerAjustesWhatsapp().activo) return [];
+  if (!hayResumenes()) return [];
   return negocioAll<Fila>(`SELECT ${CAMPOS} WHERE c.estado = 'persona' AND c.workspace_id IS NOT NULL AND c.last_inbound_at > COALESCE(b.resumen_at, 0) AND c.last_inbound_at < ? ORDER BY c.last_inbound_at LIMIT 50`, ahora - MIN)
-    .filter((f) => montonDe(f) === 'por_responder' && !esPrioritaria(f, ahora) && !reservaDe(f, ahora).motivo && !noEscribirle(f, ahora))
+    .filter((f) => montonDe(f) === 'por_responder' && admiteResumen(f, ahora))
     .slice(0, limite);
 }
 
