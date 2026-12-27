@@ -146,6 +146,12 @@ function buscarMensaje(json: unknown, wamid: string): MensajeFirmado | null {
             return { ...base, tipo: i?.type === 'button_reply' ? 'boton' : 'lista', texto: typeof r.title === 'string' ? r.title : '', botonId: r.id };
           }
         }
+        // El botón de una plantilla: sin identificador propio, Meta repite su texto.
+        if (raw.type === 'button') {
+          const b = raw.button as { text?: unknown; payload?: unknown } | undefined;
+          const titulo = typeof b?.text === 'string' ? b.text : '';
+          return { ...base, tipo: 'boton', texto: titulo, botonId: typeof b?.payload === 'string' ? b.payload : titulo };
+        }
         return { ...base, tipo: 'otro', texto: '', botonId: '' };
       }
     }

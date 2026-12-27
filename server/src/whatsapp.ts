@@ -58,7 +58,6 @@ import { alCobrarFactura } from './pagos';
 import { QuoteError, QuoteStatus, getQuote, portalQuoteSummaries, quotePublicUrl } from './quotes';
 import { createRequest, getRequest, portalRequestSummaries, referenciaNueva } from './requests';
 import { pendienteDeFactura } from './saldofacturas';
-import { saldoDondominio } from './registrador';
 import { enlaceStripeFactura, urlsDeVuelta, vueltaFacturasAreaClientes } from './routes/billing';
 import { accountCurrency } from './routes/launch';
 import { serviciosDeProyectos } from './routes/portal';
@@ -131,7 +130,7 @@ export function euros(cents: number): string {
   return `${new Intl.NumberFormat('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(cents / 100)}\u00a0€`;
 }
 
-function fechaLarga(ms: number): string {
+export function fechaLarga(ms: number): string {
   return new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'long', timeZone: 'Europe/Madrid' }).format(ms);
 }
 
@@ -581,14 +580,17 @@ function alAsistente(conv: ConversacionRow, ahora: number): void {
 }
 
 /** «NB-7K4Q (Panadería Ruiz)», el negocio que se reconoce o el número tapado. */
-function quienEs(conv: ConversacionRow): string {
+export function quienEs(conv: ConversacionRow): string {
   const ws = cuentaDeNumero(conv.wa_id);
   if (ws) return `${ws.client_code ?? ''} (${ws.name})`;
   const negocio = nombreDeNegocio(conv.negocio_slug);
   return negocio ? `${negocio}, sin cuenta` : `${sinTelefono(conv.wa_id) ?? telefonoEnmascarado(conv.wa_id)}, sin verificar`;
 }
 
-const CITAR = 'Responde citando este mensaje.';
+export const CITAR = 'Responde citando este mensaje.';
+
+/** Deja de atenderla una persona: a un negocio con propuesta el asistente no le ofrece nada, y se cierra. */
+export const botonVolver = (conv: ConversacionRow): Boton => ({ id: `cerrar:${conv.id}`, titulo: !cuentaDeNumero(conv.wa_id) && conv.negocio_slug ? 'Cerrar' : 'Volver al asistente' });
 
 /**
  * Aviso a la administración sobre una conversación, con freno por hora. De noche
@@ -596,7 +598,6 @@ const CITAR = 'Responde citando este mensaje.';
  */
 function avisarConversacion(conv: ConversacionRow, tipo: 'derivada' | 'mensaje', texto: string, ahora: number, conRespuesta = true): void {
   const cliente = !!cuentaDeNumero(conv.wa_id);
-  const deNegocio = !cliente && !!conv.negocio_slug;
   const tope = tipo === 'derivada' ? AVISOS_DERIVADA_HORA : AVISOS_MENSAJE_HORA;
   const intento = `aviso_${tipo}`;
   const enviados = contarIntentos(intento, conv.id, ahora - HORA);
@@ -608,7 +609,7 @@ function avisarConversacion(conv: ConversacionRow, tipo: 'derivada' | 'mensaje',
     urgente: cliente,
     conversationId: conv.id,
     texto: `${texto}\n\n${ultimo}${conRespuesta ? CITAR : ''}`.trim(),
-    botones: conRespuesta ? [{ id: `cerrar:${conv.id}`, titulo: deNegocio ? 'Cerrar' : 'Volver al asistente' }] : undefined,
+    botones: conRespuesta ? [botonVolver(conv)] : undefined,
   });
 }
 
@@ -781,7 +782,7 @@ export interface FichaComun {
   avisosWhatsapp: boolean;
 }
 
-function venceDe(inv: InvoiceRow): number | null {
+export function venceDe(inv: InvoiceRow): number | null {
   if (inv.due_at != null) return inv.due_at;
   if (inv.status !== 'issued') return null;
   const dias = getBillingProfile().paymentTermsDays;
@@ -1673,74 +1674,6 @@ export function comprobarPin(pin: string, ahora = Date.now()): 'ok' | 'incorrect
     return 'bloqueado';
   }
   return 'incorrecto';
-}
-
-export type Consulta = 'pendientes' | 'impagadas' | 'altas' | 'saldo' | 'cliente';
-
-export async function consultaAdmin(que: Consulta, codigo: string | undefined, ahora = Date.now()): Promise<{ texto: string; botones?: Boton[] }> {
-  switch (que) {
-    case 'pendientes': {
-      const convs = negocioAll<ConversacionRow>("SELECT * FROM whatsapp_conversations WHERE estado = 'persona' ORDER BY derivada_at DESC LIMIT 10");
-      if (convs.length === 0) return { texto: 'No hay conversaciones esperando a una persona.' };
-      return {
-        texto: [
-          `Conversaciones esperando a una persona (${convs.length}):`,
-          ...convs.map((c) => {
-            const ws = c.workspace_id ? getWorkspace(c.workspace_id) : undefined;
-            return `· ${ws ? `${ws.client_code} ${ws.name}` : (nombreDeNegocio(c.negocio_slug) ?? sinTelefono(c.wa_id) ?? telefonoEnmascarado(c.wa_id))}: ${c.motivo ?? 'sin motivo'}`;
-          }),
-        ].join('\n'),
-      };
-    }
-    case 'impagadas': {
-      const filas = negocioAll<InvoiceRow>("SELECT * FROM workspace_invoices WHERE status = 'issued' AND total_cents > 0 ORDER BY issued_at LIMIT 200").filter((i) => pendienteDeFactura(i) > 0);
-      const vencidas = filas.filter((i) => (venceDe(i) ?? Infinity) < ahora);
-      if (filas.length === 0) return { texto: 'No hay facturas pendientes de cobro.' };
-      const total = filas.reduce((s, i) => s + pendienteDeFactura(i), 0);
-      return {
-        texto: [
-          `Facturas pendientes: ${filas.length} (${euros(total)}), ${vencidas.length} vencidas.`,
-          ...vencidas.slice(0, 10).map((i) => `· ${i.number ?? i.id} · ${getWorkspace(i.workspace_id)?.name ?? ''} · ${euros(pendienteDeFactura(i))} · venció el ${fechaLarga(venceDe(i)!)}`),
-        ].join('\n'),
-      };
-    }
-    case 'altas': {
-      const abiertas = listAltas().filter((a) => !['hecho', 'cancelada'].includes(a.estado));
-      if (abiertas.length === 0) return { texto: 'No hay altas en curso.' };
-      return {
-        texto: [
-          `Altas en curso (${abiertas.length}):`,
-          ...abiertas.slice(0, 10).map((a) => `· ${a.negocio}: ${a.estado.replace(/_/g, ' ')}${a.dominio ? ` (${a.dominio})` : ''}`),
-        ].join('\n'),
-      };
-    }
-    case 'saldo': {
-      const saldo = await saldoDondominio();
-      return { texto: saldo === null ? 'No se ha podido consultar el saldo de Dondominio.' : `Saldo de Dondominio: ${euros(saldo)}.` };
-    }
-    case 'cliente': {
-      const c = codigo ? normalizarCodigoCliente(codigo) : null;
-      const ws = c ? getWorkspaceByClientCode(c) : undefined;
-      if (!ws) return { texto: 'No hay ningún cliente con ese código.' };
-      const ficha = await fichaComun(ws.id);
-      if (!ficha) return { texto: 'No hay ningún cliente con ese código.' };
-      const pendientes = ficha.facturas.filter((f) => f.pagable);
-      return {
-        texto: [
-          `${ficha.codigo} · ${ficha.nombre}`,
-          ficha.contacto.nombre ? `Contacto: ${ficha.contacto.nombre}` : '',
-          ficha.contacto.correo ? `Correo: ${ficha.contacto.correo}` : '',
-          ficha.contacto.telefono ? `Teléfono: ${ficha.contacto.telefono}` : '',
-          `Facturas pendientes: ${pendientes.length}${pendientes.length ? ` (${euros(pendientes.reduce((s, f) => s + f.totalCents, 0))})` : ''}`,
-          ficha.dominios.length ? `Dominios: ${ficha.dominios.map((d) => d.nombre).join(', ')}` : '',
-          ficha.correo ? `Correo: ${ficha.correo.buzones.length} buzones${ficha.correo.plan ? `, plan ${ficha.correo.plan}` : ''}` : '',
-          ficha.altas.length ? `Altas: ${ficha.altas.map((a) => `${a.dominio ?? 'sin dominio'} (${a.estado.replace(/_/g, ' ')})`).join(', ')}` : '',
-        ]
-          .filter(Boolean)
-          .join('\n'),
-      };
-    }
-  }
 }
 
 // ---------- panel: bandeja ----------

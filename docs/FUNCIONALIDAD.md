@@ -5254,7 +5254,9 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
   `waId` verificado (`400` si llega `workspaceId`).
 - **Sin teléfono** (`whatsappidentidad.ts`): quien elige un nombre de usuario en WhatsApp puede
   ocultar su número, y Meta manda entonces solo su identificador (`from_user_id`, `ES.` y cifras).
-  `waId` y las columnas `wa_id` admiten los dos: nunca supongas que son cifras. `whatsapp_usuarios`
+  `waId` y las columnas `wa_id` admiten los dos: nunca supongas que son cifras. Si un teléfono
+  llega con otro identificador, lo tiene otra persona: `whatsapptraspaso.ts` le quita la cuenta y
+  cierra lo hablado. `whatsapp_usuarios`
   guarda qué teléfono es de cada identificador, solo a partir de avisos firmados: quien ya se
   conocía conserva su cuenta, su conversación, sus topes y su baja, y lo de quien no se conocía
   pasa a su teléfono cuando llega. A quien no lo enseña se le identifica con el código por correo.
@@ -5415,13 +5417,28 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
 - Administración: el número de la administración (Ajustes) y un PIN (scrypt,
   6–12 cifras; 5 fallos → 1 h de bloqueo y aviso; vale 12 h) para consultar,
   responder y cerrar desde WhatsApp; cada orden, con la prueba firmada de su
-  mensaje.
+  mensaje. Si falta el PIN, la prueba no se gasta: la misma petición vale después de escribirlo.
+  Su menú está en `whatsappadmin.ts`: cada consulta devuelve `texto` y el siguiente paso
+  (`filas`, `enlace` a la pantalla de Nubimio o `botones`). El mensaje firmado tiene que traer el
+  identificador exacto de lo que se consulta (`admin:<consulta>[:<valor>]`) o, si es texto, contener
+  lo que se busca. Sin PIN solo salen `resumen` (recuentos, sin nombres ni importes) y `pendientes`.
+  `conversacion` pone los últimos mensajes en la cola (`encolado: true`), para poder contestar citándolos.
 - Cola de salida: el bot recoge los mensajes (`GET salida`, con reserva de
-  2 minutos) y marca cada uno. Fuera de la ventana de 24 h sale una plantilla:
-  `respuesta_nubimio` si contesta una persona y `aviso_nubimio` lo demás, en una sola
-  línea (Meta rechaza los saltos) y hasta 900 caracteres; una respuesta más larga no se
-  corta, se rechaza (`400 demasiado_largo`). Los avisos no urgentes esperan al fin del
+  2 minutos) y marca cada uno. Los avisos no urgentes esperan al fin del
   silencio. Si Meta rechaza del todo una respuesta, se avisa a la administración.
+- **Plantillas** (`whatsappplantillas.ts`, `whatsappmeta.ts`): fuera de la ventana de 24 h, Meta
+  solo admite una plantilla aprobada, y cobra más por las que considera publicidad. El texto va
+  cerrado y dice de qué es (solo cambia el código de la cuenta): uno que sea casi todo variable,
+  Meta lo trata como publicidad. `vigilarPlantillas` las lee cada hora y crea una vez las que faltan;
+  solo se utilizan las aprobadas como de servicio (`plantillaUtil`), y lo que no se sabe es un «no».
+  Meta no deja cambiar la categoría de una aprobada: un texto nuevo es una plantilla con otro nombre,
+  siempre con «nubimio» (es como se buscan).
+  - A un cliente, las de `PLANTILLAS_MENSAJE`; lo que contesta una persona, en `respuesta_nubimio`,
+    en una sola línea (Meta rechaza los saltos) y hasta 900 caracteres: una más larga no se corta, se
+    rechaza (`400 demasiado_largo`). Sin plantilla, `409 sin_plantilla`: por correo.
+  - A la administración se la llama con `nubimio_avisos`, una para todos los avisos que esperan y
+    como mucho cada 4 horas. Al pulsar «Ver los avisos» se abre el chat y salen como mensajes
+    normales, sin coste. Un aviso que nadie ha podido leer en 7 días ya no sale.
 - **Conversación con una persona**: cada mensaje del cliente se reenvía al número de la
   administración, que contesta citándolo. Freno por hora: 2 avisos de derivación y 20
   mensajes por conversación, y 40 entre todos los números sin cuenta. De noche solo suena
@@ -5526,13 +5543,13 @@ clave, con las reglas de `managedenv`: una variable puesta a mano gana):
 | `POST /volver` | Con prueba: el propio cliente escribe «menú» o pulsa «Volver al asistente». La conversación vuelve a `bot`. `entrada` avisa con `conversacion.pendiente` si nadie ha contestado en 30 minutos. |
 | `POST /avisos` | Con prueba. `{ activar }`: avisos de la cuenta por WhatsApp. |
 | `GET /salida`, `POST /salida/:id` | Cola de salida y su resultado (`enviado`/`fallido`). |
-| `POST /admin/pin`, `POST /admin/consulta`, `POST /admin/responder`, `POST /admin/cerrar` | Con prueba. Solo el número de la administración (si no, `404`); consulta, responder y cerrar piden el PIN vigente (`403 pin_requerido`). Una respuesta con un IBAN, una tarjeta o un DNI no se envía (`400 dato_reservado`), tampoco desde el panel. |
+| `POST /admin/pin`, `POST /admin/consulta`, `POST /admin/responder`, `POST /admin/cerrar` | Con prueba. Solo el número de la administración (si no, `404`); consulta (`{ que, codigo? }`), responder y cerrar piden el PIN vigente (`403 pin_requerido`). Una respuesta con un IBAN, una tarjeta o un DNI no se envía (`400 dato_reservado`), tampoco desde el panel. |
 
 | Ruta del panel (administrador) | Qué hace |
 |---|---|
 | `GET/PUT /api/whatsapp/ajustes` | Ajustes; el `PUT` exige sesión del navegador. `token` y `appSecret` solo se escriben (cifrados); vacío los borra. |
-| `GET /api/whatsapp/meta` | Comprueba en Meta el token, el secreto, el número, el almacenamiento, los avisos y la plantilla. Solo lee y no devuelve secretos. |
-| `POST /api/whatsapp/meta/preparar` | Configura en Meta la dirección de los avisos, la suscripción de la cuenta y las plantillas `aviso_nubimio` y `respuesta_nubimio` (sesión del navegador; se puede repetir). |
+| `GET /api/whatsapp/meta` | Comprueba en Meta el token, el secreto, el número, si su nombre se ve ya en los chats (`name_status`) y el límite de mensajes, el almacenamiento, los avisos y las plantillas. Solo lee y no devuelve secretos. |
+| `POST /api/whatsapp/meta/preparar` | Configura en Meta la dirección de los avisos, la suscripción de la cuenta y las plantillas que falten (sesión del navegador; se puede repetir). |
 | `POST /api/whatsapp/meta/registrar` | Registra un número nuevo con su PIN de 6 cifras (sesión del navegador). Fija antes el almacenamiento en Alemania y, si Meta no lo confirma, no registra. Un número ya registrado no se toca; uno retirado (`DISCONNECTED`) se puede registrar otra vez. Si tenía otro PIN, se cambia por el escrito. |
 | `POST /api/whatsapp/meta/retirar` | Retira el número de Meta para volver a la aplicación del móvil (sesión del navegador). El asistente deja de atender al momento; el número y su historial siguen en Meta. |
 | `PUT /api/whatsapp/pin` | PIN de la administración (sesión del navegador). |
