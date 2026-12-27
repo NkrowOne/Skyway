@@ -687,7 +687,8 @@ describe('lo que frena un cobro', () => {
     expect(recordatorios()).toHaveLength(1);
     const [r] = recordatorios();
     expect(r.text).toContain('47,19 €');
-    expect(r.text).toContain('la baja no tiene coste');
+    // El cargo llega después de la renovación: ya no hay plazo sin coste que prometer.
+    expect(r.text).toContain('Si quieres darte de baja, responde a este correo.');
     const cargo = negocioGet<{ cobrar_at: number }>('SELECT cobrar_at FROM avisos_renovacion WHERE workspace_id = ?', c.ws)!.cobrar_at;
     expect(cargo - r.at).toBeGreaterThanOrEqual(7 * DAY);
     expect(cargo - r.at).toBeLessThanOrEqual(15 * DAY);
