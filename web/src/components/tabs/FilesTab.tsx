@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ChevronRight,
   Download,
+  Eye,
   File as FileIcon,
   Folder,
   FolderPlus,
@@ -19,6 +20,8 @@ import { api } from '../../api';
 import { DirListing, FileEntry } from '../../types';
 import { cx, fmtBytes } from '../../utils';
 import { Button, ConfirmModal, EmptyState, Field, Modal, Skeleton, useToast } from '../ui';
+import { VisorImagenes } from '../VisorImagenes';
+import { pareceImagen } from '../../visor';
 
 /** Une un directorio y un nombre en una ruta absoluta POSIX. */
 function joinPath(dir: string, name: string): string {
@@ -67,6 +70,7 @@ export default function FilesTab({ serviceId }: { serviceId: string }) {
   const [folderOpen, setFolderOpen] = useState(false);
   const [folderName, setFolderName] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
+  const [viendo, setViendo] = useState<number | null>(null);
 
   const listing = useQuery({
     queryKey: ['files', serviceId, dir],
@@ -160,6 +164,9 @@ export default function FilesTab({ serviceId }: { serviceId: string }) {
   };
 
   const entries = sortEntries(listing.data?.listing.entries ?? []);
+  const imagenes = entries
+    .filter((e) => e.type === 'file' && pareceImagen(e.name))
+    .map((e) => ({ nombre: e.name, bytes: e.size, url: `/api/services/${serviceId}/files/download?path=${encodeURIComponent(joinPath(dir, e.name))}` }));
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 p-4 sm:px-5">
@@ -247,7 +254,7 @@ export default function FilesTab({ serviceId }: { serviceId: string }) {
               <span className="w-16 shrink-0 text-right">Tamaño</span>
               {/* Reserva el hueco de los botones de acción para que los rótulos
                   caigan sobre su columna. */}
-              <span aria-hidden className="w-[3.25rem] shrink-0 max-sm:w-[4.75rem]" />
+              <span aria-hidden className="w-[4.75rem] shrink-0 max-sm:w-[7rem]" />
             </div>
           )}
           {entries.length === 0 ? (
@@ -284,6 +291,16 @@ export default function FilesTab({ serviceId }: { serviceId: string }) {
                   <span className="tnum w-16 shrink-0 text-right text-micro text-subtle">{fmtBytes(entry.size)}</span>
                 )}
                 <div className="flex shrink-0 items-center gap-0.5 max-sm:gap-1.5">
+                  {entry.type === 'file' && pareceImagen(entry.name) && (
+                    <button
+                      onClick={() => setViendo(imagenes.findIndex((i) => i.nombre === entry.name))}
+                      className="rounded-md p-1 text-subtle transition-colors hover:bg-bg hover:text-txt max-sm:p-2.5"
+                      title="Ver"
+                      aria-label={`Ver ${entry.name}`}
+                    >
+                      <Eye size={13} />
+                    </button>
+                  )}
                   {entry.type === 'file' && (
                     <button
                       onClick={() => download(entry)}
@@ -355,6 +372,8 @@ export default function FilesTab({ serviceId }: { serviceId: string }) {
           </div>
         </form>
       </Modal>
+
+      {viendo !== null && <VisorImagenes imagenes={imagenes} indice={viendo} onIndice={setViendo} onClose={() => setViendo(null)} />}
 
       <ConfirmModal
         open={!!deleting}

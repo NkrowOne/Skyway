@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   ChevronRight,
   Download,
+  Eye,
   ExternalLink,
   File as FileIcon,
   FileCode2,
@@ -37,6 +38,8 @@ import AccesoWeb from '../web-estatica/AccesoWeb';
 import OpcionesWeb from '../web-estatica/OpcionesWeb';
 import ZonaSubida from '../web-estatica/ZonaSubida';
 import { Button, ConfirmModal, EmptyState, ErrorState, Field, Modal, Skeleton, useToast } from '../ui';
+import { VisorImagenes } from '../VisorImagenes';
+import { pareceImagen } from '../../visor';
 
 interface Fila {
   name: string;
@@ -139,6 +142,7 @@ export default function SiteTab({
   const toast = useToast();
   const queryClient = useQueryClient();
   const [dir, setDir] = useState('');
+  const [viendo, setViendo] = useState<number | null>(null);
   const [subida, setSubida] = useState<ProgresoSubida | null>(null);
   const [subiendoZip, setSubiendoZip] = useState(false);
   const [zipPendiente, setZipPendiente] = useState<File | null>(null);
@@ -173,6 +177,9 @@ export default function SiteTab({
   }, [site, dir]);
 
   const filas = useMemo(() => (site ? filasDe(site, dir) : []), [site, dir]);
+  const imagenes = filas
+    .filter((f) => !f.dir && pareceImagen(f.name))
+    .map((f) => ({ nombre: f.name, bytes: f.size, url: `/api/services/${serviceId}/site/file?path=${encodeURIComponent(f.path)}` }));
 
   const publicar = useMutation({
     mutationFn: () => api.post<{ deployment: Deployment | null }>(`/services/${serviceId}/site/publish`),
@@ -499,6 +506,16 @@ export default function SiteTab({
                           {abriendo === fila.path ? <Loader2 size={13} className="animate-spin" /> : <SquarePen size={13} />}
                         </button>
                       )}
+                      {!fila.dir && pareceImagen(fila.name) && (
+                        <button
+                          onClick={() => setViendo(imagenes.findIndex((i) => i.nombre === fila.name))}
+                          className="rounded-md p-1 text-subtle transition-colors hover:bg-bg hover:text-txt max-sm:p-2.5"
+                          title="Ver"
+                          aria-label={`Ver ${fila.name}`}
+                        >
+                          <Eye size={13} />
+                        </button>
+                      )}
                       {!fila.dir && (
                         <a
                           href={`/api/services/${serviceId}/site/file?path=${encodeURIComponent(fila.path)}`}
@@ -572,6 +589,8 @@ export default function SiteTab({
       <Plegable titulo="Acceso con credenciales" resumen={site.access ? `Usuario: ${site.access.username}` : 'Sin credenciales'}>
         <AccesoWeb serviceId={serviceId} site={site} onChanged={refrescar} />
       </Plegable>
+
+      {viendo !== null && <VisorImagenes imagenes={imagenes} indice={viendo} onIndice={setViendo} onClose={() => setViendo(null)} />}
 
       {/* ZIP: añadir o sustituir. No es un ConfirmModal porque son dos acciones, no una confirmación. */}
       <Modal open={!!zipPendiente} onClose={() => setZipPendiente(null)} title="Subir un ZIP">
