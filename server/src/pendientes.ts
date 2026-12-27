@@ -115,8 +115,10 @@ const LIMITE = 25;
 const LIMITE_TOTAL = 120;
 /** Un presupuesto aceptado que sigue sin cobrar pasa a urgente a la semana. */
 const DIAS_COBRO_URGENTE = 7;
-/** Una solicitud sin contestar pasa a urgente a los dos días. */
-const HORAS_SOLICITUD_URGENTE = 48;
+/** Una solicitud sin contestar pasa a urgente a las 12 horas: la web promete responder en menos de 24 (Eduardo, 27-12-2026). */
+const HORAS_SOLICITUD_URGENTE = 12;
+/** La respuesta de un negocio a una propuesta no lleva ese plazo: a los dos días. */
+const HORAS_RESPUESTA_URGENTE = 48;
 /** Margen para avisar de que un presupuesto enviado caduca. */
 const DIAS_AVISO_CADUCIDAD = 3;
 /** Una activación que lleva este rato en cola ya no es «en curso»: algo la retiene. */
@@ -598,7 +600,7 @@ function recogerRespuestas(ahora: number): Borrador[] {
   const sueltas = interesados.length <= RESPUESTAS_SUELTAS ? interesados : [];
   const automaticos = filas.filter((f) => f.categoria === 'automatico');
   const resto = filas.filter((f) => !sueltas.includes(f) && !automaticos.includes(f));
-  const gravedad = (desde: number): Gravedad => ((ahora - desde) / HORA >= HORAS_SOLICITUD_URGENTE ? 'urgente' : 'atencion');
+  const gravedad = (desde: number): Gravedad => ((ahora - desde) / HORA >= HORAS_RESPUESTA_URGENTE ? 'urgente' : 'atencion');
   const items = sueltas.map(
     (f): Borrador => ({
       id: `respuesta:${f.id}`,
