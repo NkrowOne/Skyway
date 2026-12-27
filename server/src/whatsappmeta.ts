@@ -53,7 +53,7 @@ const RETIRADO = 'DISCONNECTED';
 
 export type EstadoPunto = 'bien' | 'falta' | 'aviso';
 export interface Punto {
-  id: 'datos' | 'token' | 'secreto' | 'numero' | 'nombre' | 'almacenamiento' | 'webhook' | 'suscripcion' | 'plantilla';
+  id: 'datos' | 'token' | 'secreto' | 'numero' | 'envio' | 'nombre' | 'almacenamiento' | 'webhook' | 'suscripcion' | 'plantilla';
   titulo: string;
   estado: EstadoPunto;
   detalle: string;
@@ -153,6 +153,30 @@ async function enAlemania(c: Contexto): Promise<{ si: boolean } | { si: null; co
   return { si: cadena(s.status).toUpperCase() === 'IN_COUNTRY_STORAGE_ENABLED' && cadena(s.data_localization_region) === REGION };
 }
 
+/** Las piezas de las que depende un envío, tal y como las nombra Meta. */
+const PIEZAS_ENVIO: Record<string, string> = { PHONE_NUMBER: 'el número', WABA: 'la cuenta de mensajes', BUSINESS: 'la empresa', APP: 'la aplicación' };
+
+/**
+ * Si Meta deja enviar mensajes. Un número puede constar como conectado y tener la
+ * cuenta limitada o bloqueada. El motivo llega en texto libre: aquí se dice qué
+ * pieza es y su código, y el texto se lee en el administrador de WhatsApp.
+ */
+function puntoEnvio(r: Respuesta): Punto {
+  const base = { id: 'envio', titulo: 'Envío de mensajes' } as const;
+  if (!r.ok) return { ...base, estado: 'aviso', detalle: `No se ha podido comprobar si Meta lo limita. ${fallo(r)}` };
+  const salud = objeto(r.datos.health_status);
+  const estado = cadena(salud.can_send_message);
+  if (estado === 'AVAILABLE') return { ...base, estado: 'bien', detalle: 'Meta no lo limita.' };
+  if (estado !== 'LIMITED' && estado !== 'BLOCKED') return { ...base, estado: 'aviso', detalle: 'Meta no indica si lo limita.' };
+  const afectadas = lista(salud.entities).filter((e) => cadena(e.can_send_message) === estado);
+  const piezas = afectadas.map((e) => PIEZAS_ENVIO[cadena(e.entity_type)]).filter((x): x is string => x !== undefined);
+  const codigos = [...new Set(afectadas.flatMap((e) => lista(e.errors)).map((e) => cadena(e.error_code)))].filter((x) => /^\d{1,10}$/.test(x));
+  const donde = `${piezas.length ? ` en ${new Intl.ListFormat('es').format(piezas)}` : ''}${codigos.length ? ` (${codigos.length > 1 ? 'errores' : 'error'} ${codigos.join(', ')})` : ''}`;
+  return estado === 'BLOCKED'
+    ? { ...base, estado: 'falta', detalle: `Meta lo ha bloqueado${donde}. El motivo se encuentra en el administrador de WhatsApp.` }
+    : { ...base, estado: 'aviso', detalle: `Meta lo limita${donde}. El motivo se encuentra en el administrador de WhatsApp.` };
+}
+
 /** Hasta que Meta aprueba el nombre, en la lista de chats de los clientes sale el teléfono. */
 function puntoNombre(estado: string, limite: string): Punto {
   const base = { id: 'nombre', titulo: 'Nombre en los chats' } as const;
@@ -167,11 +191,12 @@ function puntoNombre(estado: string, limite: string): Punto {
 
 async function mirarNumero(c: Contexto): Promise<Punto[]> {
   const titulo = 'Número';
-  const [n, nombre, limite, enCuenta, guardado] = await Promise.all([
+  const [n, nombre, limite, salud, enCuenta, guardado] = await Promise.all([
     graph(c.version, `${c.phoneNumberId}?fields=status,platform_type`, c.token),
     // Aparte: si Meta cambia uno de estos campos, el resto se sigue comprobando.
     graph(c.version, `${c.phoneNumberId}?fields=name_status`, c.token),
     graph(c.version, `${c.phoneNumberId}?fields=whatsapp_business_manager_messaging_limit`, c.token),
+    graph(c.version, `${c.phoneNumberId}?fields=health_status`, c.token),
     graph(c.version, `${c.wabaId}/phone_numbers?fields=id&limit=100`, c.token),
     enAlemania(c),
   ]);
@@ -182,6 +207,7 @@ async function mirarNumero(c: Contexto): Promise<Punto[]> {
     puntos.push({ id: 'numero', titulo, estado: 'falta', detalle: 'El número no pertenece a la cuenta indicada. Revisa los dos identificadores.' });
   } else if (estado === 'CONNECTED') {
     puntos.push({ id: 'numero', titulo, estado: 'bien', detalle: 'Registrado y listo para enviar y recibir.' });
+    puntos.push(puntoEnvio(salud));
     puntos.push(puntoNombre(nombre.ok ? cadena(nombre.datos.name_status) : '', limite.ok ? cadena(limite.datos.whatsapp_business_manager_messaging_limit) : ''));
   } else {
     puntos.push({ id: 'numero', titulo, estado: 'aviso', detalle: `Todavía no está preparado para su uso (estado de Meta: ${/^[A-Z_]{1,40}$/.test(estado) ? estado : 'desconocido'}).` });

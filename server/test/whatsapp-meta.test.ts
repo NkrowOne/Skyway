@@ -22,7 +22,7 @@ let sky = '';
 let servicio = '';
 
 /** Meta de mentira, con memoria: lo que se configura se lee después. */
-let meta: { scopes: string[]; expira: number; secretoOk: boolean; estado: string; region: string; webhook: string | null; unida: boolean; plantillas: Record<string, string>; cuentaDelNumero: string; botCaido: boolean; plataforma: string; verificado: boolean; ignoraRegion: boolean; pin: string | null; publicidad: string[]; nombre: string };
+let meta: { scopes: string[]; expira: number; secretoOk: boolean; estado: string; region: string; webhook: string | null; unida: boolean; plantillas: Record<string, string>; cuentaDelNumero: string; botCaido: boolean; plataforma: string; verificado: boolean; ignoraRegion: boolean; pin: string | null; publicidad: string[]; nombre: string; salud: Record<string, unknown> };
 let escrituras: { camino: string; auth: string; cuerpo: Record<string, unknown> }[];
 
 function fetchMeta(input: string | URL | Request, init: RequestInit = {}): Promise<Response> {
@@ -52,7 +52,7 @@ function fetchMeta(input: string | URL | Request, init: RequestInit = {}): Promi
   }
   if (camino === 'app') return auth === `Bearer ${TOKEN}` ? r(200, { id: APP }) : error(190);
   if (camino === 'debug_token') return meta.secretoOk && auth === `Bearer ${APP}|${SECRETO}` ? r(200, { data: { is_valid: true, scopes: meta.scopes, expires_at: meta.expira } }) : error(190);
-  if (camino === NUMERO) return r(200, { status: meta.estado, platform_type: meta.plataforma, code_verification_status: meta.verificado ? 'VERIFIED' : 'NOT_VERIFIED', name_status: meta.nombre, whatsapp_business_manager_messaging_limit: 'TIER_250', id: NUMERO });
+  if (camino === NUMERO) return r(200, { status: meta.estado, platform_type: meta.plataforma, code_verification_status: meta.verificado ? 'VERIFIED' : 'NOT_VERIFIED', name_status: meta.nombre, whatsapp_business_manager_messaging_limit: 'TIER_250', health_status: meta.salud, id: NUMERO });
   if (camino === `${NUMERO}/settings`) return r(200, meta.region ? { storage_configuration: { status: 'IN_COUNTRY_STORAGE_ENABLED', data_localization_region: meta.region } } : {});
   if (camino === `${CUENTA}/phone_numbers`) return r(200, { data: [{ id: meta.cuentaDelNumero }] });
   if (camino === `${APP}/subscriptions`) return r(200, { data: meta.webhook ? [{ object: 'whatsapp_business_account', active: true, callback_url: meta.webhook, fields: [{ name: 'messages' }] }] : [] });
@@ -83,7 +83,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  meta = { scopes: ['whatsapp_business_messaging', 'whatsapp_business_management'], expira: 0, secretoOk: true, estado: 'CONNECTED', region: 'DE', webhook: null, unida: false, plantillas: {}, cuentaDelNumero: NUMERO, botCaido: false, plataforma: 'CLOUD_API', verificado: true, ignoraRegion: false, pin: null, publicidad: [], nombre: 'PENDING_REVIEW' };
+  meta = { scopes: ['whatsapp_business_messaging', 'whatsapp_business_management'], expira: 0, secretoOk: true, estado: 'CONNECTED', region: 'DE', webhook: null, unida: false, plantillas: {}, cuentaDelNumero: NUMERO, botCaido: false, plataforma: 'CLOUD_API', verificado: true, ignoraRegion: false, pin: null, publicidad: [], nombre: 'PENDING_REVIEW', salud: { can_send_message: 'AVAILABLE' } };
   escrituras = [];
   guardarAjustesWhatsapp({ ...AJUSTES_POR_DEFECTO, phoneNumberId: NUMERO, wabaId: CUENTA, serviceId: servicio });
   guardarSecretoWhatsapp('token', TOKEN);
@@ -105,7 +105,7 @@ describe('WhatsApp en Meta', () => {
   it('comprobar solo lee; preparar configura lo que falta, y repetirlo no escribe nada', async () => {
     const antes = await call('GET', '/api/whatsapp/meta', { authorization: `Bearer ${sky}` });
     expect(antes.status, antes.raw).toBe(200);
-    expect(estados(antes.json)).toEqual({ datos: 'bien', token: 'bien', secreto: 'bien', numero: 'bien', nombre: 'aviso', almacenamiento: 'bien', webhook: 'falta', suscripcion: 'falta', plantilla: 'falta' });
+    expect(estados(antes.json)).toEqual({ datos: 'bien', token: 'bien', secreto: 'bien', numero: 'bien', envio: 'bien', nombre: 'aviso', almacenamiento: 'bien', webhook: 'falta', suscripcion: 'falta', plantilla: 'falta' });
     expect(escrituras).toHaveLength(0);
 
     const r = await call('POST', '/api/whatsapp/meta/preparar', sesion());
@@ -311,5 +311,36 @@ describe('WhatsApp en Meta', () => {
     expect(await punto('nombre')).toMatchObject({ estado: 'falta' });
     meta.nombre = '<b>Fallo</b>';
     expect((await punto('nombre')).detalle).toContain('estado: desconocido');
+  });
+
+  it('dice si Meta limita o bloquea los envíos, en qué pieza y con qué error, sin repetir su texto', async () => {
+    const envio = async (salud: Record<string, unknown>) => {
+      meta.salud = salud;
+      const r = await call('GET', '/api/whatsapp/meta', sesion());
+      expect(r.raw).not.toContain('Texto de Meta');
+      return r.json.puntos.find((p: { id: string }) => p.id === 'envio');
+    };
+    expect(await envio({ can_send_message: 'AVAILABLE' })).toMatchObject({ estado: 'bien', detalle: 'Meta no lo limita.' });
+    expect(
+      await envio({
+        can_send_message: 'LIMITED',
+        entities: [
+          { entity_type: 'PHONE_NUMBER', can_send_message: 'LIMITED', additional_info: ['Texto de Meta'] },
+          { entity_type: 'WABA', can_send_message: 'AVAILABLE' },
+        ],
+      }),
+    ).toMatchObject({ estado: 'aviso', detalle: 'Meta lo limita en el número. El motivo se encuentra en el administrador de WhatsApp.' });
+    expect(
+      await envio({
+        can_send_message: 'BLOCKED',
+        entities: [
+          { entity_type: 'PHONE_NUMBER', can_send_message: 'LIMITED' },
+          { entity_type: 'WABA', can_send_message: 'BLOCKED', errors: [{ error_code: 141006, error_description: 'Texto de Meta' }] },
+          { entity_type: 'BUSINESS', can_send_message: 'BLOCKED', errors: [{ error_code: 141006 }, { error_code: 'Texto de Meta' }] },
+        ],
+      }),
+    ).toMatchObject({ estado: 'falta', detalle: 'Meta lo ha bloqueado en la cuenta de mensajes y la empresa (error 141006). El motivo se encuentra en el administrador de WhatsApp.' });
+    // Si Meta retira el campo, no se afirma que todo está bien.
+    expect(await envio({})).toMatchObject({ estado: 'aviso', detalle: 'Meta no indica si lo limita.' });
   });
 });
