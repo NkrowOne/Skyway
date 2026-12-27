@@ -913,7 +913,7 @@ desde su última aceptación.
 
 ### Invitaciones
 
-Desde la 0.64; saldo acumulado y descuento del invitado, desde #607.
+Desde la 0.64; saldo acumulado y descuento del invitado, desde #608.
 `features.recomendaciones` de `GET /api/portal/ping` es `null` si el programa no se ha
 activado nunca. Desde la primera activación es `{ activo, condiciones, desde,
 descuentoCents, invitadoCents, premios: [{ servicio, cents }] }`, sin IVA y con
