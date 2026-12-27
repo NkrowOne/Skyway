@@ -77,7 +77,8 @@ import {
   telefonoLegible,
 } from '../whatsappavisos';
 import { cambiarEstado } from '../whatsappbandeja';
-import { anotarRemitente, esWaId, personaDe } from '../whatsappidentidad';
+import { esWaId, personaDe } from '../whatsappidentidad';
+import { recibirRemitente } from '../whatsapptraspaso';
 
 const DIA_MS = 86_400_000;
 
@@ -303,7 +304,7 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
       const { prueba: _prueba, ...entrada } = b;
       const r = transaction(() => {
         // Antes que la entrada: si ahora se conoce su teléfono, su conversación es la de ese teléfono.
-        anotarRemitente(firmado.remitente);
+        recibirRemitente(firmado.remitente);
         // El pie de una fotografía es un mensaje como los demás: «no me interesa» debajo de una imagen también es una baja.
         const pie = firmado.archivo?.pie.slice(0, 4096);
         const recibida = registrarEntrada({ ...entrada, texto: entrada.texto || pie, textoFirmado: firmado.texto || pie || '' });

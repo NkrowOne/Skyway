@@ -11,9 +11,10 @@
  * siendo la misma persona: con su cuenta, su conversación y su baja.
  *
  * La relación sale solo de un aviso firmado por Meta (`whatsappprueba.ts`),
- * nunca de lo que diga el bot, y dura lo que la conversación.
+ * nunca de lo que diga el bot, y dura lo que la conversación. Lo que pasa cuando
+ * llega el teléfono de alguien o cambia de manos, en `whatsapptraspaso.ts`.
  */
-import { negocioAll, negocioGet, negocioRun, transaction } from './db';
+import { negocioGet, negocioRun } from './db';
 
 const USUARIO = /^[A-Z]{2}\.[A-Za-z0-9]{1,128}$/;
 const TELEFONO = /^[1-9]\d{6,14}$/;
@@ -54,44 +55,14 @@ export interface Remitente {
   nombreUsuario: string | null;
 }
 
-/** Guarda lo que dice el aviso. Si por fin llega el teléfono de alguien, lo suyo pasa a su teléfono. */
-export function anotarRemitente(r: Remitente, ahora = Date.now()): void {
-  const { usuario, telefono } = r;
-  if (!usuario) return;
-  transaction(() => {
-    // Un teléfono que cambia de manos llega con otro identificador: el anterior deja de ser él.
-    if (telefono) negocioRun('DELETE FROM whatsapp_usuarios WHERE wa_id = ? AND user_id <> ?', telefono, usuario);
-    negocioRun(
-      `INSERT INTO whatsapp_usuarios (user_id, wa_id, username, updated_at) VALUES (?, ?, ?, ?)
-       ON CONFLICT(user_id) DO UPDATE SET wa_id = COALESCE(excluded.wa_id, wa_id), username = excluded.username, updated_at = excluded.updated_at`,
-      usuario, telefono, r.nombreUsuario, ahora,
-    );
-    if (telefono) pasarATelefono(usuario, telefono);
-  });
-}
-
-function pasarATelefono(usuario: string, telefono: string): void {
-  const conv = (waId: string) => negocioGet<{ id: string; baja_at: number | null }>('SELECT id, baja_at FROM whatsapp_conversations WHERE wa_id = ?', waId);
-  const suya = conv(usuario);
-  if (!suya) return;
-  // Un número habla por una sola cuenta: si el teléfono ya tiene la suya, se queda con ella.
-  if (negocioGet('SELECT 1 FROM whatsapp_numbers WHERE wa_id = ?', telefono)) negocioRun('DELETE FROM whatsapp_numbers WHERE wa_id = ?', usuario);
-  else negocioRun('UPDATE whatsapp_numbers SET wa_id = ? WHERE wa_id = ?', telefono, usuario);
-  for (const tabla of ['whatsapp_verifications', 'whatsapp_acciones']) negocioRun(`UPDATE ${tabla} SET wa_id = ? WHERE wa_id = ?`, telefono, usuario);
-  negocioRun("UPDATE whatsapp_intentos SET clave = ? WHERE tipo = 'verificacion' AND clave = ?", telefono, usuario);
-  negocioRun("UPDATE OR REPLACE whatsapp_bloqueos SET clave = ? WHERE tipo = 'verificacion' AND clave = ?", telefono, usuario);
-  for (const u of negocioAll<{ dia: string; n: number }>('SELECT dia, n FROM whatsapp_ia_usos WHERE wa_id = ?', usuario)) {
-    negocioRun('INSERT INTO whatsapp_ia_usos (dia, wa_id, n) VALUES (?, ?, ?) ON CONFLICT(dia, wa_id) DO UPDATE SET n = n + excluded.n', u.dia, telefono, u.n);
-  }
-  negocioRun('DELETE FROM whatsapp_ia_usos WHERE wa_id = ?', usuario);
-  if (!conv(telefono)) {
-    for (const tabla of ['whatsapp_conversations', 'whatsapp_messages', 'whatsapp_archivos', 'whatsapp_salida']) {
-      negocioRun(`UPDATE ${tabla} SET wa_id = ? WHERE wa_id = ?`, telefono, usuario);
-    }
-  } else if (suya.baja_at !== null) {
-    // Las dos conversaciones se quedan como están, cada una con su cuenta. Su «no me escribáis» vale en las dos.
-    negocioRun('UPDATE whatsapp_conversations SET baja_at = COALESCE(baja_at, ?), avisos_whatsapp = 0 WHERE wa_id = ?', suya.baja_at, telefono);
-  }
+/** Guarda qué teléfono y qué nombre tiene ese identificador. Un teléfono es de uno solo: el último que lo trae. */
+export function anotarUsuario(usuario: string, r: Remitente, ahora: number): void {
+  if (r.telefono) negocioRun('DELETE FROM whatsapp_usuarios WHERE wa_id = ? AND user_id <> ?', r.telefono, usuario);
+  negocioRun(
+    `INSERT INTO whatsapp_usuarios (user_id, wa_id, username, updated_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT(user_id) DO UPDATE SET wa_id = COALESCE(excluded.wa_id, wa_id), username = excluded.username, updated_at = excluded.updated_at`,
+    usuario, r.telefono, r.nombreUsuario, ahora,
+  );
 }
 
 /** Con su conversación se va también su identificador. */

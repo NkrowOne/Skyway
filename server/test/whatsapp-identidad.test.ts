@@ -23,9 +23,10 @@ import { closeDb, createUser, createWorkspaceRow, getWorkspace, initDb, negocioA
 import { hashPassword } from '../src/util';
 import { derivar, purgarWhatsapp, RETENCION_MENSAJES_MS } from '../src/whatsapp';
 import { generateWhatsappKey, hashWhatsapp } from '../src/whatsappauth';
-import { AJUSTES_POR_DEFECTO, guardarAjustesWhatsapp, guardarSecretoWhatsapp } from '../src/whatsappavisos';
+import { AJUSTES_POR_DEFECTO, encolarSalida, guardarAjustesWhatsapp, guardarSecretoWhatsapp } from '../src/whatsappavisos';
 import { esWaId, personaDe, usuarioDe } from '../src/whatsappidentidad';
-import { suprimirConversaciones } from '../src/whatsapptramos';
+import { historialDe } from '../src/whatsappservicios';
+import { mensajesDeParte, partesDeCuenta, suprimirConversaciones } from '../src/whatsapptramos';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
 type Json = any;
@@ -152,11 +153,46 @@ describe('quien ya se conocía y después oculta su teléfono', () => {
     expect(negocioGet('SELECT avisos_whatsapp AS a FROM whatsapp_conversations WHERE wa_id = ?', TEL)).toEqual({ a: 0 });
   });
 
-  it('un teléfono que cambia de manos deja de ser el del usuario anterior', async () => {
-    await escribe({ telefono: TEL, usuario: USU });
-    await escribe({ telefono: TEL, usuario: 'ES.777' });
+  it('un teléfono que cambia de manos no se lleva la cuenta, lo hablado ni lo que estaba a medias', async () => {
+    await bot('verificar', { ...mensaje({ telefono: TEL, usuario: USU }, codigo), codigoCliente: codigo });
+    const antes = await escribe({ telefono: TEL, usuario: USU }, 'Mi factura de enero');
+    encolarSalida({ waId: TEL, texto: 'Respuesta', tipo: 'respuesta', conversationId: antes.conversacion.id, urgente: true });
+    negocioRun("INSERT INTO whatsapp_acciones (id, tipo, params, workspace_id, wa_id, resumen, expires_at, created_at) VALUES ('a1', 'baja', '{}', ?, ?, 'Baja', ?, ?)", ws, TEL, Date.now() + DIA, Date.now());
+    negocioRun("INSERT INTO whatsapp_verifications (id, wa_id, workspace_id, code_hash, expires_at, created_at) VALUES ('v1', ?, ?, 'x', ?, ?)", TEL, ws, Date.now() + DIA, Date.now());
+    const m = mensaje({ telefono: TEL, usuario: 'ES.777' });
+    const r = await bot('entrada', { ...m, tipo: 'texto', texto: 'Hola' });
+    expect(r.json.identidad.estado).toBe('sin_verificar');
     expect(personaDe(USU)).toBe(USU);
     expect(personaDe('ES.777')).toBe(TEL);
+    expect(historialDe(TEL, m.wamid)).toEqual([]);
+    for (const t of ['whatsapp_acciones', 'whatsapp_verifications', 'whatsapp_numbers']) expect(negocioAll(`SELECT 1 FROM ${t}`), t).toEqual([]);
+    expect(negocioGet('SELECT estado FROM whatsapp_salida')).toEqual({ estado: 'fallido' });
+    // Lo que habló el titular anterior sigue siendo de su cuenta, y solo eso.
+    const textos = partesDeCuenta(ws).flatMap(mensajesDeParte).map((x) => x.texto);
+    expect(textos).toContain('Mi factura de enero');
+    expect(textos).not.toContain('Hola');
+    // Quien lo tenía, si oculta su teléfono, tampoco conserva la cuenta: se identifica otra vez.
+    expect((await escribe({ usuario: USU })).identidad.estado).toBe('sin_verificar');
+  });
+
+  it('sin cuenta tampoco hereda lo hablado, y se elimina a los 30 días igual que antes', async () => {
+    await escribe({ telefono: TEL, usuario: USU }, 'Quiero una web');
+    const m = mensaje({ telefono: TEL, usuario: 'ES.777' });
+    await bot('entrada', { ...m, tipo: 'texto', texto: 'Hola' });
+    expect(historialDe(TEL, m.wamid)).toEqual([]);
+    purgarWhatsapp(Date.now() + 31 * DIA);
+    expect(conversaciones()).toEqual([]);
+  });
+
+  it('el nuevo titular con su cuenta ya vinculada la conserva en el teléfono', async () => {
+    await escribe({ telefono: TEL, usuario: USU });
+    expect(await vincularPorCorreo({ usuario: 'ES.777' })).toBe('vinculado');
+    expect((await escribe({ telefono: TEL, usuario: 'ES.777' })).identidad).toMatchObject({ estado: 'verificado', cuenta: { codigo } });
+  });
+
+  it('recibir por primera vez el identificador de un teléfono conocido no lo desvincula', async () => {
+    await bot('verificar', { ...mensaje({ telefono: TEL }, codigo), codigoCliente: codigo });
+    expect((await escribe({ telefono: TEL, usuario: USU })).identidad.estado).toBe('verificado');
   });
 });
 
@@ -170,6 +206,34 @@ describe('cuando por fin llega el teléfono de alguien', () => {
     expect(despues.identidad.estado).toBe('verificado');
     expect(negocioAll("SELECT wa_id, n FROM whatsapp_ia_usos WHERE dia = '2027-01-01'")).toEqual([{ wa_id: TEL, n: 5 }]);
     for (const t of TABLAS.filter((x) => !['whatsapp_intentos', 'whatsapp_bloqueos', 'whatsapp_usuarios'].includes(x))) expect(negocioAll(`SELECT wa_id FROM ${t} WHERE wa_id = ?`, USU), t).toEqual([]);
+  });
+
+  it('vinculado sin conversación todavía, el vínculo pasa a su teléfono', async () => {
+    expect(await vincularPorCorreo({ usuario: USU })).toBe('vinculado');
+    negocioRun('DELETE FROM whatsapp_conversations');
+    expect((await escribe({ telefono: TEL, usuario: USU })).identidad.estado).toBe('verificado');
+  });
+
+  it('con dos conversaciones, la suya sigue saliendo con los datos de su cuenta', async () => {
+    await escribe({ telefono: TEL }, 'Desde el teléfono');
+    expect(await vincularPorCorreo({ usuario: USU })).toBe('vinculado');
+    await escribe({ usuario: USU }, 'Desde el usuario');
+    expect((await escribe({ telefono: TEL, usuario: USU }, 'Con los dos')).identidad.estado).toBe('verificado');
+    const textos = partesDeCuenta(ws).flatMap(mensajesDeParte).map((x) => x.texto);
+    expect(textos).toEqual(expect.arrayContaining(['Desde el usuario', 'Con los dos']));
+    negocioRun('DELETE FROM whatsapp_numbers');
+    suprimirConversaciones(ws);
+    expect(conversaciones()).toEqual([]);
+  });
+
+  it('el tope de la IA de quien no tiene cuenta y el bloqueo más largo también pasan', async () => {
+    await escribe({ usuario: USU });
+    negocioRun("INSERT INTO whatsapp_ia_usos (dia, wa_id, n) VALUES ('2027-01-01', ?, 9)", `sin:${USU}`);
+    const hasta = Date.now() + DIA;
+    for (const [clave, fin] of [[TEL, hasta], [USU, hasta - 1000]] as const) negocioRun("INSERT INTO whatsapp_bloqueos (clave, tipo, hasta, created_at) VALUES (?, 'verificacion', ?, 1)", clave, fin);
+    await escribe({ telefono: TEL, usuario: USU });
+    expect(negocioAll("SELECT wa_id, n FROM whatsapp_ia_usos WHERE dia = '2027-01-01'")).toEqual([{ wa_id: `sin:${TEL}`, n: 9 }]);
+    expect(negocioAll("SELECT clave, hasta FROM whatsapp_bloqueos WHERE tipo = 'verificacion'")).toEqual([{ clave: TEL, hasta }]);
   });
 
   it('un bloqueo por probar códigos no se evita enseñando el teléfono', async () => {

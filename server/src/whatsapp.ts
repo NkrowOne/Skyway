@@ -559,6 +559,12 @@ function anotarSistema(conv: ConversacionRow, texto: string, ahora: number): voi
   anotarMensaje({ conversation_id: conv.id, wa_id: conv.wa_id, direccion: 'out', autor: 'sistema', tipo: 'derivacion', texto, wamid: null, cita_wamid: null }, ahora);
 }
 
+/** Una nota de Skyway en la conversación: la ve el equipo, no quien escribe. */
+export function anotarAvisoDelSistema(conversacionId: string, texto: string, ahora: number): void {
+  const conv = getConversacion(conversacionId);
+  if (conv) anotarSistema(conv, texto, ahora);
+}
+
 /** El cliente vuelve al asistente desde el chat, con el botón o con «menú». */
 export function volverAlAsistente(waId: string, ahora = Date.now()): void {
   const { conv } = asegurarConversacion(waId, ahora);
@@ -1404,7 +1410,7 @@ function avisarSalidasInciertas(): void {
 const SALIDA_CANCELADA = 'cancelada_por_destino_o_consentimiento';
 
 /** El bot no puede retirar una petición que ya mandó a Meta, pero no se vuelve a ofrecer. */
-function cancelarSalidasNumero(waId: string, incluirRespuestas: boolean, ahora = Date.now()): void {
+export function cancelarSalidasNumero(waId: string, incluirRespuestas: boolean, ahora = Date.now()): void {
   negocioRun(
     `UPDATE whatsapp_salida SET estado = 'fallido', error = ?, enviando_hasta = NULL, updated_at = ?
       WHERE wa_id = ? AND estado IN ('pendiente', 'enviando') AND (tipo IN ('aviso_cliente', 'recordatorio') OR (? = 1 AND tipo = 'respuesta'))`,
@@ -1756,7 +1762,7 @@ export type UsoIa = { permitido: true; texto: string } | { permitido: false; mot
 export const IA_SIN_CUENTA_POR_NUMERO = 10;
 export const IA_SIN_CUENTA_AL_DIA = 100;
 /** Con lo que se cuentan en `whatsapp_ia_usos`. */
-const SIN_CUENTA = 'sin:';
+export const SIN_CUENTA = 'sin:';
 
 /**
  * Un uso de la IA, si quedan: por número y día (`topeIaPorNumero`) y entre todos
@@ -1821,7 +1827,8 @@ export function purgarWhatsapp(ahora = Date.now()): void {
 function purgarSinCuenta(ahora: number): void {
   const vencidas = negocioAll<{ id: string; wa_id: string; persona_fija: number | null }>(
     `SELECT id, wa_id, persona_fija FROM whatsapp_conversations
-      WHERE negocio_slug IS NULL AND historial_desde IS NULL AND prioritaria_at IS NULL AND COALESCE(last_message_at, created_at) < ?
+      WHERE negocio_slug IS NULL AND prioritaria_at IS NULL AND COALESCE(last_message_at, created_at) < ?
+        AND NOT EXISTS (SELECT 1 FROM whatsapp_tramos t WHERE t.conversation_id = whatsapp_conversations.id)
         AND NOT EXISTS (SELECT 1 FROM whatsapp_numbers n WHERE n.wa_id = whatsapp_conversations.wa_id)
         AND (COALESCE(persona_fija, 0) = 0 OR EXISTS (SELECT 1 FROM whatsapp_messages m WHERE m.conversation_id = whatsapp_conversations.id))`,
     ahora - RETENCION_SIN_CUENTA_MS,
