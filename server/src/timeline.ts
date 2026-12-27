@@ -737,6 +737,7 @@ export const TITULOS_ADMIN: Record<string, string> = {
   token_relevado: 'Token de API sustituido por la clave de los agentes: caduca en una semana',
   captacion_respondio: 'Un negocio ha respondido a la propuesta',
   captacion_automaticos_apartados: 'Correos automáticos apartados de Respuestas',
+  captacion_correos_propios: 'Correos propios cerrados en Respuestas',
   captacion_aviso_propio: 'Aviso interno retirado de las respuestas pendientes',
   captacion_aviso_fallido: 'Aviso de una respuesta por correo fallido',
   captacion_respuesta_no_spam: 'Mensaje recuperado de «Spam»',

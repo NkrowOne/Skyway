@@ -4134,8 +4134,13 @@ esa copia nace atendida (`esCopiaDeCaptacion`), porque ya se trata en captación
   asunto, el texto y el HTML son los mismos. Si algo falla, quedan pendientes.
   Solo se marcan los que envían `soloSkyway: true`, que **nunca** se pone en un
   aviso con texto o nombre de otra persona («Solicitud nueva», un motivo de rechazo…).
-- Lo demás que venga de una dirección nuestra queda pendiente y con su alerta,
-  pero sin correo: si el aviso llega al mismo buzón, no acabaría nunca.
+- El resto de correos nuestros también nace atendido, en «Automáticas»: no lo lee
+  la IA, no avisa y no abre ningún plazo (`correoDeLaCasa`; Eduardo, 27-12-2026).
+  Es nuestro si viene de una dirección nuestra y nuestro servidor lo ha comprobado
+  (DMARC) o ha nacido en él: el «De» solo no basta. Uno sin comprobar queda
+  pendiente y con su alerta, pero sin correo. Lo que llega por el formulario de la
+  web está en «Solicitudes», con su plazo, aunque su copia por correo se cierre.
+  Un reenvío nuestro con una petición de datos o una reclamación sigue pendiente.
 - Si un buzón lleva más de una hora sin poder leerse, se abre la alerta
   `captacion_buzon_sin_leer`, que se cierra con la primera lectura correcta.
 - Cada respuesta se une a su oportunidad por el correo del negocio o, si
@@ -4270,8 +4275,8 @@ envía las propuestas. Se conecta igual que los otros dos y no tiene clave para
 contestar. La orden de envío de Nubimio pregunta antes de cada correo: un rebote
 definitivo detiene el día. Un aviso de retraso no lo detiene; en la duda, cuenta
 como definitivo. Si alguien escribe a ese buzón, sale un aviso, y
-si pide la baja, se registra. Mientras el aviso siga abierto no sale ningún correo
-a negocios: ese buzón no lo lee la IA. `captacion_envio` guarda el tipo, el negocio y la
+si pide la baja, se registra. El aviso queda abierto hasta que una persona lo lee;
+los envíos a los demás negocios continúan. `captacion_envio` guarda el tipo, el negocio y la
 fecha, nunca el texto ni la dirección.
 
 Los correos a clientes vuelven al buzón de soporte, su remitente
@@ -4297,12 +4302,12 @@ donde están los clientes, y el aparte. Lo que detiene a uno detiene a los dos.
 - Entre dos correos del mismo servidor pasan tres minutos (`ENTRE_CORREOS_MS`), y como
   mucho la mitad del día va al mismo servicio de correo (Google, Microsoft…), que sale
   del registro MX del dominio de quien lo recibe.
-- Tampoco sale ninguno con un mensaje sin leer (`mensajesSinLeer`): lo que llega a
-  respuestas o a soporte espera a la IA o a una persona, y lo del buzón de envío, a
-  que se cierre su aviso. Una baja que dice algo más (`diceAlgoMas`: ni la baja, ni un
-  saludo, ni las gracias) se registra igual y espera a que se lea, porque puede ser una
-  queja sin ninguna palabra conocida (Auditoría, A-34). A soporte también escriben los
-  clientes: lo que la IA deja a una persona solo cuenta si es de un negocio con propuesta.
+- Tampoco sale ninguno mientras haya un mensaje de respuestas o de soporte que la IA
+  todavía no ha leído (`mensajesSinLeer`): puede ser una queja sin ninguna palabra
+  conocida (Auditoría, A-34). Lo que ya ha leído o ha dejado para una persona, y lo
+  del buzón de envío, no detiene a los demás: una respuesta solo detiene los envíos
+  a su negocio, que además recibe un único correo (Eduardo, 27-12-2026). Una queja
+  detiene todo por su parada.
 - Los topes van en el código, con las fechas de Ventas. Por encima de `TOTAL_CONFORME`
   (20 a la semana) no se activa ningún paso: subir esa cifra es lo que lo hace, en
   un PR con las condiciones de Legal y de Ciberseguridad cumplidas. Un tope no

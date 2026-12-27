@@ -696,6 +696,16 @@ describe('correos automáticos', () => {
   });
 });
 
+describe('correos nuestros', () => {
+  it('uno enviado desde una dirección nuestra no queda pendiente, no abre plazo y no pasa por la IA', async () => {
+    llega({ de: SOPORTE, buzon: SOPORTE, asunto: 'Prueba', texto: 'Quiero que borréis mis datos personales.' });
+    await respuestasCaptacionTick();
+    const f = negocioAll<Json>('SELECT tipo, atendida_at, ia_motivo FROM captacion_respuestas ORDER BY rowid DESC LIMIT 1')[0];
+    expect(f).toMatchObject({ tipo: 'automatica', ia_motivo: null });
+    expect(f.atendida_at).not.toBeNull();
+  });
+});
+
 describe('cierre', () => {
   const atenderTodo = async () => {
     for (const r of await pendientes()) await call('POST', `/api/captacion/respuestas/${r.id}/atendida`, con(claveLee), {});
