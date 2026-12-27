@@ -30,6 +30,10 @@ const PERMISOS = ['whatsapp_business_messaging', 'whatsapp_business_management']
 const DIA_MS = 86_400_000;
 /** Alemania: donde Meta guarda los mensajes en la Unión Europea. */
 const REGION = 'DE';
+/** Error de Meta al registrar con un PIN que no es el del número. */
+const PIN_DISTINTO = 133005;
+/** Estado de un número retirado. Su `platform_type` puede seguir en CLOUD_API: no dice si está en marcha. */
+const RETIRADO = 'DISCONNECTED';
 
 export type EstadoPunto = 'bien' | 'falta' | 'aviso';
 export interface Punto {
@@ -265,8 +269,11 @@ export async function registrarNumero(pin: string, webhookUrl: string | null): P
   const n = await graph(ctx.version, `${ctx.phoneNumberId}?fields=status,code_verification_status,platform_type`, ctx.token);
   if (!n.ok) return fin(false, `No se puede leer el número. ${fallo(n)}`);
   // Solo un número que todavía no está en ninguna API: registrar otra vez uno en marcha lo interrumpe.
-  if (n.datos.platform_type !== 'NOT_APPLICABLE' || n.datos.status === 'CONNECTED') return fin(false, 'El número ya está registrado. No se ha cambiado nada.');
-  if (n.datos.code_verification_status !== 'VERIFIED') return fin(false, 'Verifica antes el número en Meta con el código que recibe por SMS o por llamada.');
+  const retirado = n.datos.status === RETIRADO;
+  const libre = retirado || (n.datos.platform_type === 'NOT_APPLICABLE' && n.datos.status !== 'CONNECTED');
+  if (!libre) return fin(false, 'El número ya está registrado. No se ha cambiado nada.');
+  // Uno retirado ya se verificó en su día y Meta no lo pide otra vez; si lo pidiera, lo dice al registrarlo.
+  if (!retirado && n.datos.code_verification_status !== 'VERIFIED') return fin(false, 'Verifica antes el número en Meta con el código que recibe por SMS o por llamada.');
   let alemania = await enAlemania(ctx);
   if (alemania.si === false) {
     const r = await graph(ctx.version, `${ctx.phoneNumberId}/settings`, ctx.token, {
@@ -276,7 +283,10 @@ export async function registrarNumero(pin: string, webhookUrl: string | null): P
     alemania = await enAlemania(ctx);
   }
   if (alemania.si !== true) return fin(false, 'Meta no confirma el almacenamiento en Alemania y el número no se ha registrado.');
-  const r = await graph(ctx.version, `${ctx.phoneNumberId}/register`, ctx.token, { messaging_product: 'whatsapp', pin });
+  const registrar = () => graph(ctx.version, `${ctx.phoneNumberId}/register`, ctx.token, { messaging_product: 'whatsapp', pin });
+  let r = await registrar();
+  // El número ya tenía otro PIN, por ejemplo el del asistente de Meta: se fija el que acaba de escribir la persona.
+  if (!r.ok && r.codigo === PIN_DISTINTO && (await graph(ctx.version, ctx.phoneNumberId, ctx.token, { pin })).ok) r = await registrar();
   return r.ok ? fin(true, null) : fin(false, `El almacenamiento está en Alemania, pero no se ha podido registrar el número. ${fallo(r)}`);
 }
 
@@ -290,7 +300,7 @@ export async function retirarNumero(webhookUrl: string | null): Promise<{ puntos
   if (!ctx) return fin(false, 'Completa antes los datos de Meta.');
   const n = await graph(ctx.version, `${ctx.phoneNumberId}?fields=status,platform_type`, ctx.token);
   if (!n.ok) return fin(false, `No se puede leer el número. ${fallo(n)}`);
-  if (n.datos.platform_type !== 'CLOUD_API') return fin(false, 'El número no está registrado. No se ha cambiado nada.');
+  if (n.datos.platform_type !== 'CLOUD_API' || n.datos.status === RETIRADO) return fin(false, 'El número no está registrado. No se ha cambiado nada.');
   const r = await graph(ctx.version, `${ctx.phoneNumberId}/deregister`, ctx.token, {});
   return r.ok ? fin(true, null) : fin(false, `No se ha podido retirar el número. ${fallo(r)}`);
 }

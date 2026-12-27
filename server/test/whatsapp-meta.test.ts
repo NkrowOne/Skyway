@@ -19,7 +19,7 @@ let sky = '';
 let servicio = '';
 
 /** Meta de mentira, con memoria: lo que se configura se lee después. */
-let meta: { scopes: string[]; expira: number; secretoOk: boolean; estado: string; region: string; webhook: string | null; unida: boolean; plantillas: Record<string, string>; cuentaDelNumero: string; botCaido: boolean; plataforma: string; verificado: boolean; ignoraRegion: boolean };
+let meta: { scopes: string[]; expira: number; secretoOk: boolean; estado: string; region: string; webhook: string | null; unida: boolean; plantillas: Record<string, string>; cuentaDelNumero: string; botCaido: boolean; plataforma: string; verificado: boolean; ignoraRegion: boolean; pin: string | null };
 let escrituras: { camino: string; auth: string; cuerpo: Record<string, unknown> }[];
 
 function fetchMeta(input: string | URL | Request, init: RequestInit = {}): Promise<Response> {
@@ -38,8 +38,12 @@ function fetchMeta(input: string | URL | Request, init: RequestInit = {}): Promi
     } else if (camino === `${CUENTA}/subscribed_apps`) meta.unida = true;
     else if (camino === `${CUENTA}/message_templates`) meta.plantillas[cuerpo.name] = 'PENDING';
     else if (camino === `${NUMERO}/settings`) meta.region = meta.ignoraRegion ? '' : cuerpo.storage_configuration.data_localization_region;
-    else if (camino === `${NUMERO}/register`) Object.assign(meta, { estado: 'CONNECTED', plataforma: 'CLOUD_API' });
-    else if (camino === `${NUMERO}/deregister`) Object.assign(meta, { estado: 'PENDING', plataforma: 'NOT_APPLICABLE' });
+    else if (camino === `${NUMERO}/register`) {
+      if (meta.pin && meta.pin !== cuerpo.pin) return error(133005);
+      Object.assign(meta, { estado: 'CONNECTED', plataforma: 'CLOUD_API', pin: cuerpo.pin });
+    } else if (camino === NUMERO) meta.pin = cuerpo.pin;
+    // Como hace Meta: al retirarlo cambia el estado, no la plataforma.
+    else if (camino === `${NUMERO}/deregister`) meta.estado = 'DISCONNECTED';
     else return error(100);
     return r(200, { success: true });
   }
@@ -76,7 +80,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  meta = { scopes: ['whatsapp_business_messaging', 'whatsapp_business_management'], expira: 0, secretoOk: true, estado: 'CONNECTED', region: 'DE', webhook: null, unida: false, plantillas: {}, cuentaDelNumero: NUMERO, botCaido: false, plataforma: 'CLOUD_API', verificado: true, ignoraRegion: false };
+  meta = { scopes: ['whatsapp_business_messaging', 'whatsapp_business_management'], expira: 0, secretoOk: true, estado: 'CONNECTED', region: 'DE', webhook: null, unida: false, plantillas: {}, cuentaDelNumero: NUMERO, botCaido: false, plataforma: 'CLOUD_API', verificado: true, ignoraRegion: false, pin: null };
   escrituras = [];
   guardarAjustesWhatsapp({ ...AJUSTES_POR_DEFECTO, phoneNumberId: NUMERO, wabaId: CUENTA, serviceId: servicio });
   guardarSecretoWhatsapp('token', TOKEN);
@@ -194,6 +198,27 @@ describe('WhatsApp en Meta', () => {
     expect(estados(r.json).numero).toBe('aviso');
     escrituras = [];
     expect((await retirar()).json).toMatchObject({ retirado: false });
+    expect(escrituras).toHaveLength(0);
+  });
+
+  it('un número retirado se registra otra vez, con Alemania y aunque tuviera otro PIN', async () => {
+    Object.assign(meta, { region: '', pin: '111111', verificado: false });
+    expect((await call('POST', '/api/whatsapp/meta/retirar', sesion())).json.retirado).toBe(true);
+    expect(meta).toMatchObject({ estado: 'DISCONNECTED', plataforma: 'CLOUD_API' });
+    escrituras = [];
+    const r = await call('POST', '/api/whatsapp/meta/registrar', sesion(), { pin: '493817' });
+    expect(r.json, r.raw).toMatchObject({ registrado: true, error: null });
+    expect(escrituras.map((e) => e.camino)).toEqual([`${NUMERO}/settings`, `${NUMERO}/register`, NUMERO, `${NUMERO}/register`]);
+    expect(escrituras[2].cuerpo).toEqual({ pin: '493817' });
+    expect(estados(r.json)).toMatchObject({ numero: 'bien', almacenamiento: 'bien' });
+    expect(r.raw).not.toContain('493817');
+  });
+
+  it('un número en uso no se registra encima, diga lo que diga Meta de su estado', async () => {
+    for (const estado of ['CONNECTED', 'FLAGGED', 'RESTRICTED', 'PENDING']) {
+      meta.estado = estado;
+      expect((await call('POST', '/api/whatsapp/meta/registrar', sesion(), { pin: '493817' })).json.registrado).toBe(false);
+    }
     expect(escrituras).toHaveLength(0);
   });
 
