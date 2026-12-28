@@ -121,7 +121,7 @@ vi.mock('../src/respuestascorreo', async (importOriginal) => {
   };
 });
 
-import { alCobrarDominio, altasTick, cancelarAlta, conCanonica, getAlta, listAltas, recortarNombre, rehacerCookies, sinPropuesta, urlDePagina } from '../src/altaweb';
+import { alCobrarDominio, altasTick, cancelarAlta, conCanonica, enlaceAlta, enviar, getAlta, listAltas, recortarNombre, rehacerCookies, sinPropuesta, urlDePagina } from '../src/altaweb';
 import { buildApp } from '../src/app';
 import { vistaCorreoCuenta } from '../src/cuentacorreo';
 import { contratosPorRevisar, deshacerFin, terminarContrato } from '../src/fincontrato';
@@ -315,6 +315,51 @@ beforeEach(() => {
 });
 
 describe('inicio tras el cobro', () => {
+  it('si el enlace ha caducado, el correo de alta dirige a Ayuda sin exponer el token', async () => {
+    const { quoteId, email } = await contratarYCobrar({ conDominio: true });
+    const a = altaDe(quoteId);
+    negocioRun('UPDATE altas_web SET created_at = ? WHERE id = ?', Date.now() - 91 * 86_400_000, a.id);
+    expect(await enviar(getAlta(a.id)!, {
+      subject: 'Gestión pendiente', label: 'Alta', preheader: 'Continúa tu alta',
+      heading: 'Continúa tu alta', paragraphs: ['Conservamos la información del dominio.'],
+    }, 'prueba-caducidad')).toBe(true);
+    const correo = correosA(email).find((c) => c.subject.includes('Gestión pendiente'))!;
+    expect(correo.text).toContain('El enlace de puesta en marcha ha caducado.');
+    expect(correo.text).toContain('Conservamos la información del dominio.');
+    expect(correo.html).toContain('/clientes/solicitudes');
+    expect(correo.html).not.toContain('/dominio/');
+  });
+
+  it('retira solo enlaces a esta alta si caduca después de componer el correo', async () => {
+    const { quoteId, email } = await contratarYCobrar({ conDominio: true });
+    const a = altaDe(quoteId);
+    const url = enlaceAlta(a)!;
+    const eleccion = enlaceAlta(a, 'demo.es')!;
+    const pago = 'https://www.nubimio.test/presupuesto/pago-sintetico';
+    const web = 'https://demo.test';
+    const otro = 'https://www.nubimio.test/dominio/' + 'a'.repeat(43);
+    const caducada = { ...a, created_at: Date.now() - 91 * 86_400_000 };
+    const correo = {
+      subject: 'Alta pendiente', label: 'Alta', preheader: 'Comprueba tu alta',
+      heading: 'Continúa tu alta', paragraphs: ['Conservamos los datos.'],
+      action: { label: 'Continuar', url: url + '?paso=activar#paso' },
+      enlace: { label: 'Ver estado', url },
+      choices: [{ label: 'Elegir', url: eleccion }, { label: 'Pagar presupuesto', url: pago }, { label: 'Otro enlace', url: otro }],
+      showUrl: true,
+    };
+    expect(await enviar(caducada, correo, 'prueba-caducidad-tardia')).toBe(true);
+    const enviado = correosA(email).find((c) => c.subject.includes('Alta pendiente'))!;
+    expect(enviado.html + enviado.text).not.toContain(url);
+    expect(enviado.html).toContain('/clientes/solicitudes');
+    expect(enviado.html).toContain(pago);
+    expect(enviado.html).toContain(otro);
+    expect(await enviar(caducada, { ...correo, subject: 'Web publicada', action: { label: 'Ver la web', url: web }, enlace: { label: 'Presupuesto', url: pago } }, 'prueba-caducidad-web')).toBe(true);
+    const publicada = correosA(email).find((c) => c.subject.includes('Web publicada'))!;
+    expect(publicada.html).toContain(web);
+    expect(publicada.html).toContain(pago);
+    expect(publicada.html + publicada.text).not.toContain(url);
+  });
+
   it('con «Dominio nuevo»: un alta en modo nuevo, opciones y correo con un botón por nombre', async () => {
     const { quoteId, email } = await contratarYCobrar({ conDominio: true });
     const a = altaDe(quoteId);
@@ -1916,6 +1961,25 @@ describe('«Solo correo»', () => {
       expect(fin.html).toContain(`hola@${d}`);
       expect(fin.html).not.toContain('sin crear');
       expect(listAltas({ workspaceId })).toHaveLength(1);
+    });
+
+    it.each(['portal', 'token'])('correo final sin enlace por falta de %s ofrece ayuda para crear contraseña', async (motivo) => {
+      const d = `sinenlace-${motivo}.es`;
+      const { quoteId, email, elegir } = await conDominioNuevo(1, d);
+      if (motivo === 'portal') savePortalSettings({ publicUrl: '' });
+      else negocioRun('UPDATE altas_web SET token_enc = ? WHERE id = ?', 'no_descifrable', altaDe(quoteId).id);
+      try {
+        expect((await elegir({ buzones: ['info'] })).status).toBe(200);
+        await altasTick(Date.now() + 20 * 60_000);
+        expect(altaDe(quoteId).estado).toBe('hecho');
+        const fin = correosA(email).find((c) => c.subject.startsWith('Tu correo ya está activo'))!;
+        expect(fin.text).toContain('Solicita ayuda para configurar la contraseña de tu correo.');
+        expect(fin.html).not.toContain('Crear mi contraseña');
+        expect(fin.html).not.toContain('/dominio/');
+        expect(fin.text).not.toContain('ha caducado');
+      } finally {
+        savePortalSettings({ publicUrl: 'https://www.nubimio.test' });
+      }
     });
 
     it('una dirección que no vale o de más se corrige antes de comprar nada', async () => {

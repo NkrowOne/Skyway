@@ -7,6 +7,7 @@ import type { FastifyInstance } from 'fastify';
 import { createHash, randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { altasDeCuenta } from '../src/altaportal';
+import { enlaceAlta, getAlta, getAltaPorToken } from '../src/altaweb';
 import { buildApp } from '../src/app';
 import { hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
@@ -123,5 +124,28 @@ describe('el resumen de la cuenta', () => {
     expect(resto).toEqual([]);
     expect(a.url).toContain('/dominio/');
     expect(altasDeCuenta(ws.id, Date.now() + 15 * DIA)[0].url).toBeNull();
+  });
+});
+
+describe('vigencia de un enlace generado para cualquier canal', () => {
+  it.each([
+    ['abierta', {}, 90],
+    ['terminada', { estado: 'hecho' }, 14],
+    ['cancelada', { estado: 'cancelada' }, 7],
+  ] as const)('respeta el límite %s y no emite una URL caducada', (_nombre, campos, dias) => {
+    const ahora = Date.now();
+    const { id, token } = alta({ created_at: ahora, updated_at: ahora, hecha_at: ahora, ...campos });
+    const a = getAlta(id)!;
+    const url = `https://www.nubimio.test/dominio/${token}`;
+    expect(enlaceAlta(a, undefined, ahora + dias * DIA)).toBe(url);
+    expect(enlaceAlta(a, 'ruiz.es', ahora + dias * DIA)).toBe(url + '?elegir=ruiz.es');
+    expect(enlaceAlta(a, undefined, ahora + dias * DIA + 1)).toBeNull();
+    expect(enlaceAlta(a, 'ruiz.es', ahora + dias * DIA + 1)).toBeNull();
+  });
+  it('el máximo de 90 días prevalece aunque el alta haya terminado hoy', () => {
+    const { id, token } = alta({ created_at: Date.now() - 91 * DIA, estado: 'hecho', hecha_at: Date.now() });
+    expect(getAltaPorToken(token)).toBeNull();
+    expect(enlaceAlta(getAlta(id)!)).toBeNull();
+    expect(altasDeCuenta(ws.id)[0].url).toBeNull();
   });
 });
