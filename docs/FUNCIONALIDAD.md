@@ -1252,7 +1252,7 @@ El contenido de esas webs no está en SQLite: vive en disco, en
 `<DATA_DIR>/sites/<servicio>/www`.
 
 `config` de servicio (ver `types.ts`): `GitConfig`, `DatabaseConfig`, `ImageConfig`
-comparten `domains`, `hostPort`, `cpus`, `memoryMb`, `diskMb`, `healthcheckPath`,
+comparten `domains`, `hostPort`, `extraPorts` (salvo en las bases de datos), `cpus`, `memoryMb`, `diskMb`, `healthcheckPath`,
 `volumes`, `replicas`; git añade `repoUrl`, `githubInstallationId`, `connectorId`,
 `branch`, `rootDir`, `dockerfilePath`, `builder`, `startCmd`, `buildCmd`, `port`,
 `portAuto`, `buildArgs`, `webhookSecret`, `autoDeploy`, `needs` (detección del último
@@ -1943,11 +1943,12 @@ conexiones, hay que subir el límite por encima de 512 MB y desplegar la base.
 | `domains` | ✓ | ✓ | — | Traefik + TLS; cada dominio registrable o con www nuevo llega con su pareja con o sin www (§5.5) |
 | `dominiosSinPareja` | ✓ | ✓ | — | dominios cuya pareja con o sin www se ha descartado; solo los de `domains` a los que les falta (§5.5). No pide volver a desplegar |
 | `hostPort` (público) | ✓ | ✓ | ✓ (⚠ expone BBDD) | salta Traefik; solo lo fija o cambia un administrador (403 para el resto) |
+| `extraPorts` (públicos, TCP o UDP) | ✓ | ✓ (no en una web subida) | — | hasta 10, además de `hostPort`. Solo un administrador. Ver «Puertos adicionales» abajo |
 | `cpus`, `memoryMb` | ✓ | ✓ | ✓ | en caliente |
 | `diskMb` | ✓ | ✓ | ✓ | cuota orientativa, vigilada por el monitor |
 | `healthcheckPath` | ✓ | ✓ | — | validación del deploy |
 | `volumes` | ✓ | ✓ | fijo (su volumen) | conserva nombre al editar |
-| `replicas` (1–10) | ✓ | ✓ | 1 | requiere sin volúmenes ni hostPort; con «una sola copia», todas se detienen antes de arrancar las nuevas |
+| `replicas` (1–10) | ✓ | ✓ | 1 | requiere sin volúmenes ni puertos públicos (`hostPort`, `extraPorts`); con «una sola copia», todas se detienen antes de arrancar las nuevas |
 | `deployStrategy` | ✓ | ✓ | — | «Al desplegar»: `recreate` («Una sola copia») u `overlap` («Sin corte»); ausente = automática (§2). Con volúmenes o puerto público, siempre una sola copia. No pide volver a desplegar: vale desde el siguiente despliegue |
 | `stopGraceSeconds` | ✓ | ✓ | ✓ (10–600) | gracia de parada (SIGTERM → SIGKILL), entero 0–600; ausente = `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` o 30 (§2). En una base de datos, de 10 a 600 y sin la variable de Railway: ausente = 30. Las paradas de Skyway leen siempre el valor actual; el `StopTimeout` del contenedor se actualiza en el siguiente despliegue. No pide volver a desplegar |
 | `stopCommand` | ✓ | ✓ | — | comando al parar (hasta 1000 caracteres): se ejecuta dentro del contenedor antes del SIGTERM, con la gracia como plazo (§2). Guardarlo exige el módulo «Terminal de comandos» (§4). No pide volver a desplegar |
@@ -1956,6 +1957,27 @@ conexiones, hay que subir el límite por encima de 512 MB y desplegar la base.
 | `integrationsPending` | ✓ | — | — | interno: variables que el `skyway.json` pide y esperan aprobación (§5.7): las bases, de cualquiera con acceso al proyecto; el correo, de quien lo gestiona. La tarjeta del servicio muestra «Pendiente de aprobar» |
 | `backupSchedule`, `backupRetention` | — | — | ✓ | diario/semanal ~04:00 |
 | `alertsMuted` | ✓ | ✓ | ✓ | silencia alertas del servicio |
+
+**Puertos adicionales** (`puertospublicos.ts`; Ajustes del servicio → Dirección interna): `extraPorts`
+es una lista de `{protocol: 'tcp' | 'udp', port, hostPort}`, para servicios que escuchan en varios
+puertos, como un servidor de juegos. `hostPort` sigue siendo el principal, siempre TCP, y un servicio
+sin adicionales se crea igual que antes.
+
+- **Puerto público**: de 1024 a 65535. Sin él (`null` o ausente), Skyway asigna uno libre entre 20000
+  y 29999 y lo guarda: no cambia en los despliegues. TCP y UDP no entran en conflicto entre sí.
+- **No se admiten** (400) los de la plataforma, SSH, SFTP y el panel, ni en UDP los protocolos que sirven para ataques
+  de amplificación (DNS, NTP, SSDP, Memcached…), tampoco como puerto del servicio. Uno que ya publica
+  otro servicio, aunque esté detenido, responde 409.
+- **Permisos**: solo un administrador (403 para el resto). El cambio queda en la auditoría
+  (`service_ports`) y, con un token, envía un aviso (§7.2.3).
+- **Despliegue**: se aplican al volver a desplegar, siempre con una sola copia y sin réplicas. Si
+  otro programa del servidor ocupa el puerto, el despliegue falla y vuelve la versión anterior.
+- **Solo IPv4**: por IPv6, Docker entregaría a todos los visitantes con la IP de su puente.
+- **Cortafuegos**: Docker abre el puerto en el servidor, también con `ufw` activo; el cortafuegos del
+  proveedor se abre aparte, con el mismo protocolo. Skyway no limita los paquetes por segundo: esa
+  protección es del proveedor. Los límites de CPU y RAM del servicio protegen al resto del servidor.
+
+La prueba con Docker es `node scripts/prueba-real-puertos.mjs`.
 
 **Worker/módulo sin HTTP**: un servicio `image` con `port: null` (o un `git` cuyo
 proceso no escucha) corre en segundo plano; sin puerto no se crea router de
