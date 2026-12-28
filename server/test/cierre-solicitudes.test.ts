@@ -1,7 +1,7 @@
 /** Número, canal y correo de «solicitud resuelta» (`requests.ts`, `cierresolicitud.ts`). */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const correo = vi.hoisted(() => ({ enviados: [] as { to: string; subject: string; text: string }[], fallar: false }));
+const correo = vi.hoisted(() => ({ enviados: [] as { to: string; subject: string; text: string }[], fallar: false, alEnviar: undefined as ((msg: { to: string; subject: string; text: string }) => void) | undefined }));
 vi.mock('../src/mailer', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/mailer')>();
   return {
@@ -9,6 +9,7 @@ vi.mock('../src/mailer', async (importOriginal) => {
     sendMail: async (_cfg: unknown, msg: { to: string; subject: string; text: string }) => {
       if (correo.fallar) throw new real.MailError('servidor caído');
       correo.enviados.push(msg);
+      correo.alEnviar?.(msg);
     },
   };
 });
@@ -36,6 +37,7 @@ beforeEach(() => {
   negocioRun('DELETE FROM requests');
   correo.enviados.length = 0;
   correo.fallar = false;
+  correo.alEnviar = undefined;
 });
 afterAll(() => {
   _resetRequestMailThrottle();
@@ -113,6 +115,34 @@ describe('aviso de solicitud resuelta', () => {
     updateRequest(baja, { status: 'done' });
     await cierresTick(luego());
     expect(alCliente()).toHaveLength(0);
+  });
+
+  it('revisa cada solicitud tras la espera del correo anterior, sin avisar de cierres deshechos ni respuestas', async () => {
+    const [primera, reabierta, respondida, resueltaOtraVez, ultima] = Array.from({ length: 5 }, () => crear());
+    const ahora = Date.now();
+    for (const [i, r] of [primera, reabierta, respondida, resueltaOtraVez, ultima].entries()) {
+      updateRequest(r.id, { status: 'done' });
+      negocioRun('UPDATE requests SET cierre_at = ? WHERE id = ?', ahora - ESPERA_CIERRE_MS - 1000 + i, r.id);
+    }
+    correo.alEnviar = (m) => {
+      if (!m.subject.includes(primera.numero!)) return;
+      correo.alEnviar = undefined;
+      updateRequest(reabierta.id, { status: 'in_progress' });
+      marcarRespondida(respondida.id, ahora);
+      updateRequest(resueltaOtraVez.id, { status: 'in_progress' });
+      updateRequest(resueltaOtraVez.id, { status: 'done' });
+    };
+    await cierresTick(ahora);
+    expect(alCliente().map((m) => m.subject)).toEqual([
+      `Tu solicitud ${primera.numero} está resuelta`,
+      `Tu solicitud ${ultima.numero} está resuelta`,
+    ]);
+    await cierresTick(ahora + ESPERA_CIERRE_MS + 1000);
+    expect(alCliente().map((m) => m.subject)).toEqual([
+      `Tu solicitud ${primera.numero} está resuelta`,
+      `Tu solicitud ${ultima.numero} está resuelta`,
+      `Tu solicitud ${resueltaOtraVez.numero} está resuelta`,
+    ]);
   });
 
   it('con el correo caído se repite, y a los dos días ya no', async () => {
