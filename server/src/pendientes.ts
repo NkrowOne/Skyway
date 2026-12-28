@@ -669,12 +669,13 @@ function recogerRespuestas(ahora: number): Borrador[] {
 }
 
 /** Lo que un agente ha preparado y solo se hace con el «sí» de una persona (`aprobaciones.ts`). */
-function recogerAprobaciones(ahora: number): Borrador[] {
-  return negocioAll<{ id: string; titulo: string; created_at: number }>(
+function recogerAprobaciones(ahora: number): { items: Borrador[]; lleno: boolean } {
+  const filas = negocioAll<{ id: string; titulo: string; created_at: number }>(
     "SELECT id, titulo, created_at FROM aprobaciones WHERE estado = 'pendiente' AND caduca_at > ? ORDER BY created_at LIMIT ?",
     ahora,
-    LIMITE,
-  ).map((a) => ({
+    LIMITE + 1,
+  );
+  const items = filas.slice(0, LIMITE).map((a): Borrador => ({
     id: `aprobacion:${a.id}`,
     tipo: 'por_aprobar',
     grupo: 'plataforma',
@@ -686,6 +687,7 @@ function recogerAprobaciones(ahora: number): Borrador[] {
     accion: 'Revisar y decidir',
     desde: a.created_at,
   }));
+  return { items, lleno: filas.length > LIMITE };
 }
 
 /** Webs a medida con la conformidad del cliente, a la espera de que la administración apruebe publicarlas. */
@@ -915,9 +917,10 @@ function recogerFacturacion(ahora: number, facturasYaVistas: Set<string>): { ite
       GROUP BY a.target_id
       LIMIT ?`,
     ahora - MIN_ERROR_CICLO * 60_000,
-    LIMITE,
+    LIMITE + 1,
   );
-  for (const e of errores) {
+  lleno ||= errores.length > LIMITE;
+  for (const e of errores.slice(0, LIMITE)) {
     if (!e.target_id || !e.ws_name) continue;
     // El registro guarda «Cuenta: [revisar] motivo»; aquí solo hace falta el motivo.
     const motivo = (e.detail ?? '').replace(/^.*?\]\s*/, '');
@@ -991,7 +994,7 @@ function recogerCorreo(ahora: number): Borrador[] {
 }
 
 /** Correos que han vuelto sin entregar, uno por destinatario. Se quita al revisarlo o cuando el mismo aviso sale a otra dirección de la cuenta. */
-function recogerDevueltos(ahora: number): Borrador[] {
+function recogerDevueltos(ahora: number): { items: Borrador[]; lleno: boolean } {
   // Con un solo MAX, SQLite toma las demás columnas de la fila del último devuelto: no añadas otro.
   const filas = negocioAll<{ id: string; workspace_id: string | null; cuenta: string | null; subject: string; ts: number; devuelto_at: number; urgente: number; espera: number; etapa: number | null; n: number }>(
     `SELECT m.id, m.workspace_id, w.name AS cuenta, w.dunning_stage AS etapa, m.subject, m.ts, MAX(m.devuelto_at) AS devuelto_at, COUNT(*) AS n,
@@ -1003,9 +1006,9 @@ function recogerDevueltos(ahora: number): Borrador[] {
         AND NOT EXISTS (SELECT 1 FROM mail_log o WHERE o.workspace_id = m.workspace_id AND o.kind = m.kind AND o.ts > m.ts AND o.status = 'sent' AND lower(o.to_addr) <> lower(m.to_addr))
       GROUP BY m.workspace_id, lower(m.to_addr) ORDER BY devuelto_at DESC LIMIT ?`,
     ahora - DIAS_CORREO_DEVUELTO * DIA,
-    LIMITE,
+    LIMITE + 1,
   );
-  return filas.map((f): Borrador => {
+  const items = filas.slice(0, LIMITE).map((f): Borrador => {
     const cual = f.subject ? `El correo «${recorta(f.subject, 80)}», del ${fechaCorreo(f.ts)},` : `Un correo del ${fechaCorreo(f.ts)}`;
     const tampoco = f.n === 1 ? '' : f.n === 2 ? ' Tampoco ha llegado otro anterior.' : ` Tampoco han llegado otros ${f.n - 1} anteriores.`;
     return {
@@ -1023,6 +1026,7 @@ function recogerDevueltos(ahora: number): Borrador[] {
       omitible: true,
     };
   });
+  return { items, lleno: filas.length > LIMITE };
 }
 
 /** Certificados de supresión: los que esperan a que se active el envío y los que ya obligan a contestar al cliente. */
@@ -1370,10 +1374,10 @@ async function recogerPlataforma(ahora: number): Promise<{ items: Borrador[]; ll
   const items: Borrador[] = [];
 
   const servidores = negocioAll<{ id: string; name: string; kind: string; is_local: number; status: string; last_error: string | null; last_ok_at: number | null; stats: string }>(
-    'SELECT id, name, kind, is_local, status, last_error, last_ok_at, stats FROM servers ORDER BY is_local DESC, name ASC LIMIT 100',
+    'SELECT id, name, kind, is_local, status, last_error, last_ok_at, stats FROM servers ORDER BY is_local DESC, name ASC LIMIT 101',
   );
   const discos: { id: string; nombre: string; pct: number; libreMb: number; local: boolean }[] = [];
-  for (const s of servidores) {
+  for (const s of servidores.slice(0, 100)) {
     if (s.status === 'down') {
       items.push({
         id: `servidor:${s.id}`,
@@ -1432,7 +1436,7 @@ async function recogerPlataforma(ahora: number): Promise<{ items: Borrador[]; ll
   }
 
   const alertas = recogerAlertas();
-  return { items: [...items, ...alertas.items], lleno: alertas.lleno };
+  return { items: [...items, ...alertas.items], lleno: alertas.lleno || servidores.length > 100 };
 }
 
 // ---------------------------------------------------------------------------
@@ -1567,7 +1571,7 @@ function recogerDominios(ahora: number): { items: Borrador[]; lleno: boolean } {
  * aplicar a una instalación (no todo el mundo usa Mailway o el Área de
  * clientes) se pueden omitir; los imprescindibles, no.
  */
-function recogerPuestaEnMarcha(): Borrador[] {
+function recogerPuestaEnMarcha(): { items: Borrador[]; lleno: boolean } {
   const pasos: Borrador[] = [];
   const paso = (id: string, tipo: 'configuracion' | 'automatizacion', titulo: string, detalle: string, enlace: string, accion: string, omitible = true): void => {
     pasos.push({ id: `config:${id}`, tipo, grupo: 'puesta_en_marcha', gravedad: 'info', titulo, detalle, cuenta: null, enlace, accion, desde: null, omitible });
@@ -1619,9 +1623,10 @@ function recogerPuestaEnMarcha(): Borrador[] {
   }
 
   // El catálogo, de una vez: si hay productos, cuáles deberían activar algo y si se vende IA.
-  const productos = negocioAll<{ name: string; category: string; billing_model: string; provision: string; price_cents: number }>(
-    'SELECT name, category, billing_model, provision, price_cents FROM catalog_products WHERE active = 1 AND archived = 0 ORDER BY name ASC LIMIT 500',
+  const filasProductos = negocioAll<{ name: string; category: string; billing_model: string; provision: string; price_cents: number }>(
+    'SELECT name, category, billing_model, provision, price_cents FROM catalog_products WHERE active = 1 AND archived = 0 ORDER BY name ASC LIMIT 501',
   );
+  const productos = filasProductos.slice(0, 500);
   if (productos.length === 0) {
     paso('catalogo', 'configuracion', 'El catálogo está vacío', 'Los presupuestos se preparan con sus productos.', '/catalog', 'Crear productos');
   } else {
@@ -1696,7 +1701,7 @@ function recogerPuestaEnMarcha(): Borrador[] {
   // Primero lo imprescindible, después lo que falta por configurar y al final lo
   // que solo ahorra trabajo: quien abre la lista empieza por lo que más pesa.
   const peso = (p: Borrador): number => (p.omitible === false ? 0 : p.tipo === 'configuracion' ? 1 : 2);
-  return pasos.sort((x, y) => peso(x) - peso(y));
+  return { items: pasos.sort((x, y) => peso(x) - peso(y)), lleno: filasProductos.length > 500 };
 }
 
 // ---------------------------------------------------------------------------
@@ -1757,11 +1762,11 @@ export async function listarPendientes(opts: { incluirOmitidos?: boolean; ahora?
   const activaciones = seguro('activaciones', vacio, () => recogerActivaciones(ahora));
   const ventas = seguro('ventas', vacio, () => recogerVentas(ahora));
   const respuestas = seguro('respuestas por correo', [] as Borrador[], () => recogerRespuestas(ahora));
-  const aprobaciones = seguro('acciones por aprobar', [] as Borrador[], () => recogerAprobaciones(ahora));
+  const aprobaciones = seguro('acciones por aprobar', vacio, () => recogerAprobaciones(ahora));
   const encargos = seguro('webs a medida', vacio, () => recogerEncargos());
   const facturacion = seguro('facturación', vacio, () => recogerFacturacion(ahora, aceptados.facturasYaVistas));
   const correo = seguro('correo', [] as Borrador[], () => recogerCorreo(ahora));
-  const devueltos = seguro('correos devueltos', [] as Borrador[], () => recogerDevueltos(ahora));
+  const devueltos = seguro('correos devueltos', vacio, () => recogerDevueltos(ahora));
   const certificados = seguro('certificados de supresión', [] as Borrador[], () => recogerCertificados());
   const buzones = seguro('buzones contratados', vacio, () => recogerBuzones());
   const contratos = seguro('contratos terminados', [] as Borrador[], () => [...recogerContratosTerminados(ahora), ...recogerFinesPorRevisar(ahora)]);
@@ -1771,13 +1776,13 @@ export async function listarPendientes(opts: { incluirOmitidos?: boolean; ahora?
     return vacio;
   });
   const dominios = seguro('dominios', vacio, () => recogerDominios(ahora));
-  const puesta = seguro('puesta en marcha', [] as Borrador[], () => recogerPuestaEnMarcha());
+  const puesta = seguro('puesta en marcha', vacio, () => recogerPuestaEnMarcha());
 
   const omitidos = new Set(idsOmitidos());
   // La puesta en marcha conserva su orden (lo imprescindible primero); lo demás,
   // por gravedad, por área y por antigüedad.
-  const ordenPuesta = new Map(puesta.map((p, i) => [p.id, i]));
-  const todos = [...aceptados.items, ...traslados.items, ...activaciones.items, ...ventas.items, ...respuestas, ...aprobaciones, ...encargos.items, ...facturacion.items, ...correo, ...devueltos, ...certificados, ...buzones.items, ...contratos, ...ia.items, ...plataforma.items, ...dominios.items, ...puesta]
+  const ordenPuesta = new Map(puesta.items.map((p, i) => [p.id, i]));
+  const todos = [...aceptados.items, ...traslados.items, ...activaciones.items, ...ventas.items, ...respuestas, ...aprobaciones.items, ...encargos.items, ...facturacion.items, ...correo, ...devueltos.items, ...certificados, ...buzones.items, ...contratos, ...ia.items, ...plataforma.items, ...dominios.items, ...puesta.items]
     .map((b): Pendiente => {
       const omitible = b.omitible === true;
       const fuera = enNubimio(b.alerta ?? b.tipo, b.enlace);
@@ -1799,7 +1804,10 @@ export async function listarPendientes(opts: { incluirOmitidos?: boolean; ahora?
     // en el contador del menú ni en el resumen diario.
     totales: totalesDe(vivos),
     omitidos: todos.length - vivos.length,
-    hayMas: aceptados.lleno || traslados.lleno || activaciones.lleno || ventas.lleno || encargos.lleno || facturacion.lleno || buzones.lleno || ia.lleno || plataforma.lleno || dominios.lleno || todos.length > LIMITE_TOTAL,
+    // La ausencia en una lectura recortada no demuestra que el asunto esté resuelto.
+    // El resumen y el cierre de alertas también consumen este indicador.
+    hayMas: aceptados.lleno || traslados.lleno || activaciones.lleno || ventas.lleno || aprobaciones.lleno || encargos.lleno || facturacion.lleno ||
+      devueltos.lleno || buzones.lleno || ia.lleno || plataforma.lleno || dominios.lleno || puesta.lleno || todos.length > LIMITE_TOTAL,
     incompleta,
     generadoEn: ahora,
   };

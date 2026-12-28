@@ -1222,3 +1222,109 @@ describe('avisos de negocio que se cierran al atenderlos', () => {
     expect(abiertos()).toEqual([`request:${solicitud.id}`]);
   });
 });
+
+describe('recorte explícito: lo que queda fuera no se da por resuelto', () => {
+  beforeEach(() => limpiar());
+  afterAll(() => limpiar());
+
+  it('distingue 25 y 26 aprobaciones pendientes', async () => {
+    const ahora = Date.now();
+    const preparar = (i: number) => negocioRun(
+      "INSERT INTO aprobaciones (id, accion, datos, titulo, huella, estado, creada_por, created_at, caduca_at) VALUES (?, 'prueba', '{}', 'Acción de prueba', ?, 'pendiente', 'pruebas', ?, ?)",
+      `recorte-aprobacion-${i}`, `huella-recorte-${i}`, ahora - HORA + i, ahora + HORA,
+    );
+    try {
+      for (let i = 0; i < 25; i++) preparar(i);
+      let b = await bandeja();
+      expect(deTipo(b, 'por_aprobar')).toHaveLength(25);
+      expect(b.hayMas).toBe(false);
+      preparar(25);
+      b = await bandeja();
+      expect(deTipo(b, 'por_aprobar')).toHaveLength(25);
+      expect(b.hayMas).toBe(true);
+      expect(b.incompleta).toBe(false);
+    } finally {
+      negocioRun("DELETE FROM aprobaciones WHERE id LIKE 'recorte-aprobacion-%'");
+    }
+  });
+
+  it('al entrar más correos devueltos no cierra una alerta antigua que sigue pendiente', async () => {
+    const ahora = Date.now();
+    const devolver = (i: number) => negocioRun(
+      "INSERT INTO mail_log (id,ts,workspace_id,kind,to_addr,subject,transport,status,devuelto_at) VALUES (?, ?, ?, 'quote', ?, 'Presupuesto', 'smtp', 'sent', ?)",
+      `recorte-devuelto-${i}`, ahora - 2 * HORA + i, null, `devuelto-${i}@cliente.test`, ahora - HORA + i,
+    );
+    devolver(0);
+    const clave = 'pendiente:correo:devuelto:recorte-devuelto-0:atencion';
+    await sincronizarAlertas(await listarPendientes());
+    const abierta = () => negocioGet("SELECT id FROM alerts WHERE dedupe_key = ? AND resolved_at IS NULL", clave);
+    expect(abierta()).toBeTruthy();
+    for (let i = 1; i < 25; i++) devolver(i);
+    let b = await bandeja();
+    expect(b.hayMas).toBe(false);
+    expect(deTipo(b, 'correo_devuelto')).toHaveLength(25);
+    devolver(25);
+    b = await bandeja();
+    expect(deTipo(b, 'correo_devuelto')).toHaveLength(25);
+    expect(ids(b)).not.toContain('correo:devuelto:recorte-devuelto-0');
+    // La alerta sigue viva aunque su fila se haya quedado fuera del límite.
+    await sincronizarAlertas(b);
+    expect(abierta()).toBeTruthy();
+    expect(b.hayMas).toBe(true);
+    // Una revisión completa y sin esa devolución sí permite cerrarla.
+    negocioRun("DELETE FROM mail_log WHERE id IN ('recorte-devuelto-0','recorte-devuelto-25')");
+    b = await bandeja();
+    expect(b.hayMas).toBe(false);
+    await sincronizarAlertas(b);
+    expect(abierta()).toBeFalsy();
+  });
+
+  it('indica si quedan errores de ciclo por leer', async () => {
+    const cuentas: string[] = [];
+    const preparar = () => {
+      const w = createWorkspaceRow('Cuenta de prueba del recorte');
+      cuentas.push(w.id);
+      auditSystem('billing_cycle_error', 'Error simulado', { type: 'workspace', id: w.id });
+    };
+    try {
+      for (let i = 0; i < 25; i++) preparar();
+      let b = await bandeja();
+      expect(deTipo(b, 'ciclo_error')).toHaveLength(25);
+      expect(b.hayMas).toBe(false);
+      preparar();
+      b = await bandeja();
+      expect(deTipo(b, 'ciclo_error')).toHaveLength(25);
+      expect(b.hayMas).toBe(true);
+    } finally {
+      negocioRun("DELETE FROM audit_log WHERE action = 'billing_cycle_error'");
+      for (const id of cuentas) negocioRun('DELETE FROM workspaces WHERE id = ?', id);
+    }
+  });
+
+  it('indica si quedan servidores por revisar incluso si los primeros están sanos', async () => {
+    const servidor = (i: number) => negocioRun(
+      "INSERT INTO servers (id, name, kind, is_local, status, created_at) VALUES (?, ?, 'skyway', 0, 'ok', ?)",
+      `recorte-servidor-${i}`, `Servidor prueba ${i.toString().padStart(3, '0')}`, Date.now(),
+    );
+    for (let i = 0; i < 99; i++) servidor(i);
+    expect((await bandeja()).hayMas).toBe(false);
+    servidor(99);
+    expect((await bandeja()).hayMas).toBe(true);
+  });
+
+  it('indica si el catálogo supera el límite de inspección de la puesta en marcha', async () => {
+    const existentes = negocioGet<{ n: number }>("SELECT COUNT(*) AS n FROM catalog_products WHERE active = 1 AND archived = 0")!.n;
+    const producto = (i: number) => negocioRun(
+      "INSERT INTO catalog_products (id, name, slug, created_at) VALUES (?, ?, ?, ?)",
+      `recorte-producto-${i}`, `Producto de prueba ${i}`, `recorte-producto-${i}`, Date.now(),
+    );
+    try {
+      for (let i = 0; i < 500 - existentes; i++) producto(i);
+      expect((await bandeja()).hayMas).toBe(false);
+      producto(500);
+      expect((await bandeja()).hayMas).toBe(true);
+    } finally {
+      negocioRun("DELETE FROM catalog_products WHERE id LIKE 'recorte-producto-%'");
+    }
+  });
+});
