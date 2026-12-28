@@ -363,6 +363,7 @@ function aplicarFin(workspaceId: string, at: number, avisoCorreo: string | null 
           kind: 'custom',
           qty: 1,
           unit_cents: a.cents,
+          precio_final: 1,
           tax_rate: a.taxRate,
           irpf_rate: a.irpfRate,
         });
@@ -613,6 +614,7 @@ function cobrarElAnio(ws: WorkspaceRow, pedidoAt: number, ahora: number): void {
         kind: 'custom',
         qty: 1,
         unit_cents: Math.round(anualDe(s, producto, descuento)),
+        precio_final: 1,
         tax_rate: taxRate,
         irpf_rate: irpfRate,
       });

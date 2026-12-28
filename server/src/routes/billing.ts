@@ -1784,7 +1784,7 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
   }
   const charges = listPendingCharges(ws.id, 'pending');
   for (const c of charges) {
-    rawLines.push({ label: c.label, kind: c.kind === 'product' ? 'product' : 'custom', qty: c.qty, unitCents: c.unit_cents, taxRate: c.tax_rate, irpfRate: c.irpf_rate || 0, chargeId: c.id, discountable: true, ...(c.aceptado || c.unit_cents <= 0 ? {} : { noAceptada: true }) });
+    rawLines.push({ label: c.label, kind: c.kind === 'product' ? 'product' : 'custom', qty: c.qty, unitCents: c.unit_cents, taxRate: c.tax_rate, irpfRate: c.irpf_rate || 0, chargeId: c.id, discountable: c.precio_final !== 1, ...(c.aceptado || c.unit_cents <= 0 ? {} : { noAceptada: true }) });
   }
   if (otherCurrencies.size > 0) {
     throw new BillingError(

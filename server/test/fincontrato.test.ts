@@ -37,6 +37,7 @@ vi.mock('../src/routes/services', async (importOriginal) => {
 
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken, signToken } from '../src/auth';
+import { generateCycleDraft } from '../src/routes/billing';
 import { billingAutomationTick, reactivateWorkspaceIfCurrent } from '../src/billingauto';
 import { setBillingAutomation } from '../src/billingsettings';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
@@ -65,6 +66,7 @@ import {
   listInvoices,
   negocioGet,
   negocioRun,
+  transaction,
   setSetting,
   setServiceStopped,
   updateProduct,
@@ -165,6 +167,25 @@ async function cuenta() {
   return { ws, nombre, web, parada, base, mensual, cuota, correoWs, titular, claveIa: secret };
 }
 type Cuenta = Awaited<ReturnType<typeof cuenta>>;
+
+// Compara dos borradores idénticos salvo por el cargo. Revierte cada simulación.
+function aportacionAlBorrador(wsId: string, patron: string): number {
+  const simular = (omitir: boolean) => {
+    const revertir = new Error('simulación');
+    let subtotal = 0;
+    try {
+      transaction(() => {
+        if (omitir) expect(negocioRun("UPDATE pending_charges SET status = 'cancelled' WHERE workspace_id = ? AND status = 'pending' AND label LIKE ?", wsId, patron)).toBe(1);
+        subtotal = generateCycleDraft(getWorkspace(wsId)!)?.subtotal_cents ?? 0;
+        throw revertir;
+      });
+    } catch (error) {
+      if (error !== revertir) throw error;
+    }
+    return subtotal;
+  };
+  return simular(false) - simular(true);
+}
 
 /** Lo que hace Skyway cada 10 minutos. */
 async function tareas(): Promise<void> {
@@ -481,6 +502,7 @@ describe('una cuota anual que vence después de pedir la baja (Legal, 23-12-2026
     await finesDeContratoTick();
     const cargo = negocioGet<{ unit_cents: number }>("SELECT unit_cents FROM pending_charges WHERE workspace_id = ? AND label LIKE '%hasta el fin del contrato'", c.ws.id);
     expect({ visible: anualidades[0].anualCents, aviso: previo.includes(`${texto}\u00a0€ + IVA`), cargo: cargo?.unit_cents }).toEqual({ visible: anualCents, aviso: true, cargo: cents });
+    expect(aportacionAlBorrador(c.ws.id, '%hasta el fin del contrato')).toBe(cents);
   });
 
   it('un año renovado cuenta como pagado cuando su factura está cobrada', async () => {
@@ -564,6 +586,7 @@ describe('una cuota anual que vence después de pedir la baja (Legal, 23-12-2026
     expect(getWorkspace(c.ws.id)!.plan_id).toBe(c.ws.plan_id);
     const cargo = negocioGet<{ unit_cents: number }>("SELECT unit_cents FROM pending_charges WHERE workspace_id = ? AND status = 'pending' AND label LIKE '%año desde%'", c.ws.id);
     expect(cargo?.unit_cents).toBe(27375);
+    expect(aportacionAlBorrador(c.ws.id, '%año desde%')).toBe(27375);
   });
 
   it('cambiar la fecha después del vencimiento no convierte la baja en tardía', async () => {
