@@ -24,7 +24,7 @@
     "fastify": "^5.12.10",
     "jsonwebtoken": "^9.0.2",
     "ssh2": "1.17.0",
-    "tldts": "^7.6.9",
+    "tldts": "^7.6.10",
     "zod": "^3.23.8"
   },
   "devDependencies": {

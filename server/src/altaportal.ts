@@ -6,7 +6,7 @@
  * correo no puede continuar. Se entrega solo al propietario de la cuenta, que es
  * el destinatario del correo, y mientras el enlace siga vigente.
  */
-import { AltaRow, EstadoAlta, FaseAlta, ModoAlta, TipoAlta, enlaceAlta, enlaceCaducado, listAltas, vistaPortal } from './altaweb';
+import { AltaRow, EstadoAlta, FaseAlta, ModoAlta, TipoAlta, enlaceAlta, listAltas, vistaPortal } from './altaweb';
 
 /** Lo que el alta necesita del cliente. Lista cerrada: la web tiene un texto para cada una. */
 export type PendienteAlta = 'titular' | 'elegir_dominio' | 'indicar_dominio' | 'pagar_dominio' | 'indicar_buzones' | 'registros' | 'aviso';
@@ -56,7 +56,7 @@ export function altasDeCuenta(workspaceId: string, ahora = Date.now()): AltaPort
       fase: a.fase,
       dominio: a.dominio,
       pendiente: a.estado === 'hecho' ? [] : pendienteDe(a),
-      url: enlaceCaducado(a, ahora) ? null : enlaceAlta(a),
+      url: enlaceAlta(a, undefined, ahora),
       createdAt: a.created_at,
       hechaAt: a.hecha_at,
     }));
