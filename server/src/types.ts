@@ -81,6 +81,17 @@ export interface DetectedNeeds {
   detectedAt: number;
 }
 
+export type ProtocoloPuerto = 'tcp' | 'udp';
+
+/** Puerto público adicional al principal (`hostPort`, siempre TCP): ver `puertospublicos.ts`. */
+export interface PuertoExtra {
+  protocol: ProtocoloPuerto;
+  /** Puerto en el que escucha la aplicación dentro del contenedor. */
+  port: number;
+  /** Puerto del servidor. Siempre con número: el que asigna Skyway se guarda. */
+  hostPort: number;
+}
+
 export interface GitConfig {
   repoUrl: string;
   branch: string;
@@ -159,6 +170,8 @@ export interface GitConfig {
   /** La web muestra las reseñas de Google de su negocio (`resenasgoogle.ts`). Solo un administrador. */
   resenasGoogle?: boolean;
   hostPort?: number | null;
+  /** Puertos públicos adicionales, TCP o UDP. Solo un administrador. Ausente = ninguno. */
+  extraPorts?: PuertoExtra[];
   cpus?: number | null;
   memoryMb?: number | null;
   /** Límites que puso Skyway al aplicar el tope de la cuenta (no la persona); se quita al cambiarlos a mano. */
@@ -296,6 +309,8 @@ export interface ImageConfig {
   /** La web muestra las reseñas de Google de su negocio (`resenasgoogle.ts`). Solo un administrador. */
   resenasGoogle?: boolean;
   hostPort?: number | null;
+  /** Puertos públicos adicionales, TCP o UDP. Solo un administrador. Ausente = ninguno. */
+  extraPorts?: PuertoExtra[];
   cpus?: number | null;
   memoryMb?: number | null;
   /** Límites que puso Skyway al aplicar el tope de la cuenta (no la persona); se quita al cambiarlos a mano. */

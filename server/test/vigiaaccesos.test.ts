@@ -64,6 +64,13 @@ describe('lo que decide el panel', () => {
     expect(titulos()).toEqual(['Puerto 9999/udp abierto en el servidor']);
   });
 
+  it('un puerto adicional de un servicio es el esperado, solo con su protocolo', () => {
+    const p = createProject('Adicionales', 'adicionales');
+    createService(p.id, 'Voz', 'voz', 'image', { image: 'x', domains: [], extraPorts: [{ protocol: 'udp', port: 24454, hostPort: 24454 }] });
+    leida({ puertos: [...BUENA.puertos, '24454/udp', '24454/tcp'] });
+    expect(titulos()).toEqual(['Puerto 24454/tcp abierto en el servidor']);
+  });
+
   it('un SSH en otro puerto es el esperado, y el 22 deja de serlo', () => {
     leida({ ssh: { ...SSH, puertos: [2222] }, puertos: ['22/tcp', '2222/tcp'] });
     expect(titulos()).toEqual(['Puerto 22/tcp abierto en el servidor']);

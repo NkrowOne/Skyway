@@ -2,6 +2,7 @@ import { countFailedLogins, getSetting, listProjects, listServicesForProjects } 
 import { refreshTraefikAcme, tlsBlocked } from './tls';
 import { channelsConfigured } from './notify';
 import { hostDisk } from './disk';
+import { describirPuertos } from './puertospublicos';
 import { DatabaseConfig, SecurityFinding, ServiceRow } from './types';
 
 const DAY_MS = 24 * 3600 * 1000;
@@ -51,6 +52,17 @@ export async function securityFindings(): Promise<{ findings: SecurityFinding[];
           title: `Aplicación con puerto directo: ${service.name}`,
           detail: `"${service.name}" publica el puerto ${cfg.hostPort} directamente, sin pasar por Traefik: sin TLS, sin dominio y expuesto en la IP del servidor.`,
           fix: 'Utiliza un dominio (Ajustes del servicio → Dominios) para servir el tráfico a través de Traefik con TLS, y elimina el puerto público salvo que sea imprescindible.',
+          ...base,
+        });
+      }
+
+      if (cfg.extraPorts?.length) {
+        findings.push({
+          id: `app-extraports-${service.id}`,
+          severity: 'info',
+          title: `Puertos adicionales abiertos: ${service.name}`,
+          detail: `"${service.name}" publica ${describirPuertos(cfg.extraPorts)} en la IP del servidor, sin pasar por Traefik ni por el escudo. Skyway no limita cuántos paquetes llegan por ellos.`,
+          fix: 'Mantén solo los puertos en uso, define límites de CPU y RAM en el servicio y utiliza el cortafuegos y la protección contra ataques del proveedor del servidor.',
           ...base,
         });
       }

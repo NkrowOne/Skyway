@@ -74,6 +74,7 @@ export async function websiteRoutes(app: FastifyInstance): Promise<void> {
           client: project.client,
           domains: cfg.domains ?? [],
           hostPort: cfg.hostPort ?? null,
+          extraPorts: cfg.extraPorts ?? [],
           state: aggregateReplicaState(states),
           startedAt,
           // Para decir «Detenido» (lo paró una persona) o «Interrumpido» (se cayó).

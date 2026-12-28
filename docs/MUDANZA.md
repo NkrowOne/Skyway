@@ -33,7 +33,8 @@ En el servidor nuevo, para una pieza:
 1. Skyway instalado, de la misma versión que el actual o posterior, con **su propio nombre de panel**
    (`SKYWAY_DOMAIN`). El correo también lleva el suyo: un Skyway sin clientes, con Mailway dentro. Así
    conserva sus copias, sus órdenes y las rutas de cada webmail.
-2. Los puertos 80 y 443 abiertos y, para el correo, 25, 465, 587, 993 y 4190.
+2. Los puertos 80 y 443 abiertos y, para el correo, 25, 465, 587, 993 y 4190. También los puertos
+   públicos de los servicios, cada uno con su protocolo (TCP o UDP).
 3. Acceso a las copias del servidor actual. En el actual, `sudo skyway copias datos-recuperacion`; en
    el nuevo, `sudo skyway mudanza conectar`, que pide esas líneas. Se guardan aparte
    (`/etc/skyway-copias-origen`, solo para root) y se retiran con `sudo skyway mudanza desconectar`.

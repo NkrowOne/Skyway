@@ -10,7 +10,7 @@ import { EDGE_NETWORK, ensureNetwork, projectNetworkName } from './networks';
 import { erroresDeServicio } from '../paginaerrortraefik';
 import { RedCompartida, redesCompartidas } from '../shares';
 import { tlsEnabled } from '../tls';
-import { ContainerState, ProjectRow, ServiceRow, ServiceRuntime, ServiceStats } from '../types';
+import { ContainerState, ProjectRow, PuertoExtra, ServiceRow, ServiceRuntime, ServiceStats } from '../types';
 import { lineSplitter, nombreBaseDocker } from '../util';
 import { mideVisitas, rutasMedidas } from '../visitasregla';
 
@@ -738,6 +738,8 @@ export interface RunSpec {
    */
   redBorde?: string;
   hostPort?: number | null;
+  /** Puertos públicos adicionales (TCP o UDP); no dependen del puerto interno. */
+  extraPorts?: PuertoExtra[];
   cpus?: number | null;
   memoryMb?: number | null;
   cmd?: string[] | null;
@@ -843,6 +845,18 @@ async function crearYArrancar(spec: RunSpec, init: boolean): Promise<string> {
     hostConfig.PortBindings = {
       [`${spec.internalPort}/tcp`]: [{ HostPort: String(spec.hostPort) }],
     };
+  }
+  if (withHostPort && spec.extraPorts?.length) {
+    const publicados = (hostConfig.PortBindings ??= {}) as Record<string, { HostIp?: string; HostPort: string }[]>;
+    for (const p of spec.extraPorts) {
+      const clave = `${p.port}/${p.protocol}`;
+      exposed[clave] = {};
+      // Solo por IPv4, como Traefik (docker-compose.yml): los contenedores no
+      // tienen IPv6, y lo que llegara por ella lo entregaría el intermediario de
+      // Docker con la IP de su puente. Todos los jugadores parecerían el mismo, y
+      // en UDP cualquiera podría usar ese intermediario con un origen falsificado.
+      (publicados[clave] ??= []).push({ HostIp: '0.0.0.0', HostPort: String(p.hostPort) });
+    }
   }
 
   const container = await docker.createContainer({

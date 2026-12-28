@@ -932,6 +932,7 @@ export const TITULOS_ADMIN: Record<string, string> = {
   servidor_activado: 'Servidor activado',
   servidor_en_espera: 'Servidor en espera',
   service_updated: 'Servicio modificado',
+  service_ports: 'Puertos públicos cambiados',
   service_analitica: 'Analítica completa de una web cambiada',
   service_prueba_cookies: 'Registro del permiso de cookies de una web cambiado',
   prueba_cookies_consultada: 'Prueba de un permiso de cookies consultada',

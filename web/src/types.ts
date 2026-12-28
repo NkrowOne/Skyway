@@ -989,6 +989,8 @@ export interface GitConfig {
   /** Dominios cuya pareja con o sin www se ha descartado expresamente (`dominiosSinPareja` del servidor). */
   dominiosSinPareja?: string[];
   hostPort?: number | null;
+  /** Puertos públicos adicionales, TCP o UDP. */
+  extraPorts?: PuertoExtra[];
   cpus?: number | null;
   memoryMb?: number | null;
   /** Límites que puso Skyway al aplicar el tope de la cuenta. */
@@ -1112,6 +1114,15 @@ export interface AskResponse {
   matches: FaqEntry[];
   issues: HelpIssue[];
   links: HelpLink[];
+}
+
+/** Puerto público adicional al principal (`hostPort`, siempre TCP). */
+export interface PuertoExtra {
+  protocol: 'tcp' | 'udp';
+  /** Puerto en el que escucha el servicio. */
+  port: number;
+  /** Puerto del servidor. */
+  hostPort: number;
 }
 
 export interface DatabaseConfig {
@@ -1550,6 +1561,7 @@ export interface WebsiteEntry {
   client: string | null;
   domains: string[];
   hostPort: number | null;
+  extraPorts: PuertoExtra[];
   state: ContainerState;
   startedAt: string | null;
   stoppedAt?: number | null;

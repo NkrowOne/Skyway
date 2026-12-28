@@ -63,20 +63,42 @@ export interface SituacionAccesos {
 }
 
 function puertosDeServicios(): string[] {
-  return negocioAll<{ puerto: number }>("SELECT json_extract(config, '$.hostPort') AS puerto FROM services WHERE json_extract(config, '$.hostPort') > 0").map(
-    (s) => `${s.puerto}/tcp`,
-  );
+  const principales = negocioAll<{ puerto: number }>(
+    "SELECT json_extract(config, '$.hostPort') AS puerto FROM services WHERE json_extract(config, '$.hostPort') > 0",
+  ).map((s) => `${s.puerto}/tcp`);
+  const adicionales = negocioAll<{ puerto: number; protocolo: string }>(
+    `SELECT json_extract(p.value, '$.hostPort') AS puerto, json_extract(p.value, '$.protocol') AS protocolo
+       FROM services, json_each(services.config, '$.extraPorts') AS p`,
+  ).map((p) => `${p.puerto}/${p.protocolo}`);
+  return [...principales, ...adicionales];
 }
 
 /** El de SFTP (contenedor `skyway-sftp`) se publica siempre, con los archivos de las webs apagados o no. */
 const puertoSftp = (): string => `${Number(process.env.SFTP_PORT) || 2222}/tcp`;
 
+function ultimaLectura(): { fecha: number; lectura: Lectura } | null {
+  const guardada = getSetting(CLAVE);
+  return guardada ? (JSON.parse(guardada) as { fecha: number; lectura: Lectura }) : null;
+}
+
+const puertosSsh = (lectura: Lectura | undefined): string[] => (lectura?.ssh?.puertos ?? [22]).map((p) => `${p}/tcp`);
+
+/** Los que ningún servicio puede publicar como adicional: los de la plataforma, SSH, SFTP y el panel (solo en local). */
+export function puertosDeLaPlataforma(): Set<string> {
+  return new Set([...PUERTOS_ESPERADOS, puertoSftp(), ...puertosSsh(ultimaLectura()?.lectura), '4000/tcp']);
+}
+
+/** Los que estaban abiertos en la última lectura del servidor. */
+export function puertosVistosAbiertos(): Set<string> {
+  return new Set(ultimaLectura()?.lectura.puertos ?? []);
+}
+
 /** La última lectura, comparada con lo esperado; null si aún no hay ninguna. */
 export function situacionAccesos(): SituacionAccesos | null {
-  const guardada = getSetting(CLAVE);
-  if (!guardada) return null;
-  const { fecha, lectura } = JSON.parse(guardada) as { fecha: number; lectura: Lectura };
-  const esperados = new Set([...PUERTOS_ESPERADOS, puertoSftp(), ...(lectura.ssh?.puertos ?? [22]).map((p) => `${p}/tcp`), ...puertosDeServicios()]);
+  const ultima = ultimaLectura();
+  if (!ultima) return null;
+  const { fecha, lectura } = ultima;
+  const esperados = new Set([...PUERTOS_ESPERADOS, puertoSftp(), ...puertosSsh(lectura), ...puertosDeServicios()]);
   return {
     fecha: new Date(fecha).toISOString(),
     ssh: lectura.ssh,

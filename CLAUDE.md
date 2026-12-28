@@ -165,6 +165,10 @@ identificador nuevo se apunta en `SEGMENTOS`.
 - **Registros de los contenedores** (`tools/recortar-registros.ts`): lo vencido
   se sobrescribe, el fichero nunca encoge (Docker se quedaría bloqueado). Si lo
   tocas, pasa `bash scripts/registros/prueba-real.sh` (la CI, `registros.yml`).
+- **Puertos públicos adicionales** (`puertospublicos.ts`, [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §5,
+  «Puertos adicionales»): solo un administrador y solo por IPv4. La lista de UDP que no se admite evita que el
+  servidor sirva para atacar a terceros: no retires ninguno. Quien lea `hostPort` para saber qué puertos abre un
+  servicio lee también `extraPorts`. Si lo tocas, pasa `node scripts/prueba-real-puertos.mjs`.
 - **Órdenes del servidor** (`ordenes.ts`, `scripts/ordenes/ordenes.sh`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §9.2): el panel nunca ejecuta
   nada en el host, deja una petición. La lista de órdenes está en los dos

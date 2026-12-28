@@ -283,6 +283,16 @@ describe('llevar un proyecto a otro servidor', () => {
       (b: Servidor) => void b.db.createService(b.db.createProject('Otra', 'otra').id, 'Juego', 'w', 'image', { image: 'x', domains: [], hostPort: 25565 } as unknown as ImageConfig),
       'ya lo utiliza aquí «Juego»',
     ],
+    [
+      'un puerto que aquí es adicional',
+      (b: Servidor) =>
+        void b.db.createService(b.db.createProject('Otra', 'otra').id, 'Voz', 'v', 'image', {
+          image: 'x',
+          domains: [],
+          extraPorts: [{ protocol: 'tcp', port: 80, hostPort: 25565 }],
+        }),
+      'El puerto 25565/tcp de «Base» ya lo utiliza aquí «Voz»',
+    ],
   ])('con %s no guarda nada', async (_caso, preparar, motivo) => {
     const { a, p, bd } = await origen();
     a.db.updateService(bd.id, 'Base', { template: 'postgres', version: '16', hostPort: 25565 } as ServiceConfig);
