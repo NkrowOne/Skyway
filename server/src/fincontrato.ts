@@ -119,7 +119,7 @@ export interface Anualidad {
 
 /** La primera renovación de cada cuota anual desde que se pidió la baja (`desde`), dentro del plazo en que se puede poner el fin. */
 export function anualidadesProximas(workspaceId: string, ahora = Date.now(), desde = ahora): Anualidad[] {
-  const descuento = getWorkspace(workspaceId)?.discount_pct ?? 0;
+  const descuento = descuentoDeCuenta(workspaceId);
   return listSubscriptions(workspaceId)
     .filter((s) => s.status === 'active' && s.interval === 'yearly')
     .flatMap((s) => {
@@ -132,7 +132,7 @@ export function anualidadesProximas(workspaceId: string, ahora = Date.now(), des
           nombre: producto.name,
           venceAt,
           dominio: parseProvision(producto.provision).kind === 'domain',
-          anualCents: Math.round(s.qty * (s.unit_cents ?? producto.price_cents * (1 - descuento / 100))),
+          anualCents: Math.round(anualDe(s, producto, descuento)),
           facturada: factura?.status === 'issued' ? (getInvoice(factura.id)?.number ?? factura.id) : null,
         },
       ];
@@ -209,7 +209,7 @@ export interface Ampliacion {
  * pasen de ahí a su precio normal (Legal, 23-12-2026).
  */
 export function ampliaciones(workspaceId: string, finAt: number, pedidoAt: number): Ampliacion[] {
-  const descuento = getWorkspace(workspaceId)?.discount_pct ?? 0;
+  const descuento = descuentoDeCuenta(workspaceId);
   return listSubscriptions(workspaceId)
     .filter((s) => s.status === 'active' && s.interval === 'yearly' && s.created_at <= pedidoAt)
     .flatMap((s) => {
@@ -220,6 +220,12 @@ export function ampliaciones(workspaceId: string, finAt: number, pedidoAt: numbe
       const dias = Math.max(0, Math.round((finAt - venceAt) / DIA_MS) - DIAS_TRASLADO);
       return [{ nombre: producto.name, venceAt, dias, cents: Math.round((anualDe(s, producto, descuento) * dias) / 365), ...impuestosDe(producto) }];
     });
+}
+
+/** Como en la factura ordinaria: el descuento propio, incluso 0, prevalece sobre el de su plan. */
+function descuentoDeCuenta(workspaceId: string): number {
+  const ws = getWorkspace(workspaceId);
+  return ws?.discount_pct ?? (ws?.plan_id ? getPlan(ws.plan_id)?.discount_pct : 0) ?? 0;
 }
 
 /** Lo que paga la cuenta por un año de esa cuota, sin IVA y con su descuento. */
@@ -583,6 +589,8 @@ export async function deshacerFin(workspaceId: string, ahora = Date.now()): Prom
  * se cobra con un cargo aparte.
  */
 function cobrarElAnio(ws: WorkspaceRow, pedidoAt: number, ahora: number): void {
+  // Al deshacer un fin ya aplicado, el plan pudo restaurarse dentro de la transacción.
+  const descuento = descuentoDeCuenta(ws.id);
   const cierre = cutoffAfter(ahora, ws.billing_day);
   for (const s of listSubscriptions(ws.id)) {
     if (s.status !== 'active' || s.interval !== 'yearly' || s.created_at > pedidoAt) continue;
@@ -604,7 +612,7 @@ function cobrarElAnio(ws: WorkspaceRow, pedidoAt: number, ahora: number): void {
         label: `${producto.name}: año desde el ${fechaEs(venceAt)}`.slice(0, 120),
         kind: 'custom',
         qty: 1,
-        unit_cents: Math.round(anualDe(s, producto, ws.discount_pct ?? 0)),
+        unit_cents: Math.round(anualDe(s, producto, descuento)),
         tax_rate: taxRate,
         irpf_rate: irpfRate,
       });

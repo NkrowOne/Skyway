@@ -68,6 +68,8 @@ import {
   setSetting,
   setServiceStopped,
   updateProduct,
+  updatePlan,
+  updateSubscription,
   updateWorkspace,
   updateWorkspaceAi,
 } from '../src/db';
@@ -443,9 +445,12 @@ describe('una cuota anual que vence después de pedir la baja (Legal, 23-12-2026
   }
 
   it('se propone el final de lo pagado; con el traslado dentro de los 30 días siguientes no se cobra nada', async () => {
+    // Fecha fija al mediodía: el aniversario usa medianoche del servidor y el área muestra el día civil de Madrid.
+    vi.setSystemTime(Date.UTC(2029, 2, 11, 12));
     const c = await conAnual(10);
     const f = await ficha(c);
-    expect(f.pagadoHasta).toBe(enDias(9));
+    expect(diaMadrid(f.anualidades[0].venceAt)).toBe('2030-03-21');
+    expect(f.pagadoHasta).toBe('2030-03-20');
     expect(f.anualidades).toMatchObject([{ dominio: false, anualCents: 36500 }]);
     await fin(c, enDias(35));
     expect(correos(c, 'legal_fin_previsto')[0].paragraphs.join(' ')).toMatch(/Tu cuota anual de «Cuota yearly \d+» vence el .+\. No te cobraremos otro año\. Si necesitas otra fecha/);
@@ -453,6 +458,29 @@ describe('una cuota anual que vence después de pedir la baja (Legal, 23-12-2026
     await pasar(45);
     expect(finDeContrato(c.ws.id)).not.toBeNull();
     expect(anuales(c)).toEqual([]);
+  });
+
+  it.each([
+    ['hereda el descuento del plan', null, null, 27375],
+    ['respeta el descuento explícito del 0 %', 0, null, 36500],
+    ['respeta el precio pactado', null, 36500, 36500],
+  ] as const)('la valoración y el cargo de los días restantes %s', async (_nombre, descuentoCuenta, pactado, anualCents) => {
+    const c = await conAnual(5);
+    updatePlan(c.ws.plan_id!, { discount_pct: 25 });
+    updateWorkspace(c.ws.id, { discount_pct: descuentoCuenta });
+    updateSubscription(c.anual, { unit_cents: pactado });
+    const { anualidades } = await ficha(c);
+    const r = await fin(c, enDias(45));
+    expect(r.status).toBe(200);
+    const dias = Math.max(0, Math.round((r.json.finAt - anualidades[0].venceAt) / DIA) - 30);
+    expect(dias).toBeGreaterThan(0);
+    const cents = Math.round(anualCents * dias / 365);
+    const texto = new Intl.NumberFormat('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(cents / 100);
+    const previo = correos(c, 'legal_fin_previsto')[0].paragraphs.join(' ');
+    vi.setSystemTime(r.json.finAt + 5 * 60_000);
+    await finesDeContratoTick();
+    const cargo = negocioGet<{ unit_cents: number }>("SELECT unit_cents FROM pending_charges WHERE workspace_id = ? AND label LIKE '%hasta el fin del contrato'", c.ws.id);
+    expect({ visible: anualidades[0].anualCents, aviso: previo.includes(`${texto}\u00a0€ + IVA`), cargo: cargo?.unit_cents }).toEqual({ visible: anualCents, aviso: true, cargo: cents });
   });
 
   it('un año renovado cuenta como pagado cuando su factura está cobrada', async () => {
@@ -518,6 +546,24 @@ describe('una cuota anual que vence después de pedir la baja (Legal, 23-12-2026
     const importes = anuales(c).map((l) => l.amountCents as number);
     expect(importes.reduce((x, y) => x + y, 0)).toBe(2 * 36500);
     expect(importes.filter((x) => x === 36500)).toHaveLength(2);
+  });
+
+  it('al deshacer un fin recupera el descuento del plan restaurado en la anualidad anterior', async () => {
+    // La siguiente anualidad cae dentro del ciclo que continúa tras la anulación.
+    // La anterior, no facturada por haber solicitado la baja, requiere un cargo aparte.
+    while (new Date(Date.now() + 370 * DIA).getDate() !== 25) vi.setSystemTime(Date.now() + DIA);
+    const c = await conAnual(5);
+    updatePlan(c.ws.plan_id!, { discount_pct: 25 });
+    updateWorkspace(c.ws.id, { discount_pct: null });
+    updateSubscription(c.anual, { unit_cents: null });
+    expect((await fin(c, enDias(340))).status).toBe(200);
+    vi.setSystemTime(Date.now() + 362 * DIA);
+    await finesDeContratoTick();
+    expect(getWorkspace(c.ws.id)!.plan_id).toBeNull();
+    expect((await deshacer(c)).status).toBe(200);
+    expect(getWorkspace(c.ws.id)!.plan_id).toBe(c.ws.plan_id);
+    const cargo = negocioGet<{ unit_cents: number }>("SELECT unit_cents FROM pending_charges WHERE workspace_id = ? AND status = 'pending' AND label LIKE '%año desde%'", c.ws.id);
+    expect(cargo?.unit_cents).toBe(27375);
   });
 
   it('cambiar la fecha después del vencimiento no convierte la baja en tardía', async () => {
