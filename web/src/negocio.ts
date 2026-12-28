@@ -46,6 +46,10 @@ export interface QuoteTotals {
   monthly: QuoteBucket;
   yearly: QuoteBucket;
   dueOnAccept: { baseCents: number; taxCents: number; irpfCents?: number; totalCents: number; firstYearCents?: number };
+  /** Total mensual del primer año, cuando el servidor distingue la cuota posterior. */
+  monthlyFirstYear?: QuoteBucket;
+  /** Las cuotas anuales no se vuelven a pagar hasta el segundo año. */
+  yearlyFromSecondYear?: true;
 }
 
 export interface QuoteInput {
