@@ -37,6 +37,7 @@ import {
   cambiarDnssecCf,
   CfEstadoTraslado,
   comprobarCf,
+  consultarRenovacionAutomaticaCf,
   comprobarTrasladoCf,
   dnssecCf,
   dominioEnCuentaCf,
@@ -50,7 +51,6 @@ import {
   DdCredenciales,
   DdError,
   DdTitular,
-  caducidadDd,
   vigenciaDd,
   verificacionTitularDd,
   DdVerificacion,
@@ -991,7 +991,15 @@ export async function desactivarRenovacionAutomatica(dominio: string): Promise<v
   if (!f || f.estado !== 'hecho') throw new RegistradorError('El dominio no consta como registrado.', 'no_disponible', false);
   try {
     if (f.registrador === 'cloudflare') await renovacionAutomaticaCf(cfConfigurado(), f.dominio, false);
-    else await renovacionManualDd(ddConfigurado(), f.dominio);
+    else {
+      const dd = ddConfigurado();
+      if (f.referencia) {
+        const v = await vigenciaDd(dd, f.dominio);
+        if (v.referencia !== f.referencia) throw new RegistradorError('La referencia del dominio no coincide.', 'red', true);
+        if (v.modo === 'manual' || v.modo === 'letexpire') return;
+      }
+      await renovacionManualDd(dd, f.dominio);
+    }
   } catch (e) {
     throw errorDeProveedor(e);
   }
@@ -1028,6 +1036,18 @@ export async function zonaClienteActiva(dominio: string, zonaId: string): Promis
   return z?.id === zonaId && z.activa === true;
 }
 export const eliminarZonaPendiente = (dominio: string, zonaId: string): Promise<void> => eliminarZonaPendienteCf(cfConfigurado(), dominio, zonaId);
+
+/** Lectura exclusiva para detectar cambios externos de la renovación automática. */
+export async function renovacionAutomaticaEnRegistrador(dominio: string): Promise<boolean> {
+  const f = fila(limpiar(dominio));
+  if (!f || f.estado !== 'hecho') throw new RegistradorError('El dominio no consta como registrado.', 'no_disponible', false);
+  try {
+    if (f.registrador === 'cloudflare') return await consultarRenovacionAutomaticaCf(cfConfigurado(), f.dominio);
+    const v = await vigenciaDd(ddConfigurado(), f.dominio);
+    if ((f.referencia && v.referencia !== f.referencia) || v.modo === null) throw new RegistradorError('El registrador no confirma la referencia o el modo del dominio.', 'red', true);
+    return v.modo === 'autorenew';
+  } catch(e) { throw errorDeProveedor(e); }
+}
 
 /** Lo mismo con uno que ha llegado a Dondominio y todavía no consta aquí: mientras se revisa, no se renueva a cargo de Nubimio. */
 export async function renovacionManualDondominio(dominio: string): Promise<void> {
@@ -1160,7 +1180,9 @@ export async function caducidadEnRegistrador(dominio: string): Promise<number | 
   const f = fila(limpiar(dominio));
   if (!f || f.estado !== 'hecho') return null;
   try {
-    return f.registrador === 'cloudflare' ? await caducidadCf(cfConfigurado(), f.dominio) : await caducidadDd(ddConfigurado(), f.dominio);
+    if (f.registrador === 'cloudflare') return await caducidadCf(cfConfigurado(), f.dominio);
+    const v = await vigenciaDd(ddConfigurado(), f.dominio);
+    return v.estado === 'active' ? v.expiraMs : null;
   } catch (e) {
     if (e instanceof CfRegistrarError && e.status === 404) throw new RegistradorError(e.message, 'no_en_cuenta', false);
     if (!(e instanceof DdError && e.tipo === 'proveedor')) throw errorDeProveedor(e);
@@ -1201,7 +1223,7 @@ export async function servidoresDeSuZona(dominio: string): Promise<string[]> {
 }
 
 /** Caducidad real y si está en plazo de renovación, justo antes de renovar en Dondominio. */
-export async function vigenciaEnRegistrador(dominio: string): Promise<{ expiraMs: number | null; renovable: boolean }> {
+export async function vigenciaEnRegistrador(dominio: string): Promise<Awaited<ReturnType<typeof vigenciaDd>>> {
   const dd = credDondominio();
   if (!dd) throw new RegistradorError('Dondominio no está configurado.', 'no_configurado', false);
   try {

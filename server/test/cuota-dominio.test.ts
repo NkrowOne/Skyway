@@ -12,16 +12,18 @@ vi.mock('../src/mailer', async (importOriginal) => ({
     smtp.enviados.push({ msg });
   },
 }));
-const registrador = vi.hoisted(() => ({ renovados: [] as string[] }));
+const registrador = vi.hoisted(() => ({ renovados: [] as string[], expira: new Map<string, number>() }));
 vi.mock('../src/correo', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/correo')>()), mailReady: () => true, deliverMail: async (msg: Record<string, unknown>) => (smtp.enviados.push({ msg }), { ok: true, transport: 'smtp' }) }));
 vi.mock('../src/registrador', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/registrador')>()),
   desactivarRenovacionAutomatica: async () => 'desactivada',
+  renovacionAutomaticaEnRegistrador: async () => false,
   asegurarNameservers: async () => ({ estado: 'correctos' }),
-  vigenciaEnRegistrador: async () => ({ expiraMs: null, renovable: true }),
+  vigenciaEnRegistrador: async (d: string) => ({ expiraMs: registrador.expira.get(d) ?? null, renovable: true, estado: 'active', modo: 'manual', referencia: null }),
   renovarEnRegistrador: async (dominio: string) => {
     registrador.renovados.push(dominio);
-    return { expiraMs: null };
+    const nueva = new Date(registrador.expira.get(dominio)!); nueva.setUTCFullYear(nueva.getUTCFullYear()+1); registrador.expira.set(dominio,nueva.getTime());
+    return { expiraMs: nueva.getTime() };
   },
 }));
 
@@ -52,6 +54,7 @@ function cuota(wsId: string, productId: string, unitCents: number | null, renuev
 }
 
 function comprado(wsId: string, dominio: string, expira: number, registro = 'dondominio'): void {
+  registrador.expira.set(dominio, expira);
   negocioRun(
     "INSERT INTO registros_dominio (id, dominio, alta_id, workspace_id, registrador, estado, expira_at, renovacion_auto, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'hecho', ?, 'desactivada', ?, ?)",
     `dom_${dominio}`, dominio, `alta_${dominio}`, wsId, registro, expira, expira - 365 * DAY, Date.now(),
