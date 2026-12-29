@@ -15,7 +15,7 @@ import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
 import { closeDb, createUser, getInvoice, getWorkspace, initDb, insertApiToken, listAudit, listSubscriptions, negocioGet, negocioRun } from '../src/db';
-import { QuoteActor, QuoteLine, acceptQuote, computeQuoteTotals, condicionPrimeraCuota, getQuote, portalQuoteView, totalsDetails } from '../src/quotes';
+import { QuoteActor, QuoteLine, acceptQuote, computeQuoteTotals, condicionPrimeraCuota, getQuote, portalQuoteSummaries, portalQuoteView, quoteSummary, totalsDetails } from '../src/quotes';
 import { generateCycleDraft } from '../src/routes/billing';
 import { hashPassword, randomToken, sumarMeses } from '../src/util';
 import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
@@ -346,6 +346,31 @@ describe('presupuesto con el primer año incluido', () => {
     const r = await call('POST', '/api/quotes/preview', { lines: [{ label: 'Soporte, primer año', qty: 1, unitCents: 9000, taxRate: 21, period: 'once', productId: cuota.id }] });
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     expect(r.json.lines[0].firstChargeMonths).toBeUndefined();
+  });
+
+  it.each([
+    { extra: 0, primerAno: 0, renovacion: 2408 },
+    { extra: 900, primerAno: 1089, renovacion: 3497 },
+  ])('panel y portal distinguen el primer año de la renovación con $extra céntimos de cuota inmediata', async ({ extra, primerAno, renovacion }) => {
+    const web = await crearProducto({ name: 'Alta web', billingModel: 'flat_one_off', interval: 'one_off', priceCents: 19900 });
+    const cuota = await crearProducto({ name: 'Mantenimiento', billingModel: 'subscription', interval: 'monthly', priceCents: 1990, firstChargeMonths: 12 });
+    const lines = [
+      { label: 'Alta', qty: 1, unitCents: 19900, taxRate: 21, period: 'once', productId: web.id },
+      { label: 'Mantenimiento', qty: 1, unitCents: 1990, taxRate: 21, period: 'monthly', productId: cuota.id },
+    ];
+    if (extra) {
+      const soporte = await crearProducto({ name: 'Soporte', billingModel: 'subscription', interval: 'monthly', priceCents: extra });
+      lines.push({ label: 'Soporte', qty: 1, unitCents: extra, taxRate: 21, period: 'monthly', productId: soporte.id });
+    }
+    const r = await call('POST', '/api/quotes', { customerName: 'Cliente SL', title: 'Web con renovación', email: nuevoEmail(), recurringStart: 'on_accept', lines });
+    expect(r.status, JSON.stringify(r.json)).toBe(201);
+    const id = r.json.quote.id;
+    await call('POST', `/api/quotes/${id}/send`, { sendEmail: false });
+    const { quote } = acceptQuote(getQuote(id)!, datosAceptacion(1), cliente);
+    const esperado = { currency: 'EUR', monthlyFirstYearCents: primerAno, monthlyTotalCents: renovacion, monthlyFromSecondYear: true };
+    expect(quoteSummary(quote)).toMatchObject(esperado);
+    expect(portalQuoteSummaries(quote.workspace_id!).find((q) => q.id === id)).toMatchObject(esperado);
+    expect(portalQuoteSummaries('otra-cuenta')).toHaveLength(0);
   });
 });
 

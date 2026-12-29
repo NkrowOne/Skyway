@@ -87,7 +87,10 @@ export interface QuoteSummary {
   workspaceName: string | null;
   onceTotalCents: number;
   monthlyTotalCents: number;
+  monthlyFirstYearCents?: number;
+  monthlyFromSecondYear?: true;
   yearlyTotalCents: number;
+  yearlyFromSecondYear?: true;
   currency: string;
   validUntil: number | null;
   sentAt: number | null;
@@ -104,7 +107,7 @@ export interface QuoteSummary {
 /** Columnas por las que se ordena la lista de presupuestos, con las claves del panel de Nubimio. */
 export const COLUMNAS_PRESUPUESTOS: readonly Columna<QuoteSummary>[] = [
   { clave: 'fecha', texto: 'Fecha', tipo: 'fecha', valor: (q) => q.createdAt },
-  { clave: 'total', texto: 'Importe', tipo: 'numero', valor: (q) => q.onceTotalCents || q.monthlyTotalCents || q.yearlyTotalCents },
+  { clave: 'total', texto: 'Importe', tipo: 'numero', valor: (q) => q.onceTotalCents || q.monthlyFirstYearCents || q.monthlyTotalCents || q.yearlyTotalCents },
   { clave: 'cliente', texto: 'Cliente', tipo: 'texto', valor: (q) => q.customerName },
 ];
 

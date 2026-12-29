@@ -1,6 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { Importes } from '../src/components/negocio/FilaPresupuesto';
 import { TotalesPresupuesto } from '../src/components/negocio/TotalesPresupuesto';
 import { dinero, type QuoteBucket, type QuoteTotals } from '../src/negocio';
 
@@ -67,5 +68,26 @@ describe('periodos de los totales del presupuesto en el panel', () => {
     expect(html).toContain('Incluye la primera anualidad');
     expect(html).toContain(dinero(36300, 'EUR'));
     expect(html).toContain(dinero(12100, 'EUR'));
+  });
+});
+
+describe('periodos en la lista de presupuestos', () => {
+  const base = { onceTotalCents: 0, monthlyTotalCents: 3497, yearlyTotalCents: 0, currency: 'USD' };
+  const texto = (q: Parameters<typeof Importes>[0]['q']) =>
+    renderToStaticMarkup(createElement(Importes, { q })).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  const importe = (cents: number) => dinero(cents, base.currency).replace(/\s+/g, ' ');
+
+  it('distingue las dos cuotas sin sumarlas y mantiene la moneda del presupuesto', () => {
+    const fila = texto({ ...base, monthlyFirstYearCents: 1089, monthlyFromSecondYear: true });
+    expect(fila).toBe(`${importe(1089)} /mes Primer año ${importe(3497)} /mes Desde el 2.º año`);
+  });
+
+  it('indica cuándo empiezan las cuotas aplazadas sin inventar otra partida a cero', () => {
+    const fila = texto({ ...base, monthlyFirstYearCents: 0, monthlyFromSecondYear: true, yearlyTotalCents: 12100, yearlyFromSecondYear: true });
+    expect(fila).toBe(`${importe(3497)} /mes Desde el 2.º año ${importe(12100)} /año Desde el 2.º año`);
+  });
+
+  it('conserva los importes sin aplazamiento de servidores anteriores', () => {
+    expect(texto({ ...base, onceTotalCents: 24200 })).toBe(`${importe(24200)} + ${importe(3497)} /mes`);
   });
 });
