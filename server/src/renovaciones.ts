@@ -142,6 +142,8 @@ interface CuotaAnual {
   tax_rate: number;
   tax_exempt: number;
   es_dominio: number;
+  descuento_pct: number;
+  moneda_cuenta: string | null;
 }
 
 export interface Renovacion {
@@ -170,8 +172,10 @@ function cuotasAnuales(workspaceId?: string): CuotaAnual[] {
   return negocioAll<CuotaAnual>(
     `SELECT s.id, s.workspace_id, s.product_id, s.qty, s.unit_cents, s.currency, s.started_at, s.created_at,
             p.name AS producto, p.price_cents, p.tax_rate, p.tax_exempt,
+            COALESCE(w.discount_pct, plan.discount_pct, 0) AS descuento_pct, plan.currency AS moneda_cuenta,
             json_extract(p.provision, '$.kind') = 'domain' AS es_dominio
      FROM workspace_subscriptions s JOIN catalog_products p ON p.id = s.product_id
+     JOIN workspaces w ON w.id = s.workspace_id LEFT JOIN plans plan ON plan.id = w.plan_id
      WHERE s.interval = 'yearly' AND s.status = 'active'${workspaceId ? ' AND s.workspace_id = ?' : ''}
      ORDER BY s.workspace_id, s.started_at`,
     ...(workspaceId ? [workspaceId] : []),
@@ -188,7 +192,9 @@ function cuotasAnuales(workspaceId?: string): CuotaAnual[] {
  */
 export function proximasRenovaciones(nowMs: number, workspaceId?: string): Renovacion[] {
   const grupos = new Map<string, Renovacion>();
-  const descuentos = new Map<string, number>();
+  // Un mapa por cuenta y pasada, sin compartir datos entre clientes ni entre ciclos.
+  const dominios = new Map<string, ReturnType<typeof dominiosPorCuota>>();
+  const monedaBase = getBillingProfile().currency.toUpperCase();
   const conCobro = getBillingAutomation().cardRenewal;
   const premios = new Map<string, SaldoPremio[]>();
   for (const c of cuotasAnuales(workspaceId)) {
@@ -198,14 +204,11 @@ export function proximasRenovaciones(nowMs: number, workspaceId?: string): Renov
       if (vence > nowMs) break;
     }
     if (vence <= nowMs) continue;
-    const suDominio = c.es_dominio ? dominiosPorCuota(c.workspace_id).get(c.id) : undefined;
+    if (c.es_dominio && !dominios.has(c.workspace_id)) dominios.set(c.workspace_id, dominiosPorCuota(c.workspace_id));
+    const suDominio = c.es_dominio ? dominios.get(c.workspace_id)?.get(c.id) : undefined;
     if (c.es_dominio ? terminaAntesDeCaducar(c.workspace_id, suDominio?.expira_at ?? vence) : sinOtroAnio(c, vence)) continue;
-    if (!descuentos.has(c.workspace_id)) {
-      const ws = getWorkspace(c.workspace_id);
-      descuentos.set(c.workspace_id, ws?.discount_pct ?? 0);
-    }
-    // Un precio pactado ya lleva su descuento; el de tarifa recibe el de la cuenta (como en la factura).
-    const hoy = precioDeHoy(c, c.price_cents, descuentos.get(c.workspace_id) ?? 0);
+    // El cero explícito prevalece sobre el plan. El precio pactado ya es neto.
+    const hoy = precioDeHoy(c, c.price_cents, c.descuento_pct);
     const aplica = c.es_dominio ? Math.min(vence, suDominio?.expira_at ?? vence) - FACTURA_DOMINIO_DIAS * DAY : vence;
     const unidad = precioDeRenovacion(c, hoy, vence, aplica).unitCents;
     // El saldo de invitaciones se gasta en las renovaciones, como en la factura; el dominio, nunca. Con
@@ -215,13 +218,15 @@ export function proximasRenovaciones(nowMs: number, workspaceId?: string): Renov
       premios.set(c.workspace_id, ws && !tieneCuotaMensual(ws) ? saldos(c.workspace_id) : []);
     }
     const bruto = Math.round(unidad * c.qty);
-    const descuento = c.es_dominio ? 0 : gastarSaldo(premios.get(c.workspace_id)!, bruto);
+    const currency = c.currency.toUpperCase();
+    const admiteSaldo = !c.es_dominio && currency === (c.moneda_cuenta?.toUpperCase() ?? monedaBase);
+    const descuento = admiteSaldo ? gastarSaldo(premios.get(c.workspace_id)!, bruto) : 0;
     const base = bruto - descuento;
     const iva = c.tax_exempt ? 0 : Math.round((base * c.tax_rate) / 100);
-    const clave = `${c.workspace_id}:${vence}`;
+    const clave = `${c.workspace_id}:${vence}:${currency}`;
     const factura = c.es_dominio ? facturaDeAnualidad(c.workspace_id, c.id, vence) : null;
     if (c.es_dominio && (base === 0 || factura?.status === 'paid')) continue;
-    const g: Renovacion = grupos.get(clave) ?? { workspaceId: c.workspace_id, venceMs: vence, conceptos: [], baseCents: 0, totalCents: 0, currency: c.currency.toUpperCase() };
+    const g: Renovacion = grupos.get(clave) ?? { workspaceId: c.workspace_id, venceMs: vence, conceptos: [], baseCents: 0, totalCents: 0, currency };
     g.conceptos.push(c.producto);
     if (c.es_dominio) {
       // Con dos dominios el mismo día, la factura se da por emitida solo si lo están las dos.
@@ -432,7 +437,18 @@ export async function recordatoriosRenovacionTick(nowMs: number): Promise<void> 
 }
 
 async function recordatoriosRenovacionPasada(nowMs: number): Promise<void> {
-  for (const r of proximasRenovaciones(nowMs)) {
+  // La reserva y el recibo del transporte siguen siendo únicos por cuenta,
+  // vencimiento y plazo. No enviar un total parcial ni sumar monedas distintas.
+  const proximas = proximasRenovaciones(nowMs);
+  const claveFecha = (r: Renovacion) => `renovacion-moneda:${r.workspaceId}:${r.venceMs}`;
+  const vistas = new Set<string>();
+  const mixtas = new Set<string>();
+  for (const r of proximas) {
+    const clave = claveFecha(r);
+    if (vistas.has(clave)) mixtas.add(clave);
+    vistas.add(clave);
+  }
+  for (const r of proximas) {
     try {
       const ws = getWorkspace(r.workspaceId);
       // Una cuenta cancelada o en baja no renueva nada; tampoco se le recuerda.
@@ -441,7 +457,19 @@ async function recordatoriosRenovacionPasada(nowMs: number): Promise<void> {
       const dias = faltan <= 7 * DAY ? 7 : faltan <= 30 * DAY ? 30 : null;
       // Con todo el cargo anunciado, el único recordatorio es el de antes del cargo (`avisorenovacion.ts`):
       // contado desde la renovación, este quedaría fuera de los 7 a 30 días que pide la marca de la tarjeta.
-      if (dias === null || (r.cargo && !r.sinCargo)) continue;
+      if (dias === null) continue;
+      const clave = claveFecha(r);
+      if (!vistas.delete(clave)) continue;
+      if (mixtas.has(clave)) {
+        fireWorkspaceAlert({
+          workspaceId: ws.id, type: 'negocio', severity: 'warning', quiet: true, dedupeKey: clave,
+          title: 'Renovación con varias monedas',
+          message: `Revisa las monedas de las cuotas del ${fechaCorreo(r.venceMs)}. El recordatorio queda pendiente hasta que coincidan.`,
+        });
+        continue;
+      }
+      resolveAlertsByDedupe(clave);
+      if (r.cargo && !r.sinCargo) continue;
       const ahora = Date.now();
       // La reserva va antes del envío: la clave única impide un segundo correo.
       const nueva = negocioRun(

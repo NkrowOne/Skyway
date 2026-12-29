@@ -49,6 +49,8 @@ import { cortesImpagoTick } from '../src/corteimpago';
 import {
   closeDb,
   createInvoice,
+  createPlan,
+  getDefaultPlan,
   createProduct,
   createProject,
   createService,
@@ -72,6 +74,7 @@ import {
 import { MAILWAY_SETTING } from '../src/mailway';
 import { guardarAjustesRegistrador } from '../src/registrador';
 import { aniversario } from '../src/cuotaanual';
+import * as dominios from '../src/cuotadominio';
 import { facturaDeRenovacion, proximasRenovaciones, recordatoriosRenovacionTick, renovacionesDominioTick, textoRecordatorioRenovacion } from '../src/renovaciones';
 import { fechaCorreo } from '../src/brandmail';
 import * as cuentacorreo from '../src/cuentacorreo';
@@ -986,4 +989,63 @@ describe('renovación del dominio solo tras cobrar', () => {
     expect(cfRegistro.ordenes).not.toContain(true);
   });
 
+});
+
+describe('coherencia de los avisos con la facturación anual', () => {
+  it.each([
+    [null, null, 2250],
+    [0, null, 3000],
+    [null, 1800, 1800],
+  ] as const)('cuenta %s, precio pactado %s', (propio, pactado, esperado) => {
+    const ahora = Date.now();
+    const { ws } = cuentaConCuota('Precio anual', ahora + 24 * DAY);
+    const plan = createPlan('Descuento anual', { ...getDefaultPlan()!, is_default: 0, discount_pct: 25 });
+    negocioRun('UPDATE workspaces SET plan_id = ?, discount_pct = ? WHERE id = ?', plan.id, propio, ws.id);
+    negocioRun('UPDATE workspace_subscriptions SET unit_cents = ? WHERE workspace_id = ?', pactado, ws.id);
+    expect(proximasRenovaciones(ahora, ws.id)).toMatchObject([{ baseCents: esperado, totalCents: esperado + Math.round(esperado * 0.21) }]);
+    expect(negocioGet('SELECT unit_cents FROM cuotas_vigentes WHERE workspace_id = ?', ws.id)).toEqual({ unit_cents: esperado });
+  });
+
+  it('resuelve todos los dominios de la cuenta una sola vez por pasada y vuelve a leerlos en la siguiente', () => {
+    const ahora = Date.now();
+    const { ws } = cuentaConCuota('Mapa temporal', ahora + 24 * DAY);
+    const p = createProduct({ name: 'Dominio anual', billing_model: 'subscription', interval: 'yearly', price_cents: 1200, tax_rate: 21, currency: 'EUR' });
+    updateProduct(p.id, { provision: JSON.stringify({ kind: 'domain', extension: 'es' }) });
+    for (let i = 0; i < 10; i++) {
+      createSubscription({ workspace_id: ws.id, product_id: p.id, service_id: null, qty: 1, unit_cents: 1200, currency: 'EUR', interval: 'yearly', status: 'active', anchor_day: 1, started_at: ahora, cancelled_at: null });
+    }
+    const mapa = vi.spyOn(dominios, 'dominiosPorCuota');
+    try {
+      proximasRenovaciones(ahora, ws.id);
+      expect(mapa).toHaveBeenCalledTimes(1);
+      expect(mapa).toHaveBeenCalledWith(ws.id);
+      proximasRenovaciones(ahora, ws.id);
+      expect(mapa).toHaveBeenCalledTimes(2);
+    } finally {
+      mapa.mockRestore();
+    }
+  });
+
+  it('separa monedas históricas sin enviar un aviso parcial y recupera el aviso una vez al corregirlas', async () => {
+    setBillingAutomation({ emailOnRenewal: true });
+    const ahora = Date.now();
+    const { ws } = cuentaConCuota('Dos monedas', ahora + 23 * DAY);
+    const original = negocioGet<{ started_at: number }>('SELECT started_at FROM workspace_subscriptions WHERE workspace_id = ?', ws.id)!;
+    const p = createProduct({ name: 'Servicio antiguo', billing_model: 'subscription', interval: 'yearly', price_cents: 500, tax_rate: 21, currency: 'EUR' });
+    const sub = createSubscription({ workspace_id: ws.id, product_id: p.id, service_id: null, qty: 1, unit_cents: 500, currency: 'USD', interval: 'yearly', status: 'active', anchor_day: 1, started_at: original.started_at, cancelled_at: null });
+    const grupos = proximasRenovaciones(ahora, ws.id);
+    expect(grupos).toHaveLength(2);
+    expect(Object.fromEntries(grupos.map((r) => [r.currency, r.baseCents]))).toEqual({ EUR: 3000, USD: 500 });
+    await recordatoriosRenovacionTick(ahora);
+    await recordatoriosRenovacionTick(ahora);
+    expect(correosA(ws.billing_email!)).toHaveLength(0);
+    const abiertas = () => listWorkspaceAlerts(ws.id).filter((a) => !a.resolved_at && a.title.includes('monedas'));
+    expect(abiertas()).toHaveLength(1);
+    expect(negocioAll('SELECT id FROM recordatorios_renovacion WHERE workspace_id = ?', ws.id)).toHaveLength(0);
+    negocioRun("UPDATE workspace_subscriptions SET currency = 'EUR' WHERE id = ?", sub.id);
+    await recordatoriosRenovacionTick(ahora);
+    await recordatoriosRenovacionTick(ahora);
+    expect(abiertas()).toHaveLength(0);
+    expect(correosA(ws.billing_email!)).toHaveLength(1);
+  });
 });
