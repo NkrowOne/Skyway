@@ -1378,7 +1378,7 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
       const a = altaDeCuenta(ws, String(p.altaId));
       const alta = await indicarDominioPropio(a, String(p.dominio));
       const url = enlaceAlta(alta);
-      return { resultado: 'hecho', texto: mensaje('✅ *Dominio elegido*', [['Dominio', alta.dominio ?? String(p.dominio)]], url ? 'Sigue en orden los pasos de esta página:' : 'Solicita ayuda desde el Área de clientes para consultar los siguientes pasos.'), ...(url ? { url, boton: 'Ver los pasos' } : {}) };
+      return { resultado: 'hecho', texto: mensaje('✅ *Dominio elegido*', [['Dominio', alta.dominio ?? String(p.dominio)]], url ? 'Sigue los pasos de configuración en esta página:' : 'Solicita ayuda desde el Área de clientes para consultar los siguientes pasos.'), ...(url ? { url, boton: 'Ver los pasos' } : {}) };
     }
     case 'crear_buzon': {
       const v = await correoDeLaCuenta(ws);

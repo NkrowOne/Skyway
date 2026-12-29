@@ -16,6 +16,7 @@ import { generatePortalKey } from '../src/portalauth';
 import { cifrarSecreto } from '../src/registrador';
 import type { UserRow, WorkspaceRow } from '../src/types';
 import { hashPassword } from '../src/util';
+import { confirmarAccion, proponerAccion, verificarNumero } from '../src/whatsapp';
 
 const DIA = 86_400_000;
 let app: FastifyInstance;
@@ -147,5 +148,29 @@ describe('vigencia de un enlace generado para cualquier canal', () => {
     expect(getAltaPorToken(token)).toBeNull();
     expect(enlaceAlta(getAlta(id)!)).toBeNull();
     expect(altasDeCuenta(ws.id)[0].url).toBeNull();
+  });
+});
+
+describe('elección de dominio propio por WhatsApp', () => {
+  it.each([0, 91])('solo ofrece los pasos si sigue vigente el enlace de un alta de %i días', async (dias) => {
+    const numero = '34600123456';
+    expect(await verificarNumero(numero, ws.client_code!)).toBe('vinculado');
+    const { id, token } = alta({ modo: 'pendiente', created_at: Date.now() - dias * DIA });
+    const propuesta = await proponerAccion(numero, 'dominio_propio', { altaId: id, dominio: 'ruiz.es' });
+    expect(getAlta(id)!.dominio).toBeNull();
+    const { resultado } = await confirmarAccion(propuesta.id, numero);
+    expect(resultado.resultado).toBe('hecho');
+    expect(getAlta(id)!.dominio).toBe('ruiz.es');
+    if (dias === 0) {
+      expect(resultado.url).toBe(`https://www.nubimio.test/dominio/${token}`);
+      expect(resultado.boton).toBe('Ver los pasos');
+      expect(resultado.texto).toContain('Sigue los pasos de configuración');
+    } else {
+      expect(resultado.url).toBeUndefined();
+      expect(resultado.boton).toBeUndefined();
+      expect(resultado.texto).toContain('Área de clientes');
+      expect(resultado.texto).not.toContain(token);
+    }
+    await expect(confirmarAccion(propuesta.id, numero)).rejects.toMatchObject({ code: 'accion_caducada' });
   });
 });
