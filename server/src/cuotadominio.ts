@@ -14,7 +14,7 @@
  */
 import { getBillingProfile } from './company';
 import { aniversario, mismaAnualidad, primeraRenovacion } from './cuotaanual';
-import { createInvoice, getPlan, getWorkspace, negocioAll, negocioGet, negocioRun, transaction } from './db';
+import { createInvoice, getPlan, getWorkspace, negocioAll, negocioGet, transaction } from './db';
 import { parseProvision } from './provision';
 import { anotarPrecioFacturado, precioDeHoy, precioDeRenovacion } from './cuotavigente';
 import { LineDraft, applyAccountDiscount, avisarSubidaRetenida, computeTotals, legalMention } from './routes/billing';
@@ -107,9 +107,9 @@ export function vincularCuotaDominio(workspaceId: string, registroId: string, su
     const c = cuotasDeDominio(workspaceId).find((x) => x.id === subId);
     if (!d || !c || !compatible(d, c)) return false;
     if (d.cuota_id !== null) return d.cuota_id === subId;
-    return negocioRun(`UPDATE registros_dominio SET cuota_id = ?
+    return !!negocioGet(`UPDATE registros_dominio SET cuota_id = ?
       WHERE id = ? AND workspace_id = ? AND estado = 'hecho' AND trasladado_at IS NULL AND cuota_id IS NULL
-        AND NOT EXISTS (SELECT 1 FROM registros_dominio WHERE cuota_id = ?)`, subId, registroId, workspaceId, subId) === 1;
+        AND NOT EXISTS (SELECT 1 FROM registros_dominio WHERE cuota_id = ?) RETURNING id`, subId, registroId, workspaceId, subId);
   });
 }
 
@@ -119,6 +119,40 @@ export function cuotaVinculadaAlDominio(workspaceId: string, registroId: string)
   if (!d?.cuota_id) return null;
   const c = cuotasDeDominio(workspaceId).find((x) => x.id === d.cuota_id);
   return c && compatible(d, c) ? c : null;
+}
+
+// Se reserva también la cuota de un registro que ya no está vigente o pertenece a otra cuenta.
+function cuotasReservadas(workspaceId: string): Set<string> {
+  return new Set(negocioAll<{ cuota_id: string }>(
+    'SELECT d.cuota_id FROM registros_dominio d JOIN workspace_subscriptions s ON s.id = d.cuota_id WHERE s.workspace_id = ?', workspaceId,
+  ).map((r) => r.cuota_id));
+}
+
+/**
+ * Transferencia saliente o caducidad confirmada por el registrador. Para los
+ * registros antiguos solo se conserva el caso inequívoco de una única pareja.
+ * Se cuentan también las salidas previas sin resolver, para que dos bajas
+ * sucesivas no conviertan la segunda en una coincidencia aparentemente única.
+ * Las bajas solicitadas por el cliente requieren siempre el vínculo exacto.
+ */
+export function cuotaParaCierreRegistral(workspaceId: string, registroId: string): CuotaDominio | null {
+  const d = dominiosComprados(workspaceId).find((r) => r.id === registroId);
+  if (!d) return null;
+  const cuotas = cuotasDeDominio(workspaceId);
+  if (d.cuota_id !== null) {
+    return cuotas.find((c) => c.id === d.cuota_id && compatible(d, c)) ?? null;
+  }
+  const sinVinculo = negocioAll<{ dominio: string }>(
+    "SELECT dominio FROM registros_dominio WHERE workspace_id = ? AND estado = 'hecho' AND cuota_id IS NULL AND cuota_terminada IS NULL",
+    workspaceId,
+  );
+  const reservadas = cuotasReservadas(workspaceId);
+  const candidatas = cuotas.filter((c) => !reservadas.has(c.id) && c.status !== 'cancelled'
+    && (c.extension === null || c.extension === terminacion(d.dominio)));
+  if (candidatas.length !== 1 || !compatible(d, candidatas[0])) return null;
+  const [cuota] = candidatas;
+  const posibles = sinVinculo.filter((r) => cuota.extension === null || terminacion(r.dominio) === cuota.extension);
+  return posibles.length === 1 && posibles[0].dominio === d.dominio ? cuota : null;
 }
 
 /** Vincula solo la cuota creada por la línea aceptada del alta, nunca por nombre u orden. */
@@ -148,14 +182,11 @@ export function dominiosPorCuota(workspaceId: string): Map<string, DominioCompra
   const out = new Map<string, DominioComprado>();
   const cuotas = cuotasDeDominio(workspaceId).filter((c) => c.status !== 'cancelled');
   const dominios = dominiosComprados(workspaceId);
-  // También reserva la cuota si su registro ya no está vigente o pertenece a otra cuenta.
-  const reservadas = new Set(negocioAll<{ cuota_id: string }>(
-    `SELECT d.cuota_id FROM registros_dominio d JOIN workspace_subscriptions s ON s.id = d.cuota_id
-      WHERE s.workspace_id = ?`, workspaceId,
-  ).map((d) => d.cuota_id));
+  const reservadas = cuotasReservadas(workspaceId);
+  const porId = new Map(cuotas.map((c) => [c.id, c]));
   for (const d of dominios) {
     if (!d.cuota_id) continue;
-    const c = cuotas.find((x) => x.id === d.cuota_id);
+    const c = porId.get(d.cuota_id);
     if (c && compatible(d, c)) out.set(c.id, resumenDominio(d));
   }
   const sinVinculo = cuotas.filter((c) => !reservadas.has(c.id));

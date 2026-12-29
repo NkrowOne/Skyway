@@ -30,7 +30,7 @@ import { setBillingAutomation } from '../src/billingsettings';
 import { CONDICIONES_CORREO_CON_DOMINIO, CONDICIONES_CORREO_CON_TRASLADO, CONDICIONES_DOMINIO, CONDICIONES_SOLO_CORREO, CONDICIONES_TRASLADO, preciosFueraDeCondiciones } from '../src/condicionescorreo';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
 import { aniversario } from '../src/cuotaanual';
-import { cuotaDelDominio, cuotaVinculadaAlDominio, vincularCuotaDominio } from '../src/cuotadominio';
+import { cuotaDelDominio, cuotaParaCierreRegistral, cuotaVinculadaAlDominio, vincularCuotaDominio } from '../src/cuotadominio';
 import { closeDb, createInvoice, createProduct, createSubscription, createWorkspaceRow, getInvoice, getWorkspace, initDb, listWorkspaceAlerts, negocioAll, negocioGet, negocioRun, reviveDunningSubscriptions, setWorkspaceSubscriptionsStatus, updateInvoice, updateProduct, updateWorkspace } from '../src/db';
 import { cutoffAfter, generateCycleDraft } from '../src/routes/billing';
 import { facturaDeRenovacion, proximasRenovaciones, recordatoriosRenovacionTick, renovacionesDominioTick } from '../src/renovaciones';
@@ -98,6 +98,21 @@ describe('identidad persistente de la cuota de dominio', () => {
     expect(cuotaDelDominio(c.ws.id, c.dominio)?.id).toBe(c.subId);
     expect(cuotaVinculadaAlDominio(c.ws.id, 'dom_' + c.dominio)).toBeNull();
     expect(negocioGet('SELECT cuota_id FROM registros_dominio WHERE dominio = ?', c.dominio)).toEqual({ cuota_id: null });
+  });
+
+  it('para el cierre registral prevalece el vínculo incluso si se invierte el orden de los dominios', () => {
+    const c = conDominio('VinculoCierre', 80);
+    const otra = cuota(c.ws.id, c.p.id, 1900, c.vence + DAY);
+    comprado(c.ws.id, 'otrocierre.es', c.expira - DAY);
+    const id = 'dom_' + c.dominio;
+    expect(cuotaParaCierreRegistral(c.ws.id, id)).toBeNull();
+    expect(vincularCuotaDominio(c.ws.id, id, c.subId)).toBe(true);
+    expect(vincularCuotaDominio(c.ws.id, 'dom_otrocierre.es', otra)).toBe(true);
+    expect(cuotaParaCierreRegistral(c.ws.id, id)?.id).toBe(c.subId);
+    expect(cuotaParaCierreRegistral(c.ws.id, 'dom_otrocierre.es')?.id).toBe(otra);
+    expect(cuotaParaCierreRegistral(cuenta('OtraCierre').id, id)).toBeNull();
+    negocioRun("UPDATE workspace_subscriptions SET status = 'cancelled' WHERE id = ?", c.subId);
+    expect(cuotaParaCierreRegistral(c.ws.id, id)).toBeNull();
   });
 
   it('un vínculo comprobado es idempotente y no se cambia a otra cuenta, dominio o cuota', () => {
