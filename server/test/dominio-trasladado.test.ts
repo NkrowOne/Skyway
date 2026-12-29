@@ -11,6 +11,7 @@ import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { renovacionDominioTick } from '../src/billingauto';
 import { setBillingAutomation } from '../src/billingsettings';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
+import { cuotaDelDominio } from '../src/cuotadominio';
 import {
   closeDb,
   createProduct,
@@ -23,6 +24,7 @@ import {
   listSubscriptions,
   negocioAll,
   negocioGet,
+  negocioRun,
   updateInvoice,
   updateProduct,
   updateWorkspace,
@@ -179,6 +181,27 @@ describe('dominio trasladado a Nubimio', () => {
     updateInvoice(facturas()[0].id, { status: 'paid', paid_at: expira - 24 * DAY });
     await renovacionesDominioTick(expira - 24 * DAY);
     expect(cf.get('taller.com')!.auto_renew).toBe(true);
+  });
+
+  it('dos dominios trasladados mantienen su cuota aunque cambie el orden de las cuotas', async () => {
+    const ws = cuenta('DosIdentidades');
+    dd.dominios.set('identidadprimera.es', { status: 'active', tsExpir: fecha(enDias(200)) });
+    dd.dominios.set('identidadsegunda.es', { status: 'active', tsExpir: fecha(enDias(300)) });
+    const a = await incorporar(ws, { dominio: 'identidadprimera.es', unitCents: 1200 });
+    const b = await incorporar(ws, { dominio: 'identidadsegunda.es', unitCents: 1900 });
+    expect([a.status, b.status]).toEqual([201, 201]);
+    // Un traslado incorporado con fecha anterior o la reparación de una fecha de
+    // alta no debe cambiar la identidad del dominio que cobra cada cuota.
+    negocioRun('UPDATE workspace_subscriptions SET created_at = ? WHERE id = ?', 100, b.json.subscription.id);
+    expect(cuotaDelDominio(ws.id, 'identidadprimera.es')?.id).toBe(a.json.subscription.id);
+    expect(cuotaDelDominio(ws.id, 'identidadsegunda.es')?.id).toBe(b.json.subscription.id);
+    expect(dd.ordenes.map((o) => o.orden)).toEqual(['domain/getinfo', 'domain/getinfo']);
+    renovacionDominioTick(enDias(200) - 29 * DAY);
+    const facturas = negocioAll<InvoiceRow>('SELECT * FROM workspace_invoices WHERE workspace_id = ?', ws.id);
+    expect(facturas).toHaveLength(1);
+    expect(facturas[0].subtotal_cents).toBe(1200);
+    expect(facturas[0].lines).toContain('identidadprimera.es');
+    expect(facturas[0].lines).not.toContain('identidadsegunda.es');
   });
 
   it('incluido en un plan: cuota a 0 €', async () => {

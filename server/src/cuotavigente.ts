@@ -83,7 +83,7 @@ export function dadaDeBaja(subId: string, venceMs: number): boolean {
   );
   return pedidas.some((r) => {
     if (r.accion === 'finalizar') return true;
-    // Qué cuota paga cada dominio no se guarda (`dominiosPorCuota`): se retienen todos los de la cuenta.
+    // No todos los dominios tienen un vínculo acreditado; por ahora, se retienen todas las cuotas de dominio de la cuenta.
     if (r.accion === 'trasladar') return !!sub.es_dominio;
     // El plan, el correo y la IA no dicen qué cuotas llevan dentro.
     return r.tipo !== 'cuota' || r.objetivo === subId;

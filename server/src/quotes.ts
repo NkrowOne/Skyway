@@ -2336,6 +2336,11 @@ function activateRecurringTx(q: QuoteRow, c: QuoteContent, workspaceId: string, 
       started_at: sumarMeses(ahora, l.firstYearOnAccept ? 12 : l.firstChargeMonths ?? 0),
       cancelled_at: null,
     });
+    // La cuota conoce la línea aceptada; el alta puede vincular el registro sin
+    // deducirlo por la terminación o el orden de otras contrataciones de la cuenta.
+    if (period === 'yearly' && l.provision?.kind === 'domain') {
+      negocioRun('INSERT INTO origen_cuotas_dominio (subscription_id, quote_id, linea_id) VALUES (?, ?, ?)', cuotaNueva.id, q.id, l.id);
+    }
     if (period === 'monthly' && q.deposit_invoice_id) autorizados[`sub:${cuotaNueva.id}`] = Math.round(cuotaNueva.unit_cents! * l.qty);
   }
   if (Object.keys(autorizados).length > 0) anotarPreciosAutorizados(q.deposit_invoice_id!, autorizados);

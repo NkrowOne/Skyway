@@ -247,6 +247,32 @@ Notas del resumen (`overview`):
 - `mail`: `{ enabled }`, si la cuenta tiene correo en Mailway.
 - `pendingJobs`: servicios aceptados que todavía se están activando.
 
+### Identidad del dominio y su cuota (preparación de la no renovación individual)
+
+Para los dominios nuevos, el alta acreditada conserva el identificador de la cuota
+de la línea anual única del presupuesto aceptado (principal o extra). El traslado
+incorporado conserva la cuota que crea en su misma transacción. Los vínculos
+se guardan en `registros_dominio.cuota_id`; la procedencia de una cuota nueva de
+presupuesto está en `origen_cuotas_dominio`. No se reconstruyen los vínculos
+históricos ni se cambian importes o facturas. Se comprueba pertenencia, periodo
+anual, cantidad unitaria, terminación e identidad vigente. Si hay varias líneas,
+una cuota sin origen comprobado o una asociación incompatible, no se asigna
+automáticamente. Un vínculo explícito no se desplaza aunque cambie el orden de
+las cuotas; se excluye del emparejamiento histórico aun si su dominio se ha ido.
+
+La consulta interna `cuotaVinculadaAlDominio(cuenta, registroId)` distingue
+vínculo persistente de la deducción por orden, que se conserva para el
+funcionamiento anterior. **No habilita todavía la no renovación individual
+en el Área.** Las reglas existentes de `cuotavigente.ts` consideran una no
+renovación no referida a una cuota como solicitud general de baja; reutilizarlas
+sin alcance específico podría retener cobros de otros servicios. Antes de
+habilitarla, integrar la conciliación registral y una intención con cuenta,
+registro, cuota y caducidad verificadas, controles de factura/orden pendiente,
+aprobación del operador y revisión de DNS, correo y web (sin borrarlos).
+No afectar otros dominios, mantener el periodo pagado y verificar el estado
+del registrador antes de confirmar. No utilizar el emparejamiento histórico para
+una operación individual; requiere revisión previa con prueba de identidad.
+
 ### Gestión por el cliente
 
 La web puede dejar que el propietario gestione cinco áreas. Cada una tiene su

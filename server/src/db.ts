@@ -7153,6 +7153,17 @@ export function revokeCaptacionKey(keyId: string): boolean {
  */
 function ensureRenovacionesSchema(): void {
   ensureColumn('registros_dominio', 'expira_at', 'INTEGER');
+  // Identidad exacta de la cuota para dominios nuevos; no inferir ni migrar las asociaciones históricas.
+  ensureColumn('registros_dominio', 'cuota_id', 'TEXT');
+  db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_registros_dominio_cuota ON registros_dominio(cuota_id) WHERE cuota_id IS NOT NULL;
+    CREATE TABLE IF NOT EXISTS origen_cuotas_dominio (
+      subscription_id TEXT PRIMARY KEY REFERENCES workspace_subscriptions(id) ON DELETE CASCADE,
+      quote_id TEXT NOT NULL REFERENCES quotes(id) ON DELETE CASCADE,
+      linea_id TEXT NOT NULL,
+      UNIQUE(quote_id, linea_id)
+    );
+  `);
   ensureColumn('registros_dominio', 'renovacion_auto', 'TEXT');
   // Servidores de nombres comprobados en Dondominio (null: falta comprobarlo) y correcciones hechas.
   ensureColumn('registros_dominio', 'ns_comprobado_at', 'INTEGER');

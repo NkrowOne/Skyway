@@ -30,6 +30,7 @@ import { setBillingAutomation } from '../src/billingsettings';
 import { CONDICIONES_CORREO_CON_DOMINIO, CONDICIONES_CORREO_CON_TRASLADO, CONDICIONES_DOMINIO, CONDICIONES_SOLO_CORREO, CONDICIONES_TRASLADO, preciosFueraDeCondiciones } from '../src/condicionescorreo';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
 import { aniversario } from '../src/cuotaanual';
+import { cuotaDelDominio, cuotaVinculadaAlDominio, vincularCuotaDominio } from '../src/cuotadominio';
 import { closeDb, createInvoice, createProduct, createSubscription, createWorkspaceRow, getInvoice, getWorkspace, initDb, listWorkspaceAlerts, negocioAll, negocioGet, negocioRun, reviveDunningSubscriptions, setWorkspaceSubscriptionsStatus, updateInvoice, updateProduct, updateWorkspace } from '../src/db';
 import { cutoffAfter, generateCycleDraft } from '../src/routes/billing';
 import { facturaDeRenovacion, proximasRenovaciones, recordatoriosRenovacionTick, renovacionesDominioTick } from '../src/renovaciones';
@@ -89,6 +90,51 @@ afterAll(() => closeDb());
 beforeEach(() => {
   smtp.enviados.length = 0;
   registrador.renovados.length = 0;
+});
+
+describe('identidad persistente de la cuota de dominio', () => {
+  it('una deducción histórica no autoriza una gestión individual', () => {
+    const c = conDominio('HistoricoVinculo', 80);
+    expect(cuotaDelDominio(c.ws.id, c.dominio)?.id).toBe(c.subId);
+    expect(cuotaVinculadaAlDominio(c.ws.id, 'dom_' + c.dominio)).toBeNull();
+    expect(negocioGet('SELECT cuota_id FROM registros_dominio WHERE dominio = ?', c.dominio)).toEqual({ cuota_id: null });
+  });
+
+  it('un vínculo comprobado es idempotente y no se cambia a otra cuenta, dominio o cuota', () => {
+    const c = conDominio('VinculoUno', 80);
+    const ajena = conDominio('VinculoAjena', 90);
+    const otro = cuota(c.ws.id, c.p.id, 1800, c.vence + DAY);
+    const d = 'vinculodos.es';
+    comprado(c.ws.id, d, c.expira + DAY);
+    expect(vincularCuotaDominio(c.ws.id, 'dom_' + c.dominio, ajena.subId)).toBe(false);
+    expect(vincularCuotaDominio(ajena.ws.id, 'dom_' + c.dominio, ajena.subId)).toBe(false);
+    expect(vincularCuotaDominio(c.ws.id, 'dom_' + c.dominio, c.subId)).toBe(true);
+    expect(vincularCuotaDominio(c.ws.id, 'dom_' + c.dominio, c.subId)).toBe(true);
+    expect(vincularCuotaDominio(c.ws.id, 'dom_' + c.dominio, otro)).toBe(false);
+    expect(vincularCuotaDominio(c.ws.id, 'dom_' + d, c.subId)).toBe(false);
+    expect(cuotaVinculadaAlDominio(c.ws.id, 'dom_' + c.dominio)?.id).toBe(c.subId);
+    expect(cuotaDelDominio(c.ws.id, d)?.id).toBe(otro);
+    expect(cuotaVinculadaAlDominio(c.ws.id, 'dom_' + d)).toBeNull();
+    // Una cuota ligada a un registro trasladado no se recicla en otro dominio.
+    negocioRun('UPDATE registros_dominio SET trasladado_at = ? WHERE dominio = ?', Date.now(), c.dominio);
+    expect(cuotaVinculadaAlDominio(c.ws.id, 'dom_' + c.dominio)).toBeNull();
+    expect(cuotaDelDominio(c.ws.id, d)?.id).toBe(otro);
+  });
+
+  it('cantidad múltiple o extensión incompatible no se vinculan ni desplazan otras cuotas', () => {
+    const c = conDominio('VinculoInvalido', 120);
+    const id = 'dom_' + c.dominio;
+    negocioRun('UPDATE workspace_subscriptions SET qty = 2 WHERE id = ?', c.subId);
+    expect(vincularCuotaDominio(c.ws.id, id, c.subId)).toBe(false);
+    negocioRun('UPDATE workspace_subscriptions SET qty = 1 WHERE id = ?', c.subId);
+    const com = producto('Dominio .com', 2200, { kind: 'domain', extension: 'com' });
+    const otra = cuota(c.ws.id, com.id, 2200, c.vence);
+    expect(vincularCuotaDominio(c.ws.id, id, otra)).toBe(false);
+    expect(vincularCuotaDominio(c.ws.id, id, c.subId)).toBe(true);
+    negocioRun('UPDATE workspace_subscriptions SET status = ? WHERE id = ?', 'cancelled', c.subId);
+    expect(cuotaVinculadaAlDominio(c.ws.id, id)).toBeNull();
+    expect(cuotaDelDominio(c.ws.id, c.dominio)).toBeNull();
+  });
 });
 
 describe('factura de la renovación del dominio', () => {
