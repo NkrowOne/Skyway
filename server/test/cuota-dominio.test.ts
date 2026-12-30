@@ -3,6 +3,7 @@
  * del aniversario y aparte del ciclo, su impago no suspende la web ni el correo,
  * y solo ella renueva el dominio.
  */
+import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const smtp = vi.hoisted(() => ({ enviados: [] as { msg: Record<string, unknown> }[] }));
@@ -30,8 +31,12 @@ import { setBillingAutomation } from '../src/billingsettings';
 import { CONDICIONES_CORREO_CON_DOMINIO, CONDICIONES_CORREO_CON_TRASLADO, CONDICIONES_DOMINIO, CONDICIONES_SOLO_CORREO, CONDICIONES_TRASLADO, preciosFueraDeCondiciones } from '../src/condicionescorreo';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
 import { aniversario } from '../src/cuotaanual';
-import { cuotaDelDominio, cuotaParaCierreRegistral, cuotaVinculadaAlDominio, vincularCuotaDominio } from '../src/cuotadominio';
-import { closeDb, createInvoice, createProduct, createSubscription, createWorkspaceRow, getInvoice, getWorkspace, initDb, listWorkspaceAlerts, negocioAll, negocioGet, negocioRun, reviveDunningSubscriptions, setWorkspaceSubscriptionsStatus, updateInvoice, updateProduct, updateWorkspace } from '../src/db';
+import { borradorRenovacionDominio, cuotasDeDominio, cuotaDelDominio, cuotaParaCierreRegistral, cuotaVinculadaAlDominio, vincularCuotaDominio } from '../src/cuotadominio';
+import { bajaDeCuentaPedida, dadaDeBaja } from '../src/cuotavigente';
+import { gestionAdministrativa, vistaNoRenovacionDominio } from '../src/gestioncontrato';
+import { createRequest, deleteRequest, getRequest, updateRequest } from '../src/requests';
+import { hashPassword } from '../src/util';
+import { closeDb, createUser, createInvoice, createProduct, createSubscription, createWorkspaceRow, getInvoice, getWorkspace, initDb, listWorkspaceAlerts, negocioAll, negocioGet, negocioRun, reviveDunningSubscriptions, setWorkspaceSubscriptionsStatus, updateInvoice, updateProduct, updateWorkspace } from '../src/db';
 import { cutoffAfter, generateCycleDraft } from '../src/routes/billing';
 import { facturaDeRenovacion, proximasRenovaciones, recordatoriosRenovacionTick, renovacionesDominioTick } from '../src/renovaciones';
 import type { InvoiceLine, InvoiceRow } from '../src/types';
@@ -149,6 +154,130 @@ describe('identidad persistente de la cuota de dominio', () => {
     negocioRun('UPDATE workspace_subscriptions SET status = ? WHERE id = ?', 'cancelled', c.subId);
     expect(cuotaVinculadaAlDominio(c.ws.id, id)).toBeNull();
     expect(cuotaDelDominio(c.ws.id, c.dominio)).toBeNull();
+  });
+});
+
+describe('no renovación individual: alcance de la intención', () => {
+  it('una petición de dominio no retiene la cuenta, otro dominio, ni otra anualidad', () => {
+    const c = conDominio('IntencionAlcance', 20);
+    const otra = cuota(c.ws.id, c.p.id, 1900, c.vence);
+    const web = cuota(c.ws.id, producto('Web', 9000).id, 9000, c.vence);
+    const id = 'dom_intencion_alcance';
+    negocioRun('UPDATE registros_dominio SET id = ? WHERE dominio = ?', id, c.dominio);
+    comprado(c.ws.id, 'intencionotro.es', c.expira);
+    expect(vincularCuotaDominio(c.ws.id, id, c.subId)).toBe(true);
+    expect(vincularCuotaDominio(c.ws.id, 'dom_intencionotro.es', otra)).toBe(true);
+    const meta = { gestionPortal:'no_renovar', objetivoTipo:'dominio', objetivoId:id,
+      gestionInternaVersion:'2', gestionInternaActor:'usr_ficticio', gestionInternaHuella:createHash('sha256').update(JSON.stringify([c.ws.id,'usr_ficticio','no_renovar','dominio',id,'No renovar','b'.repeat(64)])).digest('hex'),
+      gestionInternaVistaDominio:'b'.repeat(64), gestionInternaCuotaDominio:c.subId,
+      gestionInternaAnualidadDominio:String(c.vence), gestionInternaCaducidadDominio:String(c.expira) };
+    negocioRun("INSERT INTO requests (id,kind,source,workspace_id,name,email,message,meta,created_at,updated_at) VALUES ('req_intencion','support','portal',?,'Ana','ana@cliente.test','No renovar',?,?,?)",
+      c.ws.id, JSON.stringify(meta), Date.now(), Date.now());
+    expect(bajaDeCuentaPedida(c.ws.id, Date.now())).toBe(false);
+    expect(dadaDeBaja(c.subId, c.vence)).toBe(true);
+    expect(dadaDeBaja(otra, c.vence)).toBe(false);
+    expect(dadaDeBaja(web, c.vence)).toBe(false);
+    expect(dadaDeBaja(c.subId, aniversario(c.vence,1))).toBe(false);
+    // Solo se factura el otro dominio cuya renovación corresponde a esta fecha.
+    const factura = borradorRenovacionDominio(getWorkspace(c.ws.id)!, cuotasDeDominio(c.ws.id), Date.now());
+    expect(factura).not.toBeNull();
+    expect(lineas(factura!).map(l => l.annualFee?.subscriptionId)).toEqual([otra]);
+  });
+  it('solo registra una intención acreditada y confirmada; el replay no ejecuta ni altera la vigencia', () => {
+    const c = conDominio('IntencionRegistro', 32);
+    const id = 'dom_intencion_registro';
+    negocioRun('UPDATE registros_dominio SET id = ?, referencia = ? WHERE dominio = ?', id, '12345', c.dominio);
+    const user = createUser('intencion@cliente.test',hashPassword('secreto123'),'owner',c.ws.id);
+    const member = createUser('miembro-intencion@cliente.test',hashPassword('secreto123'),'member',c.ws.id);
+    const ajena = cuenta('IntencionCuentaAjena');
+    const otro = createUser('ajeno-intencion@cliente.test',hashPassword('secreto123'),'owner',ajena.id);
+    expect(vistaNoRenovacionDominio(c.ws.id,id)).toBeNull(); // sin vínculo acreditado
+    expect(vincularCuotaDominio(c.ws.id,id,c.subId)).toBe(true);
+    expect(vistaNoRenovacionDominio(ajena.id,id)).toBeNull();
+    const v = vistaNoRenovacionDominio(c.ws.id,id)!;
+    expect(v).toMatchObject({dominio:c.dominio,caducidad:c.expira,anualidad:c.vence,cuotaId:c.subId,facturaEstado:null});
+    expect(JSON.stringify(v)).not.toContain('12345');
+    const entrada = {externalId:'gestion-'+'c'.repeat(64),kind:'support' as const,source:'portal' as const,
+      name:'Nombre',email:user.email,message:'Solicito no renovar este dominio.',workspaceId:c.ws.id,gestionOwnerId:user.id,
+      meta:{gestionPortal:'no_renovar',objetivoTipo:'dominio',objetivoId:id}};
+    expect(()=>createRequest(entrada)).toThrow(/revisión individual/);
+    expect(()=>createRequest({...entrada,gestionDominioVista:v.huella,gestionOwnerId:member.id})).toThrow(/acceso/);
+    expect(()=>createRequest({...entrada,gestionDominioVista:v.huella,workspaceId:ajena.id,gestionOwnerId:otro.id})).toThrow(/objetivo/);
+    expect(()=>createRequest({...entrada,gestionDominioVista:v.huella,meta:{...entrada.meta,gestionInternaCuotaDominio:c.subId}})).toThrow(/datos/);
+    expect(()=>createRequest({...entrada,gestionDominioVista:'f'.repeat(64)})).toThrow(/objetivo/);
+    const antes = negocioGet('SELECT * FROM registros_dominio WHERE id = ?',id);
+    const r = createRequest({...entrada,gestionDominioVista:v.huella});
+    expect(r.created).toBe(true);
+    expect(createRequest({...entrada,gestionDominioVista:v.huella})).toEqual({...r,created:false});
+    expect(()=>createRequest({...entrada,externalId:'gestion-'+'d'.repeat(64),gestionDominioVista:v.huella})).toThrow(/Ya existe/);
+    expect(()=>createRequest({...entrada,gestionDominioVista:v.huella,message:'distinta'})).toThrow(/identificador/);
+    expect(gestionAdministrativa(getRequest(r.id)!)).toMatchObject({solicitudVerificada:true,objetivo:'vigente',ejecutada:false,requiereConfirmacion:true,
+      periodoDominio:{caduca:c.expira,anualidad:c.vence}});
+    expect(negocioGet('SELECT * FROM registros_dominio WHERE id = ?',id)).toEqual(antes);
+    expect(facturas(c.ws.id)).toHaveLength(0);
+    expect(registrador.renovados).toHaveLength(0);
+    updateRequest(r.id,{status:'archived'});
+    expect(dadaDeBaja(c.subId,c.vence)).toBe(true);
+    expect(()=>deleteRequest(r.id)).toThrow(/conservarse/);
+    // Renovación registrada por otro medio durante la espera: no se aprueba
+    // con la vista antigua y el cargo anterior sigue en revisión.
+    negocioRun('UPDATE registros_dominio SET expira_at = ? WHERE id = ?',aniversario(c.expira,1),id);
+    expect(gestionAdministrativa(getRequest(r.id)!)).toMatchObject({objetivo:'no_disponible',ejecutada:false});
+    expect(dadaDeBaja(c.subId,c.vence)).toBe(true);
+    expect(dadaDeBaja(c.subId,aniversario(c.vence,1))).toBe(false);
+    // El traslado posterior o una asociación perdida no reactivan la factura antigua.
+    negocioRun('UPDATE registros_dominio SET trasladado_at = ?, cuota_id = NULL WHERE id = ?',Date.now(),id);
+    expect(dadaDeBaja(c.subId,c.vence)).toBe(true);
+    expect(dadaDeBaja(c.subId,aniversario(c.vence,1))).toBe(false);
+    expect(createRequest({...entrada,gestionDominioVista:v.huella})).toEqual({...r,created:false});
+    expect(()=>createRequest({...entrada,externalId:'gestion-'+'e'.repeat(64),gestionDominioVista:v.huella})).toThrow(/objetivo/);
+  });
+
+  it('la factura emitida de dos dominios queda intacta y un pago en curso invalida la vista', () => {
+    const c = conDominio('IntencionFactura', 20);
+    const id = 'dom_intencion_factura';
+    const otra = cuota(c.ws.id,c.p.id,1900,c.vence);
+    negocioRun('UPDATE registros_dominio SET id = ?, referencia = ? WHERE dominio = ?',id,'ref-factura',c.dominio);
+    comprado(c.ws.id,'otradefactura.es',c.expira);
+    expect(vincularCuotaDominio(c.ws.id,id,c.subId)).toBe(true);
+    expect(vincularCuotaDominio(c.ws.id,'dom_otradefactura.es',otra)).toBe(true);
+    const anterior = vistaNoRenovacionDominio(c.ws.id,id)!;
+    renovacionDominioTick(Date.now());
+    const [f] = facturas(c.ws.id);
+    expect(f.status).toBe('issued');
+    expect(lineas(f).filter(l=>l.annualFee).map(l=>l.annualFee!.subscriptionId)).toEqual([c.subId,otra]);
+    const v = vistaNoRenovacionDominio(c.ws.id,id)!;
+    expect(v.facturaEstado).toBe('issued');
+    expect(v.huella).not.toBe(anterior.huella);
+    const user = createUser('intencion-factura@cliente.test',hashPassword('secreto123'),'owner',c.ws.id);
+    const entrada = {externalId:'gestion-'+'9'.repeat(64),kind:'support' as const,source:'portal' as const,
+      name:'Nombre',email:user.email,message:'Solicito no renovar este dominio.',workspaceId:c.ws.id,gestionOwnerId:user.id,
+      meta:{gestionPortal:'no_renovar',objetivoTipo:'dominio',objetivoId:id}};
+    negocioRun('UPDATE workspace_invoices SET transfer_notified_at = ? WHERE id = ?',Date.now(),f.id);
+    expect(()=>createRequest({...entrada,gestionDominioVista:v.huella})).toThrow(/objetivo/);
+    const nueva = vistaNoRenovacionDominio(c.ws.id,id)!;
+    expect(nueva.huella).not.toBe(v.huella);
+    const antes = getInvoice(f.id);
+    const r = createRequest({...entrada,gestionDominioVista:nueva.huella});
+    expect(r.created).toBe(true);
+    expect(getInvoice(f.id)).toEqual(antes);
+    renovacionDominioTick(Date.now());
+    expect(facturas(c.ws.id)).toEqual([antes]);
+    expect(dadaDeBaja(c.subId,c.vence)).toBe(true);
+    expect(dadaDeBaja(otra,c.vence)).toBe(false); // el documento agrupado requiere revisión, no se parte
+    expect(bajaDeCuentaPedida(c.ws.id,Date.now())).toBe(false);
+  });
+
+  it('una etiqueta sin intención verificada no detiene otros cobros ni el suyo', () => {
+    const c = conDominio('IntencionIncompleta', 20);
+    const id = 'dom_intencion_incompleta';
+    negocioRun('UPDATE registros_dominio SET id = ? WHERE dominio = ?',id,c.dominio);
+    expect(vincularCuotaDominio(c.ws.id,id,c.subId)).toBe(true);
+    const meta = {gestionPortal:'no_renovar',objetivoTipo:'dominio',objetivoId:id};
+    negocioRun("INSERT INTO requests (id,kind,source,workspace_id,name,email,message,meta,created_at,updated_at) VALUES ('req_incompleta','support','portal',?,'Ana','ana@cliente.test','No renovar',?,?,?)",
+      c.ws.id,JSON.stringify(meta),Date.now(),Date.now());
+    expect(bajaDeCuentaPedida(c.ws.id,Date.now())).toBe(false);
+    expect(dadaDeBaja(c.subId,c.vence)).toBe(false);
   });
 });
 
