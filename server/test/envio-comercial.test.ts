@@ -8,10 +8,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { buildApp } from '../src/app';
 import { savePortalSettings } from '../src/brandmail';
 import { hashCaptacion } from '../src/captacionauth';
-import { huellaRobinson } from '../src/captacionbajas';
+import { firmaEnvio, huellaRobinson } from '../src/captacionbajas';
 import { closeDb, createWorkspaceRow, getCaptacionOportunidad, getSetting, guardarCaptacionOportunidad, initDb, insertCaptacionKey, insertGestionKey, listAlerts, listUsers, negocioAll, negocioRun, setSetting } from '../src/db';
 import { envioComercialTick } from '../src/enviocomercial';
-import { vigilarCorreo, vigilarDevuelto } from '../src/enviocomercialparadas';
+import { detenerEnvio, vigilarCorreo, vigilarDevuelto } from '../src/enviocomercialparadas';
 import { ENTRE_CORREOS_MS, maximoPorProveedor, topesDe } from '../src/enviocomercialtopes';
 import { ponerEnEspera, quitarEspera } from '../src/espera';
 import { crearSesionGestion, hashGestion } from '../src/gestionauth';
@@ -349,7 +349,7 @@ describe('pedir permiso', () => {
     for (const [uso, buzon] of [['envio', 'hola'], ['captacion', 'respuestas'], ['soporte', 'soporte']]) {
       expect((await call('POST', `/api/captacion-admin/buzones/${uso}/conectar`, admin(), { buzon: `${buzon}@nubimio.test` })).status).toBe(200);
     }
-    expect((await permiso('bar-1')).json).toEqual({ ok: true, dia: '2027-01-12', quedan: 4, esperaMs: ENTRE_CORREOS_MS });
+    expect((await permiso('bar-1')).json).toEqual({ ok: true, dia: '2027-01-12', quedan: 4, esperaMs: ENTRE_CORREOS_MS, firma: firmaEnvio('bar-1') });
   });
 
   it('cuenta por día y por semana; repetir el mismo negocio no gasta otro', async () => {
@@ -657,8 +657,10 @@ describe('correos devueltos y retrasos', () => {
 describe('informes de abuso (ARF)', () => {
   const comprobado = (dominio: string) => `mail.example.com; dmarc=pass header.from=${dominio}`;
   /** Como los de Microsoft: sin decir quién, con las cabeceras «X-» del original. */
-  const informe = (cabeceras: string, c: Partial<Falso> = {}) =>
-    llega('soporte@nubimio.test', {
+  /** La cabecera que conserva el proveedor: lleva la firma que dio el permiso. */
+  const ref = (slug: string, intento = slug) => `X-Envio-Ref: propuesta-${intento}.${firmaEnvio(slug)}`;
+  const informe = (cabeceras: string, c: Partial<Falso> = {}, buzon = 'soporte@nubimio.test') =>
+    llega(buzon, {
       de: 'staff@hotmail.com',
       autenticacion: comprobado('hotmail.com'),
       asunto: 'Email Feedback Report',
@@ -687,7 +689,7 @@ describe('informes de abuso (ARF)', () => {
 
   it('detiene el envío y da de baja al negocio, también si llega a no deseados', async () => {
     presentada('bar-1');
-    informe('X-Envio-Ref: propuesta-bar-1', { carpeta: 'junk' });
+    informe(ref('bar-1'), { carpeta: 'junk' });
     await estado();
     await estado();
     expect(causas()).toEqual(['queja']);
@@ -697,22 +699,49 @@ describe('informes de abuso (ARF)', () => {
 
   it('el «-2» del segundo intento no confunde el negocio', async () => {
     presentada('bar-12');
-    informe('X-Envio-Ref: propuesta-bar-12-2');
+    informe(ref('bar-12', 'bar-12-2'));
     await estado();
     expect(deBaja('bar-12')).toBe(true);
     expect(deBaja('bar-1')).toBe(false);
   });
 
-  it('con la dirección, cuando el proveedor la da', async () => {
+  it('solo con la dirección se une al negocio y la baja la decide una persona', async () => {
     presentada('bar-4');
     informe('X-HmXmrOriginalRecipient: info@bar-4.es');
     await estado();
-    expect(deBaja('bar-4')).toBe(true);
+    expect(deBaja('bar-4')).toBe(false);
+    expect(filas()).toEqual([{ slug: 'bar-4', atendida_at: null }]);
+  });
+
+  it.each([
+    ['sin firma', () => 'X-Envio-Ref: propuesta-bar-3'],
+    ['con la firma de otro negocio', () => `X-Envio-Ref: propuesta-bar-3.${firmaEnvio('bar-4')}`],
+  ])('un informe %s no da de baja a nadie', async (_, cabecera) => {
+    presentada('bar-3');
+    informe(cabecera());
+    await estado();
+    expect(causas()).toEqual(['queja']);
+    expect(deBaja('bar-3')).toBe(false);
+    expect(filas()).toEqual([{ slug: 'bar-3', atendida_at: null }]);
+  });
+
+  it('el permiso da la firma del negocio', async () => {
+    expect((await permiso('bar-1')).json.firma).toBe(firmaEnvio('bar-1'));
+    expect(firmaEnvio('bar-1')).toMatch(/^[0-9a-f]{16}$/);
+    expect(firmaEnvio('bar-2')).not.toBe(firmaEnvio('bar-1'));
+  });
+
+  it('en el buzón de captación conserva el negocio, queda pendiente y no cuenta como respuesta', async () => {
+    presentada('bar-3');
+    informe(ref('bar-3'), { de: 'abuse@otro.example', autenticacion: comprobado('otro.example'), auto: 'auto-generated' }, 'respuestas@nubimio.test');
+    await estado();
+    expect(negocioAll("SELECT slug, tipo, atendida_at FROM captacion_respuestas WHERE uso = 'captacion'")).toEqual([{ slug: 'bar-3', tipo: 'respuesta', atendida_at: null }]);
+    expect(getCaptacionOportunidad('bar-3')!.estado).toBe('presentada');
   });
 
   it('de un negocio al que no se ha escrito solo detiene, sin leer el cuerpo del original', async () => {
     presentada('bar-9');
-    informe('X-Envio-Ref: propuesta-bar-2');
+    informe(ref('bar-2'));
     await estado();
     expect(causas()).toEqual(['queja']);
     expect([deBaja('bar-2'), deBaja('bar-9')]).toEqual([false, false]);
@@ -725,7 +754,7 @@ describe('informes de abuso (ARF)', () => {
     ['sin comprobar el remitente', 'staff@hotmail.com', undefined],
   ])('un informe de %s detiene, pero la baja la decide una persona', async (_, de, autenticacion) => {
     presentada('bar-3');
-    informe('X-Envio-Ref: propuesta-bar-3', { de, autenticacion });
+    informe(ref('bar-3'), { de, autenticacion });
     await estado();
     expect(causas()).toEqual(['queja']);
     expect(deBaja('bar-3')).toBe(false);
@@ -737,8 +766,8 @@ describe('informes de abuso (ARF)', () => {
     negocioRun("UPDATE captacion_oportunidades SET estado = 'aceptada' WHERE slug = 'bar-5'");
     presentada('bar-6');
     createWorkspaceRow('Bar 6', { billing_email: 'info@bar-6.es' });
-    informe('X-Envio-Ref: propuesta-bar-5');
-    informe('X-Envio-Ref: propuesta-bar-6');
+    informe(ref('bar-5'));
+    informe(ref('bar-6'));
     await estado();
     expect([deBaja('bar-5'), deBaja('bar-6')]).toEqual([false, false]);
     expect(filas().map((x) => x.slug).sort()).toEqual(['bar-5', 'bar-6']);
@@ -746,7 +775,7 @@ describe('informes de abuso (ARF)', () => {
 
   it('de cada informe se leen tres partes como mucho y el principio de cada una', async () => {
     presentada('bar-3');
-    const relleno = `X-Relleno: ${'a'.repeat(70_000)}\r\nX-Envio-Ref: propuesta-bar-3`;
+    const relleno = `X-Relleno: ${'a'.repeat(70_000)}\r\n${ref('bar-3')}`;
     informe('', { adjuntos: Array.from({ length: 40 }, () => ({ tipo: 'message/rfc822', texto: relleno })) });
     await estado();
     expect(descargas).toBe(3);
@@ -756,7 +785,7 @@ describe('informes de abuso (ARF)', () => {
 
   it('una descarga que falla se repite en la misma pasada', async () => {
     presentada('bar-3');
-    informe('X-Envio-Ref: propuesta-bar-3');
+    informe(ref('bar-3'));
     descargasRotas = 1;
     await estado();
     expect(deBaja('bar-3')).toBe(true);
@@ -764,7 +793,7 @@ describe('informes de abuso (ARF)', () => {
 
   it('si no se puede descargar, detiene, lo deja a una persona y sigue con el correo siguiente', async () => {
     presentada('bar-3');
-    informe('X-Envio-Ref: propuesta-bar-3', { at: Date.now() - 2000 });
+    informe(ref('bar-3'), { at: Date.now() - 2000 });
     llega('soporte@nubimio.test', { de: 'ana@otro.example', asunto: 'Una pregunta', texto: '¿Tenéis horario de verano?' });
     descargasRotas = 1000;
     await estado();
@@ -778,12 +807,12 @@ describe('informes de abuso (ARF)', () => {
     const falso = 'mail.example.com; dmarc=fail header.from=hotmail.com';
     presentada('bar-3');
     presentada('bar-4');
-    informe('X-Envio-Ref: propuesta-bar-3', { carpeta: 'junk', autenticacion: falso });
+    informe(ref('bar-3'), { carpeta: 'junk', autenticacion: falso });
     await estado();
     expect(causas()).toEqual([]);
     expect(deBaja('bar-3')).toBe(false);
     // En la bandeja de entrada sí detiene, como cualquier queja, pero tampoco da de baja.
-    informe('X-Envio-Ref: propuesta-bar-4', { autenticacion: falso });
+    informe(ref('bar-4'), { autenticacion: falso });
     await estado();
     expect(causas()).toEqual(['queja']);
     expect(deBaja('bar-4')).toBe(false);
@@ -805,6 +834,14 @@ describe('detener y reanudar', () => {
     expect(await publico()).toEqual({ estado: 'en_marcha' });
     expect((await reanudar(ids)).json.code).toBe('no_detenido');
     expect((await permiso('bar-1')).status).toBe(200);
+  });
+
+  it('se reanudan más de cien avisos a la vez', async () => {
+    for (let i = 0; i < 130; i++) detenerEnvio({ causa: 'queja', clave: `queja:soporte:r${i}` });
+    const ids = await vivas();
+    expect(ids).toHaveLength(130);
+    expect((await reanudar(ids)).status).toBe(200);
+    expect(await publico()).toEqual({ estado: 'en_marcha' });
   });
 
   it('con un aviso de un proveedor hace falta la conformidad de Legal, y una nota', async () => {

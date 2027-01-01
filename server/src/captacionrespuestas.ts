@@ -29,7 +29,7 @@ import { avisarSeguro, avisoResuelto, tocaAvisar } from './avisoseguro';
 import { anotarDevuelto } from './correosdevueltos';
 import { CABECERA_AVISO, CorreoCrudo, consumirAvisoPropio, esAvisoAnterior, esRemitentePropio } from './avisospropios';
 import { portalPublicUrl } from './brandmail';
-import { huellaNoSpam, normalizarCorreo, registrarBaja } from './captacionbajas';
+import { firmaEnvio, huellaNoSpam, normalizarCorreo, registrarBaja } from './captacionbajas';
 import { contactoDe, dominioDe, dominioPropio } from './captacionficha';
 import {
   getCaptacionOportunidad,
@@ -1066,21 +1066,21 @@ function negocioCliente(slug: string): boolean {
 
 /**
  * Alguien ha marcado un correo como no deseado: se detiene el envío. Devuelve el negocio que nombra el informe.
- * Solo queda de baja si lo envía un proveedor comprobado y no es cliente: cualquiera puede escribir un informe
- * con el nombre de otro, así que en los demás casos decide una persona.
+ * Solo queda de baja si lo envía un proveedor comprobado, trae la firma del correo que se le envió y no es
+ * cliente: cualquiera puede escribir un informe con el nombre de otro, así que en los demás casos decide una persona.
  */
 async function atenderInforme(uso: UsoBuzon, c: Correo, partes: ParteInforme[]): Promise<string | null> {
   // La parada, antes de descargar nada.
   vigilarCorreo(uso, c, false);
   const textos: string[] = [];
   for (const p of partes) textos.push(await principioDeParte(uso, p.blobId));
-  const { referencia, correos } = datosDelInforme(textos);
+  const { referencia, firma, correos } = datosDelInforme(textos);
   // «…-2» puede ser el segundo intento o el final del nombre del negocio: primero, tal cual.
   const slug =
     (referencia ? [referencia, referencia.replace(/-\d+$/, '')].find(escrito) : undefined) ??
     correos.map(oportunidadDe).find((s): s is string => s !== null && escrito(s)) ??
     null;
-  if (!slug || !c.dominioComprobado || !deProveedorDeInformes(c.de) || negocioCliente(slug)) return slug;
+  if (!slug || !c.dominioComprobado || !deProveedorDeInformes(c.de) || firma !== firmaEnvio(slug) || negocioCliente(slug)) return slug;
   registrarBajaDe(slug, null);
   auditSystem('captacion_baja', 'queja al proveedor de correo (informe de abuso)', { type: 'captacion_baja', id: slug });
   return slug;
@@ -1251,7 +1251,10 @@ function tratar(uso: UsoBuzon, c: Correo, leidosEnCaptacion: ReadonlyMap<string,
   let slug: string | null = delInforme;
   const solicitud = !nuestra && !c.automatico ? solicitudDelCorreo(c) : null;
   const de = normalizarCorreo(c.de);
-  if (uso === 'captacion') {
+  if (uso === 'captacion' && c.informe) {
+    // No es el negocio contestando: se une a él sin contarlo como respuesta y queda para una persona.
+    tipo = slug ? 'respuesta' : 'sin_identificar';
+  } else if (uso === 'captacion') {
     slug = de && !c.automatico ? oportunidadDe(de) : null;
     if (c.automatico && !deAdministracion(c.de)) tipo = 'automatica';
     else if (de && esBaja(slug, c)) {
