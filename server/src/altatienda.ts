@@ -68,7 +68,12 @@ export function cambiaPlantilla(antes: GitConfig, despues: GitConfig): boolean {
 }
 
 /** Límites de cada servicio: con menos de 512 MB, MySQL se queda a medias al arrancar. */
-const CPU = 0.5;
+/**
+ * La tienda es un tope, no una reserva: con 0,5, quince visitantes a la vez esperaban hasta 8 s por página (y en
+ * producción, más); con 2, menos de 1,5 s. Su base de datos no lo nota.
+ */
+const CPU_TIENDA = 2;
+const CPU_DATOS = 0.5;
 const MEMORIA_MB = 512;
 /** Lo que tiene que quedar libre en el servidor antes de añadir una tienda. */
 const MEMORIA_LIBRE_MB = 1536;
@@ -174,7 +179,7 @@ function crearTienda(a: AltaRow, ws: WorkspaceRow, correo: string): ServiceRow {
       const plantilla = getTemplate('mysql')!;
       // El nombre lo lee el cliente en su Área, entre sus servicios.
       const slugBase = uniqueServiceSlug(proyecto.id, plantilla.label);
-      const base = createService(proyecto.id, 'Datos de la tienda', slugBase, 'database', { template: plantilla.key, version: plantilla.defaultVersion, cpus: CPU, memoryMb: MEMORIA_MB } as DatabaseConfig);
+      const base = createService(proyecto.id, 'Datos de la tienda', slugBase, 'database', { template: plantilla.key, version: plantilla.defaultVersion, cpus: CPU_DATOS, memoryMb: MEMORIA_MB } as DatabaseConfig);
       setEnv(base.id, plantilla.makeEnv(slugBase));
 
       const slug = uniqueServiceSlug(proyecto.id, 'Tienda');
@@ -191,7 +196,7 @@ function crearTienda(a: AltaRow, ws: WorkspaceRow, correo: string): ServiceRow {
         autoDeploy: false,
         webhookSecret: randomToken(16),
         healthcheckPath: RUTA_SALUD,
-        cpus: CPU,
+        cpus: CPU_TIENDA,
         memoryMb: MEMORIA_MB,
         volumes: [{ name: nombreVolumenLibre(proyecto.slug, slug, new Set()), containerPath: FOTOS }],
       };
@@ -239,7 +244,7 @@ function ampliarCuenta(altaId: string, ws: WorkspaceRow, conProyecto: boolean): 
   const cuota = effectiveQuota(ws, workspacePlan(ws));
   const usado = workspaceAllocation(ws.id);
   const hace = {
-    cpu_cores: [cuota.cpuCores, Math.round((usado.cpuCores + CPU * 2) * 100) / 100],
+    cpu_cores: [cuota.cpuCores, Math.round((usado.cpuCores + CPU_TIENDA + CPU_DATOS) * 100) / 100],
     memory_mb: [cuota.memoryMb, usado.memoryMb + MEMORIA_MB * 2],
     max_projects: [cuota.maxProjects, usado.projects + (conProyecto ? 1 : 0)],
     max_services: [cuota.maxServices, usado.services + 2],
