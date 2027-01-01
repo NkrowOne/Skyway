@@ -50,12 +50,23 @@ export async function cierresTick(ahora = Date.now()): Promise<void> {
     negocioRun("UPDATE requests SET cierre = 'omitido' WHERE cierre = 'pendiente' AND (cierre_at < ? OR respondida_at >= cierre_at)", ahora - CADUCA_MS);
     if (!canSendMail()) return;
     const web = portalPublicUrl();
-    const filas = negocioAll<{ id: string; numero: string | null; subject: string; name: string; email: string; workspace_id: string }>(
-      "SELECT id, numero, subject, name, email, workspace_id FROM requests WHERE cierre = 'pendiente' AND status = 'done' AND email <> '' AND cierre_at <= ? ORDER BY cierre_at ASC LIMIT ?",
-      ahora - ESPERA_CIERRE_MS,
+    // La lista de candidatos se limita al principio de la pasada, pero cada correo
+    // anterior puede tardar: mientras espera se puede reabrir, contestar o volver
+    // a resolver otra solicitud. No preparar el aviso con una fila ya obsoleta.
+    const elegible = `cierre = 'pendiente' AND status = 'done' AND email <> '' AND ${CON_AVISO}
+      AND cierre_at BETWEEN ? AND ? AND (respondida_at IS NULL OR respondida_at < cierre_at)`;
+    const limites = [ahora - CADUCA_MS, ahora - ESPERA_CIERRE_MS];
+    const filas = negocioAll<{ id: string }>(
+      `SELECT id FROM requests WHERE ${elegible} ORDER BY cierre_at ASC LIMIT ?`,
+      ...limites,
       POR_PASADA,
     );
-    for (const f of filas) {
+    for (const { id } of filas) {
+      const f = negocioGet<{ id: string; numero: string | null; subject: string; name: string; email: string; workspace_id: string }>(
+        `SELECT id, numero, subject, name, email, workspace_id FROM requests WHERE id = ? AND ${elegible}`,
+        id, ...limites,
+      );
+      if (!f) continue;
       const cual = [f.numero, f.subject.trim() && `«${f.subject.trim()}»`].filter(Boolean).join(', ');
       const res = await sendBrandMail({
         to: f.email,

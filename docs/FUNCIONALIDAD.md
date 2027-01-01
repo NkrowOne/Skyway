@@ -5184,7 +5184,9 @@ Contrato con la web, en [AREA-CLIENTES.md](AREA-CLIENTES.md), «Tarjeta guardada
    servidor de correo se pierde, no se repite.
 3. **Precio** (`cuotas_vigentes`). Una subida solo se aplica con su aviso
    enviado 30 días antes, haya tarjeta o no. Sin él, ese año se factura el precio
-   anterior y se avisa a la administración. Una rebaja se aplica siempre.
+   anterior y se avisa a la administración. Una rebaja se aplica siempre. El precio
+   facturado y su borrador se guardan en la misma transacción: un ciclo rechazado
+   o un fallo de escritura no consolida una subida que no llegó a facturarse.
 4. **Cobro** (`cobros_tarjeta`), a las 10:00 del día avisado y una sola vez por
    factura. Solo si cada línea es una renovación avisada y el importe no supera
    el del aviso, a esa misma tarjeta y dentro de lo que autorizó; si no, se retiene

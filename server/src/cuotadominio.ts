@@ -14,7 +14,7 @@
  */
 import { getBillingProfile } from './company';
 import { aniversario, mismaAnualidad, primeraRenovacion } from './cuotaanual';
-import { createInvoice, getPlan, getWorkspace, negocioAll, negocioGet } from './db';
+import { createInvoice, getPlan, getWorkspace, negocioAll, negocioGet, transaction } from './db';
 import { parseProvision } from './provision';
 import { anotarPrecioFacturado, precioDeHoy, precioDeRenovacion } from './cuotavigente';
 import { LineDraft, applyAccountDiscount, avisarSubidaRetenida, computeTotals, legalMention } from './routes/billing';
@@ -206,6 +206,7 @@ export function borradorRenovacionDominio(ws: WorkspaceRow, cuotas: CuotaDominio
   const dominios = dominiosPorCuota(ws.id);
   const facturas = negocioAll<{ lines: string }>('SELECT lines FROM workspace_invoices WHERE workspace_id = ?', ws.id).map(lineasDe);
   const lineas: LineDraft[] = [];
+  const preciosAnuales: { subId: string; unitCents: number }[] = [];
   let moneda = '';
   const descuento = ws.discount_pct ?? (ws.plan_id ? getPlan(ws.plan_id)?.discount_pct : 0) ?? 0;
   for (const c of cuotas) {
@@ -240,7 +241,7 @@ export function borradorRenovacionDominio(ws: WorkspaceRow, cuotas: CuotaDominio
     if (c.currency.toUpperCase() !== moneda) continue;
     // Una subida que no se avisó 30 días antes de esta factura no se cobra este año.
     const r = precioDeRenovacion(c, precioDeHoy(c, c.price_cents, descuento), vence, limite - FACTURA_DOMINIO_DIAS * DAY);
-    anotarPrecioFacturado(c.id, r.unitCents);
+    preciosAnuales.push({ subId: c.id, unitCents: r.unitCents });
     if (r.retenido) avisarSubidaRetenida(ws.id, c.producto);
     lineas.push({
       label: `${c.producto}${d ? `: ${d.dominio}` : ''} (anual)`.slice(0, 120),
@@ -259,25 +260,30 @@ export function borradorRenovacionDominio(ws: WorkspaceRow, cuotas: CuotaDominio
   const t = computeTotals(lineas, { defaultTaxRate: profile.vatRate, irpfRate: profile.defaultIrpfRate, regime: 'general' });
   // Sin periodo propio y nunca en el ancla de la cuenta: el ciclo mensual lo daría por facturado.
   const inicio = nowMs === ws.last_billed_period_end ? nowMs + 1 : nowMs;
-  return createInvoice({
-    workspace_id: ws.id,
-    period_start: inicio,
-    period_end: inicio,
-    // Se cobra por adelantado: cuenta el día en que se emite, no el del borrador.
-    operation_date: null,
-    status: 'draft',
-    currency: moneda,
-    subtotal_cents: t.subtotal,
-    tax_cents: t.tax,
-    tax_rate: profile.vatRate,
-    tax_breakdown: JSON.stringify(t.taxBreakdown),
-    vat_regime: 'general',
-    legal_mentions: legalMention('general'),
-    irpf_rate: t.irpfRate,
-    irpf_cents: t.irpf,
-    total_cents: t.total,
-    lines: JSON.stringify(t.lines),
-    plan_name: null,
+  // La cuota vigente solo cambia si se guarda su factura; ambas escrituras son atómicas.
+  return transaction(() => {
+    const inv = createInvoice({
+      workspace_id: ws.id,
+      period_start: inicio,
+      period_end: inicio,
+      // Se cobra por adelantado: cuenta el día en que se emite, no el del borrador.
+      operation_date: null,
+      status: 'draft',
+      currency: moneda,
+      subtotal_cents: t.subtotal,
+      tax_cents: t.tax,
+      tax_rate: profile.vatRate,
+      tax_breakdown: JSON.stringify(t.taxBreakdown),
+      vat_regime: 'general',
+      legal_mentions: legalMention('general'),
+      irpf_rate: t.irpfRate,
+      irpf_cents: t.irpf,
+      total_cents: t.total,
+      lines: JSON.stringify(t.lines),
+      plan_name: null,
+    });
+    for (const p of preciosAnuales) anotarPrecioFacturado(p.subId, p.unitCents);
+    return inv;
   });
 }
 

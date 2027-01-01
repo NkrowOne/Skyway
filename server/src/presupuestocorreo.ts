@@ -65,7 +65,7 @@ async function preparar(id:string,leerPlanes:()=>Promise<MailwayPlan[]>):Promise
       if(!esPublica(r)){estado(id,'revision','ya_atendida');return;}
       if(existente(r)||r.status!=='new'||r.notes.trim()){estado(id,'revision','ya_atendida');return;}
       // Acotar la carga de borradores por un correo no verificado (no se rechazan solicitudes).
-      const limite=negocioGet<{n:number}>("SELECT count(*) AS n FROM requests WHERE email=? AND auto_quote_estado='borrador' AND created_at>=?",r.email,Date.now()-86_400_000)?.n??0;
+      const limite=negocioGet<{n:number}>("SELECT count(*) AS n FROM (SELECT 1 FROM requests WHERE email=? AND auto_quote_estado='borrador' AND created_at>=? LIMIT 3)",r.email,Date.now()-86_400_000)?.n??0;
       if(limite>=3){estado(id,'revision','limite_revision');return;}
       // Catálogo y moneda se leen después de Mailway, dentro de la transacción.
       const res=resolverPresupuestoCorreo(r.meta,planes,listProducts(false),accountCurrency(undefined));
@@ -89,7 +89,15 @@ export async function presupuestosCorreoTick(leerPlanes:()=>Promise<MailwayPlan[
     const ids=negocioAll<{id:string}>("SELECT id FROM requests WHERE auto_quote_estado='pendiente' ORDER BY created_at,id LIMIT ?",POR_PASADA);
     // Una sola lectura de planes por lote; un fallo no impide marcar solicitudes para revisión.
     let lectura:Promise<MailwayPlan[]>|undefined;
-    for(const {id} of ids)await preparar(id,()=>lectura??=(leerPlanes()));
+    for (const { id } of ids) {
+      try {
+        await preparar(id, () => lectura ??= leerPlanes());
+      } catch {
+        // Una solicitud que no puede anotarse no bloquea el resto del lote.
+        try { estado(id, 'revision', 'fallo_borrador'); } catch { /* pendiente para el próximo repaso */ }
+        console.warn('[solicitudes] no se pudo comprobar una solicitud del lote.');
+      }
+    }
   }catch{console.warn('[solicitudes] no se pudo comprobar la cola de borradores de correo.');}
   finally{enMarcha=false;}
 }

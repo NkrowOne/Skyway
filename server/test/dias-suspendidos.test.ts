@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { closeDb, createProduct, createSubscription, createWorkspaceRow, getSubscription, getWorkspace, initDb, negocioRun, reviveDunningSubscriptions, setWorkspaceSubscriptionsStatus, updateSubscription, updateWorkspace } from '../src/db';
+import { closeDb, createPlan, createProduct, createSubscription, createWorkspaceRow, getSubscription, getWorkspace, initDb, negocioRun, recordPlanChange, reviveDunningSubscriptions, setWorkspaceSubscriptionsStatus, updateSubscription, updateWorkspace } from '../src/db';
 import { generateCycleDraft } from '../src/routes/billing';
 
 beforeAll(() => initDb());
@@ -140,5 +140,79 @@ describe('los días suspendidos no se facturan al terminar', () => {
     reviveDunningSubscriptions(b.ws, 'paused');
     expect(subtotal(a.ws)).toBe(1400);
     expect(subtotal(b.ws)).toBe(1800);
+  });
+});
+
+
+describe('prorrateo por días civiles en los cambios de hora', () => {
+  // También cuando la CI arranca en UTC. El proceso de este fichero es aislado.
+  beforeAll(() => { vi.stubEnv('TZ', 'Europe/Madrid'); });
+  afterAll(() => { vi.unstubAllEnvs(); });
+
+  const casos = [
+    { mes: 2, dia: 28, horas: 23, desdeMinutos: 90 },
+    { mes: 9, dia: 31, horas: 25, desdeMinutos: 150 },
+  ] as const;
+  const HORA = 3_600_000;
+
+  const activaEn = (m: number, precio: number) => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2027, m, 1) });
+    const periodo = mes(m);
+    const ws = createWorkspaceRow('Cliente cambio de hora', { billing_day: 1 });
+    updateWorkspace(ws.id, { last_billed_period_end: periodo.start });
+    const p = createProduct({ name: 'Mantenimiento', billing_model: 'subscription', interval: 'monthly', price_cents: precio, tax_rate: 21, currency: 'EUR' });
+    const sub = createSubscription({ workspace_id: ws.id, product_id: p.id, service_id: null, qty: 1, unit_cents: null, currency: 'EUR', interval: 'monthly', status: 'active', anchor_day: 1, started_at: periodo.start, cancelled_at: null });
+    return { ws: ws.id, sub: sub.id, periodo };
+  };
+
+  it.each(casos)('un día entero en pausa vale un día, aunque dure $horas horas', ({ mes: m, dia: d, horas }) => {
+    const { ws, periodo } = activaEn(m, 3100);
+    const inicio = new Date(2027, m, d).getTime();
+    const fin = new Date(2027, m, d + 1).getTime();
+    expect((fin - inicio) / HORA).toBe(horas);
+    vi.setSystemTime(inicio);
+    setWorkspaceSubscriptionsStatus(ws, 'active', 'paused');
+    vi.setSystemTime(fin);
+    reviveDunningSubscriptions(ws, 'paused');
+    const factura = generateCycleDraft(getWorkspace(ws)!, periodo)!;
+    expect(factura.subtotal_cents).toBe(3000);
+    expect(JSON.parse(factura.lines)).toMatchObject([{ label: 'Mantenimiento (mensual) · prorrateado 30/31 días', unitCents: 3000 }]);
+  });
+
+  it.each(casos)('la pausa de una hora durante el cambio de hora de $horas horas conserva su fracción', ({ mes: m, dia: d, horas, desdeMinutos }) => {
+    const { ws, periodo } = activaEn(m, 31_000);
+    const inicio = new Date(2027, m, d).getTime();
+    // Primavera: de 1:30 a 3:30, otoño: de 2:30 a 2:30 (la hora repetida).
+    const corte = inicio + desdeMinutos * 60_000;
+    expect((new Date(2027, m, d + 1).getTime() - inicio) / HORA).toBe(horas);
+    vi.setSystemTime(corte);
+    setWorkspaceSubscriptionsStatus(ws, 'active', 'paused');
+    vi.setSystemTime(corte + HORA);
+    reviveDunningSubscriptions(ws, 'paused');
+    expect(generateCycleDraft(getWorkspace(ws)!, periodo)!.subtotal_cents).toBe(Math.round(31_000 * (31 - 1 / horas) / 31));
+  });
+
+  it.each(casos)('el cambio de plan usa días civiles para ambos tramos ($horas horas)', ({ mes: m, dia: d, horas }) => {
+    const periodo = mes(m);
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(periodo.start) });
+    const ws = createWorkspaceRow('Cliente cambio de plan', { billing_day: 1 });
+    const plan = (nombre: string, precio: number) => createPlan(nombre, {
+      price_cents: precio, currency: 'EUR', interval: 'monthly', cpu_cores: 1, memory_mb: 1024, disk_mb: 10240,
+      max_projects: 3, max_services: 10, max_members: 3, modules: '[]', is_default: 0, archived: 0, discount_pct: 0,
+    });
+    const a = plan('Inicial', 3100), b = plan('Superior', 6200);
+    recordPlanChange(ws.id, a.id, periodo.start);
+    updateWorkspace(ws.id, { plan_id: a.id, plan_since: periodo.start, last_billed_period_end: periodo.start });
+    const corte = new Date(2027, m, d).getTime();
+    expect((new Date(2027, m, d + 1).getTime() - corte) / HORA).toBe(horas);
+    vi.setSystemTime(corte);
+    recordPlanChange(ws.id, b.id, corte);
+    updateWorkspace(ws.id, { plan_id: b.id, plan_since: corte });
+    const factura = generateCycleDraft(getWorkspace(ws.id)!, periodo)!;
+    expect(factura.subtotal_cents).toBe((d - 1) * 100 + (32 - d) * 200);
+    expect(JSON.parse(factura.lines)).toMatchObject([
+      { label: `Plan Inicial (mensual) · prorrateado ${d - 1}/31 días`, unitCents: (d - 1) * 100 },
+      { label: `Plan Superior (mensual) · prorrateado ${32 - d}/31 días`, unitCents: (32 - d) * 200 },
+    ]);
   });
 });
