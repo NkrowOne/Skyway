@@ -1150,6 +1150,8 @@ export interface PendingChargeRow {
   status: 'pending' | 'invoiced' | 'cancelled';
   /** Sale de algo que el cliente ha contratado o aceptado (minutos, conversaciones del asistente), no de una persona de la administración. */
   aceptado?: number;
+  /** Importe final ya pactado o con el descuento incorporado. */
+  precio_final?: number;
   invoice_id: string | null;
   created_at: number;
 }

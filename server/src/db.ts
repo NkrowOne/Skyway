@@ -1360,6 +1360,7 @@ export function initDb(): void {
   ensureColumn('tarjetas_guardadas', 'banco', 'TEXT');
   ensureColumn('tarjetas_guardadas', 'mandato', 'TEXT');
   ensureColumn('pending_charges', 'aceptado', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('pending_charges', 'precio_final', 'INTEGER NOT NULL DEFAULT 0');
   crearEsquemaAvisosBuzon(db);
   crearEsquemaPlazos(db);
   // Conversaciones del asistente con IA (esquema en `asistenteesquema.ts`).
@@ -5456,10 +5457,10 @@ export function getPendingCharge(chargeId: string): PendingChargeRow | undefined
 }
 
 export function createPendingCharge(row: Omit<PendingChargeRow, 'id' | 'created_at' | 'status' | 'invoice_id'>): PendingChargeRow {
-  const full: PendingChargeRow = { ...row, aceptado: row.aceptado ?? 0, id: id('chg'), status: 'pending', invoice_id: null, created_at: now() };
+  const full: PendingChargeRow = { ...row, precio_final: row.precio_final === 1 ? 1 : 0, aceptado: row.aceptado ?? 0, id: id('chg'), status: 'pending', invoice_id: null, created_at: now() };
   stmt(
-    `INSERT INTO pending_charges (id, workspace_id, product_id, label, kind, qty, unit_cents, tax_rate, irpf_rate, status, aceptado, invoice_id, created_at)
-     VALUES (@id, @workspace_id, @product_id, @label, @kind, @qty, @unit_cents, @tax_rate, @irpf_rate, @status, @aceptado, @invoice_id, @created_at)`,
+    `INSERT INTO pending_charges (id, workspace_id, product_id, label, kind, qty, unit_cents, tax_rate, irpf_rate, status, aceptado, precio_final, invoice_id, created_at)
+     VALUES (@id, @workspace_id, @product_id, @label, @kind, @qty, @unit_cents, @tax_rate, @irpf_rate, @status, @aceptado, @precio_final, @invoice_id, @created_at)`,
   ).run(full);
   return full;
 }
