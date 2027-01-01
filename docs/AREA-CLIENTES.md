@@ -42,8 +42,10 @@ Por eso el portal está aislado del resto de la API.
   borrador o cancelados, ni notas internas, ni claves o tokens de Mailway, ni
   datos de otra cuenta, ni lo que activa cada producto por dentro. Una factura
   o un presupuesto de otra cuenta responde `404`, como si no existiera.
-- **Límite de ritmo por clave** (600 peticiones por minuto, `429
-  rate_limited`): acota un bucle de la web.
+- **Límite de ritmo** (`429 rate_limited`, `portalauth.ts`): 600 peticiones por
+  minuto de cada persona (la IP de `X-Portal-Client-Ip`; una IPv6, por su /64) y
+  6.000 de toda la web. Todos los clientes comparten la clave: con un único tope,
+  quien abría páginas muy deprisa dejaba el Área sin servicio para los demás.
 - **Todas las respuestas llevan `Cache-Control: no-store`.**
 - **La guarda de origen (CSRF) no cambia.** Solo actúa sobre peticiones con la
   cookie del panel y sin `Bearer`; la web habla con `Bearer` y sin cookie, así
