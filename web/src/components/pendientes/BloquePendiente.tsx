@@ -212,7 +212,8 @@ export function BloquePendiente() {
             </div>
           )}
 
-          {q.data.hayMas && (
+          {/* Un solo aviso: la lectura fallida ya dice que puede faltar algo. */}
+          {q.data.hayMas && !q.data.incompleta && (
             <p role="status" className="border-t border-line px-4 py-2.5 text-xs leading-relaxed text-warn">
               Lista parcial: puede haber más asuntos por revisar.
             </p>

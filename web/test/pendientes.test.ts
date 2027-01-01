@@ -56,4 +56,10 @@ describe('BloquePendiente: el estado vacío exige una revisión completa', () =>
     expect(html).not.toContain('Sin pendientes');
     expect(html).toContain('No se ha podido revisar todo');
   });
+
+  it('con las dos cosas a la vez, muestra un solo aviso', () => {
+    const html = pintar({ hayMas: true, incompleta: true });
+    expect(html).toContain('No se ha podido revisar todo');
+    expect(html).not.toContain('Lista parcial');
+  });
 });

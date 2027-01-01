@@ -8,10 +8,10 @@ type ImportesResumen = Pick<QuoteSummary, 'onceTotalCents' | 'monthlyTotalCents'
 /** Una renovación sustituye a la cuota del primer año. Mostrar ambas como sumandos infla el importe. */
 export function Importes({ q, className }: { q: ImportesResumen; className?: string }) {
   const partes: { k: string; v: string; s: string; periodo?: string }[] = [];
-  const desdeSegundo = 'Desde el 2.º año';
+  const desdeSegundo = 'desde el 2.º';
   if (q.onceTotalCents > 0 || (q.monthlyTotalCents === 0 && q.yearlyTotalCents === 0)) partes.push({ k: 'u', v: dinero(q.onceTotalCents, q.currency), s: '' });
   if (q.monthlyFirstYearCents != null && q.monthlyFirstYearCents > 0) {
-    partes.push({ k: 'm1', v: dinero(q.monthlyFirstYearCents, q.currency), s: '/mes', periodo: 'Primer año' });
+    partes.push({ k: 'm1', v: dinero(q.monthlyFirstYearCents, q.currency), s: '/mes', periodo: 'el 1.er año' });
   }
   if (q.monthlyTotalCents > 0) {
     const aplazada = q.monthlyFromSecondYear || q.monthlyFirstYearCents != null;
@@ -27,7 +27,8 @@ export function Importes({ q, className }: { q: ImportesResumen; className?: str
           {i > 0 && !p.periodo && '+ '}
           {p.v}
           {p.s && <span className="text-subtle">{p.s}</span>}
-          {p.periodo && <span className="block text-right text-xs font-normal text-subtle">{p.periodo}</span>}
+          {/* En la misma línea que su importe: debajo, no se sabía de cuál era. */}
+          {p.periodo && <span className="text-xs font-normal text-subtle"> {p.periodo}</span>}
         </span>
       ))}
     </span>

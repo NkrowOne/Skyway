@@ -79,12 +79,12 @@ describe('periodos en la lista de presupuestos', () => {
 
   it('distingue las dos cuotas sin sumarlas y mantiene la moneda del presupuesto', () => {
     const fila = texto({ ...base, monthlyFirstYearCents: 1089, monthlyFromSecondYear: true });
-    expect(fila).toBe(`${importe(1089)} /mes Primer año ${importe(3497)} /mes Desde el 2.º año`);
+    expect(fila).toBe(`${importe(1089)} /mes el 1.er año ${importe(3497)} /mes desde el 2.º`);
   });
 
   it('indica cuándo empiezan las cuotas aplazadas sin inventar otra partida a cero', () => {
     const fila = texto({ ...base, monthlyFirstYearCents: 0, monthlyFromSecondYear: true, yearlyTotalCents: 12100, yearlyFromSecondYear: true });
-    expect(fila).toBe(`${importe(3497)} /mes Desde el 2.º año ${importe(12100)} /año Desde el 2.º año`);
+    expect(fila).toBe(`${importe(3497)} /mes desde el 2.º ${importe(12100)} /año desde el 2.º`);
   });
 
   it('conserva los importes sin aplazamiento de servidores anteriores', () => {
