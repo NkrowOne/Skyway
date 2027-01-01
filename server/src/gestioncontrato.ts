@@ -1,7 +1,8 @@
 /** Contrato cerrado de solicitudes comerciales: una revisión, nunca una orden de ejecución. */
 import { createHash } from 'node:crypto';
-import { getInvoice, getPlan, getProduct, getProject, getService, getSubscription, getUser, getWorkspace, negocioGet } from './db';
+import { getPlan, getProduct, getProject, getService, getSubscription, getUser, getWorkspace, negocioAll, negocioGet } from './db';
 import { anualidadDeCaducidad, cuotaVinculadaAlDominio, estaIncluida, facturaDeAnualidad } from './cuotadominio';
+import { facturacionIntencionDominio } from './facturacionintenciondominio';
 import { huellaIntencionDominio, leerIntencionDominio } from './intenciondominio';
 import { dominiosDeCuenta } from './dnssec';
 import { finPrevisto } from './fincontrato';
@@ -74,20 +75,27 @@ export const esNoRenovacionDominio = (g: Gestion) => g.tipo === 'dominio' && g.a
  * Los dominios históricos ambiguos o cubiertos por otra cuota se tramitan a mano.
  * No hay todavía ruta pública para mostrar ni confirmar esta vista. */
 export function vistaNoRenovacionDominio(workspaceId: string, registroId: string, ahora = Date.now()) {
-  const d = negocioGet<{ dominio:string; registrador:string; referencia:string|null; expira_at:number|null }>(
-    "SELECT dominio,registrador,referencia,expira_at FROM registros_dominio WHERE id = ? AND workspace_id = ? AND estado = 'hecho' AND trasladado_at IS NULL", registroId, workspaceId);
+  const d = negocioGet<{ dominio:string; registrador:string; referencia:string|null; expira_at:number|null; renovacion_auto:string|null; fuera_desde:number|null }>(
+    "SELECT dominio,registrador,referencia,expira_at,renovacion_auto,fuera_desde FROM registros_dominio WHERE id = ? AND workspace_id = ? AND estado = 'hecho' AND trasladado_at IS NULL", registroId, workspaceId);
   if (!d || d.expira_at === null || !Number.isSafeInteger(d.expira_at) || d.expira_at <= ahora
     || !['cloudflare','dondominio'].includes(d.registrador) || (d.registrador === 'dondominio' && !d.referencia?.trim())) return null;
   const c = cuotaVinculadaAlDominio(workspaceId, registroId);
   if (!c || estaIncluida(c) || c.status !== 'active') return null;
   const anualidad = anualidadDeCaducidad(c, d.dominio, d.expira_at);
   if (anualidad === null) return null;
-  const factura = facturaDeAnualidad(workspaceId,c.id,anualidad);
-  const f = factura ? getInvoice(factura.id) : null;
-  const cobro = f ? negocioGet<{estado:string;importe_cents:number;updated_at:number}>('SELECT estado,importe_cents,updated_at FROM cobros_tarjeta WHERE invoice_id = ?', f.id) : null;
+  const dinero = facturacionIntencionDominio(workspaceId,c.id,d.dominio,anualidad,d.expira_at);
+  const factura = dinero.indeterminada ? null : facturaDeAnualidad(workspaceId,c.id,anualidad);
+  // Una fecha corregida unas horas/días no abre derecho a ignorar una orden
+  // anterior de la misma renovación. Media anualidad separa ciclos distintos.
+  const periodos = negocioAll<{id:string;expira_at:number;workspace_id:string|null;estado:string;factura_id:string|null;nueva_expira_at:number|null;updated_at:number}>(
+    'SELECT id,expira_at,workspace_id,estado,factura_id,nueva_expira_at,updated_at FROM renovaciones_dominio WHERE dominio = ? AND expira_at > ? AND expira_at < ? ORDER BY id',
+    d.dominio,d.expira_at-180*86_400_000,d.expira_at+180*86_400_000);
   const huella = createHash('sha256').update(JSON.stringify([workspaceId,registroId,c.id,d.dominio,d.registrador,d.referencia,d.expira_at,anualidad,
-    f?.id??null,f?.status??null,f?.total_cents??null,f?.currency??null,f?.paid_at??null,f?.stripe_pending_session??null,f?.transfer_notified_at??null,cobro??null])).digest('hex');
-  return { dominio:d.dominio, caducidad:d.expira_at, anualidad, cuotaId:c.id, facturaEstado:factura?.status??null, huella };
+    c.status,c.qty,c.currency,c.unit_cents,c.price_cents,d.renovacion_auto,d.fuera_desde,dinero,periodos])).digest('hex');
+  return { dominio:d.dominio, caducidad:d.expira_at, anualidad, cuotaId:c.id, facturaEstado:factura?.status??null, huella,
+    facturacionIndeterminada:dinero.indeterminada, documentos:dinero.documentos.map(({huella:_,...f})=>f),
+    periodoEstado:periodos.find(p=>p.expira_at===d.expira_at)?.estado??null, periodoEnRevision:periodos.some(p=>p.workspace_id!==workspaceId || p.expira_at!==d.expira_at || p.estado!=='sin_cobrar' || !!p.factura_id || p.nueva_expira_at!==null),
+    registroEnRevision:d.fuera_desde!==null || ![null,'activa','desactivada'].includes(d.renovacion_auto) };
 }
 
 export function huellaGestion(g: Gestion, workspaceId: string, userId: string, message: string, vistaDominio?: string): string {

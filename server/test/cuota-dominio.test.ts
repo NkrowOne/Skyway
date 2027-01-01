@@ -36,6 +36,7 @@ import { aniversario } from '../src/cuotaanual';
 import { borradorRenovacionDominio, cuotasDeDominio, cuotaDelDominio, cuotaParaCierreRegistral, cuotaVinculadaAlDominio, vincularCuotaDominio } from '../src/cuotadominio';
 import { bajaDeCuentaPedida, dadaDeBaja } from '../src/cuotavigente';
 import { gestionAdministrativa, vistaNoRenovacionDominio } from '../src/gestioncontrato';
+import { confirmarRevisionNoRenovacion, vistaRevisionNoRenovacion, type LecturaRegistral } from '../src/revisionintenciondominio';
 import { createRequest, deleteRequest, getRequest, updateRequest } from '../src/requests';
 import { hashPassword } from '../src/util';
 import { closeDb, createUser, createInvoice, createProduct, createSubscription, createWorkspaceRow, getInvoice, getWorkspace, initDb, listWorkspaceAlerts, negocioAll, negocioGet, negocioRun, reviveDunningSubscriptions, setWorkspaceSubscriptionsStatus, updateInvoice, updateProduct, updateWorkspace } from '../src/db';
@@ -271,6 +272,23 @@ describe('no renovación individual: alcance de la intención', () => {
     expect(bajaDeCuentaPedida(c.ws.id,Date.now())).toBe(false);
   });
 
+  it('una segunda factura anterior y una orden registral en curso también invalidan la vista', () => {
+    const c = conDominio('IntencionDuplicada', 20);
+    const id = 'dom_intencion_duplicada';
+    negocioRun('UPDATE registros_dominio SET id = ?, referencia = ? WHERE dominio = ?',id,'ref-duplicada',c.dominio);
+    expect(vincularCuotaDominio(c.ws.id,id,c.subId)).toBe(true);
+    renovacionDominioTick(Date.now());
+    const [f] = facturas(c.ws.id);
+    const v = vistaNoRenovacionDominio(c.ws.id,id)!;
+    negocioRun("INSERT INTO workspace_invoices (id,workspace_id,period_start,period_end,status,currency,subtotal_cents,tax_cents,total_cents,lines,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+      'inv_duplicada',c.ws.id,f.period_start-1,f.period_end-1,'paid','EUR',f.subtotal_cents,f.tax_cents,f.total_cents,f.lines,f.created_at-1000);
+    const nueva = vistaNoRenovacionDominio(c.ws.id,id)!;
+    expect(nueva.huella).not.toBe(v.huella);
+    negocioRun("INSERT INTO renovaciones_dominio (id,dominio,workspace_id,expira_at,estado,factura_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
+      'reg_duplicada',c.dominio,c.ws.id,c.expira-DAY,'en_curso',f.id,Date.now(),Date.now());
+    expect(vistaNoRenovacionDominio(c.ws.id,id)!.huella).not.toBe(nueva.huella);
+  });
+
   it('una etiqueta sin intención verificada no detiene otros cobros ni el suyo', () => {
     const c = conDominio('IntencionIncompleta', 20);
     const id = 'dom_intencion_incompleta';
@@ -281,6 +299,133 @@ describe('no renovación individual: alcance de la intención', () => {
       c.ws.id,JSON.stringify(meta),Date.now(),Date.now());
     expect(bajaDeCuentaPedida(c.ws.id,Date.now())).toBe(false);
     expect(dadaDeBaja(c.subId,c.vence)).toBe(false);
+  });
+});
+
+describe('revisión de no renovación: la autorización no ejecuta la baja', () => {
+  function caso(nombre:string, registrador:'cloudflare'|'dondominio'='dondominio',dias=35) {
+    const c=conDominio(nombre,dias-3);
+    const id='dom_rev_'+nombre.toLowerCase(), dominio=registrador==='cloudflare'?nombre.toLowerCase()+'.com':c.dominio;
+    if (registrador==='cloudflare') updateProduct(c.p.id,{provision:JSON.stringify({kind:'domain',extension:'com'})});
+    const referencia=registrador==='cloudflare'?null:'ref-'+nombre;
+    negocioRun('UPDATE registros_dominio SET id=?,dominio=?,registrador=?,referencia=? WHERE dominio=?',id,dominio,registrador,referencia,c.dominio);
+    expect(vincularCuotaDominio(c.ws.id,id,c.subId)).toBe(true);
+    const user=createUser(nombre.toLowerCase()+'@cliente.test',hashPassword('ficticio123'),'owner',c.ws.id);
+    const v=vistaNoRenovacionDominio(c.ws.id,id)!;
+    const r=createRequest({externalId:'gestion-'+createHash('sha256').update(nombre).digest('hex'),kind:'support',source:'portal',
+      name:'Persona',email:user.email,message:'No renovar este dominio.',workspaceId:c.ws.id,gestionOwnerId:user.id,
+      gestionDominioVista:v.huella,meta:{gestionPortal:'no_renovar',objetivoTipo:'dominio',objetivoId:id}});
+    const a=createUser('admin-'+nombre.toLowerCase()+'@cliente.test',hashPassword('ficticio123'),'admin',null);
+    const op={id:a.id,epoch:a.session_epoch};
+    const p:LecturaRegistral={registrador,dominio,referencia,estado:'active',caducidad:c.expira,modo:'auto',operacion:'sin_pendientes'};
+    return {...c,id,dominio,referencia,user,op,r,p};
+  }
+
+  it.each(['dondominio','cloudflare'] as const)('registra una revisión exacta y el replay no ejecuta nada (%s)',async (proveedor)=>{
+    const c=caso('Rev'+proveedor,proveedor);
+    const antes=negocioGet('SELECT * FROM registros_dominio WHERE id=?',c.id);
+    const leer=vi.fn(async()=>c.p);
+    const vista=await vistaRevisionNoRenovacion(c.r.id,c.op,leer);
+    expect(vista).toMatchObject({estado:'por_confirmar',ejecutada:false,dominio:c.dominio,caducidad:c.expira,
+      accion:proveedor==='cloudflare'?'desactivar_auto_renew':'modo_manual'});
+    if (vista.estado!=='por_confirmar') throw Error('sin vista');
+    expect(JSON.stringify(vista)).not.toContain(c.referencia??'ref-');
+    expect(leer).toHaveBeenCalledWith({registrador:proveedor,dominio:c.dominio,referencia:c.referencia});
+    const resultado=await confirmarRevisionNoRenovacion(c.r.id,c.op,vista.token,leer);
+    expect(resultado).toEqual({estado:'revision_registrada',repetida:false,ejecutada:false});
+    expect(await confirmarRevisionNoRenovacion(c.r.id,c.op,vista.token,leer)).toEqual({estado:'revision_registrada',repetida:true,ejecutada:false});
+    expect(leer).toHaveBeenCalledTimes(2);
+    expect(getRequest(c.r.id)).toMatchObject({status:'new'});
+    expect(gestionAdministrativa(getRequest(c.r.id)!)).toMatchObject({ejecutada:false});
+    expect(negocioGet('SELECT * FROM registros_dominio WHERE id=?',c.id)).toEqual(antes);
+    expect(facturas(c.ws.id)).toHaveLength(0);
+    expect(dadaDeBaja(c.subId,c.vence)).toBe(true);
+    expect(registrador.renovados).toHaveLength(0);
+  });
+
+  it('dos confirmaciones simultáneas de la misma vista conservan una sola aprobación',async()=>{
+    const c=caso('RevSimultanea');
+    const vista=await vistaRevisionNoRenovacion(c.r.id,c.op,async()=>c.p);
+    if (vista.estado!=='por_confirmar') throw Error('sin vista');
+    let terminar!:()=>void;
+    const espera=new Promise<void>(r=>{terminar=r;});
+    const primera=confirmarRevisionNoRenovacion(c.r.id,c.op,vista.token,async()=>{await espera;return c.p;});
+    const segunda=await confirmarRevisionNoRenovacion(c.r.id,c.op,vista.token,async()=>c.p);
+    terminar();
+    expect(segunda).toEqual({estado:'revision_registrada',repetida:false,ejecutada:false});
+    expect(await primera).toEqual({estado:'revision_registrada',repetida:true,ejecutada:false});
+  });
+
+  it('no confunde fallo de transporte, respuesta de otro dominio, referencia incorrecta, orden pendiente o vencimiento avanzado',async()=>{
+    const c=caso('RevIdentidad');
+    for (const [respuesta,motivo] of [
+      [null,'proveedor_no_verificado'],
+      [{...c.p,dominio:'otro.invalid'},'proveedor_no_verificado'],
+      [{...c.p,referencia:'otra-ref'},'proveedor_no_verificado'],
+      [{...c.p,operacion:'desconocida'},'orden_pendiente'],
+      [{...c.p,operacion:'pendiente'},'orden_pendiente'],
+      [{...c.p,caducidad:aniversario(c.expira,1)},'renovada_o_distinta'],
+      [{...c.p,modo:'letexpire'},'plazo_registral'],
+    ] as const) expect(await vistaRevisionNoRenovacion(c.r.id,c.op,async()=>respuesta as LecturaRegistral|null)).toMatchObject({estado:'revision_manual',motivo,ejecutada:false});
+    expect(await vistaRevisionNoRenovacion(c.r.id,c.op,async()=>{throw Error('error privado');})).toMatchObject({motivo:'proveedor_no_verificado'});
+    expect(getRequest(c.r.id)!.meta.gestionInternaRevisionDominio).toBeUndefined();
+  });
+
+  it('no autoriza una factura emitida, pagada, o segunda factura aunque el registrador esté en manual',async()=>{
+    const c=caso('RevFacturas');
+    const f=createInvoice({workspace_id:c.ws.id,period_start:c.vence,period_end:c.vence,status:'issued',currency:'EUR',
+      subtotal_cents:1200,tax_cents:252,tax_rate:21,total_cents:1452,lines:JSON.stringify([{label:'Dominio '+c.dominio,kind:'subscription',qty:1,unitCents:1200,amountCents:1200,annualFee:{subscriptionId:c.subId,dueAt:c.vence,domain:true}}]),plan_name:null});
+    const leer=vi.fn(async()=>({...c.p,modo:'manual' as const}));
+    expect(await vistaRevisionNoRenovacion(c.r.id,c.op,leer)).toMatchObject({motivo:'facturacion'});
+    updateInvoice(f.id,{status:'paid',paid_at:Date.now()});
+    const antes=getInvoice(f.id);
+    expect(await vistaRevisionNoRenovacion(c.r.id,c.op,leer)).toMatchObject({motivo:'facturacion'});
+    expect(getInvoice(f.id)).toEqual(antes);
+    expect(leer).not.toHaveBeenCalled();
+  });
+
+  it('una factura ilegible no se interpreta como ausencia de cobro',async()=>{
+    const c=caso('RevIlegible');
+    createInvoice({workspace_id:c.ws.id,period_start:c.vence,period_end:c.vence,status:'draft',currency:'EUR',
+      subtotal_cents:1200,tax_cents:252,tax_rate:21,total_cents:1452,lines:'[null]',plan_name:null});
+    const leer=vi.fn(async()=>c.p);
+    expect(await vistaRevisionNoRenovacion(c.r.id,c.op,leer)).toMatchObject({motivo:'facturacion'});
+    expect(leer).not.toHaveBeenCalled();
+  });
+
+  it('relee al confirmar: solicitud -35, timeout, renovada -30, confirmación -29',async()=>{
+    const c=caso('RevTardia','cloudflare');
+    let t=c.expira-35*DAY;
+    expect(await vistaRevisionNoRenovacion(c.r.id,c.op,async()=>{throw Error('timeout');},()=>t)).toMatchObject({motivo:'proveedor_no_verificado'});
+    const vista=await vistaRevisionNoRenovacion(c.r.id,c.op,async()=>c.p,()=>t);
+    expect(vista.estado).toBe('por_confirmar');
+    if (vista.estado!=='por_confirmar') throw Error('sin vista');
+    t=c.expira-29*DAY;
+    expect(await confirmarRevisionNoRenovacion(c.r.id,c.op,vista.token,async()=>({...c.p,caducidad:aniversario(c.expira,1)}),()=>t)).toMatchObject({motivo:'confirmacion_caducada'});
+    expect(await vistaRevisionNoRenovacion(c.r.id,c.op,async()=>({...c.p,caducidad:aniversario(c.expira,1)}),()=>t)).toMatchObject({motivo:'renovada_o_distinta'});
+    expect(await vistaRevisionNoRenovacion(c.r.id,c.op,async()=>c.p,()=>t)).toMatchObject({motivo:'plazo_registral'});
+    expect(getRequest(c.r.id)!.meta.gestionInternaRevisionDominio).toBeUndefined();
+    expect(dadaDeBaja(c.subId,c.vence)).toBe(true);
+    expect(dadaDeBaja(c.subId,aniversario(c.vence,1))).toBe(false);
+  });
+
+  it('cambio de modo entre vistas, confirmación ajena, rol revocado o cierre durante la lectura no aprueban',async()=>{
+    const c=caso('RevConcurrencia');
+    const vista=await vistaRevisionNoRenovacion(c.r.id,c.op,async()=>c.p);
+    expect(vista.estado).toBe('por_confirmar');
+    if (vista.estado!=='por_confirmar') throw Error('sin vista');
+    expect(await confirmarRevisionNoRenovacion(c.r.id,c.op,vista.token,async()=>({...c.p,modo:'manual'}))).toMatchObject({motivo:'confirmacion_caducada'});
+    const ajeno=caso('RevAjeno');
+    expect(await confirmarRevisionNoRenovacion(c.r.id,ajeno.op,vista.token,async()=>c.p)).toMatchObject({motivo:'confirmacion_caducada'});
+    expect(await vistaRevisionNoRenovacion(c.r.id,{id:c.user.id,epoch:c.user.session_epoch},async()=>c.p)).toMatchObject({motivo:'permiso'});
+    expect(await confirmarRevisionNoRenovacion(c.r.id,c.op,vista.token,async()=>{
+      negocioRun('UPDATE users SET session_epoch=session_epoch+1 WHERE id=?',c.op.id);
+      return c.p;
+    })).toMatchObject({motivo:'cambio_durante_consulta'});
+    expect(await vistaRevisionNoRenovacion(c.r.id,{id:c.op.id,epoch:c.op.epoch+1},async()=>{
+      updateRequest(c.r.id,{status:'archived'}); return c.p;
+    })).toMatchObject({motivo:'cambio_durante_consulta'});
+    expect(getRequest(c.r.id)!.meta.gestionInternaRevisionDominio).toBeUndefined();
   });
 });
 
