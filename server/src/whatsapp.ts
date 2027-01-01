@@ -1366,7 +1366,8 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
         r = await elegirDominio(a, String(p.dominio), 'whatsapp');
       } catch (err) {
         const url = enlaceAlta(a, String(p.dominio));
-        if (!(err instanceof AltaError) || err.code !== 'faltan_datos_titular' || !url) throw err;
+        if (!(err instanceof AltaError) || err.code !== 'faltan_datos_titular') throw err;
+        if (!url) return { resultado: 'no_disponible', texto: '*Faltan algunos datos*\n\nSon necesarios para registrar el dominio a tu nombre. Solicita ayuda desde el Área de clientes para completar tu elección.' };
         return { resultado: 'no_disponible', texto: '*Faltan algunos datos*\n\nSon necesarios para registrar el dominio a tu nombre. Puedes completarlos y confirmar tu elección en esta página:', url, boton: 'Completar datos' };
       }
       return r.presupuestoUrl
@@ -1377,7 +1378,7 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
       const a = altaDeCuenta(ws, String(p.altaId));
       const alta = await indicarDominioPropio(a, String(p.dominio));
       const url = enlaceAlta(alta);
-      return { resultado: 'hecho', texto: mensaje('✅ *Dominio elegido*', [['Dominio', alta.dominio ?? String(p.dominio)]], 'Sigue en orden los pasos de esta página:'), ...(url ? { url, boton: 'Ver los pasos' } : {}) };
+      return { resultado: 'hecho', texto: mensaje('✅ *Dominio elegido*', [['Dominio', alta.dominio ?? String(p.dominio)]], url ? 'Sigue los pasos de configuración en esta página:' : 'Solicita ayuda desde el Área de clientes para consultar los siguientes pasos.'), ...(url ? { url, boton: 'Ver los pasos' } : {}) };
     }
     case 'crear_buzon': {
       const v = await correoDeLaCuenta(ws);
