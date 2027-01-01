@@ -483,7 +483,7 @@ export function marcarRespondida(requestId: string, ahora = Date.now()): void {
 
 export function deleteRequest(requestId: string): boolean {
   const actual = getRequest(requestId);
-  if (actual?.source === 'portal' && leerIntencionDominio(actual.meta)) throw new QuoteError(409,'gestion_no_disponible','La intención de no renovación debe conservarse hasta que se resuelva su conciliación.');
+  if (actual?.source === 'portal' && leerIntencionDominio(actual.meta)) throw new QuoteError(409,'gestion_no_disponible','Conserva la solicitud de no renovación hasta completar su conciliación.');
   const borradas = transaction(() => {
     alEliminar(requestId);
     return negocioRun('DELETE FROM requests WHERE id = ?', requestId);

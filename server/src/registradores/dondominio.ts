@@ -246,7 +246,7 @@ export type DdModoRenovacion = 'autorenew' | 'manual' | 'letexpire';
 export async function ponerModoRenovacionDd(cred: DdCredenciales, dominio: string, modo: DdModoRenovacion): Promise<void> {
   await llamar(cred, 'domain/update', { domain: dominio, updateType: 'renewalMode', renewalMode: modo });
   const estado = await vigenciaDd(cred, dominio);
-  if (estado.modo !== modo) throw new DdError('Dondominio no ha confirmado el modo de renovación solicitado.', 'red');
+  if (estado.modo !== modo) throw new DdError('DonDominio no ha confirmado el modo de renovación solicitado.', 'red');
 }
 
 /**
@@ -312,7 +312,7 @@ function filaDeDominio(data: Record<string, any>, dominio: string): Record<strin
 export async function vigenciaDd(cred: DdCredenciales, dominio: string): Promise<DdVigencia> {
   const data = await llamar(cred, 'domain/getinfo', { domain: dominio, infoType: 'status' });
   const fila = filaDeDominio(data, dominio);
-  if (!fila) throw new DdError('Dondominio no ha confirmado la identidad del dominio.', 'red');
+  if (!fila) throw new DdError('DonDominio no ha confirmado la identidad del dominio.', 'red');
   const modo = (['autorenew', 'manual', 'letexpire'] as const).find(m => m === fila.renewalMode) ?? null;
   return {
     expiraMs: caducidadDe(fila), renovable: fila.renewable === true,
@@ -331,10 +331,10 @@ export interface DdRenovacion {
 
 /** Renueva un año con la caducidad real que comprobó el llamante. Nunca inventa la fecha ni confirma un pedido todavía en curso. */
 export async function renovarDd(cred: DdCredenciales, dominio: string, expiraMs: number): Promise<DdRenovacion> {
-  if (!Number.isFinite(expiraMs) || !Number.isFinite(new Date(expiraMs).getTime())) throw new DdError('Falta la caducidad actual de Dondominio.', 'red');
+  if (!Number.isFinite(expiraMs) || !Number.isFinite(new Date(expiraMs).getTime())) throw new DdError('Falta la caducidad actual de DonDominio.', 'red');
   const data = await llamar(cred, 'domain/renew', { domain: dominio, curExpDate: aaaammdd(expiraMs), period: '1' });
   const fila = filaDeDominio(data, dominio);
-  if (!fila) throw new DdError('Dondominio no ha confirmado el resultado de la renovación del dominio.', 'red');
+  if (!fila) throw new DdError('DonDominio no ha confirmado el resultado de la renovación del dominio.', 'red');
   const estado = typeof fila.status === 'string' && fila.status ? fila.status : null;
   const fecha = caducidadDe(fila);
   const moneda = typeof data.billing?.currency === 'string' && data.billing.currency ? data.billing.currency.toUpperCase() : null;
