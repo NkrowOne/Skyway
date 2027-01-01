@@ -450,9 +450,7 @@ describe('quien todavía no es cliente', () => {
 describe('saldo orientativo de los cambios en la web', () => {
   const texto = 'Cambiar el horario de viernes';
   const condiciones = (resumen: string) => {
-    expect(resumen).toContain('El tiempo necesario está pendiente de valoración.');
-    expect(resumen).toContain('Cualquier coste adicional deberá presupuestarse antes de empezar el trabajo.');
-    expect(resumen).toContain('Confirmar el envío no reserva ni consume minutos ni implica aceptar un cargo.');
+    expect(resumen).toMatch(/antes de empezar te indicaremos el importe y solo continuaremos si lo aceptas/i);
     expect(resumen.endsWith(DECLARACION_CAMBIO.texto)).toBe(true);
     expect(resumen.length).toBeLessThanOrEqual(1024);
   };
@@ -472,7 +470,7 @@ describe('saldo orientativo de los cambios en la web', () => {
       expect(resumenMinutos(ws.id, [mesDe(Date.now())])[0].incluidos).toBe(30);
       expect(gestionDeCuenta(ws).cambiosWeb).toBeNull();
       const p = await proponerAccion(wa, 'cambio_web', { texto });
-      expect(p.resumen).toContain('No tenemos una tarifa confirmada para mostrar.');
+      expect(p.resumen).toContain('La tarifa está pendiente de confirmación.');
       expect(p.resumen).not.toMatch(/0 minutos|0\s*€|ronda de ajustes|30 minutos/);
       condiciones(p.resumen);
       expect(await codigoDe(proponerAccion('34655501234', 'cambio_web', { texto }))).toBe('no_verificado');
@@ -487,11 +485,12 @@ describe('saldo orientativo de los cambios en la web', () => {
       const p = await proponerAccion(wa, 'cambio_web', { texto });
       condiciones(p.resumen);
       if (gastados < 30) {
-        expect(p.resumen).toContain(gastados === 0 ? 'Saldo disponible de la cuenta este mes: 30 minutos incluidos.' : 'Saldo disponible de la cuenta este mes: 1 minuto incluido.');
+        expect(p.resumen).toContain(gastados === 0 ? 'Te quedan 30 minutos incluidos este mes.' : 'Te queda 1 minuto incluido este mes.');
         expect(p.resumen).not.toMatch(/€|IVA/);
       } else {
-        expect(p.resumen).toContain('Tu cuenta no tiene minutos incluidos disponibles este mes.');
-        expect(p.resumen).toMatch(/19,50\s*€ sin IVA por cada 30 minutos/);
+        expect(p.resumen).toContain('Este mes no te quedan minutos incluidos.');
+        expect(p.resumen).toMatch(/19,50\s*€ \+ IVA cada 30 minutos/);
+        expect(p.resumen).toContain('Enviar la solicitud no genera ningún cargo.');
       }
       expect(solicitudes(ws)).toHaveLength(0);
       expect((await confirmarAccion(p.id, wa)).resultado.resultado).toBe('hecho');
@@ -523,7 +522,7 @@ describe('saldo orientativo de los cambios en la web', () => {
     try {
       const p = await proponerAccion(wa, 'cambio_web', { texto });
       condiciones(p.resumen);
-      expect(p.resumen).toContain('No tenemos una tarifa confirmada en la moneda de tu cuenta.');
+      expect(p.resumen).toContain('La tarifa está pendiente de confirmación.');
       expect(p.resumen).not.toMatch(/19,50|USD|\$/);
       expect(solicitudes(ws)).toHaveLength(0);
     } finally { updateProduct(horaId, { currency: 'EUR' }); }
@@ -533,7 +532,7 @@ describe('saldo orientativo de los cambios en la web', () => {
     const q = createQuote({ workspaceId: ws.id, customerName: 'Taller ficticio', email: CORREO, title: 'Web', lines: [{ label: 'Web', qty: 1, unitCents: 90000 }] }, 'admin', null);
     negocioRun("INSERT INTO encargos_web (id, quote_id, titulo, tipo, etapa, created_at, updated_at) VALUES ('enc_obra_saldo', ?, 'Web', 'web', 'construccion', 1, 1)", q.id);
     const p = await proponerAccion(wa, 'cambio_web', { texto });
-    expect(p.resumen).toContain('En tu cuenta consta un encargo pendiente de entrega. Revisaremos si esta solicitud corresponde a una ronda de ajustes incluida.');
+    expect(p.resumen).toContain('Tienes un encargo pendiente de entrega. Revisaremos si esta solicitud está incluida en su ronda de ajustes;');
     condiciones(p.resumen);
     expect(p.resumen).not.toMatch(/€|IVA|ilimitad/);
   });

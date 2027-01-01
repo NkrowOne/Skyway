@@ -121,20 +121,22 @@ export async function estadoDeWebs(ws: WorkspaceRow, ahora = Date.now()): Promis
 
 /** Información de saldo al preparar una solicitud web. No reserva minutos ni acepta un precio. */
 export function condicionesCambioWeb(ws: WorkspaceRow, ahora = Date.now()): string {
+  // Los mismos textos que enseña el Área antes de pedir un cambio (Editor y Legal, 1-1-2027).
+  const confirmacion = 'antes de empezar te indicaremos el importe y solo continuaremos si lo aceptas';
+  const confirmar = `${confirmacion[0]!.toUpperCase()}${confirmacion.slice(1)}.`;
   const tarifa = tarifaCambios(ws.id, ahora);
-  let saldo: string;
-  if (!tarifa) saldo = 'No tenemos una tarifa confirmada para mostrar.';
-  else if (tarifa.included === 'build') saldo = 'En tu cuenta consta un encargo pendiente de entrega. Revisaremos si esta solicitud corresponde a una ronda de ajustes incluida.';
-  else if (tarifa.minutesLeft > 0) saldo = `Saldo disponible de la cuenta este mes: ${tarifa.minutesLeft} ${tarifa.minutesLeft === 1 ? 'minuto incluido' : 'minutos incluidos'}.`;
-  else {
-    saldo = 'Tu cuenta no tiene minutos incluidos disponibles este mes.';
-    if (tarifa.currency === accountCurrency(ws) && /^[A-Z]{3}$/.test(tarifa.currency)) {
-      const cifra = new Intl.NumberFormat('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(tarifa.blockCents / 100);
-      const importe = `${cifra}\u00a0${tarifa.currency === 'EUR' ? '€' : tarifa.currency}`;
-      saldo += ` Tarifa de tiempo adicional: ${importe} sin IVA por cada ${tarifa.blockMinutes} minutos.`;
-    } else saldo += ' No tenemos una tarifa confirmada en la moneda de tu cuenta.';
+  if (!tarifa) return `La tarifa está pendiente de confirmación. ${confirmar}`;
+  if (tarifa.included === 'build') return `Tienes un encargo pendiente de entrega. Revisaremos si esta solicitud está incluida en su ronda de ajustes; si no, ${confirmacion}.`;
+  if (tarifa.minutesLeft > 0) {
+    const quedan = tarifa.minutesLeft === 1 ? 'Te queda 1 minuto incluido' : `Te quedan ${tarifa.minutesLeft} minutos incluidos`;
+    return `${quedan} este mes. Si el cambio requiere más, ${confirmacion}.`;
   }
-  return `${saldo} El tiempo necesario está pendiente de valoración. Cualquier coste adicional deberá presupuestarse antes de empezar el trabajo. Confirmar el envío no reserva ni consume minutos ni implica aceptar un cargo.`;
+  let importe = 'La tarifa está pendiente de confirmación.';
+  if (tarifa.currency === accountCurrency(ws) && /^[A-Z]{3}$/.test(tarifa.currency)) {
+    const cifra = new Intl.NumberFormat('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(tarifa.blockCents / 100);
+    importe = `Tiempo adicional: ${cifra}\u00a0${tarifa.currency === 'EUR' ? '€' : tarifa.currency} + IVA cada ${tarifa.blockMinutes} minutos.`;
+  }
+  return `Este mes no te quedan minutos incluidos. ${importe} ${confirmar} Enviar la solicitud no genera ningún cargo.`;
 }
 
 // ---------- lo que se solicita ----------
