@@ -87,7 +87,7 @@ import { InvoiceLine, InvoiceRow, WorkspaceRow } from './types';
 import { DOCUMENTOS_LEGALES, DocumentoLegalId, ID_DOCUMENTOS, LegalError, comprobarVersionesVistas, documentosParaAceptar, registrarAceptacionesLegales } from './legal';
 import { anotarInformado } from './ofertas';
 import { NOMBRES_CORREO_ALTA, PRODUCTOS_CORREO_NEGOCIO } from './nombrescatalogo';
-import { conceptoTransferencia, fechaPrueba, id as newId, safeParse, sumarMeses, titularCuenta } from './util';
+import { conceptoTransferencia, fechaPrueba, id as newId, safeParse, slugify, sumarMeses, titularCuenta } from './util';
 
 const DAY_MS = 86_400_000;
 
@@ -1710,6 +1710,40 @@ function faltaRenovacionWeb(lines: QuoteLine[]): boolean {
   return hayWeb && enCatalogo() && !lines.some((l) => l.period === 'yearly' && (l.firstChargeMonths ?? 0) > 0 && es(l, NOMBRES_RENOVACION));
 }
 
+/** Solo al congelar una versión nueva: lo que un cliente ya recibió no cambia. Como al guardar
+ * un borrador (normalizeLines), una línea que selecciona un producto no puede referirse a uno
+ * inexistente: revisarla o convertirla expresamente en libre evita perder prestaciones del catálogo.
+ * La oferta estándar moderna identifica ambos productos mediante el grupo comercial explícito
+ * «Web de una página» del catálogo (además de slug o nombre conocido). Los productos antiguos
+ * desagrupados conservan su circuito histórico. La pareja moderna es una alta y una renovación
+ * anual a los 12 meses. Los importes se negocian: incluso un alta de promoción a 0 €
+ * es válida, siempre que la renovación tenga un precio positivo tras el descuento global. Otros
+ * productos o líneas libres pueden tener las condiciones que se pacten, sin deducirlas del texto. */
+function assertNuevaVersion(c: QuoteContent): void {
+  const productos = c.lines.map((l) => l.productId ? getProduct(l.productId) : undefined);
+  const faltan: Record<string, string> = {};
+  c.lines.forEach((l, i) => {
+    if (l.productId && !productos[i]) faltan[`lines.${i}.productId`] = 'El producto ya no existe. Elige otro o utiliza una línea libre.';
+  });
+  if (Object.keys(faltan).length) {
+    throw new QuoteError(409, 'quote_product_deleted', 'Hay líneas con productos que ya no están en el catálogo. Revísalas antes de enviar el presupuesto.', faltan);
+  }
+  const lineasDe = (slug: string, nombres: readonly string[]) => c.lines.filter((_, i) => {
+    const p = productos[i];
+    return !!p && p.service_group === 'Web de una página' && (p.slug === slug || nombres.includes(p.name) || nombres.some((n) => slugify(n) === p.slug));
+  });
+  const altas = lineasDe('pack-arranque', NOMBRES_WEB);
+  if (!altas.length) return; // Por sí sola, la renovación de un cliente existente es válida.
+  const renovaciones = lineasDe('renovacion-pack-arranque', NOMBRES_RENOVACION);
+  if (altas.length !== 1 || altas[0]!.qty !== 1 || altas[0]!.period !== 'once' || renovaciones.length !== 1 || renovaciones[0]!.qty !== 1) {
+    throw new QuoteError(409, 'falta_renovacion', 'La oferta estándar necesita exactamente una alta de pago único y una renovación (cantidad 1 cada una). Para varias webs, prepara presupuestos separados o usa un circuito personalizado.');
+  }
+  const r = renovaciones[0]!;
+  if (r.period !== 'yearly' || r.firstChargeMonths !== 12 || r.firstYearOnAccept || discountedUnit(r.unitCents, c.discountPct) <= 0) {
+    throw new QuoteError(409, 'falta_renovacion', `La web de una página necesita su renovación anual «${PRODUCTO_WEB_RENOVACION}» con importe positivo después de descuentos y primera cuota a los 12 meses. Revisa las líneas y el catálogo, o utiliza un producto personalizado si las condiciones son distintas.`);
+  }
+}
+
 function assertSendable(q: QuoteRow, c: QuoteContent): void {
   const errors: Record<string, string> = {};
   if (!c.customerName.trim()) errors.customerName = 'Indica el cliente.';
@@ -1859,12 +1893,21 @@ export function registrarEnvio(q: QuoteRow, opts: { validDays?: number; automati
     assertEditable(actual);
     if (bajaDePropuesta(actual)) throw new QuoteError(409, 'baja', AVISO_BAJA_PROPUESTA);
     const c = conDescuentoRecomendacion(actual, quoteContent(actual));
-    assertSendable(actual, c);
     const now = Date.now();
     const hash = contentHash(c);
     let version = actual.version;
     const ultima = version > 0 ? getVersion(actual.id, version) : undefined;
-    if (!ultima || ultima.hash !== hash) {
+    const nuevaVersion = !ultima || ultima.hash !== hash;
+    if (nuevaVersion) assertNuevaVersion(c);
+    assertSendable(actual, c);
+    if (nuevaVersion) {
+      // El aprovisionamiento web encola por línea, pero altas_web tiene una sola alta por
+      // quote_id y no consume qty. No ofrecer dos altas que solo podrían entregar una.
+      // Solo al enviar una versión nueva; no se reescribe lo que el cliente ya recibió.
+      const webs = c.lines.filter((l) => l.provision && parseProvision(l.provision).kind === 'web');
+      if (webs.length > 1 || webs.some((l) => l.qty !== 1)) {
+        throw new QuoteError(409, 'quote_web_multiple', 'Cada presupuesto permite una sola web con alta automática (cantidad 1). Para varias webs, prepara presupuestos separados o un circuito personalizado manual.');
+      }
       version += 1;
       newVersion = true;
       negocioRun('INSERT INTO quote_versions (quote_id, version, content, hash, sent_at) VALUES (?, ?, ?, ?, ?)', actual.id, version, JSON.stringify(c), hash, now);

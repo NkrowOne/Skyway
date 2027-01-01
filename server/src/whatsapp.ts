@@ -59,7 +59,7 @@ import { fechaYHoraMadrid } from './fechamadrid';
 import { contratoPorFirmar } from './legal';
 import { alCobrarFactura } from './pagos';
 import { QuoteError, QuoteStatus, getQuote, portalQuoteSummaries, quotePublicUrl } from './quotes';
-import { createRequest, getRequest, portalRequestSummaries, referenciaNueva } from './requests';
+import { createRequest, esReferencia, getRequest, portalRequestSummaries, referenciaNueva } from './requests';
 import { pendienteDeFactura } from './saldofacturas';
 import { enlaceStripeFactura, urlsDeVuelta, vueltaFacturasAreaClientes } from './routes/billing';
 import { accountCurrency } from './routes/launch';
@@ -1304,12 +1304,46 @@ export interface ResultadoAccion {
   boton?: string;
 }
 
-/** Ejecuta una acción confirmada. Una sola vez, por el mismo número y antes de que caduque. */
+/** Recupera solo el acuse de recepción de un cambio web: nunca vuelve a ejecutarlo.
+ * El resultado de la acción no basta: puede faltar tras un apagado o existir sin la solicitud.
+ * Tampoco basta el externalId; el registro y la declaración tienen que corresponder al número y cuenta.
+ */
+function recuperarAcuseCambio(a: AccionRow, waId: string): ResultadoAccion {
+  const ws = cuentaDeNumero(waId);
+  if (!ws || ws.id !== a.workspace_id || !igualesEnTiempoConstante(a.wa_id, waId)) throw noEncontrado();
+  const fila = negocioGet<{ id: string }>(
+    `SELECT r.id FROM requests r WHERE r.external_id = ? AND r.workspace_id = ?
+       AND EXISTS (SELECT 1 FROM declaraciones_contenidos d WHERE d.solicitud_id = r.id
+         AND d.workspace_id = r.workspace_id AND d.canal = 'whatsapp' AND d.numero = ?)`,
+    `whatsapp:${a.id}`, ws.id, waId,
+  );
+  const solicitud = fila ? getRequest(fila.id) : null;
+  const base = portalPublicUrl();
+  const enlace = base ? { url: `${base}/clientes/solicitudes`, boton: 'Ver mis solicitudes' } : {};
+  if (solicitud && solicitud.workspaceId === ws.id && solicitud.kind === 'change' && solicitud.canal === 'whatsapp'
+      && esReferencia(solicitud.referencia) && solicitud.numero === solicitud.referencia) {
+    return {
+      resultado: 'hecho',
+      texto: mensaje('✅ *Petición de cambio recibida*', [['Número', solicitud.referencia]], 'La solicitud ya estaba registrada. Consulta su estado en el Área de clientes.'),
+      ...enlace,
+    };
+  }
+  return {
+    resultado: 'no_disponible',
+    texto: 'No he podido comprobar si la petición quedó registrada. Consulta tus solicitudes en el Área de clientes o contacta con el equipo de Nubimio antes de volver a enviarla.',
+    ...enlace,
+  };
+}
+
+/** Ejecuta una acción confirmada. Una sola vez, por el mismo número y antes de que caduque.
+ * El cambio web ya utilizado puede recuperar su acuse, sin repetir la operación.
+ * La ruta sigue exigiendo una nueva pulsación firmada antes de caducar: no se reutiliza el wamid.
+ */
 export async function confirmarAccion(id: string, waId: string, ahora = Date.now()): Promise<{ accion: AccionRow; resultado: ResultadoAccion }> {
   const a = negocioGet<AccionRow>('SELECT * FROM whatsapp_acciones WHERE id = ?', id);
   // El id se compara en la consulta (índice); el número, en tiempo constante.
   if (!a || !igualesEnTiempoConstante(a.wa_id, waId)) throw noEncontrado();
-  if (a.used_at !== null || a.expires_at <= ahora) throw new WhatsappError(410, 'accion_caducada', 'La acción ya se ha utilizado o ha caducado.');
+  if (a.expires_at <= ahora || (a.used_at !== null && a.tipo !== 'cambio_web')) throw new WhatsappError(410, 'accion_caducada', 'La acción ya se ha utilizado o ha caducado.');
   // Un tipo retirado (p. ej. `enlace_contrasena`) o unos parámetros que ya no pasan la validación no se ejecutan.
   if (!(TIPOS_ACCION as readonly string[]).includes(a.tipo) || !PARAMS_ACCION[a.tipo].safeParse(JSON.parse(a.params)).success) {
     throw new WhatsappError(410, 'accion_caducada', 'La acción ya se ha utilizado o ha caducado.');
@@ -1317,7 +1351,9 @@ export async function confirmarAccion(id: string, waId: string, ahora = Date.now
   const ws = cuentaDeNumero(waId);
   // El número tiene que seguir siendo de la misma cuenta que cuando se propuso.
   if (!ws || ws.id !== a.workspace_id) throw noEncontrado();
+  if (a.used_at !== null) return { accion: a, resultado: recuperarAcuseCambio(a, waId) };
   if (negocioRun('UPDATE whatsapp_acciones SET used_at = ? WHERE id = ? AND used_at IS NULL', ahora, a.id) !== 1) {
+    if (a.tipo === 'cambio_web') return { accion: a, resultado: recuperarAcuseCambio(a, waId) };
     throw new WhatsappError(410, 'accion_caducada', 'La acción ya se ha utilizado o ha caducado.');
   }
   let resultado: ResultadoAccion;
@@ -1457,7 +1493,7 @@ async function ejecutar(ws: WorkspaceRow, a: AccionRow, p: Record<string, unknow
         : '';
       return {
         resultado: 'hecho',
-        texto: `✅ *Petición de cambio recibida*\n\n¡Gracias! El equipo de Nubimio la revisará y te responderá por correo.${fotografias}`,
+        texto: `✅ *Petición de cambio recibida*\n\n${r.numero ? `*Número:* ${r.numero}\n\n` : ''}¡Gracias! El equipo de Nubimio la revisará y te responderá por correo.${fotografias}`,
         ...(base ? { url: `${base}/clientes/solicitudes`, boton: 'Ver mis solicitudes' } : {}),
       };
     }
