@@ -204,20 +204,84 @@ export async function dominioEnCuentaCf(cred: CfCredenciales, dominio: string): 
   return { estado: String(r?.status ?? ''), expiraMs: Number.isFinite(expira) ? expira : null };
 }
 
-/** Enciende o apaga la renovación automática. Un 202 es una orden admitida que Cloudflare termina después. */
-export async function renovacionAutomaticaCf(cred: CfCredenciales, dominio: string, activa: boolean): Promise<void> {
-  const { status, sobre } = await llamar<Record<string, any>>(cred, 'PATCH', rutaRegistro(cred, dominio), { auto_renew: activa });
-  const estado = estadoDe(sobre.result);
-  if (status >= 400 || sobre.success === false || estado === 'failed' || estado === 'blocked' || estado === 'action_required') {
-    throw new CfRegistrarError(mensajeDe(sobre, status), 'proveedor', status);
+/** La consulta canónica es necesaria: la orden por sí sola no prueba el ajuste. */
+export async function consultarRenovacionAutomaticaCf(cred: CfCredenciales, dominio: string, requiereActivo = false): Promise<boolean> {
+  const { status, sobre } = await llamar<Record<string, any>>(cred, 'GET', rutaRegistro(cred, dominio));
+  if (status === 429) throw new CfRegistrarError('Cloudflare ha limitado temporalmente las consultas.', 'red', status);
+  if (status >= 400) throw new CfRegistrarError(mensajeDe(sobre, status), 'proveedor', status);
+  const r = sobre.result;
+  if (status !== 200 || sobre.success !== true || typeof r?.domain_name !== 'string' || r.domain_name.toLowerCase() !== dominio.toLowerCase() || typeof r.auto_renew !== 'boolean') {
+    throw new CfRegistrarError('Cloudflare no ha confirmado el ajuste de renovación del dominio.', 'red', status);
   }
+  if (requiereActivo && r.status !== 'active') throw new CfRegistrarError('Cloudflare no confirma que el dominio esté activo para renovar.', 'red', status);
+  return r.auto_renew;
+}
+
+type EstadoActualizacion = 'sin_orden' | 'succeeded' | 'failed';
+
+/** No se sigue una URL devuelta por el proveedor: se construye la ruta documentada de la misma cuenta y dominio. */
+async function estadoActualizacionCf(cred: CfCredenciales, dominio: string): Promise<EstadoActualizacion> {
+  const { status, sobre } = await llamar<Record<string, any>>(cred, 'GET', `${rutaRegistro(cred, dominio)}/update-status`);
+  // La API documenta una respuesta 4xx con el error «No workflow found for …» cuando no hay orden.
+  if ((status === 404 || status === 400) && sobre.success === false && sobre.errors?.some((e) => e.code === 10000 && e.message?.toLowerCase() === `no workflow found for ${dominio.toLowerCase()}`)) return 'sin_orden';
+  if (status === 429) throw new CfRegistrarError('Cloudflare ha limitado temporalmente las consultas.', 'red', status);
+  if (status !== 200 || sobre.success !== true) throw new CfRegistrarError('Cloudflare no ha confirmado el estado de la actualización.', 'red', status);
+  return comprobarActualizacion(sobre.result, dominio, status);
+}
+
+/** Una orden en curso, bloqueada o con respuesta dudosa nunca habilita un segundo PATCH. */
+function comprobarActualizacion(r: Record<string, any> | undefined, dominio: string, status: number): 'succeeded' | 'failed' {
+  if (r?.context?.domain_name !== undefined && (typeof r.context.domain_name !== 'string' || r.context.domain_name.toLowerCase() !== dominio.toLowerCase())) {
+    throw new CfRegistrarError('Cloudflare ha devuelto el estado de otro dominio.', 'red', status);
+  }
+  if (r?.completed === true && (r.state === 'succeeded' || r.state === 'failed')) return r.state;
+  if (r?.completed === false && r.state === 'action_required') throw new CfRegistrarError('La actualización de Cloudflare requiere revisión en su panel.', 'proveedor', status);
+  throw new CfRegistrarError('La actualización de Cloudflare sigue pendiente o sin confirmar.', 'red', status);
+}
+
+/**
+ * Cambia auto-renew solo cuando difiere del recurso canónico y no hay otro cambio pendiente.
+ * El PATCH puede terminar con 200 o admitir una tarea con 202; tras ella se verifica el recurso.
+ * Un rechazo terminal requiere revisión cuando el ajuste aún difiere. El planificador puede
+ * consultar de nuevo en el siguiente ciclo, sin repetir una orden pendiente.
+ * https://developers.cloudflare.com/api/registrar/registrations/methods/update/
+ * https://developers.cloudflare.com/api/registrar/registrations/methods/get-update-status/
+ */
+export async function renovacionAutomaticaCf(cred: CfCredenciales, dominio: string, activa: boolean): Promise<void> {
+  const previo = await estadoActualizacionCf(cred, dominio);
+  if (await consultarRenovacionAutomaticaCf(cred, dominio, activa) === activa) return;
+  if (previo === 'failed') throw new CfRegistrarError('La actualización previa de Cloudflare ha fallado; requiere revisión en su panel.', 'proveedor');
+  const { status, sobre } = await llamar<Record<string, any>>(cred, 'PATCH', rutaRegistro(cred, dominio), { auto_renew: activa });
+  if (status === 429) throw new CfRegistrarError('Cloudflare ha limitado temporalmente las actualizaciones.', 'red', status);
+  if (status >= 400 || sobre.success === false) throw new CfRegistrarError(mensajeDe(sobre, status), 'proveedor', status);
+  // No se considera confirmada ni siquiera una respuesta 200 sin workflow válido.
+  if (sobre.success !== true || (status !== 200 && status !== 202)) throw new CfRegistrarError('Cloudflare no ha confirmado la actualización.', 'red', status);
+  // Un 202 exige consultar el estado, no repetir la petición. El próximo ciclo sigue consultando.
+  // La identidad, cuando está presente, también debe coincidir en la orden aceptada.
+  const r = sobre.result;
+  if (status === 202 && r?.completed === false && (r.state === 'pending' || r.state === 'in_progress' || r.state === 'blocked')) {
+    if (r.context?.domain_name !== undefined && (typeof r.context.domain_name !== 'string' || r.context.domain_name.toLowerCase() !== dominio.toLowerCase())) {
+      throw new CfRegistrarError('Cloudflare ha devuelto el estado de otro dominio.', 'red', status);
+    }
+    const final = await estadoActualizacionCf(cred, dominio);
+    if (final === 'failed') throw new CfRegistrarError('Cloudflare ha rechazado el cambio de renovación.', 'proveedor', status);
+    if (final !== 'succeeded') throw new CfRegistrarError('La actualización de Cloudflare sigue pendiente o sin confirmar.', 'red', status);
+  } else if (comprobarActualizacion(r, dominio, status) !== 'succeeded') {
+    throw new CfRegistrarError('Cloudflare ha rechazado el cambio de renovación.', 'proveedor', status);
+  }
+  if (await consultarRenovacionAutomaticaCf(cred, dominio, activa) !== activa) throw new CfRegistrarError('Cloudflare todavía no refleja el ajuste de renovación solicitado.', 'red', status);
 }
 
 /** Caducidad actual del dominio, o null si Cloudflare no la da. */
 export async function caducidadCf(cred: CfCredenciales, dominio: string): Promise<number | null> {
   const { status, sobre } = await llamar<Record<string, any>>(cred, 'GET', rutaRegistro(cred, dominio));
   if (status >= 400 || sobre.success === false) throw new CfRegistrarError(mensajeDe(sobre, status), 'proveedor', status);
-  const ms = Date.parse(String(sobre.result?.expires_at ?? ''));
+  const r = sobre.result;
+  if (status !== 200 || sobre.success !== true || typeof r?.domain_name !== 'string' || r.domain_name.toLowerCase() !== dominio.toLowerCase()) {
+    throw new CfRegistrarError('Cloudflare no ha confirmado la identidad del dominio.', 'red', status);
+  }
+  if (r.status !== 'active') return null;
+  const ms = Date.parse(String(r.expires_at ?? ''));
   return Number.isFinite(ms) ? ms : null;
 }
 

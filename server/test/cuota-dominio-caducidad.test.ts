@@ -12,8 +12,9 @@ vi.mock('../src/mailer', async (o) => ({ ...(await o<typeof import('../src/maile
 vi.mock('../src/registrador', async (o) => ({
   ...(await o<typeof import('../src/registrador')>()),
   desactivarRenovacionAutomatica: async () => 'desactivada',
+  renovacionAutomaticaEnRegistrador: async () => false,
   asegurarNameservers: async () => ({ estado: 'correctos' }),
-  vigenciaEnRegistrador: async (d: string) => ({ expiraMs: reg.expira.get(d) ?? null, renovable: true }),
+  vigenciaEnRegistrador: async (d: string) => ({ expiraMs: reg.expira.get(d) ?? null, renovable: true, estado: 'active', modo: 'manual', referencia: null }),
   caducidadEnRegistrador: async (d: string) => reg.expira.get(d) ?? null,
   renovarEnRegistrador: async (d: string, expiraMs: number) => {
     const nueva = new Date(expiraMs);

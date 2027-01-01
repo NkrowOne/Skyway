@@ -61,6 +61,8 @@ const masUnAno = (d: string) => `${Number(d.slice(0, 4)) + 1}${d.slice(4)}`;
 
 async function fetchDoble(input: string | URL | Request, init: RequestInit = {}): Promise<Response> {
   const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+  const update = /registrations\/([^/]+)\/update-status$/.exec(url.pathname);
+  if (url.host === 'api.cloudflare.com' && update) return new Response(JSON.stringify({success:false,errors:[{code:10000,message:`No workflow found for ${update[1]}`}]}),{status:404});
   const cf = url.host === 'api.cloudflare.com' && /\/registrar\/registrations\/([^/]+)$/.exec(url.pathname);
   if (cf) {
     if (registro.responde === 'red') throw new TypeError('fetch failed');
@@ -83,9 +85,9 @@ async function fetchDoble(input: string | URL | Request, init: RequestInit = {})
     registro.caducidad.set(p.domain, masUnAno(actual));
     registro.renovaciones.push(`${p.domain} ${iso(Date.now())}`);
     if (registro.responde === 'red_tras_renovar') throw new TypeError('fetch failed');
-    return ok({ domains: [{ name: p.domain, tsExpir: masUnAno(actual) }] });
+    return ok({ domains: [{ name: p.domain, tsExpir: masUnAno(actual), status: 'active' }] });
   }
-  if (orden === 'domain/getinfo' && p.infoType === 'status') return actual ? ok({ name: p.domain, tsExpir: actual, renewable: true, domainID: 77 }) : mal('No existe');
+  if (orden === 'domain/getinfo' && p.infoType === 'status') return actual ? ok({ name: p.domain, tsExpir: actual, renewable: true, status: 'active', renewalMode: 'manual', domainID: 77 }) : mal('No existe');
   return ok({ name: p.domain, nameservers: [] });
 }
 

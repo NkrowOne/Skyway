@@ -32,6 +32,7 @@
  * La contraseña solo viaja en el cuerpo de la petición: nunca en un mensaje.
  */
 
+import { domainToASCII } from 'node:url';
 import type { RegistroDs } from './cloudflare';
 
 export const DONDOMINIO_API = 'https://simple-api.dondominio.net';
@@ -217,10 +218,11 @@ export async function historialDd(cred: DdCredenciales, dominio: string): Promis
 export function caducidadDe(d: Record<string, any> | undefined | null): number | null {
   const t = d?.tsExpir;
   if (typeof t !== 'string') return null;
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(t.trim());
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[ T].*)?$/.exec(t.trim());
   if (!m) return null;
   const ms = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-  return Number.isFinite(ms) ? ms : null;
+  // Date.UTC normaliza fechas imposibles; no convertirlas en otra caducidad válida.
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === m[0].slice(0, 10) ? ms : null;
 }
 
 function aaaammdd(ms: number): string {
@@ -234,7 +236,17 @@ function aaaammdd(ms: number): string {
  * pagado.
  */
 export async function renovacionManualDd(cred: DdCredenciales, dominio: string): Promise<void> {
-  await llamar(cred, 'domain/update', { domain: dominio, updateType: 'renewalMode', renewalMode: 'manual' });
+  await ponerModoRenovacionDd(cred, dominio, 'manual');
+}
+
+/** §5.27.3 de la API. `letexpire` suprime también avisos del proveedor: solo con baja del dominio explícita. */
+export type DdModoRenovacion = 'autorenew' | 'manual' | 'letexpire';
+
+/** El ACK de `domain/update` no contiene renewalMode; confirmar la lectura antes de declararlo aplicado. */
+export async function ponerModoRenovacionDd(cred: DdCredenciales, dominio: string, modo: DdModoRenovacion): Promise<void> {
+  await llamar(cred, 'domain/update', { domain: dominio, updateType: 'renewalMode', renewalMode: modo });
+  const estado = await vigenciaDd(cred, dominio);
+  if (estado.modo !== modo) throw new DdError('Dondominio no ha confirmado el modo de renovación solicitado.', 'red');
 }
 
 /**
@@ -275,24 +287,60 @@ export async function caducidadDd(cred: DdCredenciales, dominio: string): Promis
 export interface DdVigencia {
   /** Caducidad actual, o null si no la da. */
   expiraMs: number | null;
-  /** `false` solo si Dondominio dice que aún no está en plazo de renovación. */
+  /** Solo true si el proveedor declara explícitamente que está en plazo. */
   renovable: boolean;
+  estado: string | null;
+  modo: DdModoRenovacion | null;
+  referencia: string | null;
 }
 
-/** Lo que hay que saber justo antes de renovar (`renewable`: «el dominio está en plazo de renovación»). */
+/** El proveedor devuelve nombres en formato UTF8 o IDNA; no aceptar una fila ajena ni una respuesta sin identidad. */
+function filaDeDominio(data: Record<string, any>, dominio: string): Record<string, any> | undefined {
+  const buscado = domainToASCII(dominio).toLowerCase();
+  if (!buscado) return undefined;
+  const filas = Array.isArray(data.domains) ? data.domains : [data];
+  const propias = filas.filter((f: unknown) => {
+    if (!f || typeof f !== 'object') return false;
+    const fila = f as Record<string, unknown>;
+    const nombre = typeof fila.name === 'string' ? fila.name : '';
+    return domainToASCII(nombre).toLowerCase() === buscado;
+  });
+  return propias.length === 1 ? propias[0] : undefined;
+}
+
+/** §5.13 getinfo(status), antes de decidir una orden de renovación o confirmar un cambio de modo. */
 export async function vigenciaDd(cred: DdCredenciales, dominio: string): Promise<DdVigencia> {
   const data = await llamar(cred, 'domain/getinfo', { domain: dominio, infoType: 'status' });
-  const fila = Array.isArray(data.domains) ? data.domains[0] : undefined;
-  return { expiraMs: caducidadDe(data) ?? caducidadDe(fila), renovable: (data.renewable ?? fila?.renewable) !== false };
+  const fila = filaDeDominio(data, dominio);
+  if (!fila) throw new DdError('Dondominio no ha confirmado la identidad del dominio.', 'red');
+  const modo = (['autorenew', 'manual', 'letexpire'] as const).find(m => m === fila.renewalMode) ?? null;
+  return {
+    expiraMs: caducidadDe(fila), renovable: fila.renewable === true,
+    estado: typeof fila.status === 'string' && fila.status ? fila.status : null,
+    modo, referencia: fila.domainID == null ? null : String(fila.domainID),
+  };
 }
 
-/**
- * Renueva un año. `expiraMs` es la caducidad que se cree vigente: Dondominio
- * rechaza la orden si no coincide, así que repetirla tras renovar no paga otro año.
- */
-export async function renovarDd(cred: DdCredenciales, dominio: string, expiraMs: number): Promise<{ expiraMs: number | null }> {
+export interface DdRenovacion {
+  /** Solo fecha posterior confirmada con estado activo. `renewed` significa renovación en proceso (§5.27.1). */
+  expiraMs: number | null;
+  estado: string | null;
+  costeCents: number | null;
+  moneda: string | null;
+}
+
+/** Renueva un año con la caducidad real que comprobó el llamante. Nunca inventa la fecha ni confirma un pedido todavía en curso. */
+export async function renovarDd(cred: DdCredenciales, dominio: string, expiraMs: number): Promise<DdRenovacion> {
+  if (!Number.isFinite(expiraMs) || !Number.isFinite(new Date(expiraMs).getTime())) throw new DdError('Falta la caducidad actual de Dondominio.', 'red');
   const data = await llamar(cred, 'domain/renew', { domain: dominio, curExpDate: aaaammdd(expiraMs), period: '1' });
-  return { expiraMs: caducidadDe(Array.isArray(data.domains) ? data.domains[0] : undefined) ?? caducidadDe(data) };
+  const fila = filaDeDominio(data, dominio);
+  if (!fila) throw new DdError('Dondominio no ha confirmado el resultado de la renovación del dominio.', 'red');
+  const estado = typeof fila.status === 'string' && fila.status ? fila.status : null;
+  const fecha = caducidadDe(fila);
+  const moneda = typeof data.billing?.currency === 'string' && data.billing.currency ? data.billing.currency.toUpperCase() : null;
+  const total = data.billing?.total;
+  const costeCents = moneda === 'EUR' && (typeof total === 'number' || (typeof total === 'string' && total.trim())) ? centimosEur(total, moneda) : null;
+  return { expiraMs: estado === 'active' && fecha !== null && fecha > expiraMs ? fecha : null, estado, costeCents, moneda };
 }
 
 /** ¿El dominio ya está en la cuenta de Dondominio? (para reconciliar una compra a medias). */

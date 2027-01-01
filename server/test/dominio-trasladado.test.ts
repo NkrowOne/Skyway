@@ -38,7 +38,7 @@ const DAY = 86_400_000;
 const CUENTA = '0123456789abcdef0123456789abcdef';
 
 const dd = {
-  dominios: new Map<string, { status: string; tsExpir: string }>(),
+  dominios: new Map<string, { status: string; tsExpir: string; renewalMode?: string }>(),
   ordenes: [] as { orden: string; params: Record<string, string> }[],
   red: false,
 };
@@ -56,15 +56,18 @@ async function fetchDoble(input: string | URL | Request, init: RequestInit = {})
     dd.ordenes.push({ orden, params });
     const d = dd.dominios.get(params.domain);
     if (!d) return responder({ success: false, errorCode: 2001, errorCodeMsg: 'Domain not found' });
+    if (orden === 'domain/update') d.renewalMode = params.renewalMode;
     if (orden === 'domain/renew') d.tsExpir = `${Number(d.tsExpir.slice(0, 4)) + 1}${d.tsExpir.slice(4)}`;
-    const fila = { name: params.domain, status: d.status, tsExpir: d.tsExpir, domainID: 77, renewable: true };
+    const fila = { name: params.domain, status: d.status, tsExpir: d.tsExpir, domainID: 77, renewable: true, renewalMode: d.renewalMode ?? 'autorenew' };
     return responder({ success: true, errorCode: 0, responseData: orden === 'domain/renew' ? { domains: [fila] } : fila });
   }
+  const update = /registrations\/([^/]+)\/update-status$/.exec(url.pathname);
+  if (url.host === 'api.cloudflare.com' && update) return responder({success:false,errors:[{code:10000,message:`No workflow found for ${update[1]}`}]},404);
   const m = /\/registrar\/registrations\/([^/]+)$/.exec(url.pathname);
   if (url.host === 'api.cloudflare.com' && m) {
     cfMetodos.push(init.method ?? 'GET');
     const d = cf.get(m[1]);
-    if (d && init.method === 'PATCH') d.auto_renew = JSON.parse(String(init.body)).auto_renew;
+    if (d && init.method === 'PATCH') { d.auto_renew = JSON.parse(String(init.body)).auto_renew; return responder({ success:true, result:{state:'succeeded',completed:true} }); }
     return d ? responder({ success: true, result: { domain_name: m[1], ...d } }) : responder({ success: false, errors: [{ message: 'not found' }] }, 404);
   }
   throw new Error(`Petición inesperada: ${url.href}`);
