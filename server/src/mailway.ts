@@ -234,6 +234,8 @@ export interface MailwayPlan {
   maxAliases?: number;
   mailboxQuotaMb: number;
   apiDailyLimit?: number;
+  /** Destinatarios al día de cada buzón autenticado; el motor suma además el cupo de API. */
+  smtpDailyLimit?: number;
   notes?: string;
 }
 
