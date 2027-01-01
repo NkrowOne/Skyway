@@ -52,7 +52,7 @@ import { estadoIaInterna } from './iainterna';
 import { createApiKey, revokeApiKey, revokeAppPassword } from './mailway';
 import { cifrarSecreto, descifrarSecreto } from './registrador';
 import { anotarFotografias } from './declaracioncambio';
-import { datosDelInforme, ParteInforme, partesDelInforme } from './informesabuso';
+import { datosDelInforme, deProveedorDeInformes, ParteInforme, partesDelInforme } from './informesabuso';
 import { getRequest, solicitudDelCorreo } from './requests';
 import { algunaConSoportePrioritario, MARCA_PRIORITARIO } from './soporteprioritario';
 import { reservaDeTexto } from './respuestasia';
@@ -1033,8 +1033,9 @@ function vaAAutomaticas(uso: UsoBuzon, c: Correo, slug: string | null, solicitud
   return c.lista || (uso === 'captacion' && !slug && !NOS_NOMBRA.test(enLlano(c)));
 }
 
-/** Ni un informe ni el original que copia pasan de aquí: solo interesan sus cabeceras. */
-const MAX_INFORME = 5 * 1024 * 1024;
+/** De cada parte de un informe se lee solo el principio: ahí están las cabeceras, que es lo único que interesa. */
+const MAX_INFORME = 64 * 1024;
+const INTENTOS_INFORME = 3;
 
 const yaApuntado = (uso: UsoBuzon, id: string): boolean => !!negocioGet('SELECT 1 AS n FROM captacion_respuestas WHERE uso = ? AND jmap_id = ?', uso, id);
 
@@ -1044,22 +1045,42 @@ function escrito(slug: string): boolean {
   return !!o && (o.presentada_at !== null || !!negocioGet('SELECT 1 AS n FROM envio_comercial_permisos WHERE slug = ?', slug));
 }
 
+/** Tras los intentos se sigue sin esa parte: un correo que no se descarga no puede dejar el buzón sin leer. */
+async function principioDeParte(uso: UsoBuzon, blobId: string): Promise<string> {
+  for (let intento = 1; ; intento++) {
+    try {
+      return (await descargarAdjunto(uso, blobId, MAX_INFORME, true))?.toString('utf8') ?? '';
+    } catch (err) {
+      if (intento < INTENTOS_INFORME) continue;
+      console.warn(`[captación] no se ha podido descargar un informe de abuso (${uso}): ${err instanceof Error ? err.message : String(err)}`);
+      return '';
+    }
+  }
+}
+
+/** Con cualquiera de sus correos en una cuenta, o con la propuesta aceptada. */
+function negocioCliente(slug: string): boolean {
+  const o = getCaptacionOportunidad(slug);
+  return !!o && (o.estado === 'aceptada' || contactoDe(o).correos.some((d) => cuentasDe(d) !== null));
+}
+
 /**
- * Alguien ha marcado un correo como no deseado: se detiene el envío y, si el informe permite saber de qué
- * negocio es, queda de baja. Devuelve el negocio. Si la descarga falla, lanza: la pasada siguiente lo repite.
+ * Alguien ha marcado un correo como no deseado: se detiene el envío. Devuelve el negocio que nombra el informe.
+ * Solo queda de baja si lo envía un proveedor comprobado y no es cliente: cualquiera puede escribir un informe
+ * con el nombre de otro, así que en los demás casos decide una persona.
  */
 async function atenderInforme(uso: UsoBuzon, c: Correo, partes: ParteInforme[]): Promise<string | null> {
   // La parada, antes de descargar nada.
   vigilarCorreo(uso, c, false);
   const textos: string[] = [];
-  for (const p of partes) textos.push((await descargarAdjunto(uso, p.blobId, MAX_INFORME))?.toString('utf8') ?? '');
+  for (const p of partes) textos.push(await principioDeParte(uso, p.blobId));
   const { referencia, correos } = datosDelInforme(textos);
   // «…-2» puede ser el segundo intento o el final del nombre del negocio: primero, tal cual.
   const slug =
     (referencia ? [referencia, referencia.replace(/-\d+$/, '')].find(escrito) : undefined) ??
     correos.map(oportunidadDe).find((s): s is string => s !== null && escrito(s)) ??
     null;
-  if (!slug) return null;
+  if (!slug || !c.dominioComprobado || !deProveedorDeInformes(c.de) || negocioCliente(slug)) return slug;
   registrarBajaDe(slug, null);
   auditSystem('captacion_baja', 'queja al proveedor de correo (informe de abuso)', { type: 'captacion_baja', id: slug });
   return slug;
@@ -1199,8 +1220,8 @@ export function recuperarDeSpam(f: FilaRespuesta, c: Correo | null): boolean {
 }
 
 /**
- * Un informe de abuso se atiende antes de apuntar el correo: si falla, la pasada siguiente lo repite. Con el
- * remitente falso no da de baja a nadie en nombre de otro.
+ * Un informe de abuso se atiende antes de apuntar el correo: si el proceso se corta, la pasada siguiente lo
+ * repite. Con el remitente falso no nombra a nadie.
  */
 async function atenderYTratar(uso: UsoBuzon, c: Correo, leidosEnCaptacion: ReadonlyMap<string, string>): Promise<void> {
   const delInforme = c.informe && !c.remitenteFalso && !yaApuntado(uso, c.id) ? await atenderInforme(uso, c, c.informe) : null;
@@ -1537,10 +1558,10 @@ export async function correosDe(uso: UsoBuzon, filas: readonly FilaRespuesta[]):
 }
 
 /** Un archivo de un correo de ese buzón; null si pasa de `max` bytes. */
-export async function descargarAdjunto(uso: UsoBuzon, blobId: string, max: number): Promise<Buffer | null> {
+export async function descargarAdjunto(uso: UsoBuzon, blobId: string, max: number, recortar = false): Promise<Buffer | null> {
   const a = ajuste(uso);
   if (!a) throw new Error('El buzón ya no está conectado.');
-  return descargarJmap(credencialesDe(a), blobId, max);
+  return descargarJmap(credencialesDe(a), blobId, max, recortar);
 }
 
 /** Quién escribe cada una de esas filas, leído ahora del buzón y sin pedir el mensaje. La que falta ya no está en él. */

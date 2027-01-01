@@ -4178,10 +4178,14 @@ esa copia nace atendida (`esCopiaDeCaptacion`), porque ya se trata en captación
 - Un informe de abuso (ARF, RFC 5965) lo envía el proveedor cuando alguien marca un
   correo como no deseado (Microsoft: JMRP, a `abuse@`). Se atiende venga a la bandeja de
   entrada o a la carpeta de no deseados. Detiene el envío y queda pendiente, y no cuenta
-  como suplantación. Si el servidor dice que el remitente es falso, no da de baja a
-  nadie. Si nombra a un negocio al que se ha escrito (`X-Envio-Ref`, que pone el servidor de envío y
-  Microsoft conserva, o la dirección cuando el proveedor la da), ese negocio queda de
-  baja (`informesabuso.ts`).
+  como suplantación. Si nombra a un negocio al que se ha escrito (`X-Envio-Ref`, que pone el
+  servidor de envío y Microsoft conserva, o la dirección cuando el proveedor la da), el correo
+  queda unido a ese negocio. La baja es automática solo si lo envía `staff@hotmail.com`
+  (Microsoft) o `feedback@arf.mail.yahoo.com` (Yahoo), nuestro servidor lo ha comprobado
+  (DMARC) y el negocio no es cliente: cualquiera puede escribir un informe con el nombre de
+  otro, así que en los demás casos decide una persona. La IA no lee estos informes. De cada
+  uno se leen tres partes como mucho y los primeros 64 KB de cada una; si una no se descarga
+  al tercer intento, el correo queda pendiente y se sigue con los demás (`informesabuso.ts`).
 - Si un buzón lleva más de una hora sin poder leerse, se abre la alerta
   `captacion_buzon_sin_leer`, que se cierra con la primera lectura correcta.
 - Cada respuesta se une a su oportunidad por el correo del negocio o, si

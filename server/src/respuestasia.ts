@@ -247,7 +247,8 @@ function apuntar(id: string, c: { estado: 'hecha' | 'a_mano' | 'error'; motivo?:
 }
 
 async function leerConIa(f: FilaRespuesta, c: Correo): Promise<void> {
-  const motivo = motivoAMano(c, contextoDe(f, c));
+  // Un informe de abuso lo mira una persona: la IA podría leerlo como la baja del negocio que nombra.
+  const motivo = motivoAMano(c, contextoDe(f, c)) ?? (c.informe ? 'ia' : null);
   if (motivo) return apuntar(f.id, { estado: 'a_mano', motivo });
   // Cortarlo podría cambiar lo que dice: uno tan largo lo lee una persona.
   if (c.texto.length > MAX_TEXTO_IA) return apuntar(f.id, { estado: 'a_mano', motivo: 'ia' });

@@ -13,6 +13,16 @@ export interface ParteInforme {
 /** Lo que hay que leer de un informe para saber de quién habla. */
 const PARTES = /^(message\/(feedback-report|rfc822)|text\/rfc822-headers)$/i;
 
+/** Un informe de verdad lleva dos: así un correo con miles no se descarga entero. */
+const MAX_PARTES = 3;
+
+/**
+ * Los únicos remitentes cuyo informe da de baja sin una persona. La dirección entera: en hotmail.com
+ * cualquiera puede abrir una cuenta, y DMARC la daría por buena.
+ */
+const PROVEEDORES_DE_INFORMES: ReadonlySet<string> = new Set(['staff@hotmail.com', 'feedback@arf.mail.yahoo.com']);
+export const deProveedorDeInformes = (de: string): boolean => PROVEEDORES_DE_INFORMES.has(de);
+
 /** Las partes de un informe de abuso, o null si el mensaje no lo es. */
 export function partesDelInforme(e: any): ParteInforme[] | null {
   const partes: any[] = Array.isArray(e.attachments) ? e.attachments : [];
@@ -22,6 +32,7 @@ export function partesDelInforme(e: any): ParteInforme[] | null {
   if (!esInforme) return null;
   return partes
     .filter((p) => typeof p?.blobId === 'string' && PARTES.test(p?.type ?? ''))
+    .slice(0, MAX_PARTES)
     .map((p) => ({ blobId: p.blobId as string, tipo: String(p.type).toLowerCase() }));
 }
 
