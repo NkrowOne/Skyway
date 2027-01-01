@@ -247,6 +247,75 @@ Notas del resumen (`overview`):
 - `mail`: `{ enabled }`, si la cuenta tiene correo en Mailway.
 - `pendingJobs`: servicios aceptados que todavía se están activando.
 
+### Identidad del dominio y su cuota (preparación de la no renovación individual)
+
+Para los dominios nuevos, el alta acreditada conserva el identificador de la cuota
+de la línea anual única del presupuesto aceptado (principal o extra). El traslado
+incorporado conserva la cuota que crea en su misma transacción. Los vínculos
+se guardan en `registros_dominio.cuota_id`; la procedencia de una cuota nueva de
+presupuesto está en `origen_cuotas_dominio`. No se reconstruyen los vínculos
+históricos ni se cambian importes o facturas. Se comprueba pertenencia, periodo
+anual, cantidad unitaria, terminación e identidad vigente. Si hay varias líneas,
+una cuota sin origen comprobado o una asociación incompatible, no se asigna
+automáticamente. Un vínculo explícito no se desplaza aunque cambie el orden de
+las cuotas; se excluye del emparejamiento histórico aun si su dominio se ha ido.
+
+La consulta interna `cuotaVinculadaAlDominio(cuenta, registroId)` distingue
+vínculo persistente de la deducción por orden, que se conserva para el
+funcionamiento anterior. **No habilita todavía la no renovación individual
+en el Área.** Las reglas existentes de `cuotavigente.ts` consideran una no
+renovación no referida a una cuota como solicitud general de baja; reutilizarlas
+sin alcance específico podría retener cobros de otros servicios. Antes de
+habilitarla, integrar la conciliación registral y una intención con cuenta,
+registro, cuota y caducidad verificadas, controles de factura/orden pendiente,
+aprobación del operador y revisión de DNS, correo y web (sin borrarlos).
+No afectar otros dominios, mantener el periodo pagado y verificar el estado
+del registrador antes de confirmar. No utilizar el emparejamiento histórico para
+una operación individual; requiere revisión previa con prueba de identidad.
+
+### Intención de no renovación individual (segunda fase, aún deshabilitada)
+
+La vista interna `vistaNoRenovacionDominio(cuenta, registroId)` devuelve
+dominio, caducidad registrada, anualidad asociada, cuota e indicación de factura.
+La huella incluye identidad y referencia del registrador, estado de factura y
+señales de cobro/transferencia en curso, sin exponer referentes internos del
+proveedor. Es una lectura local, no una confirmación reciente del registrador.
+No se prepara una vista automática si falta el vínculo, la fecha, la referencia
+DonDominio, la cuota individual de pago o si la cuota no está activa. Los
+casos históricos o incluidos en un plan pasan a revisión manual.
+
+La futura ruta separada de confirmación entregará al creador de solicitudes la
+huella exacta vista por el propietario; por ahora **ninguna ruta HTTP la
+entrega**. `/api/portal/requests` rechaza la no renovación de dominio aunque
+se añada una huella en su petición. El registro interno comprueba identidad,
+vista, duplicado del periodo y escritura atómica; el mismo identificador y
+huella recupera su referencia anterior sin repetir efectos. La petición no
+cancela el contrato ni el registro, no cambia el DNS, el correo, la web ni los
+importes; no ejecuta ninguna orden registral.
+
+Se guarda la intención v2 en la misma solicitud, con cuota, anualidad y
+caducidad acreditadas. `dadaDeBaja` retiene solo esa anualidad, y la creación de
+un borrador de renovación no añade esa nueva línea. Las cuotas ajenas y el año
+previamente aceptado al trasladar el dominio se conservan. Si la factura ya
+existe, no se modifica, divide, anula ni devuelve: el cobro automático agrupado
+debe pasar a revisión humana si contiene una línea retenida. Cerrar o archivar
+la solicitud no revoca la intención, y no se permite su borrado ordinario sin
+resolverla. Una fecha o un estado de pago cambiado obliga a actualizar la vista
+administrativa; tampoco una salida posterior del dominio libera el cargo
+original ni extiende esa intención a anualidades posteriores.
+
+**Bloqueo de publicación de la función:** falta el productor de una confirmación
+explícita con vigencia, panel/Área que la presenten, conciliación de facturas
+emitidas y pagos en vuelo, revisión manual de los casos sin identificación y
+ejecutor registral con autorización del operador, registro de estado,
+revalidación de proveedor y recuperación (incluidas las órdenes inciertas y la
+retirada/revocación de la intención). La retención del borrador es un mecanismo
+preparatorio, no debe exponerse sin estas piezas. No se suprimen avisos del
+titular, no se modifican los métodos de pago ni se afirma que se ha desactivado
+la renovación hasta la confirmación del proveedor. Revalidar la combinación
+con los cambios de renovación y facturación. En una reversión no eliminar los
+registros de intención: revisar y proteger sus cargos antes de retroceder.
+
 ### Gestión por el cliente
 
 La web puede dejar que el propietario gestione cinco áreas. Cada una tiene su
@@ -1237,3 +1306,46 @@ conexiones, de memoria y de temporales por web, y corte de quien no se identific
 La administración ve y corta todos los accesos en «Sitios web» (`GET /api/sitios/accesos`,
 `DELETE /api/sitios/accesos/:id?tipo=`, también en `RUTAS_GESTION`) y crea la clave del equipo, que caduca a los 30 días,
 en la pestaña de la web (solo con la sesión del navegador).
+
+### No renovación individual de dominio: revisión interna (fase 3, no habilitada)
+
+Sobre el vínculo de cuota (#645) y la intención original (#647). La vista de
+intención incorpora las facturas exactas de la anualidad, las que nombran al
+dominio en la ventana de renovación, sus rectificativas y evidencias de cobro.
+También las órdenes de la misma caducidad aunque haya cambiado su fecha unos
+días. La huella nunca se construye a partir del documento más reciente
+solamente. Una factura ilegible o un vínculo incompleto conduce a revisión.
+
+`revisionintenciondominio.ts` prepara una vista interna para la persona
+administradora (id y epoch de sesión), no una orden de baja. Conservadoramente,
+cualquier documento relacionado, incluso anulado o emitido sin pagar, exige
+revisión contable; no se divide, rectifica, cobra ni devuelve nada. Si la
+solicitud es válida, tiene vínculo inequívoco, conserva la caducidad/anualidad
+y no hay operación ambigua, el lector de registrador (inyectado, **aún no
+conectado**) tiene que acreditar recurso exacto, estado activo, referencia,
+fecha, modo y ausencia de órdenes pendientes en la cuenta configurada.
+Una consulta fallida o no concluyente no equivale a dominio libre ni a baja.
+Si modo automático y faltan 30 días o menos, se revisa manualmente. El modo
+`letexpire` de DonDominio no equivale a manual.
+
+La vista dura dos minutos y la conformidad explícita vuelve a consultar el
+proveedor y la base local. Cambio de modo, caducidad, cuenta, factura,
+solicitud, sesión o estado invalida la confirmación. La única escritura es
+la constancia de revisión de la solicitud (actor, epoch, fecha y huellas;
+sin secretos); no altera su estado ni afirma que se ha aplicado. Un replay
+exacto devuelve el mismo recibo. La retención del periodo original continúa.
+La sesión real deberá comprobarse con `requireAdmin` + `requirePersona`;
+no aceptar las respuestas del proveedor desde el navegador.
+No usar la conformidad almacenada como autorización perpetua de ejecución.
+
+**Pendiente para habilitar**: lector real de #643 ampliado (Cloudflare GET
+registro + estado de operación, DonDominio getinfo con identidad y modo
+inequívocos; si no acredita órdenes, revisión manual); reconciliar pagos,
+facturas agrupadas, derechos pagados y traslados antes de actuar; mecanismo
+durable de orden/reserva coordinado con el planificador y revalidación
+inmediatamente antes de cualquier efecto, confirmación y reconciliación
+posterior por GET, revocación explícita de intención y UI. No borrar DNS ni
+servicios, no cambiar contratos, no modificar facturas ni devolver/cobrar
+automáticamente. Ninguna ruta utiliza estas funciones todavía; no fusionar
+ni habilitar esta fase por separado. El proveedor puede cambiar después de
+una lectura: la vista y su recibo no son prueba de una renovación cancelada.

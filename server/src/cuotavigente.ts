@@ -9,6 +9,7 @@
  */
 import { negocioAll, negocioGet, negocioRun } from './db';
 import { mismaAnualidad } from './cuotaanual';
+import { intencionDominioPrevia } from './intenciondominio';
 import { safeParse } from './util';
 
 const DAY = 86_400_000;
@@ -74,6 +75,7 @@ export function dadaDeBaja(subId: string, venceMs: number): boolean {
     subId,
   );
   if (!sub) return true;
+  if (sub.es_dominio && intencionDominioPrevia(sub.workspace_id, subId, venceMs)) return true;
   const pedidas = negocioAll<{ accion: string; tipo: string; objetivo: string | null }>(
     `SELECT ${ACCION_PEDIDA} AS accion, json_extract(meta, '$.objetivoTipo') AS tipo, json_extract(meta, '$.objetivoId') AS objetivo
        FROM requests
@@ -83,8 +85,10 @@ export function dadaDeBaja(subId: string, venceMs: number): boolean {
   );
   return pedidas.some((r) => {
     if (r.accion === 'finalizar') return true;
-    // Qué cuota paga cada dominio no se guarda (`dominiosPorCuota`): se retienen todos los de la cuenta.
+    // No todos los dominios tienen un vínculo acreditado; por ahora, se retienen todas las cuotas de dominio de la cuenta.
     if (r.accion === 'trasladar') return !!sub.es_dominio;
+    // La no renovación de dominio solo vale para la intención individual acreditada arriba.
+    if (r.tipo === 'dominio') return false;
     // El plan, el correo y la IA no dicen qué cuotas llevan dentro.
     return r.tipo !== 'cuota' || r.objetivo === subId;
   });
@@ -97,7 +101,7 @@ export function bajaDeCuentaPedida(workspaceId: string, ahora: number): boolean 
       UNION ALL
      SELECT 1 FROM requests WHERE workspace_id = ? AND source = 'portal' AND created_at >= ?
         AND (${ACCION_PEDIDA} = 'finalizar'
-          OR (json_extract(meta, '$.gestionPortal') = 'no_renovar' AND COALESCE(json_extract(meta, '$.objetivoTipo'), '') <> 'cuota'))
+          OR (json_extract(meta, '$.gestionPortal') = 'no_renovar' AND COALESCE(json_extract(meta, '$.objetivoTipo'), '') NOT IN ('cuota','dominio')))
       LIMIT 1`,
     workspaceId,
     workspaceId,

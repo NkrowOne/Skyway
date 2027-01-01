@@ -113,10 +113,11 @@ import {
   workspaceExternalRef,
 } from './mailway';
 import { workspaceClientName } from './mailwaycuentas';
+import { vincularCuotaDominioAlta } from './cuotadominio';
 import { finDeContrato } from './legal';
 import { Opcion, candidatosDominio, elegirOpciones, normalizarDominio } from './nombresdominio';
 import { ExtensionDominio, parseProvision, periodoDominio, preciosDominio, productoDominio } from './provision';
-import { QuoteRow, createQuote, enviarPresupuestoPendiente, getQuote, getQuoteSettings, quotePublicUrl, registrarEnvio } from './quotes';
+import { QuoteRow, acceptedContent, createQuote, enviarPresupuestoPendiente, getQuote, getQuoteSettings, quotePublicUrl, registrarEnvio } from './quotes';
 import {
   DatoTitular,
   MOTIVO_SIN_DOMICILIO,
@@ -1279,6 +1280,23 @@ async function pasoRegistrando(a: AltaRow): Promise<void> {
   } catch (err) {
     if (err instanceof RegistradorError && (err.code === 'no_disponible' || err.code === 'precio') && !otroDominioDelAlta(a)) return perderNombre(a, err.code === 'precio' ? 'precio' : 'ocupado');
     throw err;
+  }
+  // Tras el registro confirmado, liga la cuota de una única línea anual de
+  // dominio de los presupuestos aceptados de esta alta (incluido el extra).
+  // Si faltan datos o hay dos líneas, el alta sigue: la baja individual queda
+  // pendiente de revisión y nadie asigna una cuota histórica por aproximación.
+  const vigente = getAlta(a.id);
+  if (vigente && vigente.estado !== 'cancelada' && vigente.dominio === a.dominio
+      && vigente.workspace_id === a.workspace_id && vigente.quote_id === a.quote_id && vigente.extra_quote_id === a.extra_quote_id) {
+    const presupuestos = [...new Set([a.quote_id, a.extra_quote_id].filter((id): id is string => !!id))].map(getQuote);
+    if (presupuestos.every((q) => q?.status === 'accepted' && q.workspace_id === a.workspace_id)) {
+      const lineas = presupuestos.flatMap((q) => q ? acceptedContent(q).lines
+        .filter((l) => l.period === 'yearly' && l.provision?.kind === 'domain')
+        .map((l) => ({ q: q.id, l })) : []);
+      if (lineas.length === 1 && lineas[0].l.qty === 1) {
+        vincularCuotaDominioAlta(a.workspace_id, a.id, a.dominio, lineas[0].q, lineas[0].l.id);
+      }
+    }
   }
   actualizar(a.id, { registrador: compra.registrador, estado: 'publicando', siguiente_at: Date.now() });
   retirarDeOtrasCuentas(a.dominio, a.workspace_id);
