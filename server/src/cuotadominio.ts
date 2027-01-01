@@ -15,6 +15,7 @@
 import { getBillingProfile } from './company';
 import { aniversario, mismaAnualidad, primeraRenovacion } from './cuotaanual';
 import { createInvoice, getPlan, getWorkspace, negocioAll, negocioGet, transaction } from './db';
+import { intencionDominioPrevia } from './intenciondominio';
 import { parseProvision } from './provision';
 import { anotarPrecioFacturado, precioDeHoy, precioDeRenovacion } from './cuotavigente';
 import { LineDraft, applyAccountDiscount, avisarSubidaRetenida, computeTotals, legalMention } from './routes/billing';
@@ -326,6 +327,9 @@ export function borradorRenovacionDominio(ws: WorkspaceRow, cuotas: CuotaDominio
     const caduca = d?.expira_at && d.expira_at > nowMs ? d.expira_at : null;
     const vence = caduca ? anualidadDeCaducidad(c, d!.dominio, caduca) : proximaRenovacionDominio(c, nowMs);
     if (vence === null || terminaAntesDeCaducar(ws.id, caduca ?? vence)) continue;
+    // Retiene solo la nueva factura de esa anualidad. No toca una ya emitida
+    // ni el año del traslado previamente aceptado (rama anterior).
+    if (intencionDominioPrevia(ws.id, c.id, vence)) continue;
     // Manda lo primero que llegue: el aniversario o la caducidad que da el registrador.
     const limite = caduca ? Math.min(vence, caduca) : vence;
     if (nowMs < limite - FACTURA_DOMINIO_DIAS * DAY || yaTuvoFactura(facturas, c.id, vence)) continue;

@@ -273,6 +273,49 @@ No afectar otros dominios, mantener el periodo pagado y verificar el estado
 del registrador antes de confirmar. No utilizar el emparejamiento histórico para
 una operación individual; requiere revisión previa con prueba de identidad.
 
+### Intención de no renovación individual (segunda fase, aún deshabilitada)
+
+La vista interna `vistaNoRenovacionDominio(cuenta, registroId)` devuelve
+dominio, caducidad registrada, anualidad asociada, cuota e indicación de factura.
+La huella incluye identidad y referencia del registrador, estado de factura y
+señales de cobro/transferencia en curso, sin exponer referentes internos del
+proveedor. Es una lectura local, no una confirmación reciente del registrador.
+No se prepara una vista automática si falta el vínculo, la fecha, la referencia
+DonDominio, la cuota individual de pago o si la cuota no está activa. Los
+casos históricos o incluidos en un plan pasan a revisión manual.
+
+La futura ruta separada de confirmación entregará al creador de solicitudes la
+huella exacta vista por el propietario; por ahora **ninguna ruta HTTP la
+entrega**. `/api/portal/requests` rechaza la no renovación de dominio aunque
+se añada una huella en su petición. El registro interno comprueba identidad,
+vista, duplicado del periodo y escritura atómica; el mismo identificador y
+huella recupera su referencia anterior sin repetir efectos. La petición no
+cancela el contrato ni el registro, no cambia el DNS, el correo, la web ni los
+importes; no ejecuta ninguna orden registral.
+
+Se guarda la intención v2 en la misma solicitud, con cuota, anualidad y
+caducidad acreditadas. `dadaDeBaja` retiene solo esa anualidad, y la creación de
+un borrador de renovación no añade esa nueva línea. Las cuotas ajenas y el año
+previamente aceptado al trasladar el dominio se conservan. Si la factura ya
+existe, no se modifica, divide, anula ni devuelve: el cobro automático agrupado
+debe pasar a revisión humana si contiene una línea retenida. Cerrar o archivar
+la solicitud no revoca la intención, y no se permite su borrado ordinario sin
+resolverla. Una fecha o un estado de pago cambiado obliga a actualizar la vista
+administrativa; tampoco una salida posterior del dominio libera el cargo
+original ni extiende esa intención a anualidades posteriores.
+
+**Bloqueo de publicación de la función:** falta el productor de una confirmación
+explícita con vigencia, panel/Área que la presenten, conciliación de facturas
+emitidas y pagos en vuelo, revisión manual de los casos sin identificación y
+ejecutor registral con autorización del operador, registro de estado,
+revalidación de proveedor y recuperación (incluidas las órdenes inciertas y la
+retirada/revocación de la intención). La retención del borrador es un mecanismo
+preparatorio, no debe exponerse sin estas piezas. No se suprimen avisos del
+titular, no se modifican los métodos de pago ni se afirma que se ha desactivado
+la renovación hasta la confirmación del proveedor. Revalidar la combinación
+con los cambios de renovación y facturación. En una reversión no eliminar los
+registros de intención: revisar y proteger sus cargos antes de retroceder.
+
 ### Gestión por el cliente
 
 La web puede dejar que el propietario gestione cinco áreas. Cada una tiene su
