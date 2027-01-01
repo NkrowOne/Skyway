@@ -354,7 +354,7 @@ function Lanzador({ opciones, currencyPerfil, iva, workspaceParam }: { opciones:
                   group
                   hint={
                     e.condiciones.recurringStart === 'on_payment'
-                      ? `${inicioServicios('on_payment').texto} Con «Activar ya» empiezan en el momento.`
+                      ? `${inicioServicios('on_payment').texto} Con «Activar ahora», las cuotas y los servicios comienzan en ese momento.`
                       : inicioServicios(e.condiciones.recurringStart).texto
                   }
                 >
@@ -412,7 +412,7 @@ function Lanzador({ opciones, currencyPerfil, iva, workspaceParam }: { opciones:
         open={confirmando}
         onClose={() => !lanzar.isPending && setConfirmando(false)}
         onConfirm={activarYa}
-        title="Activar ya"
+        title="Activar ahora"
         message={`Se crea el presupuesto y se da por aceptado en nombre del cliente${e.modo === 'nuevo' ? '; se crea su cuenta con el correo indicado' : ''}. Se emite la factura del pago al aceptar${
           e.condiciones.recurringStart === 'manual'
             ? '; las cuotas y los servicios esperan a que los inicies desde la ficha'
@@ -420,7 +420,7 @@ function Lanzador({ opciones, currencyPerfil, iva, workspaceParam }: { opciones:
               ? ', empiezan las cuotas y se activan los servicios ahora, sin esperar al cobro'
               : ', empiezan las cuotas y se activan los servicios'
         }. No se envía el presupuesto por correo.`}
-        confirmLabel="Activar ya"
+        confirmLabel="Activar ahora"
         confirmVariant="primary"
         loading={lanzar.isPending}
       >

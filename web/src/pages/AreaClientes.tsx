@@ -318,12 +318,12 @@ function AjustesPortal({ q }: { q: UseQueryResult<PortalSettings> }) {
           <Field
             label="Dirección pública"
             error={urlValida ? null : 'Indica una dirección completa, con https://'}
-            hint="Sin ella, el Área de clientes no está conectada."
+            hint="Sin esta dirección, el Área de clientes no está conectada."
           >
             <input className="input font-mono" type="url" autoCapitalize="none" value={d.publicUrl} onChange={(e) => set({ publicUrl: e.target.value })} aria-invalid={!urlValida} placeholder="https://www.nubimio.com" />
           </Field>
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Nombre de la marca" hint="Vacío = el nombre comercial del perfil fiscal.">
+            <Field label="Nombre de la marca" hint="Nombre comercial del perfil fiscal si el campo está vacío.">
               <input className="input" value={d.brandName} onChange={(e) => set({ brandName: e.target.value })} />
             </Field>
             <Field label="Correo electrónico de soporte" hint="Recibe las respuestas de los clientes.">
@@ -340,7 +340,7 @@ function AjustesPortal({ q }: { q: UseQueryResult<PortalSettings> }) {
             hint={
               d.skywayUrlFromEnv
                 ? 'La determina el dominio del servidor.'
-                : 'Sin ella no se ofrece el acceso directo.'
+                : 'Sin esta dirección, el acceso directo no está disponible.'
             }
           >
             <input
@@ -406,7 +406,7 @@ function Autoservicio({ q }: { q: UseQueryResult<PortalSettings> }) {
     <section id="autoservicio" className="card scroll-mt-20">
       <div className="border-b border-line px-4 py-3">
         <h2 className="text-base font-semibold">Gestiones disponibles para el cliente</h2>
-        <p className="mt-0.5 text-xs text-subtle">Con una gestión desactivada, el cliente solo puede consultar.</p>
+        <p className="mt-0.5 text-xs text-subtle">Si desactivas una gestión, el cliente conserva el acceso de consulta.</p>
       </div>
       {q.isError ? (
         <ErrorState compact title="No se han podido cargar los ajustes" error={q.error} onRetry={() => q.refetch()} retrying={q.isFetching} />
@@ -462,7 +462,7 @@ function TrasladoDeUnDominio({ autorizados }: { autorizados: NonNullable<PortalS
     <div className="flex flex-col gap-2 px-4 py-3">
       <span className="min-w-0">
         <span className="block text-sm">Traslado automático de un solo dominio</span>
-        <span className="block text-xs text-subtle">Autorización de un solo uso para una cuenta. Un .es sale de la lista al solicitarse su traslado; un .com, al terminar.</span>
+        <span className="block text-xs text-subtle">Autorización de un solo uso para una cuenta. Un .es deja de figurar en la lista al solicitar el traslado; un .com, al completarlo.</span>
       </span>
       {autorizados.map((t) => (
         <div key={t.dominio} className="flex items-center justify-between gap-3">
@@ -470,8 +470,8 @@ function TrasladoDeUnDominio({ autorizados }: { autorizados: NonNullable<PortalS
             <span className="block truncate text-sm" translate="no">{t.dominio}</span>
             <span className="block truncate text-xs text-subtle">{t.nombre}</span>
           </span>
-          <Button variant="ghost" size="sm" disabled={quitar.isPending} onClick={() => quitar.mutate(t.dominio)} aria-label={`Quitar ${t.dominio}`}>
-            Quitar
+          <Button variant="ghost" size="sm" disabled={quitar.isPending} onClick={() => quitar.mutate(t.dominio)} aria-label={`Retirar autorización de ${t.dominio}`}>
+            Retirar
           </Button>
         </div>
       ))}
@@ -575,7 +575,7 @@ function Claves({ q }: { q: UseQueryResult<{ keys: PortalKey[] }> }) {
     mutationFn: (id: string) => api.del(`/portal-admin/keys/${id}`),
     onSuccess: () => {
       setRevocando(null);
-      toast('La clave se ha revocado y ya no funciona', 'ok');
+      toast('La clave se ha revocado y ya no es válida', 'ok');
       queryClient.invalidateQueries({ queryKey: ['portal-keys'] });
     },
     onError: (err: Error) => toast(err.message, 'err'),
@@ -716,7 +716,7 @@ function PanelNubimio({ q }: { q: UseQueryResult<{ keys: PortalKey[] }> }) {
     mutationFn: (id: string) => api.del(`/gestion-admin/keys/${id}`),
     onSuccess: () => {
       setRevocando(null);
-      toast('La clave se ha revocado y ya no funciona', 'ok');
+      toast('La clave se ha revocado y ya no es válida', 'ok');
       refrescar();
     },
     onError: (err: Error) => toast(err.message, 'err'),
@@ -881,7 +881,7 @@ function ClavesCaptacion() {
     mutationFn: (id: string) => api.del(`/captacion-admin/keys/${id}`),
     onSuccess: () => {
       setRevocando(null);
-      toast('La clave se ha revocado y ya no funciona', 'ok');
+      toast('La clave se ha revocado y ya no es válida', 'ok');
       refrescar();
     },
     onError: (err: Error) => toast(err.message, 'err'),

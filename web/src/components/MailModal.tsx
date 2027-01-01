@@ -190,7 +190,7 @@ export default function MailModal({
         compact
         icon={<Mail />}
         title="El correo no está incluido en el plan"
-        description="El plan de la cuenta de este proyecto no incluye el módulo «Correo». Ponte en contacto con el administrador de la plataforma para activarlo."
+        description="Contacta con el administrador de la plataforma para activar el módulo «Correo» en esta cuenta."
       />
     );
   } else if (!data.configured) {

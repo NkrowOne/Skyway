@@ -116,7 +116,7 @@ export function MinutosCuenta({ workspaceId }: { workspaceId: string }) {
       actions={
         d && (
           <Button size="sm" variant="secondary" onClick={() => setAnotar(true)}>
-            <Plus size={13} /> Anotar minutos
+            <Plus size={13} /> Registrar minutos
           </Button>
         )
       }
@@ -130,7 +130,7 @@ export function MinutosCuenta({ workspaceId }: { workspaceId: string }) {
           <div className="flex items-end justify-between gap-4 p-4 max-sm:flex-col max-sm:items-stretch">
             <div className="grid min-w-0 flex-1 grid-cols-3 gap-4">
               <Cifra label="Incluidos" valor={`${actual.incluidos} min`} />
-              <Cifra label="Gastados" valor={`${actual.gastados} min`} detalle={actual.sinCobro > 0 ? `${actual.sinCobro} min sin cobro` : undefined} />
+              <Cifra label="Utilizados" valor={`${actual.gastados} min`} detalle={actual.sinCobro > 0 ? `${actual.sinCobro} min sin cobro` : undefined} />
               <Cifra label="Por cobrar" valor={`${actual.tramosPorCobrar * d.tramoMinutos} min`} detalle={[importe(actual), actual.tramosCobrados > 0 && enPagos(actual)].filter(Boolean).join(' · ') || undefined} aviso={actual.tramosPorCobrar > 0} />
             </div>
             {botonCobrar(actual)}
@@ -145,7 +145,7 @@ export function MinutosCuenta({ workspaceId }: { workspaceId: string }) {
                   <span className="font-medium text-txt">{nombreMes(m.mes)}</span>
                   <span className="flex flex-wrap items-center gap-3">
                     <span className="tnum text-sub">
-                      {m.gastados} min gastados{m.incluidos > 0 && `, ${m.incluidos} incluidos`}
+                      {m.gastados} min utilizados{m.incluidos > 0 && `, ${m.incluidos} incluidos`}
                       {m.tramosPorCobrar > 0 && ` · por cobrar ${m.tramosPorCobrar * d.tramoMinutos} min, en tramos de ${d.tramoMinutos}${importe(m) ? ` (${importe(m)})` : ''}`}
                       {m.tramosCobrados > 0 && ` · ${enPagos(m)}`}
                     </span>
@@ -249,7 +249,7 @@ function AnotarMinutos({ workspaceId, onClose, onSaved }: { workspaceId: string;
   });
 
   return (
-    <Modal open onClose={onClose} title="Anotar minutos" dirty={!!minutos || !!detalle}>
+    <Modal open onClose={onClose} title="Registrar minutos" dirty={!!minutos || !!detalle}>
       <form
         className="flex flex-col gap-3.5"
         onSubmit={(e) => {
