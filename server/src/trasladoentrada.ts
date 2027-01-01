@@ -485,12 +485,13 @@ export async function prepararServidores(ws: WorkspaceRow, escrito: string, corr
   const { dominio, ext } = leerDominio(escrito);
   exigirCuenta(ws, ext);
   const guardado = preparadoDe(ws.id, dominio);
-  if (!guardado || !vistaPreparado(ws, guardado, correo).com) throw new TrasladoError(404, 'transfer_not_found', 'Ese dominio no se está preparando para un traslado automático.');
+  const com = guardado && vistaPreparado(ws, guardado, correo).com;
+  if (!guardado || !com) throw new TrasladoError(404, 'transfer_not_found', 'Ese dominio no se está preparando para un traslado automático.');
   if (trasladoAbierto(ws, dominio)) throw new TrasladoError(409, 'transfer_exists', 'El traslado de ese dominio ya está solicitado.');
   negocioRun('UPDATE traslados_preparados SET updated_at = ? WHERE workspace_id = ? AND dominio = ?', Date.now(), ws.id, dominio);
   const datos = await releerPreparado(ws, dominio);
   exigirTrasladable(dominio, datos);
-  await prepararDns(ws, dominio, datos, revision);
+  await prepararDns(ws, dominio, datos, revision, com.nameServers.length ? com.copiados : undefined);
   return vistaPreparado(ws, preparadoDe(ws.id, dominio) ?? guardado, correo);
 }
 

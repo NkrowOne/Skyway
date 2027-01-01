@@ -168,34 +168,52 @@ function asegurarFila(workspaceId: string, dominio: string): FilaDns {
   return dnsDe(workspaceId, dominio)!;
 }
 
+/** Una sola operación de preparación por dominio, incluidas las revisiones de la copia y el repaso periódico. */
 const enMarcha = new Map<string, Promise<void>>();
 
-/** El cliente quiere saber cómo va: prepara la zona si falta y mira si ya ha cambiado los servidores. */
-export async function prepararDns(ws: WorkspaceRow, dominio: string, datos: DatosDominio, revision: RevisionDns = {}): Promise<void> {
-  const ahora = Date.now();
-  const f = cambiar(asegurarFila(ws.id, dominio), { updated_at: ahora });
-  if (f.motivo) return;
+async function enSerie<T>(dominio: string, tarea: () => Promise<T>): Promise<T> {
+  const turno = (enMarcha.get(dominio) ?? Promise.resolve()).then(tarea);
+  // Un error no impide que se atienda la siguiente petición.
+  const fin = turno.then(() => undefined, () => undefined);
+  enMarcha.set(dominio, fin);
   try {
-    await mirar(ws, f, datos, ahora);
-    if (revision.nombre) await buscarNombre(ws.id, dominio, revision.nombre);
-    if (revision.revisada) revisarCopia(ws.id, dominio, ahora);
-    const hoy = dnsDe(ws.id, dominio);
-    const s = hoy && servidoresDe(hoy);
-    if (hoy && s?.porDecir) guardar(hoy, { ...s, porDecir: undefined });
+    return await turno;
+  } finally {
+    if (enMarcha.get(dominio) === fin) enMarcha.delete(dominio);
+  }
+}
+
+/** Una revisión se refiere a los registros disponibles al solicitarla, no a otra copia. */
+const firmaCopia = (copiados: Servidores['copiados']): string =>
+  JSON.stringify(copiados.map((r) => JSON.stringify([r.tipo, r.nombre, r.valor, r.prioridad ?? null])).sort());
+
+function guardarCopia(f: FilaDns, s: Servidores, registros: RegistroCopiado[], ahora: number, nombres = s.nombres): FilaDns {
+  const copiados = resumen(registros);
+  const revisadaAt = firmaCopia(copiados) === firmaCopia(s.copiados) ? s.revisadaAt : undefined;
+  return guardar(f, { ...s, nombres, copiados, copiadoAt: ahora, revisadaAt });
+}
+
+/** El cliente quiere saber cómo va: prepara la zona si falta y mira si ya ha cambiado los servidores. */
+export async function prepararDns(ws: WorkspaceRow, dominio: string, datos: DatosDominio, revision: RevisionDns = {}, copiaVista?: Servidores['copiados']): Promise<void> {
+  try {
+    await enSerie(dominio, async () => {
+      if (!preparadoDe(ws.id, dominio)) throw new TrasladoError(404, 'transfer_not_found', 'Ese dominio no se está preparando para un traslado automático.');
+      if (trasladoAbierto(ws, dominio)) throw new TrasladoError(409, 'transfer_exists', 'El traslado de ese dominio ya está solicitado.');
+      const ahora = Date.now();
+      const f = cambiar(asegurarFila(ws.id, dominio), { updated_at: ahora });
+      if (f.motivo) return;
+      await avanzar(ws, f, datos, ahora);
+      if (revision.nombre) await buscarNombre(ws.id, dominio, revision.nombre);
+      if (revision.revisada && copiaVista) revisarCopia(ws.id, dominio, ahora, firmaCopia(copiaVista));
+      const hoy = dnsDe(ws.id, dominio);
+      const s = hoy && servidoresDe(hoy);
+      if (hoy && s?.porDecir) guardar(hoy, { ...s, porDecir: undefined });
+    });
   } catch (e) {
     if (e instanceof DnsPropioError) throw new TrasladoError(502, 'transfer_dns_failed', 'No se han podido leer todos los registros de tu dominio. Inténtalo de nuevo en unos minutos.');
     if (e instanceof RegistradorError || e instanceof CloudflareError) throw new TrasladoError(502, 'transfer_unavailable', 'El registrador no responde. Vuelve a intentarlo en unos minutos.');
     throw e;
   }
-}
-
-/** Dos pulsaciones, o una con la pasada periódica, no crean dos zonas ni copian dos veces. */
-function mirar(ws: WorkspaceRow, f: FilaDns, datos: DatosDominio, ahora: number): Promise<void> {
-  const ya = enMarcha.get(f.id);
-  if (ya) return ya;
-  const p = avanzar(ws, f, datos, ahora).finally(() => enMarcha.delete(f.id));
-  enMarcha.set(f.id, p);
-  return p;
 }
 
 /**
@@ -253,13 +271,13 @@ async function buscarNombre(workspaceId: string, dominio: string, escrito: strin
   await copiarEnZona(clienteCf(), f.zona_id, registros);
   const hoy = dnsDe(workspaceId, dominio);
   const deHoy = hoy?.id === f.id ? servidoresDe(hoy) : null;
-  if (hoy && deHoy) guardar(hoy, { ...deHoy, nombres, copiados: resumen(registros), copiadoAt: Date.now() });
+  if (hoy && deHoy) guardarCopia(hoy, deHoy, registros, Date.now(), nombres);
 }
 
-function revisarCopia(workspaceId: string, dominio: string, ahora: number): void {
+function revisarCopia(workspaceId: string, dominio: string, ahora: number, firma: string): void {
   const f = dnsDe(workspaceId, dominio);
   const s = f && servidoresDe(f);
-  if (f && s && s.revisadaAt === undefined) guardar(f, { ...s, revisadaAt: ahora });
+  if (f && s && s.revisadaAt === undefined && firmaCopia(s.copiados) === firma) guardar(f, { ...s, revisadaAt: ahora });
 }
 
 /** Zonas que cada cuenta tiene creándose: dos dominios a la vez no pasan los dos del máximo. */
@@ -365,7 +383,7 @@ async function comprobarCambio(f: FilaDns): Promise<void> {
   if (f.alta_id || s.vistoAt || ahora - s.copiadoAt < DIA) return;
   const registros = await leerRegistros(dominio, s.nombres);
   await copiarEnZona(clienteCf(), zonaId, registros);
-  guardar(f, { ...s, copiados: resumen(registros), copiadoAt: ahora });
+  guardarCopia(f, s, registros, ahora);
 }
 
 /** Con el DNS ya aquí, eliminar la zona dejaría su dominio sin servicio: solo se quita la que nadie usa. */
@@ -458,7 +476,7 @@ async function avisarListo(f: FilaDns): Promise<void> {
     subject: `${f.dominio} ya está preparado para el traslado`,
     preheader: 'Ya puedes solicitarlo desde tu Área de clientes.',
     heading: 'Tu dominio está preparado',
-    paragraphs: [`Hemos comprobado ${f.dominio} y ya se puede trasladar a ${brandName()}. **Solo falta que lo solicites.**`, 'Tu web y tu correo siguen funcionando igual.'],
+    paragraphs: [`Hemos comprobado ${f.dominio} y ya se puede trasladar a ${brandName()}. **Solo falta que lo solicites.**`, 'Antes de solicitarlo, comprueba que tu web y tu correo funcionan tras el cambio de servidores DNS. Si algo no funciona, escríbenos desde «Ayuda».'],
     details: [{ label: 'Dominio', value: f.dominio }],
     action: url ? { label: 'Solicitar el traslado', url } : undefined,
     kind: 'domain_transfer_ready',
@@ -536,12 +554,16 @@ async function retirarSinUsar(f: FilaDns, ahora: number): Promise<boolean> {
  * nadie usa se retira igual que las demás, para que no lo retenga.
  */
 async function repasarApartados(ahora: number): Promise<void> {
-  for (const f of negocioAll<FilaDns>('SELECT * FROM traslados_dns WHERE motivo IS NOT NULL ORDER BY RANDOM() LIMIT 40')) {
+  for (const leida of negocioAll<FilaDns>('SELECT * FROM traslados_dns WHERE motivo IS NOT NULL ORDER BY RANDOM() LIMIT 40')) {
     try {
-      const ws = getWorkspace(f.workspace_id);
-      if (!ws || trasladoAbierto(ws, f.dominio)) continue;
-      if (f.motivo === 'otra_cuenta' && !constaEnOtraCuenta(f.dominio, ws.id)) reintentarDns(ws.id, f.dominio);
-      else if (f.zona_id && f.activa_at === null) await retirarSinUsar(f, ahora);
+      await enSerie(leida.dominio, async () => {
+        const f = dnsDe(leida.workspace_id, leida.dominio);
+        if (!f || f.id !== leida.id || !f.motivo) return;
+        const ws = getWorkspace(f.workspace_id);
+        if (!ws || trasladoAbierto(ws, f.dominio)) return;
+        if (f.motivo === 'otra_cuenta' && !constaEnOtraCuenta(f.dominio, ws.id)) reintentarDns(ws.id, f.dominio);
+        else if (f.zona_id && f.activa_at === null) await retirarSinUsar(f, ahora);
+      });
     } catch (e) {
       console.error('[traslados] No se ha podido repasar el DNS de un dominio:', (e as Error).message);
     }
@@ -558,26 +580,32 @@ export async function trasladosDnsTick(ahora: number, completa: boolean): Promis
     `SELECT * FROM traslados_dns WHERE motivo IS NULL AND avisado IS NOT 'listo' ${completa ? '' : 'AND updated_at > ?'} ORDER BY RANDOM() LIMIT 40`,
     ...(completa ? [] : [ahora - RECIENTE_MS]),
   );
-  for (const f of filas) {
+  for (const leida of filas) {
     try {
-      const ws = getWorkspace(f.workspace_id);
-      if (!ws || trasladoAbierto(ws, f.dominio)) continue;
-      if (completa && f.activa_at === null && (await retirarSinUsar(f, ahora))) continue;
-      const preparado = preparadoDe(ws.id, f.dominio);
-      // Dejó de prepararlo hace tiempo. Si además se ha llevado el DNS, ya no hay nada suyo aquí.
-      if (!preparado) {
-        const nuestros = servidoresDe(f)?.nameServers ?? [];
-        const actuales = completa && f.activa_at !== null ? await leerServidores(f.dominio) : null;
-        if (actuales && actuales.length > 0 && !actuales.some((n) => nuestros.includes(n))) negocioRun('DELETE FROM traslados_dns WHERE id = ?', f.id);
-        continue;
-      }
-      const datos = await releerPreparado(ws, f.dominio, ahora);
-      await mirar(ws, dnsDe(ws.id, f.dominio) ?? f, datos, ahora);
-      const hoy = dnsDe(ws.id, f.dominio);
-      if (!hoy || hoy.dnssec || hoy.motivo || ahora - hoy.updated_at <= AUSENTE_MS) continue;
-      const s = servidoresDe(hoy);
-      if (hoy.activa_at && !datos.bloqueado) await avisarListo(hoy);
-      else if (!hoy.activa_at && s?.porDecir && !s.vistoAt) await avisarServidores(hoy, s);
+      await enSerie(leida.dominio, async () => {
+        const f = dnsDe(leida.workspace_id, leida.dominio);
+        if (!f || f.id !== leida.id || f.motivo || f.avisado === 'listo') return;
+        const ws = getWorkspace(f.workspace_id);
+        if (!ws || trasladoAbierto(ws, f.dominio)) return;
+        if (completa && f.activa_at === null && (await retirarSinUsar(f, ahora))) return;
+        const preparado = preparadoDe(ws.id, f.dominio);
+        // Dejó de prepararlo hace tiempo. Si además se ha llevado el DNS, ya no hay nada suyo aquí.
+        if (!preparado) {
+          const nuestros = servidoresDe(f)?.nameServers ?? [];
+          const actuales = completa && f.activa_at !== null ? await leerServidores(f.dominio) : null;
+          if (actuales && actuales.length > 0 && !actuales.some((n) => nuestros.includes(n))) negocioRun('DELETE FROM traslados_dns WHERE id = ?', f.id);
+          return;
+        }
+        const datos = await releerPreparado(ws, f.dominio, ahora);
+        const vigente = dnsDe(ws.id, f.dominio);
+        if (!vigente || vigente.id !== f.id) return;
+        await avanzar(ws, vigente, datos, ahora);
+        const hoy = dnsDe(ws.id, f.dominio);
+        if (!hoy || hoy.dnssec || hoy.motivo || ahora - hoy.updated_at <= AUSENTE_MS) return;
+        const s = servidoresDe(hoy);
+        if (hoy.activa_at && !datos.bloqueado) await avisarListo(hoy);
+        else if (!hoy.activa_at && s?.porDecir && !s.vistoAt) await avisarServidores(hoy, s);
+      });
     } catch (e) {
       console.error('[traslados] No se ha podido revisar el DNS de un dominio:', (e as Error).message);
     }
