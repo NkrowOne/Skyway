@@ -546,6 +546,27 @@ describe('cuando el cobro no sale', () => {
     expect(correos(c, 'Factura pendiente de pago').length).toBeGreaterThan(0);
   });
 
+  it('tres ciclos a la vez cada día, como el planificador cuando uno se alarga: un aviso y un cargo', async () => {
+    const c = cliente();
+    await guardar(c);
+    // El planificador no espera a esta cadena: la del ciclo siguiente puede empezar con la anterior a medias.
+    const cadena = () => tarjetasTick().catch(() => undefined).then(() => avisosRenovacionTick()).then(() => cobrosTarjetaTick());
+    for (let i = 0; i < 90; i++) {
+      vi.setSystemTime(Date.now() + DAY);
+      billingAutomationTick(new Date());
+      billingAutomationTick(new Date());
+      await segundoPlano();
+      await Promise.all([cadena(), cadena(), cobrosTarjetaTick(), avisosRenovacionTick(), cadena()]);
+      await segundoPlano();
+    }
+    expect(avisos(c)).toHaveLength(1);
+    expect(stripe.intentos.map((i) => [i.amount, i.status])).toEqual([[4719, 'succeeded']]);
+    expect(facturas(c)).toHaveLength(1);
+    expect(facturas(c)[0]).toMatchObject({ status: 'paid', stripe_pending_session: null });
+    expect(negocioAll('SELECT 1 FROM cobros_tarjeta WHERE workspace_id = ?', c.ws)).toHaveLength(1);
+    expect(negocioAll('SELECT 1 FROM stripe_cobros WHERE invoice_id = ?', facturas(c)[0].id)).toHaveLength(1);
+  });
+
   it('se pierde la respuesta de un cobro hecho: se pregunta y no se repite', async () => {
     const c = cliente();
     await guardar(c);

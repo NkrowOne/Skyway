@@ -7682,7 +7682,7 @@ sudo skyway ordenes off
   ese commit hayan terminado bien; si no lo puede saber, no actualiza. El commit
   queda fijado (`ACTUALIZAR_SOLO`): si `main` avanza entre medias, no se aplica.
 - **Reiniciar** lanza `skyway reiniciar panel|traefik --auto` (espera a los
-  despliegues en curso, reinicia el contenedor sin recrearlo y lo comprueba) o
+  despliegues y a las copias de bases de datos en curso, reinicia el contenedor sin recrearlo y lo comprueba) o
   `mailway reiniciar --auto`. También se pueden usar a mano. No depende de GitHub.
   La máquina entera no se puede reiniciar con una orden, ni con la sesión ni con
   ninguna clave: solo en su consola (§9.1, «Parches del sistema»).
