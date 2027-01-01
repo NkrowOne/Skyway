@@ -68,9 +68,9 @@ export function presupuestoDeFactura(invoiceId: string): QuoteRow | undefined {
   return negocioGet<QuoteRow>("SELECT * FROM quotes WHERE deposit_invoice_id = ? AND status = 'accepted' LIMIT 1", invoiceId);
 }
 
-/** El alta de la web y la del correo empiezan con un correo que ya confirma el pago y pide el dominio. */
+/** El alta de la web, la de la tienda y la del correo empiezan con un correo que ya confirma el pago y pide el dominio. */
 function loConfirmaElAlta(q: QuoteRow): boolean {
-  return provisioningLines(acceptedContent(q).lines).some((l) => ['web', 'mail'].includes(parseProvision(l.provision).kind));
+  return provisioningLines(acceptedContent(q).lines).some((l) => ['web', 'tienda', 'mail'].includes(parseProvision(l.provision).kind));
 }
 
 alCobrarPresupuesto((quoteId) => {

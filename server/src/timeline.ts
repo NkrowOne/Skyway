@@ -1014,6 +1014,7 @@ export const TITULOS_ADMIN: Record<string, string> = {
   alta_web_contenidos_recibidos: 'Fotografías del alta recibidas por otra vía',
   alta_web_contenido_descargado: 'Archivo del cliente descargado para su web',
   alta_web_contenido_visto: 'Fotografía del cliente vista en el panel',
+  alta_tienda_cuota: 'Cuenta ampliada para la tienda contratada',
   portal_contenido_eliminado: 'El cliente ha eliminado un archivo de su web',
   stripe_test_accounts: 'Cuentas de prueba de Stripe cambiadas',
   stripe_sesion_cerrada: 'Enlace de pago cerrado',

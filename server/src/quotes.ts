@@ -1685,7 +1685,10 @@ const EMAIL_RE = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:"
 function exigeVistaPrevia(q: Pick<QuoteRow, 'request_id'>, c: QuoteContent): boolean {
   if (!q.request_id) return false;
   const meta = safeParse<Record<string, unknown>>(negocioGet<{ meta: string }>('SELECT meta FROM requests WHERE id = ?', q.request_id)?.meta ?? '', {});
-  return !!meta.vistaPrevia && c.lines.some((l) => !['mail', 'mailboxes', 'domain'].includes(parseProvision(l.provision).kind));
+  const activa = c.lines.map((l) => parseProvision(l.provision).kind);
+  // Una tienda sale de la plantilla: no hay una vista previa que hacer antes de contratarla.
+  if (activa.includes('tienda') && !activa.includes('web')) return false;
+  return !!meta.vistaPrevia && activa.some((k) => !['mail', 'mailboxes', 'domain'].includes(k));
 }
 
 /** La dirección indicada o, sin ella, la de la maqueta que acompaña al presupuesto mientras esté publicada. */

@@ -103,6 +103,7 @@ server/src/
   pagorecibido.ts       qué se cuenta al llegar un pago: aviso a la administración, trabajo por hacer en «Pendiente» y
                         confirmación al cliente (opt-in `emailOnPaid`)
   pedidosimpagados.ts   cancela los pedidos aceptados sin pagar a los `cancelUnpaidDays` días y avisa a la administración
+  altatienda.ts         la tienda online que se monta con el alta: proyecto, base de datos, correo y acceso del cliente (§6.11)
   corteimpago.ts        corte de la web y el correo por impago o por fin de contrato: para los servicios y suspende el
                         cliente de Mailway, y deshace solo eso al pagar o al anular el fin (en segundo plano y con reintentos)
   cuentapropia.ts       qué cuenta y qué proyectos son de la empresa y no de un cliente
@@ -4762,7 +4763,7 @@ lleva una clave, ni entera ni en parte.
 
 ### 6.11 Alta automática de la web y del correo (`altaweb.ts`, `registrador.ts`, `routes/altaweb.ts`)
 
-Tras cobrar un presupuesto con una línea de tipo `web` (el Pack Arranque) o `mailboxes` («Solo correo»), el
+Tras cobrar un presupuesto con una línea de tipo `web` (el Pack Arranque), `tienda` o `mailboxes` («Solo correo»), el
 cliente queda con su web publicada, su dominio y sus buzones sin que nadie
 intervenga. Cada paso es una tarea (`altas_web`, una por presupuesto) que
 avanza automáticamente desde la tarea programada (`altasTick`) y guarda su estado antes de
@@ -4802,6 +4803,25 @@ seguir: repetir no duplica nada.
   elige en `/dominio/<token>` de la web o respondiendo al correo.
   Si ningún nombre propuesto está libre, el alta no se detiene: el correo le
   invita a escribir el suyo en esa página.
+- **Tienda online** (`tipo = 'tienda'`, `altatienda.ts`): el alta es la misma, y en lugar de
+  publicar una maqueta monta una tienda.
+  - En una transacción crea el proyecto, la base de datos y la tienda (carpeta `tienda/` de
+    `skyway-tools`) y, si no caben, amplía la cuota de la cuenta lo justo (queda en el historial). Después,
+    en cada pasada, solo lo que falta: buzón, conexión de envío con Mailway y despliegues. Al tercer
+    despliegue fallido seguido pasa a `atencion`.
+  - `web_at` es «montada»: contesta `/salud.php` desde dentro. Hasta entonces, quien trae su dominio no
+    recibe los registros DNS (`preparandoTienda`): apuntaría a una web que no existe.
+  - Con la tienda abierta en su dominio, Skyway le pide que envíe el correo de acceso
+    (`montar/acceso.php`, dentro del contenedor). Lo envía ella: el enlace no se devuelve, no se guarda y no se registra.
+  - El dominio .es va incluido: se registra al elegir el nombre, con la factura de la tienda cobrada, y su
+    cuota nace a 0 € y empieza a los 12 meses.
+  - Sin 1.536 MB de memoria libre en el servidor no se crea: espera y avisa.
+  - Se monta una vez, y la cuenta se amplía solo entonces. Si el cliente la elimina antes de terminar el alta,
+    esta pasa a `atencion`: otra tienda la decide una persona con «Reintentar», y tiene que caber en su cuota.
+    Con el cobro retirado o devuelto no se monta.
+  - Un cambio de la plantilla no llega solo a las tiendas ya montadas (`autoDeploy: false`): se despliega
+    cada una. Cambiar de dónde sale el código retira las credenciales del servidor (`cambiaPlantilla`).
+  - `SKYWAY_TIENDA_REPO` y `SKYWAY_TIENDA_RAMA` cambian la plantilla, solo para ensayos.
 - **Precio del dominio**: un producto anual por terminación (`provision`
   `{ kind: 'domain', extension }`, cuota sin aplazar). El primer año se paga al
   aceptar y la misma línea lo renueva a los 12 meses. Su renovación

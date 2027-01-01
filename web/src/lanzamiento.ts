@@ -24,6 +24,7 @@ export type Provision =
   | { kind: 'mail'; mailPlanId?: string | null }
   | { kind: 'ai'; budgetCentsMonth?: number | null }
   | { kind: 'web' }
+  | { kind: 'tienda' }
   | { kind: 'domain'; extension?: 'es' | 'com' }
   | { kind: 'mailboxes' };
 
@@ -321,6 +322,8 @@ export function textoActiva(p: Provision, qty: number, ctx: ContextoTextos = {})
     }
     case 'web':
       return 'Publica la web propuesta con su dominio y un buzón';
+    case 'tienda':
+      return 'Monta la tienda online con su dominio y sus buzones';
     case 'domain':
       return `Registra un dominio nuevo${p.extension ? ` .${p.extension}` : ''} a nombre del cliente`;
     case 'mailboxes':
@@ -725,6 +728,7 @@ export const PROVISION_KIND_LABEL: Record<ProvisionKind, string> = {
   mail: 'Activa el correo',
   ai: 'Activa la IA',
   web: 'Web con dominio y buzón',
+  tienda: 'Tienda online con dominio y buzones',
   domain: 'Dominio nuevo',
   mailboxes: 'Buzones de correo',
 };
@@ -809,6 +813,8 @@ export function provisionDeBorrador(b: BorradorProvision): { provision: Provisio
     }
     case 'web':
       return { provision: { kind: 'web' }, errores };
+    case 'tienda':
+      return { provision: { kind: 'tienda' }, errores };
     case 'domain':
       return { provision: { kind: 'domain', ...(b.extension ? { extension: b.extension } : {}) }, errores };
     case 'mailboxes':

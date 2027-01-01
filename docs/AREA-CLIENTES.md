@@ -783,7 +783,9 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
   - `GET /api/portal/altas/:token`: estado, opciones, registros DNS y, si hay,
     el presupuesto pendiente. Nunca ids internos. Con el contrato terminado,
     `contratoTerminado: true`, estado `cancelada` y ninguna acción; las rutas
-    siguientes responden `409 alta_cerrada`.
+    siguientes responden `409 alta_cerrada`. `tipo` es `web`, `correo` o `tienda`. En una
+    tienda, `preparandoTienda` dice que se está montando (`registros` llega vacío) y el
+    precio 0 en `preciosDominio`, que ese dominio va incluido: `…/nuevo` lo registra sin presupuesto.
   - `POST …/comprobar` (`{ nombre }`, 20/min): si está libre, precio y sobrecoste.
   - `POST …/elegir` (`{ dominio, buzones? }`), `POST …/propio` (`{ dominio }`) y
     `POST …/nuevo` (`{ extension? }`; pide «Dominio nuevo»), 10/min. Si cada
