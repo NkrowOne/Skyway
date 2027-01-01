@@ -89,6 +89,7 @@ function limpio(valor: unknown): unknown {
   if (typeof valor !== 'string') return valor;
   return valor
     .replace(/\b([a-z]{2,5})_[0-9a-f]{10,}\b/g, '$1_*')
+    .replace(/\bSOL-[A-Z0-9]{4}\b/g, 'SOL-*')
     .replace(/\[ALTA-[0-9A-F]+\]/g, '[ALTA]')
     .replace(/\b[0-9a-f]{24,}\b/g, '<clave>')
     .replace(/[A-Za-z0-9_-]{40,}/g, '<clave>')

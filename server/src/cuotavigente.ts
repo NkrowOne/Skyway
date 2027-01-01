@@ -49,6 +49,13 @@ export function avisosEnviados(workspaceId: string): AvisoEnviado[] {
 }
 
 /**
+ * Una baja del contrato que llega por WhatsApp de una cuenta sin usuario del Área: no hay a nombre
+ * de quién registrarla como gestión (`gestionPortal`), pero detiene los cobros igual (Legal, 26-12-2026).
+ */
+export const META_BAJA = 'bajaContrato';
+const ACCION_PEDIDA = `CASE WHEN json_extract(meta, '$.${META_BAJA}') IS NOT NULL THEN 'finalizar' ELSE json_extract(meta, '$.gestionPortal') END`;
+
+/**
  * ¿Se ha dado de baja la cuota, o la ha pedido el cliente? Entonces nada se cobra con
  * la tarjeta: lo que quede por pagar lo decide una persona.
  *
@@ -62,15 +69,15 @@ export function dadaDeBaja(subId: string, venceMs: number): boolean {
   const sub = negocioGet<{ workspace_id: string; es_dominio: number }>(
     `SELECT s.workspace_id, COALESCE(json_extract(p.provision, '$.kind'), '') = 'domain' AS es_dominio
        FROM workspace_subscriptions s LEFT JOIN catalog_products p ON p.id = s.product_id
-      WHERE s.id = ? AND s.status = 'active' AND s.cancelled_at IS NULL
+      WHERE s.id = ? AND (s.status = 'active' OR (s.status = 'paused' AND s.paused_by = 'dunning')) AND s.cancelled_at IS NULL
         AND NOT EXISTS (SELECT 1 FROM contratos_fin_previsto f WHERE f.workspace_id = s.workspace_id)`,
     subId,
   );
   if (!sub) return true;
   const pedidas = negocioAll<{ accion: string; tipo: string; objetivo: string | null }>(
-    `SELECT json_extract(meta, '$.gestionPortal') AS accion, json_extract(meta, '$.objetivoTipo') AS tipo, json_extract(meta, '$.objetivoId') AS objetivo
+    `SELECT ${ACCION_PEDIDA} AS accion, json_extract(meta, '$.objetivoTipo') AS tipo, json_extract(meta, '$.objetivoId') AS objetivo
        FROM requests
-      WHERE workspace_id = ? AND source = 'portal' AND created_at >= ? AND json_extract(meta, '$.gestionPortal') IN ('finalizar', 'no_renovar', 'trasladar')`,
+      WHERE workspace_id = ? AND source = 'portal' AND created_at >= ? AND ${ACCION_PEDIDA} IN ('finalizar', 'no_renovar', 'trasladar')`,
     sub.workspace_id,
     venceMs - 365 * DAY,
   );
@@ -89,7 +96,7 @@ export function bajaDeCuentaPedida(workspaceId: string, ahora: number): boolean 
     `SELECT 1 FROM contratos_fin_previsto WHERE workspace_id = ?
       UNION ALL
      SELECT 1 FROM requests WHERE workspace_id = ? AND source = 'portal' AND created_at >= ?
-        AND (json_extract(meta, '$.gestionPortal') = 'finalizar'
+        AND (${ACCION_PEDIDA} = 'finalizar'
           OR (json_extract(meta, '$.gestionPortal') = 'no_renovar' AND COALESCE(json_extract(meta, '$.objetivoTipo'), '') <> 'cuota'))
       LIMIT 1`,
     workspaceId,

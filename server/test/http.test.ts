@@ -95,7 +95,7 @@ describe('cuerpos de las peticiones', () => {
   it('un DELETE sin cuerpo con Content-Type JSON se atiende como antes', async () => {
     const r = await app.inject({ method: 'DELETE', url: '/api/auth/passkeys/no-existe', headers: { cookie, ...SO, 'content-type': 'application/json' } });
     expect(r.statusCode, r.body).toBe(404);
-    expect(r.json()).toEqual({ error: 'Passkey no encontrada' });
+    expect(r.json()).toEqual({ error: 'Llave de acceso no encontrada' });
     // Con cuerpo, como siempre, se analiza.
     const conCuerpo = await app.inject({ method: 'DELETE', url: '/api/auth/passkeys/no-existe', headers: { cookie, ...SO }, payload: {} });
     expect(conCuerpo.statusCode).toBe(404);

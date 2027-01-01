@@ -13,6 +13,7 @@
  * devuelven una sola vez: nunca se guardan, se auditan ni se registran.
  */
 import crypto from 'crypto';
+import { marcarBuzonEnUso } from './buzonenuso';
 import { altaDeBuzonEnTurno, buzonesContratados, buzonesPorLlevar, llevarBuzonesContratados } from './buzonescontratados';
 import { getMailwayLink, listWorkspaceProjects, trasGuardar } from './db';
 import { finDeContrato } from './legal';
@@ -447,6 +448,7 @@ export async function nuevaContrasenaBuzon(ws: WorkspaceRow, mailboxId: string):
     () => mailwayFetch(`/api/mailboxes/${enc(m.id)}/password`, { method: 'POST', body: { password }, timeoutMs: WRITE_TIMEOUT_MS }),
     buzonNoEncontrado,
   );
+  marcarBuzonEnUso(m.id);
   olvidarCorreoCuenta(ws.id);
   return { email: m.email, password };
 }

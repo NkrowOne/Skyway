@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { ArrowRight, CheckCircle2, ChevronDown, Circle, CircleDashed } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, CheckCircle2, ChevronDown, Circle, CircleDashed } from 'lucide-react';
 import { api } from '../../api';
 import { cx } from '../../utils';
-import { Chip, ErrorState, Skeleton, StatusBadge, useToast } from '../ui';
+import { EnlaceDestino, saleASuPanel } from '../EnlaceDestino';
+import { Chip, ErrorState, IconoEstado, Skeleton, StatusBadge, useToast } from '../ui';
 import { CLAVE_PENDIENTES, GRUPOS, Pendiente, textoTotales, usePendientes, useResumenDiario } from './tipos';
 
 /** Asuntos que se enseñan de entrada: lo que cabe sin empujar los proyectos fuera de la pantalla. */
@@ -12,7 +13,7 @@ const VISIBLES = 6;
 
 /** Enlace con aspecto de botón secundario: es navegación, no una acción sobre la fila. */
 const ENLACE =
-  'press inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-line bg-surface2 px-3 text-xs font-semibold text-txt transition-colors duration-[--dur-1] hover:border-line2 hover:bg-surface3 max-sm:h-10';
+  'press inline-flex h-mini items-center gap-1.5 whitespace-nowrap rounded-lg border border-line2 bg-surface px-3 text-xs font-semibold text-txt transition-colors duration-[--dur-1] hover:bg-surface2 max-sm:h-10';
 const BOTON_TEXTO = 'tap press text-xs font-medium text-subtle transition-colors duration-[--dur-1] hover:text-txt disabled:opacity-50';
 // Aparte y no sobre BOTON_TEXTO: dos colores de texto en la misma lista de clases
 // los resuelve el orden de la hoja de estilos, no el de escritura.
@@ -24,6 +25,8 @@ const GRAVEDAD = {
   info: { tone: 'neutral', label: 'Información' },
 } as const;
 
+const FONDO = { err: 'bg-err-fondo text-err', warn: 'bg-warn-fondo text-warn', neutral: 'bg-neutro-fondo text-sub' } as const;
+
 /**
  * Un asunto: qué pasa, qué hay que hacer y el enlace a donde se hace. La
  * gravedad se dice en una cápsula con su color, su icono y su palabra; nada de
@@ -32,13 +35,15 @@ const GRAVEDAD = {
 function Fila({ p, onOmitir, ocupado }: { p: Pendiente; onOmitir: (p: Pendiente) => void; ocupado: boolean }) {
   const g = GRAVEDAD[p.gravedad] ?? GRAVEDAD.info;
   return (
-    <li className={cx('flex flex-col gap-2.5 px-4 py-3 sm:flex-row sm:items-center sm:gap-5', p.omitido && 'opacity-60')}>
-      <div className="min-w-0 flex-1">
-        <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="min-w-0 break-words text-sm font-semibold text-txt">{p.titulo}</span>
-          <StatusBadge size="sm" tone={g.tone} label={g.label} />
-        </p>
-        <p className="mt-0.5 break-words text-sm leading-relaxed text-sub">{p.detalle}</p>
+    <li className={cx('flex flex-col gap-2.5 px-4 py-2.5 sm:flex-row sm:items-center sm:gap-5', p.omitido && 'opacity-60')}>
+      <div className="flex min-w-0 flex-1 gap-3">
+        <span role="img" aria-label={g.label} title={g.label} className={cx('mt-px flex h-8 w-8 shrink-0 items-center justify-center rounded-lg', FONDO[g.tone])}>
+          <IconoEstado tone={g.tone} size={15} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="break-words text-base font-semibold leading-5 text-txt">{p.titulo}</p>
+          <p className="break-words text-sm text-sub">{p.detalle}</p>
+        </div>
       </div>
       <div className="flex shrink-0 items-center gap-4">
         {p.omitible && (
@@ -46,9 +51,9 @@ function Fila({ p, onOmitir, ocupado }: { p: Pendiente; onOmitir: (p: Pendiente)
             {p.omitido ? 'Recuperar' : p.tipo === 'correo_fallido' || p.tipo === 'correo_devuelto' ? 'Dar por revisado' : 'Omitir'}
           </button>
         )}
-        <Link to={p.enlace} className={ENLACE}>
-          {p.accion} <ArrowRight size={13} aria-hidden />
-        </Link>
+        <EnlaceDestino destino={p} className={ENLACE}>
+          {p.accion} {saleASuPanel(p) ? <ArrowUpRight size={13} aria-hidden /> : <ArrowRight size={13} aria-hidden />}
+        </EnlaceDestino>
       </div>
     </li>
   );
@@ -156,8 +161,8 @@ export function BloquePendiente() {
   const abiertos = pasosAbiertos ?? asuntos.length === 0;
 
   return (
-    <section aria-labelledby="pendiente-titulo" className="card mb-9 overflow-hidden">
-      <header className={cx('flex flex-wrap items-center gap-x-2.5 gap-y-1.5 px-4 py-3', (!q.data || asuntos.length > 0) && 'border-b border-line')}>
+    <section aria-labelledby="pendiente-titulo" className="card mb-8 overflow-hidden">
+      <header className={cx('flex flex-wrap items-center gap-x-2.5 gap-y-1.5 px-4 py-3.5', (!q.data || asuntos.length > 0) && 'border-b border-line')}>
         <h2 id="pendiente-titulo" className="mr-1 text-base font-semibold text-txt">
           Pendiente
         </h2>
@@ -189,7 +194,7 @@ export function BloquePendiente() {
               {grupos.map((g) => (
                 <div key={g.clave}>
                   <h3 className="eyebrow px-4 pb-0.5 pt-3 text-subtle">{g.nombre}</h3>
-                  <ul className="divide-y divide-line/60">
+                  <ul>
                     {g.items.map((p) => (
                       <Fila key={p.id} p={p} onOmitir={onOmitir} ocupado={omitir.isPending} />
                     ))}

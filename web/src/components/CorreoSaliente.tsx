@@ -29,11 +29,14 @@ const TIPO_CORREO: Record<string, string> = {
   services_active: 'Servicios activos',
   ai_key: 'Clave de IA',
   invite: 'Invitación',
+  site_access: 'Contraseña de SFTP',
   password: 'Restablecer contraseña',
   brand: 'Aviso',
   admin_notice: 'Aviso interno',
   request_reply: 'Respuesta a una solicitud',
   request_ack: 'Solicitud recibida',
+  request_done: 'Solicitud resuelta',
+  request_whatsapp: 'Solicitud enviada por WhatsApp',
   test: 'Prueba',
   preparado: 'Correo preparado',
   renewal_reminder: 'Recordatorio de renovación',
@@ -52,9 +55,16 @@ const TIPO_CORREO: Record<string, string> = {
   legal_supresion: 'Certificado de supresión',
   access_export: 'Descarga de datos',
   access_alojamiento: 'Clave de alojamiento',
-  domain_transfer_requested: 'Traslado de dominio solicitado',
+  domain_transfer_ready: 'Dominio preparado para el traslado',
+  domain_transfer_dns_deadline: 'Plazo para cambiar los servidores DNS',
+  domain_transfer_dns_removed: 'Servidores DNS retirados',
+  domain_transfer_code_needed: 'Código de traslado por escribir',
+  domain_transfer_waiting: 'Código de traslado en comprobación',
+  domain_transfer_requested: 'Traslado de dominio por aceptar',
+  domain_transfer_code_rejected: 'Código de traslado no válido',
   domain_transfer_code_notice: 'Aviso de código de traslado solicitado',
   domain_transferred_in: 'Dominio trasladado a Nubimio',
+  domain_verification: 'Confirmación del correo de un dominio',
   domain_transfer_failed: 'Traslado de dominio sin completar',
   whatsapp_codigo: 'Código de WhatsApp',
   whatsapp_vinculado: 'Número de WhatsApp vinculado',
@@ -258,7 +268,7 @@ export default function CorreoSaliente() {
                 <input
                   type="email"
                   className="input min-w-0 flex-1 basis-56"
-                  placeholder="destino@ejemplo.com"
+                  placeholder="Ej.: destino@ejemplo.com"
                   value={para}
                   onChange={(e) => setPara(e.target.value)}
                 />

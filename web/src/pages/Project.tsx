@@ -189,7 +189,7 @@ const HealthChips = memo(function HealthChips({
       }).kind === 'down',
   ).length;
   return (
-    <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
+    <div className="flex flex-wrap items-center gap-2 text-xs">
       {/* Verde solo cuando están todos en pie: «3/20 activos» en
           verde decía justo lo contrario de lo que pasaba. Y rojo solo
           si alguno se cayó: parados a mano, en gris. */}
@@ -222,7 +222,7 @@ function CanvasSkeleton() {
           <Skeleton className="h-8 w-36" />
         </div>
       </div>
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-3.5">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(18rem,1fr))] gap-4">
         {Array.from({ length: 4 }).map((_, i) => (
           <div key={i} className="card p-4">
             <div className="flex items-start justify-between">
@@ -537,95 +537,42 @@ export default function ProjectPage() {
 
   return (
     <div className="flex h-full">
-      <div className="min-w-0 flex-1 overflow-y-auto px-4 py-5 sm:px-7 sm:py-7">
-        <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
+      <div className="min-w-0 flex-1 overflow-y-auto px-4 py-5 sm:px-8 sm:py-7">
+        <div className="mb-5 flex flex-wrap items-start justify-between gap-x-6 gap-y-4">
           <div className="min-w-0">
-            <h1 className="min-w-0 text-xl font-semibold">{proj.name}</h1>
-            <p className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-sub">
-              Red privada{' '}
-              <span className="inline-flex max-w-full items-center gap-1 rounded border border-line bg-surface px-1.5 py-px font-mono text-xs text-txt">
-                <span className="min-w-0 break-all">skyway-{proj.slug}</span>
-              </span>
-              <CopyButton value={`skyway-${proj.slug}`} className="-ml-0.5 sm:p-0.5" title="Copiar nombre de la red" />
-              <span className="hidden sm:inline">Los servicios se resuelven entre sí por su nombre</span>
-            </p>
-
-            {/* Resumen de salud de infraestructura en tiempo real */}
-            {totalServices > 0 && (
-              <HealthChips services={services} alertServicesCount={alertServicesCount} deployServicesCount={deployServicesCount} />
+            {proj.client && (
+              <p className="mb-0.5 truncate text-sm text-subtle">
+                {proj.workspace_id && isManager ? (
+                  <Link to={`/workspaces/${proj.workspace_id}`} className="hover:text-txt hover:underline">
+                    {proj.client}
+                  </Link>
+                ) : (
+                  proj.client
+                )}
+              </p>
             )}
-          </div>
-          {/*
-            * La barra de escritorio lleva solo las acciones frecuentes, de la
-            * más general a la más concreta. Renombrar y eliminar son raras y la
-            * segunda es destructiva: van al menú «···» con su nombre escrito,
-            * no como dos iconos mudos al principio. En móvil ese mismo menú
-            * recoge también las acciones de la barra, que allí no caben.
-            */}
-          <div className="flex w-full items-center gap-2 sm:w-auto">
-            <div className="hidden flex-wrap items-center gap-2 sm:flex">
-              {hasDeployables && (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => setDeployAllOpen(true)}
-                  loading={deployAll.isPending}
-                  title="Volver a desplegar todos los servicios de repositorio e imagen"
-                >
-                  <RefreshCw size={13} /> Desplegar todo
-                </Button>
-              )}
-              <Button variant="secondary" size="sm" onClick={() => setSharedOpen(true)} title="Variables compartidas del proyecto">
-                <KeyRound size={13} /> Variables compartidas
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setGithubOpen(true)}
-                title="Cuentas de GitHub cuyos repositorios se pueden desplegar en este proyecto"
-              >
-                <ModuleLogo kind="github" size={13} /> Cuentas de GitHub
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setStatusOpen(true)}
-                title="Página de estado pública para el cliente"
-              >
-                <Signal size={13} /> Página de estado
-              </Button>
-              {showMail && (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => setMailOpen(true)}
-                  title="Dominios de correo, buzones y envío de correo desde los servicios"
-                >
-                  <Mail size={13} /> Correo
-                </Button>
-              )}
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setAiOpen(true)}
-                title="Clave de IA del proyecto, uso medido y tarifas vigentes"
-              >
-                <Sparkles size={13} /> IA
-              </Button>
-              {isManager && (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => setCambioOpen(true)}
-                  title="Pasar la web y el correo del proyecto a otro dominio sin perder datos"
-                >
-                  <ArrowLeftRight size={13} /> Cambiar de dominio
-                </Button>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <h1 className="min-w-0 break-words text-2xl font-bold">{proj.name}</h1>
+              {/* Resumen de salud de infraestructura en tiempo real */}
+              {totalServices > 0 && (
+                <HealthChips services={services} alertServicesCount={alertServicesCount} deployServicesCount={deployServicesCount} />
               )}
             </div>
-
-            <Button size="sm" className="max-sm:h-11 max-sm:flex-1" onClick={() => setNewOpen(true)}>
-              <Plus size={14} /> Nuevo servicio
+          </div>
+          <div className="flex w-full items-center gap-2 sm:w-auto">
+            {hasDeployables && (
+              <Button
+                variant="secondary"
+                className="hidden sm:inline-flex"
+                onClick={() => setDeployAllOpen(true)}
+                loading={deployAll.isPending}
+                title="Volver a desplegar todos los servicios de repositorio e imagen"
+              >
+                <RefreshCw size={15} /> Desplegar todo
+              </Button>
+            )}
+            <Button className="max-sm:flex-1" onClick={() => setNewOpen(true)}>
+              <Plus size={15} /> Nuevo servicio
             </Button>
 
             {/* Sin permiso de gestión el menú solo tendría sentido en móvil: en escritorio quedaría vacío. */}
@@ -635,13 +582,13 @@ export default function ProjectPage() {
                 onClick={() => setMenuOpen((o) => !o)}
                 aria-haspopup="menu"
                 aria-expanded={menuOpen}
-                className="press flex h-11 min-w-11 items-center justify-center rounded-lg border border-line bg-surface2 text-txt sm:h-8 sm:min-w-8"
+                className="press flex h-campo min-w-11 items-center justify-center rounded-lg border border-line2 bg-surface text-txt hover:bg-surface2 sm:min-w-10"
                 title="Más acciones del proyecto"
                 aria-label="Más acciones del proyecto"
               >
                 <MoreHorizontal size={16} />
               </button>
-              <Menu open={menuOpen} onClose={() => setMenuOpen(false)} align="right" className="w-[240px]">
+              <Menu open={menuOpen} onClose={() => setMenuOpen(false)} align="right" className="w-[15rem]">
                 <div>
                   {hasDeployables && (
                     <MenuItem
@@ -747,6 +694,27 @@ export default function ProjectPage() {
           </div>
         </div>
 
+        {/* Lo que se configura para todo el proyecto: una fila de enlaces, no siete botones junto a la acción principal. */}
+        <div role="group" aria-label="Configuración del proyecto" className="mb-6 hidden flex-wrap items-center gap-x-1 border-b border-line pb-2.5 sm:-ml-2.5 sm:flex">
+          {(
+            [
+              [<KeyRound size={15} />, 'Variables compartidas', () => setSharedOpen(true), true],
+              [<ModuleLogo kind="github" size={15} />, 'Cuentas de GitHub', () => setGithubOpen(true), true],
+              [<Signal size={15} />, 'Página de estado', () => setStatusOpen(true), true],
+              [<Mail size={15} />, 'Correo', () => setMailOpen(true), showMail],
+              [<Sparkles size={15} />, 'IA', () => setAiOpen(true), true],
+              [<ArrowLeftRight size={15} />, 'Cambiar de dominio', () => setCambioOpen(true), isManager],
+            ] as const
+          ).map(
+            ([icono, texto, abrir, visible]) =>
+              visible && (
+                <Button key={texto} variant="ghost" size="sm" className="!px-2.5 text-sm font-medium" onClick={abrir}>
+                  {icono} {texto}
+                </Button>
+              ),
+          )}
+        </div>
+
         {cambioResumen.data?.abierta && (
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-acc/40 bg-acc/10 px-4 py-2.5 text-sm">
             <span className="flex min-w-0 flex-1 items-center gap-2 text-acc-soft">
@@ -788,7 +756,7 @@ export default function ProjectPage() {
         {/* Barra de búsqueda y filtros de servicios */}
         {services.length > 2 && (
           <div className="mb-4 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex min-w-[200px] max-w-sm flex-1 items-center gap-2 rounded-xl border border-line/80 bg-surface px-3 py-1.5 shadow-sm focus-within:border-acc">
+            <div className="flex min-w-[12.5rem] max-w-sm flex-1 items-center gap-2 h-campo max-sm:max-w-none max-sm:flex-none rounded-lg border border-ficha bg-surface px-3 focus-within:border-foco">
               <Search size={13} className="shrink-0 text-subtle" />
               <input
                 value={serviceQuery}
@@ -797,7 +765,7 @@ export default function ProjectPage() {
                 autoCapitalize="none"
                 autoCorrect="off"
                 enterKeyHint="search"
-                className="min-w-0 flex-1 bg-transparent text-txt outline-none placeholder:text-subtle sm:text-xs"
+                className="min-w-0 flex-1 bg-transparent text-txt outline-none placeholder:text-subtle sm:text-sm"
               />
               {serviceQuery && (
                 <button
@@ -903,7 +871,7 @@ export default function ProjectPage() {
             />
           </div>
         ) : (
-          <div className="stagger grid grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-3.5">
+          <div className="stagger grid grid-cols-[repeat(auto-fill,minmax(18rem,1fr))] gap-4">
             {filteredServices.map((s) => (
               <ServiceCard
                 key={s.id}
@@ -919,6 +887,12 @@ export default function ProjectPage() {
 
         {services.length > 0 && (
           <p className="mt-5 hidden text-xs text-subtle drawer:block">
+            Red privada{' '}
+            <span className="inline-flex max-w-full items-center gap-1 align-middle">
+              <span className="min-w-0 break-all font-mono text-txt">skyway-{proj.slug}</span>
+              <CopyButton value={`skyway-${proj.slug}`} className="sm:p-0.5" title="Copiar nombre de la red" />
+            </span>{' '}
+            · Los servicios se conectan entre sí por su nombre ·{' '}
             {selected ? (
               <>
                 Pulsa <kbd className="kbd">esc</kbd> para cerrar el panel y <kbd className="kbd">{CMD_K_LABEL}</kbd> para buscar
@@ -1036,7 +1010,7 @@ export default function ProjectPage() {
           </Field>
           {isAdmin && (
             <Field label="Cuenta de cliente" hint="Si se deja vacío, el proyecto no se asigna a ninguna cuenta.">
-              <input className="input" value={editClient} onChange={(e) => setEditClient(e.target.value)} placeholder="Acme S.L." />
+              <input className="input" value={editClient} onChange={(e) => setEditClient(e.target.value)} placeholder="Ej.: Acme S.L." />
             </Field>
           )}
           <div className="flex justify-end gap-2">

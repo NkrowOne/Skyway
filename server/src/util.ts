@@ -37,6 +37,22 @@ export function randomPassword(bytes = 16): string {
  */
 export const PROJECT_SLUGS_RESERVADOS: ReadonlySet<string> = new Set(['edge']);
 
+/**
+ * Nombre con el que un servicio vive en Docker: su contenedor (y las copias `-rN`) y sus
+ * volúmenes (`-dataN`). Los slugs llevan guiones, así que dos parejas distintas pueden dar el
+ * mismo: (acme, web-app) y (acme-web, app).
+ */
+export function nombreBaseDocker(proyecto: string, servicio: string): string {
+  return `skyway-${proyecto}-${servicio}`;
+}
+
+/** Las copias van de la 2 a la 10: «web-r2» chocaría con la segunda copia de «web». */
+const SUFIJO_COPIA = /-r(?:[2-9]|10)$/;
+
+export function nombresDockerChocan(a: string, b: string): boolean {
+  return a === b || a.replace(SUFIJO_COPIA, '') === b || a === b.replace(SUFIJO_COPIA, '');
+}
+
 export function slugify(name: string): string {
   const slug = name
     .toLowerCase()

@@ -170,7 +170,7 @@ export default function NuevaWeb() {
               className="mw-input"
               value={nombre}
               onChange={(e) => setNombre(e.target.value)}
-              placeholder="Mi web"
+              placeholder="Ej.: Mi web"
               maxLength={60}
               required
               disabled={!!fase}

@@ -1,0 +1,60 @@
+/* Los colores del panel para el gestor de archivos. */
+.ga-panel-skyway {
+  --ga-fondo: rgb(var(--c-surface));
+  --ga-suave: rgb(var(--c-surface-2) / 0.6);
+  --ga-marcado: rgb(var(--c-info-fondo));
+  --ga-linea: rgb(var(--c-line));
+  --ga-texto: rgb(var(--c-txt));
+  --ga-tenue: rgb(var(--c-subtle));
+  --ga-acento: rgb(var(--c-info-vivo));
+  --ga-peligro: rgb(var(--c-err));
+  --ga-boton: rgb(var(--c-acc));
+  --ga-boton-texto: rgb(var(--c-bg));
+  --ga-letra: 0.8125rem;
+  --ga-alto: min(36rem, calc(100dvh - 9rem));
+}
+/* En «Mis webs», los de sus páginas. */
+.mw .ga-panel-skyway {
+  --ga-fondo: var(--mw-blanco);
+  --ga-suave: var(--mw-papel);
+  --ga-marcado: var(--mw-pozo);
+  --ga-linea: var(--mw-raya);
+  --ga-texto: var(--mw-tinta);
+  --ga-tenue: color-mix(in srgb, var(--mw-tinta) 68%, var(--mw-blanco));
+  --ga-peligro: var(--mw-coral);
+  --ga-boton: var(--mw-boton);
+  --ga-boton-texto: var(--mw-blanco);
+  --ga-radio: var(--mw-radio);
+  --ga-letra: 0.9375rem;
+}
+
+.ga-ampliar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px auto;
+  padding: 4px 8px;
+  min-height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: rgb(var(--c-subtle));
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+.ga-ampliar:hover { background: rgb(var(--c-surface-2)); color: rgb(var(--c-txt)); }
+.ga-ampliado {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 10px;
+  border: 0;
+  overflow: hidden;
+  background: rgb(var(--c-bg));
+  color: rgb(var(--c-txt));
+  --ga-alto: calc(100dvh - 62px);
+}

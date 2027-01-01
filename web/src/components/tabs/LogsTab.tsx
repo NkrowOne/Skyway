@@ -530,7 +530,7 @@ export default function LogsTab({
             open={selectorOpen}
             onClose={() => setSelectorOpen(false)}
             align="left"
-            className="max-h-[min(380px,60dvh)] w-[min(360px,calc(100vw-40px))] overflow-y-auto overscroll-contain"
+            className="max-h-[min(23.75rem,60dvh)] w-[min(22.5rem,calc(100vw-2.5rem))] overflow-y-auto overscroll-contain"
           >
             <div>
               <div className="px-2.5 py-1.5 eyebrow text-subtle">
@@ -671,7 +671,7 @@ export default function LogsTab({
             : `deploy-${targetDepId}.txt`
         }
         // Sin mínimo en móvil: con el teclado abierto el visor se salía del panel y el final quedaba fuera de alcance.
-        className="min-h-0 flex-1 sm:min-h-[300px]"
+        className="min-h-0 flex-1 sm:min-h-[18.75rem]"
       />
     </div>
   );

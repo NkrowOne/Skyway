@@ -19,7 +19,7 @@ const COLUMNAS: readonly Columna<ClienteContable>[] = [
   { clave: 'pendiente', texto: 'Pendiente', tipo: 'numero', valor: pendienteDe },
 ];
 
-const REJILLA = 'lg:grid-cols-[minmax(0,1fr)_132px_132px_148px] lg:gap-x-4';
+const REJILLA = 'lg:grid-cols-[minmax(0,1fr)_8.25rem_8.25rem_9.25rem] lg:gap-x-4';
 
 function FilaCliente({ c, principal }: { c: ClienteContable; principal: string }) {
   const dinero = (cents: number) => fmtMoney(cents, c.currency);
@@ -27,7 +27,7 @@ function FilaCliente({ c, principal }: { c: ClienteContable; principal: string }
   const vencido = c.overdue ?? 0;
   const cuantas = c.count === 1 ? '1 factura' : `${c.count ?? 0} facturas`;
   return (
-    <div className={cx('grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 px-4 py-3 lg:min-h-[60px] lg:items-center lg:py-2', REJILLA)}>
+    <div className={cx('grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 px-4 py-3 lg:min-h-[3.75rem] lg:items-center lg:py-2', REJILLA)}>
       <div className="min-w-0 max-lg:contents">
         <p className="flex min-w-0 items-center gap-2">
           <Link to={`/workspaces/${c.workspaceId}`} className="truncate text-base font-medium text-txt underline-offset-2 hover:underline">

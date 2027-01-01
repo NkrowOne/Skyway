@@ -8,6 +8,7 @@
 import type { BrandMail } from '../../src/brandmail';
 import { correoPrimerosPasos } from '../../src/correobienvenida';
 import { respuestaDeMarca } from '../../src/respuestamarca';
+import { pasosParaAceptar } from '../../src/trasladoentrada';
 
 type Antes = {
   heading: string;
@@ -43,6 +44,73 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
         { label: 'Estado anterior', value: 'Registrando el dominio' },
         { label: 'Motivo', value: 'El registrador ha rechazado la compra del dominio.' },
       ],
+    },
+  },
+  {
+    id: 'traslado-comprobando',
+    titulo: 'Traslado de un .es solicitado (cliente)',
+    msg: {
+      kind: 'domain_transfer_waiting',
+      subject: 'Estamos comprobando el código de clinica-ejemplo.es',
+      label: 'Dominio',
+      preheader: 'Puede tardar varias horas. No es necesaria ninguna acción por tu parte.',
+      heading: 'Hemos solicitado el traslado',
+      paragraphs: [
+        'Hola, Laura Martín:',
+        'Estamos comprobando el código de clinica-ejemplo.es. **Puede tardar varias horas y no es necesaria ninguna acción por tu parte.** Tu web y tu correo siguen funcionando igual.',
+        'Cuando se acepte el código, Dominios.es te enviará un correo para que confirmes el traslado. También te escribiremos con los pasos.',
+        'Por el traslado no se paga nada. La cuota anual empieza en la fecha de caducidad y su factura se emite 30 días antes. Si el traslado no se completa, no se cobra.',
+        'El dominio se renueva cada año. Puedes darte de baja antes de cada renovación, sin coste, desde «Servicios → Gestionar contrato y servicios», en tu Área de clientes.',
+        'Al solicitarlo has aceptado las condiciones de dominios, versión 1.2: https://nubimio.com/condiciones-dominios',
+      ],
+      details: [
+        { label: 'Dominio', value: 'clinica-ejemplo.es' },
+        { label: 'Cuota anual', value: '12,00 € + IVA' },
+        { label: 'Desde', value: '25 de diciembre de 2027' },
+      ],
+      action: { label: 'Ver el estado del traslado', url: 'https://nubimio.com/clientes/dominios/traer?dominio=clinica-ejemplo.es&paso=aceptar' },
+    },
+  },
+  {
+    id: 'traslado-aceptar',
+    titulo: 'Aceptar el traslado de un .es (cliente)',
+    msg: {
+      kind: 'domain_transfer_requested',
+      subject: 'Falta un paso: acepta el traslado de clinica-ejemplo.es',
+      label: 'Dominio',
+      preheader: 'Tienes hasta el 5 de enero de 2027 para aceptar el correo de Dominios.es.',
+      heading: 'Acepta el correo de Dominios.es',
+      paragraphs: [
+        'Hola, Laura Martín:',
+        'Dominios.es ha aceptado el código de clinica-ejemplo.es. **Solo falta que aceptes el traslado.**',
+        'Si no lo aceptas en plazo, el traslado se cancela y el dominio permanece en IONOS.',
+        'En el correo de Dominios.es aparece «SCIP»: es el registrador con el que Nubimio gestiona los dominios .es.',
+      ],
+      pasos: pasosParaAceptar('IONOS'),
+      details: [
+        { label: 'Fecha límite', value: '5 de enero de 2027' },
+        { label: 'Dominio', value: 'clinica-ejemplo.es' },
+      ],
+      action: { label: 'Ver el estado del traslado', url: 'https://nubimio.com/clientes/dominios/traer?dominio=clinica-ejemplo.es&paso=aceptar' },
+    },
+  },
+  {
+    id: 'traslado-codigo-no-valido',
+    titulo: 'Escribir otro código de traslado (cliente)',
+    msg: {
+      kind: 'domain_transfer_code_rejected',
+      subject: 'Escribe otro código para trasladar clinica-ejemplo.es',
+      label: 'Dominio',
+      preheader: 'El que enviaste no se ha aceptado.',
+      heading: 'Escribe otro código de traslado',
+      paragraphs: [
+        'Hola, Laura Martín:',
+        'El código de traslado de clinica-ejemplo.es no se ha aceptado. Puede estar mal escrito o haber caducado: es válido durante 10 días.',
+        'Tu web y tu correo siguen funcionando igual, y el dominio permanece en IONOS. Escribir otro código no tiene coste ni inicia otro traslado.',
+      ],
+      pasos: ['Solicita un código nuevo en IONOS.', 'Escríbelo en tu Área de clientes.'],
+      details: [],
+      action: { label: 'Escribir otro código', url: 'https://nubimio.com/clientes/dominios/traer?dominio=clinica-ejemplo.es&paso=aceptar' },
     },
   },
   {
@@ -82,16 +150,13 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
       ],
       details: [
         { label: 'Negocio', value: 'Clínica Dental Ejemplo' },
-        { label: 'Opción 1', value: 'clinica-ejemplo.es' },
-        { label: 'Opción 2', value: 'clinicadentalejemplo.es' },
-        { label: 'Opción 3', value: 'clinica-ejemplo.com (+5,00 € + IVA)' },
       ],
       choices: [
-        { label: '1. clinica-ejemplo.es', url: 'https://nubimio.com/dominio/ejemplo?elegir=clinica-ejemplo.es' },
-        { label: '2. clinicadentalejemplo.es', url: 'https://nubimio.com/dominio/ejemplo?elegir=clinicadentalejemplo.es' },
-        { label: '3. clinica-ejemplo.com', url: 'https://nubimio.com/dominio/ejemplo?elegir=clinica-ejemplo.com' },
+        { label: '1. clinica-ejemplo.es', url: 'https://nubimio.com/dominio/ejemplo?elegir=clinica-ejemplo.es', boton: 'Elegir' },
+        { label: '2. clinicadentalejemplo.es', url: 'https://nubimio.com/dominio/ejemplo?elegir=clinicadentalejemplo.es', boton: 'Elegir' },
+        { label: '3. clinica-ejemplo.com', url: 'https://nubimio.com/dominio/ejemplo?elegir=clinica-ejemplo.com', detalle: '+5,00 € + IVA', boton: 'Elegir' },
       ],
-      action: { label: 'Ver todas las opciones', url: 'https://nubimio.com/dominio/ejemplo' },
+      action: { label: 'Gestionar dominio', url: 'https://nubimio.com/dominio/ejemplo' },
       footnote: 'El dominio se registra a tu nombre en cuanto lo elijas.',
     },
   },
@@ -106,11 +171,11 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
       heading: '¿Tienes ya un dominio?',
       paragraphs: [
         'Hola, Laura Martín:',
-        'Hemos recibido tu pago. Para publicar tu web y activar tu correo profesional, necesitamos saber en qué dirección se publicarán.',
-        'Si ya tienes un dominio (por ejemplo, tunegocio.es), indícalo y te enviaremos los registros que debes añadir. Si no lo tienes, podemos registrar uno a tu nombre.',
+        'Hemos recibido tu pago. Falta la dirección de tu web y de tu correo.',
+        'Si ya tienes un dominio, como tunegocio.es, indícalo. Si no, podemos registrar uno a tu nombre.',
       ],
       details: [{ label: 'Negocio', value: 'Clínica Dental Ejemplo' }],
-      action: { label: 'Indicar el dominio', url: 'https://nubimio.com/dominio/ejemplo' },
+      action: { label: 'Gestionar dominio', url: 'https://nubimio.com/dominio/ejemplo' },
     },
   },
   {
@@ -133,7 +198,7 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
         { label: 'MX clinica-ejemplo.es', value: '10 mail.nubimio.com' },
         { label: 'TXT clinica-ejemplo.es', value: 'v=spf1 mx -all' },
       ],
-      action: { label: 'Ver los registros y su estado', url: 'https://nubimio.com/dominio/ejemplo' },
+      action: { label: 'Gestionar dominio', url: 'https://nubimio.com/dominio/ejemplo' },
     },
   },
   {

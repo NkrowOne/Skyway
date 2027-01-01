@@ -165,10 +165,10 @@ export default function PublicStatusPage() {
     // Misma silueta que la página final: nada salta al llegar los datos.
     return (
       <div aria-busy className="min-h-full overflow-y-auto bg-bg">
-        <div className="mx-auto w-full max-w-[760px] px-4 py-10 sm:px-6 sm:py-14">
+        <div className="mx-auto w-full max-w-[47.5rem] px-4 py-10 sm:px-6 sm:py-14">
           <Skeleton className="h-3 w-32" />
           <Skeleton className="mt-3 h-7 w-64" />
-          <Skeleton className="mt-8 h-[58px] w-full rounded-2xl" />
+          <Skeleton className="mt-8 h-[3.625rem] w-full rounded-2xl" />
           <div className="mt-7 rounded-2xl border border-line bg-surface p-5">
             {Array.from({ length: 3 }).map((_, i) => (
               <div key={i} className={cx(i > 0 && 'mt-6')}>
@@ -215,7 +215,7 @@ export default function PublicStatusPage() {
 
   return (
     <div className="min-h-full overflow-y-auto bg-bg">
-      <div className="page-in mx-auto w-full max-w-[760px] px-4 py-10 sm:px-6 sm:py-14">
+      <div className="page-in mx-auto w-full max-w-[47.5rem] px-4 py-10 sm:px-6 sm:py-14">
         <header className="mb-7">
           <h1 className="min-w-0 text-2xl font-semibold leading-8">{data.project.name}</h1>
           {data.project.client && <p className="mt-1 text-sm text-sub">{data.project.client}</p>}

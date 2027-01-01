@@ -167,7 +167,7 @@ function MasInformacion({ children }: { children: ReactNode }) {
 function BotonProxy({ activar, onClick, loading, nota }: { activar: boolean; onClick: () => void; loading?: boolean; nota?: string }) {
   return (
     <div className="flex flex-col items-start gap-1">
-      <Button size="sm" variant="secondary" onClick={onClick} loading={loading} className="max-sm:h-10">
+      <Button size="sm" variant="secondary" onClick={onClick} loading={loading}>
         <Cloud size={12} /> {activar ? 'Activar proxy en Cloudflare' : 'Desactivar proxy en Cloudflare'}
       </Button>
       {nota && <p className="text-xs text-subtle">{nota}</p>}
@@ -687,7 +687,7 @@ function DomainRow({
           >
             <RefreshCw size={14} className={cx((check.isFetching || recomprobar.isPending) && 'animate-spin')} />
             {restante > 0 && (
-              <span aria-hidden className="text-[11px] tabular-nums">
+              <span aria-hidden className="text-[0.6875rem] tabular-nums">
                 {restante}s
               </span>
             )}
@@ -718,7 +718,7 @@ function DomainRow({
            forma en el navegador no llega a la web. El icono y el texto van
            juntos y el botón sigue al texto, también cuando en móvil parte. */
         <div className="mt-1 flex items-start gap-2 text-xs">
-          <IconoEstado tone="warn" size={14} className="mt-[3px] shrink-0 text-warn" />
+          <IconoEstado tone="warn" size={14} className="mt-[0.1875rem] shrink-0 text-warn" />
           <p className="min-w-0 flex-1 break-words leading-5 text-warn">
             Sin <span className="font-mono">{faltaPareja.falta}</span>:{' '}
             {faltaPareja.tipo === 'www' ? 'la web no responde con www.' : 'la web no responde sin www.'}{' '}
@@ -800,7 +800,7 @@ function FilaSugerida({ domain, nota, title, onAdd }: { domain: string; nota: st
         <NombreDominio domain={domain} className="text-sm text-sub max-sm:text-xs" />
         <span className="text-xs text-subtle">{nota}</span>
       </span>
-      <Button size="sm" variant="secondary" onClick={onAdd} aria-label={`Añadir ${domain}`} className="shrink-0 max-sm:h-10">
+      <Button size="sm" variant="secondary" onClick={onAdd} aria-label={`Añadir ${domain}`} className="shrink-0">
         <Plus size={13} /> Añadir
       </Button>
     </li>
@@ -1089,7 +1089,7 @@ export default function DomainsEditor({
               <Button
                 size="sm"
                 variant="secondary"
-                className="h-9"
+                className="h-campo"
                 disabled={!newRootDomain.trim()}
                 loading={saveRootDomain.isPending}
                 onClick={() => saveRootDomain.mutate()}
@@ -1121,7 +1121,7 @@ export default function DomainsEditor({
               }
             }}
           />
-          <Button size="sm" variant="secondary" className="h-9" onClick={() => add(custom)}>
+          <Button size="sm" variant="secondary" className="h-campo" onClick={() => add(custom)}>
             <Plus size={13} /> Añadir
           </Button>
         </div>

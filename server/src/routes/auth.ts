@@ -117,7 +117,7 @@ function avisarRecuperacion(user: UserRow, remaining: number): void {
       saludoCorreo(user.workspace_id ? getWorkspace(user.workspace_id)?.name : null),
       'Se ha cambiado la contraseña de tu cuenta con un código de recuperación y se han cerrado las demás sesiones.',
       remaining === 1 ? 'Te queda 1 código de recuperación sin usar.' : `Te quedan ${remaining} códigos de recuperación sin usar.`,
-      '**Si no has sido tú**, recupera el acceso con otro de tus códigos o avisa a quien administra el servicio. Después, genera códigos nuevos en «Mi perfil» y revisa tus passkeys y tokens de API.',
+      '**Si no has sido tú**, recupera el acceso con otro de tus códigos o avisa a quien administra el servicio. Después, genera códigos nuevos en «Mi perfil» y revisa tus llaves de acceso y tokens de API.',
     ],
     details: [{ label: 'Usuario', value: user.email }],
   }).catch(() => undefined);

@@ -143,6 +143,7 @@ import { configuracionDeResenas } from '../resenasgoogle';
 import { panelExtraTraefikConfig } from '../paneldomain';
 import { configuracionTraefikSkyway, mezclarConfiguracion } from '../redirecciones';
 import { pideAprobacion } from '../borradosintoken';
+import { marcarBuzonEnUso } from '../buzonenuso';
 import { anotarLecturaDeTraefik, configuracionDeRelevos } from '../relevotraefik';
 import { config } from '../config';
 import { ipsDeTraefik, normalizarIp, refrescarIpsTraefik } from '../proxyconfianza';
@@ -2487,6 +2488,7 @@ export async function mailwayRoutes(app: FastifyInstance): Promise<void> {
         const summary = await ownedSummary(ctx.project, requireLink(ctx.project));
         const mailbox = ownMailbox(summary, mailboxId);
         const res = await resetMailboxPassword(mailboxId);
+        marcarBuzonEnUso(mailboxId);
         audit(req, 'mailway_mailbox_password_reset', { type: 'project', id: ctx.project.id, detail: mailbox.email });
         // Como al crear el buzón: la contraseña nueva se muestra una sola vez.
         return { password: res.password ?? null };

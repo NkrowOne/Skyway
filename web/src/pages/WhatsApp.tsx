@@ -1,41 +1,15 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, KeyRound, MessageCircle, Send, X } from 'lucide-react';
+import { ArrowLeft, KeyRound } from 'lucide-react';
 import { api, listarProyectos } from '../api';
-import { FilaFiltros } from '../components/listas';
-import { Button, Chip, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, PageHeader, Segmented, Skeleton, StatusBadge, Toggle, useToast } from '../components/ui';
-import { useMediaQuery } from '../hooks';
+import { AjustesDeLaBandeja } from '../components/whatsapp/AjustesBandeja';
+import { Bandeja } from '../components/whatsapp/Bandeja';
+import { Button, ConfirmModal, CopyButton, EditorBar, ErrorState, Field, PageHeader, Segmented, Skeleton, StatusBadge, Toggle, useToast } from '../components/ui';
 import type { Project } from '../types';
-import { cx, timeAgo } from '../utils';
+import { timeAgo } from '../utils';
 
 // ---------- tipos de la API (`/api/whatsapp/*`) ----------
-
-type EstadoConversacion = 'bot' | 'persona' | 'cerrada';
-
-interface Conversacion {
-  id: string;
-  numero: string;
-  nombrePerfil: string | null;
-  estado: EstadoConversacion;
-  motivo: string | null;
-  avisosWhatsapp: boolean;
-  cuenta: { id: string; codigo: string; nombre: string } | null;
-  ultimoMensaje: number | null;
-  ultimoDelCliente: number | null;
-  derivadaEl: number | null;
-  enVentana: boolean;
-  salidasSinConfirmar?: number;
-}
-
-interface Mensaje {
-  id: string;
-  direccion: 'in' | 'out';
-  autor: string;
-  tipo: string;
-  texto: string;
-  fecha: number;
-}
 
 interface Ajustes {
   activo: boolean;
@@ -68,8 +42,15 @@ interface Variables {
   desplegado: boolean;
 }
 
-const ESTADO_LABEL: Record<EstadoConversacion, string> = { bot: 'Automática', persona: 'Solicita una persona', cerrada: 'Cerrada' };
-const ESTADO_TONE: Record<EstadoConversacion, 'ok' | 'warn' | 'neutral'> = { bot: 'ok', persona: 'warn', cerrada: 'neutral' };
+interface PuntoMeta {
+  id: string;
+  titulo: string;
+  estado: 'bien' | 'falta' | 'aviso';
+  detalle: string;
+}
+
+const PUNTO_LABEL: Record<PuntoMeta['estado'], string> = { bien: 'Correcto', falta: 'Falta', aviso: 'Revisar' };
+const PUNTO_TONE: Record<PuntoMeta['estado'], 'ok' | 'err' | 'warn'> = { bien: 'ok', falta: 'err', aviso: 'warn' };
 
 function fecha(ms: number | null): string {
   return ms ? new Date(ms).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' }) : '—';
@@ -82,276 +63,29 @@ function avisoVariables(v: Variables): string {
   return 'Se ha guardado.';
 }
 
+/** La bandeja ocupa toda la pantalla; los ajustes (`?ver=ajustes`), una página normal. */
 export default function WhatsAppPage() {
   const [params, setParams] = useSearchParams();
-  const vista = params.get('ver') === 'ajustes' ? 'ajustes' : 'bandeja';
+  if (params.get('ver') !== 'ajustes') return <Bandeja />;
+  const conexion = params.get('de') === 'conexion';
   return (
-    <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-10">
-      <PageHeader
-        title="WhatsApp"
-        className="mb-6"
-      />
+    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-8 sm:py-8">
+      <Link to="/whatsapp" className="press mb-3 inline-flex min-h-8 items-center gap-1.5 text-sm font-medium text-sub hover:text-txt max-sm:min-h-11">
+        <ArrowLeft size={14} aria-hidden /> Volver a la bandeja
+      </Link>
+      <PageHeader title="Ajustes de WhatsApp" className="mb-6" />
       <Segmented
         className="mb-5"
         label="Sección"
         options={[
           { key: 'bandeja', label: 'Bandeja' },
-          { key: 'ajustes', label: 'Ajustes' },
+          { key: 'conexion', label: 'Conexión y asistente' },
         ]}
-        value={vista}
-        onChange={(k) => setParams(k === 'ajustes' ? { ver: 'ajustes' } : {}, { replace: true })}
+        value={conexion ? 'conexion' : 'bandeja'}
+        onChange={(k) => setParams({ ver: 'ajustes', ...(k === 'conexion' ? { de: 'conexion' } : {}) }, { replace: true })}
       />
-      {vista === 'bandeja' ? <Bandeja /> : <AjustesWhatsApp />}
+      {conexion ? <AjustesWhatsApp /> : <AjustesDeLaBandeja />}
     </div>
-  );
-}
-
-// ---------- Bandeja ----------
-
-function Bandeja() {
-  const [params, setParams] = useSearchParams();
-  const seleccion = params.get('id');
-  const [estado, setEstado] = useState<'' | EstadoConversacion>('');
-  const ancho = useMediaQuery('(min-width: 1024px)');
-
-  const lista = useQuery({
-    queryKey: ['whatsapp', 'conversaciones', estado],
-    queryFn: () => api.get<{ conversaciones: Conversacion[]; pendientes: number; salidasSinConfirmar?: number }>(`/whatsapp/conversaciones${estado ? `?estado=${estado}` : ''}`),
-    refetchInterval: 20_000,
-    placeholderData: (prev) => prev,
-  });
-
-  const elegir = (id: string | null) => {
-    const p = new URLSearchParams(params);
-    if (id) p.set('id', id);
-    else p.delete('id');
-    setParams(p);
-  };
-
-  const conversaciones = lista.data?.conversaciones ?? [];
-  const listaVisible = ancho || !seleccion;
-
-  return (
-    <div className={cx('grid grid-cols-[minmax(0,1fr)] gap-5', seleccion && ancho && 'lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]')}>
-      {listaVisible && (
-        <section className="card min-w-0 self-start overflow-hidden">
-          <div className="border-b border-line px-5 py-3">
-            <FilaFiltros etiqueta="Filtrar por estado">
-            <Chip active={estado === ''} onClick={() => setEstado('')}>
-              Todas
-            </Chip>
-            {(['persona', 'bot', 'cerrada'] as const).map((s) => (
-              <Chip key={s} active={estado === s} onClick={() => setEstado(s)}>
-                {ESTADO_LABEL[s]}
-                {s === 'persona' && (lista.data?.pendientes ?? 0) > 0 && <span className="tnum text-acc-soft">{lista.data?.pendientes}</span>}
-              </Chip>
-            ))}
-          </FilaFiltros>
-          </div>
-          {(lista.data?.salidasSinConfirmar ?? 0) > 0 && (
-            <p className="border-b border-line bg-warn/[.07] px-5 py-3 text-xs text-warn" role="status">
-              Envíos sin confirmar: {lista.data?.salidasSinConfirmar}. {lista.data?.salidasSinConfirmar === 1 ? 'No consta si Meta lo aceptó. Revísalo antes de volver a enviarlo.' : 'No consta si Meta los aceptó. Revísalos antes de volver a enviarlos.'}
-            </p>
-          )}
-          {lista.isLoading ? (
-            <div className="flex flex-col gap-2 p-4">
-              <Skeleton className="h-12" />
-              <Skeleton className="h-12" />
-              <Skeleton className="h-12" />
-            </div>
-          ) : lista.isError ? (
-            <ErrorState compact error={lista.error} onRetry={() => lista.refetch()} retrying={lista.isFetching} />
-          ) : conversaciones.length === 0 ? (
-            <EmptyState compact icon={<MessageCircle size={18} />} title="Sin conversaciones" description="Las conversaciones de WhatsApp aparecerán aquí." />
-          ) : (
-            <ul className="divide-y divide-line">
-              {conversaciones.map((c) => (
-                <li key={c.id}>
-                  <button
-                    type="button"
-                    onClick={() => elegir(c.id)}
-                    className={cx('flex w-full min-w-0 flex-col gap-1 px-5 py-3 text-left hover:bg-surface2', seleccion === c.id && 'bg-surface2')}
-                    aria-current={seleccion === c.id ? 'true' : undefined}
-                  >
-                    <span className="flex min-w-0 items-center justify-between gap-2">
-                      <span className="min-w-0 truncate text-sm font-medium">{c.cuenta ? c.cuenta.nombre : c.nombrePerfil || c.numero}</span>
-                      <StatusBadge tone={ESTADO_TONE[c.estado]} label={ESTADO_LABEL[c.estado]} />
-                    </span>
-                    <span className="flex min-w-0 items-center justify-between gap-2 text-xs text-sub">
-                      <span className="min-w-0 truncate">
-                        {c.numero}
-                        {c.cuenta ? ` · ${c.cuenta.codigo}` : ' · sin verificar'}
-                      </span>
-                      <span className="shrink-0">{c.ultimoMensaje ? timeAgo(c.ultimoMensaje) : ''}</span>
-                    </span>
-                    {c.estado === 'persona' && c.motivo && <span className="line-clamp-2 text-xs text-sub">{c.motivo}</span>}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      )}
-      {seleccion && <DetalleConversacion id={seleccion} onVolver={() => elegir(null)} mostrarVolver={!ancho} />}
-    </div>
-  );
-}
-
-function DetalleConversacion({ id, onVolver, mostrarVolver }: { id: string; onVolver: () => void; mostrarVolver: boolean }) {
-  const toast = useToast();
-  const qc = useQueryClient();
-  const [texto, setTexto] = useState('');
-  const [cerrar, setCerrar] = useState(false);
-
-  const detalle = useQuery({
-    queryKey: ['whatsapp', 'conversacion', id],
-    queryFn: () => api.get<{ conversacion: Conversacion; mensajes: Mensaje[] }>(`/whatsapp/conversaciones/${encodeURIComponent(id)}`),
-    refetchInterval: 15_000,
-  });
-
-  const refrescar = () => {
-    void qc.invalidateQueries({ queryKey: ['whatsapp'] });
-  };
-
-  const responder = useMutation({
-    mutationFn: () => api.post(`/whatsapp/conversaciones/${encodeURIComponent(id)}/responder`, { texto }),
-    onSuccess: () => {
-      setTexto('');
-      toast('Respuesta en cola de envío', 'ok');
-      refrescar();
-    },
-    onError: (err: Error) => toast(err.message, 'err'),
-  });
-
-  const cierre = useMutation({
-    mutationFn: () => api.post(`/whatsapp/conversaciones/${encodeURIComponent(id)}/cerrar`),
-    onSuccess: () => {
-      setCerrar(false);
-      toast('Conversación cerrada', 'ok');
-      refrescar();
-    },
-    onError: (err: Error) => toast(err.message, 'err'),
-  });
-
-  if (detalle.isLoading)
-    return (
-      <section className="card flex flex-col gap-3 p-5">
-        <Skeleton className="h-6 w-48" />
-        <Skeleton className="h-40" />
-      </section>
-    );
-  if (detalle.isError || !detalle.data)
-    return (
-      <section className="card">
-        <ErrorState error={detalle.error} onRetry={() => detalle.refetch()} retrying={detalle.isFetching} />
-      </section>
-    );
-
-  const c = detalle.data.conversacion;
-  const mensajes = detalle.data.mensajes;
-
-  return (
-    <section className="card flex min-w-0 flex-col">
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-5 py-4">
-        <div className="min-w-0">
-          {mostrarVolver && (
-            <button type="button" onClick={onVolver} className="mb-2 inline-flex items-center gap-1 text-xs text-sub hover:text-txt">
-              <ArrowLeft size={13} /> Volver a la bandeja
-            </button>
-          )}
-          <h2 className="truncate text-base font-semibold">{c.cuenta ? c.cuenta.nombre : c.nombrePerfil || c.numero}</h2>
-          <p className="mt-0.5 text-xs text-sub">
-            {c.numero}
-            {c.cuenta ? (
-              <>
-                {' · '}
-                <Link className="underline-offset-2 hover:underline" to={`/workspaces/${encodeURIComponent(c.cuenta.id)}`}>
-                  {c.cuenta.codigo}
-                </Link>
-              </>
-            ) : (
-              ' · número sin verificar'
-            )}
-            {c.avisosWhatsapp ? ' · recibe avisos por WhatsApp' : ''}
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <StatusBadge tone={ESTADO_TONE[c.estado]} label={ESTADO_LABEL[c.estado]} />
-          {c.estado !== 'cerrada' && (
-            <Button size="sm" variant="secondary" onClick={() => setCerrar(true)}>
-              <X size={13} /> Cerrar
-            </Button>
-          )}
-        </div>
-      </div>
-      {(c.salidasSinConfirmar ?? 0) > 0 && (
-        <p className="border-b border-line bg-warn/[.07] px-5 py-2.5 text-xs text-warn" role="status">
-          Envíos sin confirmar para este número: {c.salidasSinConfirmar}. {c.salidasSinConfirmar === 1 ? 'No se enviará otra vez automáticamente.' : 'No se enviarán otra vez automáticamente.'}
-        </p>
-      )}
-      {c.estado === 'persona' && c.motivo && (
-        <div className="border-b border-line bg-warn/[.07] px-5 py-2.5 text-xs text-warn">Motivo de la derivación: {c.motivo}</div>
-      )}
-
-      <ol className="flex max-h-[520px] min-h-40 flex-col gap-2 overflow-y-auto px-5 py-4" aria-label="Mensajes">
-        {mensajes.length === 0 && <li className="text-sm text-sub">Sin mensajes.</li>}
-        {mensajes.map((m) => m.tipo === 'derivacion' ? (
-          // La derivación queda anotada en la conversación, pero nunca se envía al cliente.
-          <li key={m.id} className="self-center max-w-[85%] text-center text-[11px] text-subtle">
-            Nota interna · {m.texto} · {fecha(m.fecha)}
-          </li>
-        ) : (
-          <li key={m.id} className={cx('flex max-w-[85%] flex-col gap-0.5', m.direccion === 'out' ? 'self-end items-end' : 'self-start')}>
-            <span
-              className={cx(
-                'whitespace-pre-wrap break-words rounded-xl px-3 py-2 text-sm',
-                m.direccion === 'out' ? (m.autor === 'persona' ? 'bg-acc/15' : 'bg-surface2') : 'border border-line bg-surface',
-              )}
-            >
-              {m.texto || `[${m.tipo}]`}
-            </span>
-            <span className="text-[11px] text-subtle">
-              {m.direccion === 'in' ? 'Cliente' : m.autor === 'persona' ? 'Respuesta personal' : 'Automática'} · {fecha(m.fecha)}
-            </span>
-          </li>
-        ))}
-      </ol>
-
-      <form
-        className="flex flex-col gap-2 border-t border-line px-5 py-4"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (texto.trim()) responder.mutate();
-        }}
-      >
-        <Field
-          label="Responder"
-          hint={
-            c.enVentana
-              ? 'Se envía como «Equipo de Nubimio» y la conversación pasa a atención personal.'
-              : 'Han pasado más de 24 horas desde el último mensaje del cliente: se envía la plantilla de aviso y el texto llega cuando responda.'
-          }
-        >
-          <textarea className="input min-h-20" value={texto} maxLength={3500} onChange={(e) => setTexto(e.target.value)} />
-        </Field>
-        <div className="flex justify-end">
-          <Button type="submit" size="sm" loading={responder.isPending} disabled={!texto.trim()}>
-            <Send size={13} /> Enviar
-          </Button>
-        </div>
-      </form>
-
-      <ConfirmModal
-        open={cerrar}
-        title="Cerrar la conversación"
-        message="El próximo mensaje del cliente la volverá a abrir con la atención automática."
-        confirmLabel="Cerrar"
-        confirmVariant="primary"
-        onConfirm={() => cierre.mutate()}
-        onClose={() => setCerrar(false)}
-        loading={cierre.isPending}
-      />
-    </section>
   );
 }
 
@@ -391,6 +125,8 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
     topeAccionesDiario: String(ajustes.topeAccionesDiario),
     correoCambios: ajustes.correoCambios,
   }));
+  // Comprobar y preparar usan lo guardado: con cambios pendientes dirían que falta lo que ya está escrito.
+  const [guardado, setGuardado] = useState(f);
   const [token, setToken] = useState('');
   const [appSecret, setAppSecret] = useState('');
   const [pin, setPin] = useState('');
@@ -419,6 +155,7 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
         ...(appSecret ? { appSecret } : {}),
       }),
     onSuccess: (r) => {
+      setGuardado(f);
       setToken('');
       setAppSecret('');
       toast(avisoVariables(r.variables), 'ok');
@@ -464,6 +201,13 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
     },
     onError: (err: Error) => toast(err.message, 'err'),
   });
+
+  const pendiente = JSON.stringify(f) !== JSON.stringify(guardado) || !!token || !!appSecret;
+  const descartar = () => {
+    setF(guardado);
+    setToken('');
+    setAppSecret('');
+  };
 
   const servicios = proyectos.flatMap((p) => (p.services ?? []).filter((s) => s.type !== 'database').map((s) => ({ id: s.id, label: `${p.name} / ${s.name}` })));
 
@@ -549,10 +293,12 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
         </div>
       </section>
 
+      <ConexionMeta pendiente={pendiente} />
+
       <section className="card flex flex-col gap-4 p-5">
         <div>
           <h2 className="text-base font-semibold">Avisos y topes</h2>
-          <p className="mt-0.5 text-sm text-sub">Fuera del horario de silencio solo llegan los avisos urgentes.</p>
+          <p className="mt-0.5 text-sm text-sub">Durante el horario de silencio solo llegan los avisos urgentes.</p>
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Aviso de saldo de Dondominio por debajo de (€)">
@@ -579,11 +325,6 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
             <input className="input" type="email" value={f.correoCambios} onChange={(e) => set('correoCambios', e.target.value)} />
           </Field>
         </div>
-        <div className="flex justify-end">
-          <Button onClick={() => guardar.mutate()} loading={guardar.isPending}>
-            Guardar ajustes
-          </Button>
-        </div>
       </section>
 
       <section className="card flex flex-col gap-4 p-5">
@@ -605,7 +346,7 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
                 </span>
               </>
             ) : (
-              <span className="text-sub">Sin clave emitida.</span>
+              <span className="text-sub">{ajustes.serviceId ? 'Sin clave emitida.' : 'Para emitir la clave, elige antes el servicio del bot y guarda los ajustes.'}</span>
             )}
           </div>
           <div className="flex gap-2">
@@ -635,6 +376,8 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
         </form>
       </section>
 
+      <EditorBar dirty={pendiente} saving={guardar.isPending} onSave={() => guardar.mutate()} onDiscard={descartar} saveLabel="Guardar ajustes" />
+
       <ConfirmModal
         open={revocar}
         title="Revocar la clave del bot"
@@ -645,5 +388,114 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
         loading={revocacion.isPending}
       />
     </div>
+  );
+}
+
+/** Comprobar en Meta lo guardado y configurar lo que falte. */
+function ConexionMeta({ pendiente }: { pendiente: boolean }) {
+  const toast = useToast();
+  const [puntos, setPuntos] = useState<PuntoMeta[]>([]);
+  const comprobar = useMutation({
+    mutationFn: () => api.get<{ puntos: PuntoMeta[] }>('/whatsapp/meta'),
+    onSuccess: (r) => setPuntos(r.puntos),
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+  const preparar = useMutation({
+    mutationFn: () => api.post<{ puntos: PuntoMeta[]; hechos: string[]; errores: string[] }>('/whatsapp/meta/preparar'),
+    onSuccess: (r) => {
+      setPuntos(r.puntos);
+      if (r.errores.length) toast(r.errores.join(' '), 'err');
+      else toast(r.hechos.length ? 'Conexión preparada en Meta' : 'No ha sido necesario ningún cambio en Meta', 'ok');
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+  const [pin, setPin] = useState('');
+  const registrar = useMutation({
+    mutationFn: () => api.post<{ puntos: PuntoMeta[]; registrado: boolean; error: string | null }>('/whatsapp/meta/registrar', { pin }),
+    onSuccess: (r) => {
+      setPuntos(r.puntos);
+      if (r.registrado) setPin('');
+      toast(r.error ?? 'Número registrado, con los mensajes en Alemania', r.error ? 'err' : 'ok');
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+  const [confirmar, setConfirmar] = useState(false);
+  const retirar = useMutation({
+    mutationFn: () => api.post<{ puntos: PuntoMeta[]; retirado: boolean; error: string | null }>('/whatsapp/meta/retirar'),
+    onSuccess: (r) => {
+      setPuntos(r.puntos);
+      setConfirmar(false);
+      toast(r.error ?? 'Número retirado. Ya puedes registrarlo en la aplicación del móvil', r.error ? 'err' : 'ok');
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+  const ocupado = comprobar.isPending || preparar.isPending || registrar.isPending || retirar.isPending;
+  return (
+    <section className="card flex flex-col gap-4 p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-base font-semibold">Conexión con Meta</h2>
+          <p className="mt-0.5 text-sm text-sub">Utiliza los datos guardados. Preparar configura en Meta los avisos y las plantillas.</p>
+          {pendiente && <p className="mt-1 text-sm text-warn">Hay cambios sin guardar. Guarda los ajustes para continuar.</p>}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="secondary" onClick={() => comprobar.mutate()} loading={comprobar.isPending} disabled={ocupado || pendiente}>
+            Comprobar
+          </Button>
+          <Button size="sm" onClick={() => preparar.mutate()} loading={preparar.isPending} disabled={ocupado || pendiente}>
+            Preparar en Meta
+          </Button>
+        </div>
+      </div>
+      {puntos.length > 0 && (
+        <ul className="divide-y divide-line border-t border-line">
+          {puntos.map((p) => (
+            <li key={p.id} className="flex items-start justify-between gap-3 py-2.5 text-sm">
+              <div className="min-w-0">
+                <div className="font-medium">{p.titulo}</div>
+                <div className="text-sub">{p.detalle}</div>
+              </div>
+              <StatusBadge tone={PUNTO_TONE[p.estado]} label={PUNTO_LABEL[p.estado]} />
+            </li>
+          ))}
+        </ul>
+      )}
+      <form
+        className="flex flex-wrap items-end gap-3 border-t border-line pt-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          registrar.mutate();
+        }}
+      >
+        <div className="w-full max-w-sm">
+          <Field label="Registrar un número nuevo" hint="Elige un PIN de 6 cifras y guárdalo: Meta lo pide si el número cambia de sistema. Los mensajes se guardan en Alemania. El número de prueba no lo necesita.">
+            <input className="input w-48" type="password" inputMode="numeric" autoComplete="new-password" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} maxLength={6} />
+          </Field>
+        </div>
+        <Button type="submit" size="sm" variant="secondary" loading={registrar.isPending} disabled={pin.length !== 6 || ocupado || pendiente}>
+          Registrar número
+        </Button>
+      </form>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
+        <div className="min-w-0">
+          <div className="text-sm font-medium">Volver a la aplicación del móvil</div>
+          <p className="mt-0.5 text-sm text-sub">Retira el número de Meta para registrarlo de nuevo en WhatsApp Business.</p>
+        </div>
+        <Button size="sm" variant="secondary" onClick={() => setConfirmar(true)} disabled={ocupado || pendiente}>
+          Retirar número
+        </Button>
+      </div>
+      <ConfirmModal
+        open={confirmar}
+        title="Retirar el número"
+        message="El asistente dejará de recibir y responder mensajes en este número. Las conversaciones se conservan en Skyway y no aparecerán en el móvil."
+        confirmLabel="Retirar número"
+        typeToConfirm="retirar"
+        typeToConfirmIgnoreCase
+        onConfirm={() => retirar.mutate()}
+        onClose={() => setConfirmar(false)}
+        loading={retirar.isPending}
+      />
+    </section>
   );
 }

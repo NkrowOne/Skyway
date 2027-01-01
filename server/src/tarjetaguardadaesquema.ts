@@ -72,6 +72,8 @@ export function crearEsquemaTarjetaGuardada(db: Database.Database): void {
       enviado_at INTEGER,
       correo_id TEXT,
       created_at INTEGER NOT NULL,
+      baja_at INTEGER,
+      recordado_at INTEGER,
       UNIQUE (workspace_id, vence_at, dominio, tarjeta_id)
     );
 

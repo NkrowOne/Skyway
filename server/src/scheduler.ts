@@ -1,6 +1,8 @@
 import { avisosBuzonTick } from './avisosbuzon';
 import { buzonesContratadosTick } from './buzonescontratados';
 import { acusesTick } from './acusesolicitud';
+import { borrarEnviosViejos } from './verificacionmovil';
+import { cierresTick } from './cierresolicitud';
 import { aiPricesTick } from './aiprices';
 import { cicloIaTick } from './aiciclo';
 import { serviciosSustitutosTick } from './aisustitutos';
@@ -49,11 +51,12 @@ import { pruebasIaTick } from './pruebaia';
 import { envioComercialTick } from './enviocomercial';
 import { respuestasIaTick } from './respuestasia';
 import { whatsappTick } from './whatsapp';
+import { bandejaWhatsappTick } from './whatsappresumen';
 import { saldoDondominioTick } from './registrador';
-import { trasladosEntradaTick } from './trasladoentrada';
 import { cortesImpagoTick } from './corteimpago';
 import { finesDeContratoTick } from './fincontrato';
 import { dnssecTick } from './dnssec';
+import { verificacionTitularTick } from './verificaciontitular';
 import { renovacionesTick } from './renovaciones';
 import { avisoPreciosTick } from './avisoprecios';
 import { pendientesTick } from './resumendiario';
@@ -149,6 +152,7 @@ export async function leerCobros(observar = false): Promise<void> {
 
 async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   const nowDate = new Date();
+  borrarEnviosViejos(nowDate.getTime());
   await registroScheduler.ejecutar('copia_panel', () => systemBackupTick(nowDate));
   try {
     // Antes de facturar: las conversaciones adicionales del mes acabado entran en esa factura.
@@ -218,6 +222,8 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   // Los demás avisos a la administración que no salieron. Sin esperarla y nunca lanza.
   void avisosTick(nowDate.getTime());
   void acusesTick(nowDate.getTime());
+  // «Tu solicitud está resuelta», al cliente. Sin esperarla y nunca lanza.
+  void cierresTick(nowDate.getTime());
   // Paquete anual de facturas (una comprobación al día): el del año anterior,
   // para que el host lo suba a las copias externas con bloqueo de 6 años. Sin
   // esperarlo (pinta un PDF por factura) y nunca lanza ni se solapa.
@@ -245,6 +251,8 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   void asistenteTick(nowDate.getTime());
   // WhatsApp: purga a los 12 meses y altas atascadas. Nunca lanza.
   void whatsappTick(nowDate.getTime());
+  // Su bandeja: recordatorios y cierres por falta de respuesta, y los resúmenes. Sin esperarla y nunca lanza.
+  void bandejaWhatsappTick(nowDate.getTime());
   // Conexiones: que cada clave guardada siga valiendo, cada 6 h. Sin esperarla (habla con cada servicio) y nunca lanza.
   void conexionesTick(nowDate.getTime());
   // Saldo de Dondominio cada 6 h: sin saldo no se compran ni se renuevan los .es. Nunca lanza.
@@ -256,10 +264,10 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   // Renovaciones anuales: recordatorio al cliente y renovación del dominio solo
   // tras cobrar. Sin esperarla (habla con los registradores) y nunca se solapa.
   void renovacionesTick(nowDate.getTime());
-  // Dominios que traen los clientes: añadir a su cuenta los que ya han llegado, cada 30 minutos. Sin esperarla y nunca lanza ni se solapa.
-  void trasladosEntradaTick(nowDate.getTime());
   // DNSSEC de los dominios de clientes: activar, desactivar y comprobar. Sin esperarla y nunca lanza ni se solapa.
   void dnssecTick(nowDate.getTime());
+  // Correo del titular de cada dominio sin confirmar: aviso al cliente antes de que el registrador lo suspenda. Sin esperarla y nunca lanza ni se solapa.
+  void verificacionTitularTick(nowDate.getTime());
   // Buzones casi llenos: aviso al cliente, cada 6 horas. Sin esperarla (habla con Mailway) y nunca lanza ni se solapa.
   void avisosBuzonTick(nowDate.getTime());
   // Buzones contratados: lo que paga cada cuenta y lo que aplica Mailway, cada 10 minutos. Sin esperarla y nunca lanza ni se solapa.

@@ -35,19 +35,19 @@ export function Button({ variant = 'primary', size = 'md', loading, success, cla
     // la acción principal sin color, degradado ni resplandor.
     // Desactivado no se transparenta: un claro al 45 % sobre la noche quedaba
     // gris sucio con la tinta casi ilegible. Pasa a superficie apagada.
-    primary: 'bg-acc text-bg hover:bg-white active:bg-acc/90 disabled:bg-surface3 disabled:text-subtle disabled:hover:bg-surface3',
-    secondary: 'border border-line bg-surface2 text-txt hover:border-line2 hover:bg-surface3 disabled:opacity-45',
-    outline: 'border border-line bg-transparent text-txt hover:border-line2 hover:bg-surface2 disabled:opacity-45',
+    primary: 'bg-acc text-bg hover:bg-acc-encima active:bg-acc/90 disabled:bg-surface3 disabled:text-subtle disabled:hover:bg-surface3',
+    secondary: 'border border-line2 bg-surface text-txt hover:bg-surface2 active:bg-surface3 disabled:opacity-45',
+    outline: 'border border-line2 bg-transparent text-txt hover:bg-surface2 disabled:opacity-45',
     ghost: 'bg-transparent text-sub hover:bg-surface2 hover:text-txt disabled:opacity-45',
     danger: 'border border-err/30 bg-err/10 text-err hover:border-err/50 hover:bg-err/20 disabled:opacity-45',
   };
-  // Alturas que casan con .input (h-9): un botón y un campo en la misma fila
-  // deben alinearse sin ajustes puntuales. `lg` llega a 44px, el objetivo
-  // táctil mínimo recomendado.
+  // Las alturas salen de medidas.css, como la de .input: un botón y un campo en
+  // la misma fila se alinean sin ajustes puntuales, y con el dedo todos llegan
+  // a 44px. `lg` solo da más aire a los lados.
   const sizes = {
-    sm: 'h-8 px-3 text-xs',
-    md: 'h-9 px-4 text-sm',
-    lg: 'h-11 px-5 text-base',
+    sm: 'h-mini px-3 text-xs',
+    md: 'h-campo px-4 text-base',
+    lg: 'h-campo px-5 text-base',
   };
   return (
     // `type="button"` por defecto: dentro de un <form>, un botón sin tipo
@@ -64,10 +64,14 @@ export function Button({ variant = 'primary', size = 'md', loading, success, cla
 type ChipSize = 'sm' | 'md';
 
 /*
- * El chip es para datos, filtros y contadores: superficie neutra siempre. El
- * estado de algo va en `StatusBadge`, con su color, su icono y su palabra.
+ * Cuatro piezas, cada una con una forma que no se confunde con las demás:
+ * - Dato (`Chip`): solo un filo, texto gris.
+ * - Filtro (`Chip` pulsable): con filo de tinta el elegido; los demás, sin caja.
+ *   No va lleno: competiría con el botón principal de la pantalla.
+ * - Estado (`StatusBadge`): fondo de color, icono vivo y su palabra.
+ * - Contador (`Contador`): solo la cifra; de color únicamente si pide atención.
  */
-const CHIP_BASE = 'border-line bg-surface2';
+const CHIP_BASE = 'border-line2 bg-transparent';
 
 const CHIP_ICON: Record<Tone, string> = {
   ok: 'text-ok',
@@ -86,8 +90,8 @@ const CHIP_TEXT: Record<Tone, string> = {
 };
 
 /** Chip pulsable: encendido es superficie sólida; apagado, nada hasta que lo tocas. */
-const CHIP_ON = 'border-line2 bg-surface3 text-txt';
-const CHIP_IDLE = 'border-transparent bg-transparent text-subtle hover:bg-surface2 hover:text-txt';
+const CHIP_ON = 'border-txt bg-surface font-semibold text-txt';
+const CHIP_IDLE = 'border-transparent bg-transparent text-sub hover:bg-surface2 hover:text-txt';
 
 /**
  * Etiqueta compacta: metadato, filtro o contador.
@@ -118,12 +122,10 @@ export function Chip({
   className?: string;
 }) {
   const shape = cx(
-    'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border font-medium transition-colors duration-[--dur-1]',
-    size === 'sm' ? 'px-1.5 py-px text-micro' : 'px-2 py-0.5 text-xs',
+    'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border font-medium transition-colors duration-[--dur-1]',
+    onClick ? 'h-8 rounded-md px-3 text-xs max-sm:h-10' : size === 'sm' ? 'h-[1.125rem] rounded-chip px-1.5 text-micro' : 'h-[1.375rem] rounded-chip px-2 text-xs',
     onClick ? (active ? CHIP_ON : CHIP_IDLE) : cx(CHIP_BASE, CHIP_TEXT[tone]),
-    // Un chip que se pulsa es un objetivo táctil: con el relleno de etiqueta se
-    // queda en unos 20px de alto, que con el pulgar no se acierta.
-    onClick && 'press cursor-pointer max-sm:px-2.5 max-sm:py-1.5',
+    onClick && 'press cursor-pointer',
     className,
   );
   const body = (
@@ -179,7 +181,7 @@ export function Segmented<T extends string | number>({
       aria-label={label}
       className={cx(
         // Si no cabe en una línea, las opciones pasan a la siguiente: deslizadas no se verían.
-        'inline-flex max-w-full shrink-0 flex-wrap items-center gap-0.5 rounded-lg border border-line bg-surface2/60 p-0.5',
+        'inline-flex max-w-full shrink-0 flex-wrap items-center gap-0.5 rounded-lg bg-surface3/70 p-0.5',
         full && 'flex w-full',
         className,
       )}
@@ -227,14 +229,14 @@ export function Toggle({ checked, onChange, disabled, label }: { checked: boolea
       disabled={disabled}
       onClick={() => onChange(!checked)}
       className={cx(
-        'relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-200 before:absolute before:-inset-2.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cursor',
+        'relative inline-flex h-[1.375rem] w-[2.375rem] shrink-0 items-center rounded-full transition-colors duration-200 before:absolute before:-inset-2.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cursor',
         // Encendido: carril claro con el botón en tinta. Apagado: carril de raya
         // con el botón gris. Se distinguen por tono y por posición, sin color.
         checked ? 'bg-acc' : 'bg-line2',
         disabled && 'cursor-not-allowed opacity-50',
       )}
     >
-      <span className={cx('inline-block h-[16px] w-[16px] rounded-full transition-[transform,background-color] duration-200', checked ? 'translate-x-[19px] bg-bg' : 'translate-x-[3px] bg-sub')} />
+      <span className={cx('inline-block h-[1rem] w-[1rem] rounded-full transition-[transform,background-color] duration-200', checked ? 'translate-x-[19px] bg-bg' : 'translate-x-[3px] bg-sub')} />
     </button>
   );
 }
@@ -348,7 +350,7 @@ export function PageHeader({
           // En el móvil sobra: la barra de arriba ya dice dónde estás.
           <p className="mb-1 eyebrow text-subtle max-sm:hidden">{eyebrow}</p>
         )}
-        <h1 className="truncate text-2xl font-semibold text-txt max-sm:text-xl">{title}</h1>
+        <h1 className="truncate text-2xl font-bold text-txt">{title}</h1>
         {description && <p className="mt-1 max-w-2xl text-xs leading-5 text-sub">{description}</p>}
       </div>
       {actions && <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">{actions}</div>}
@@ -380,7 +382,7 @@ export function Section({
         <div
           className={cx(
             'flex flex-wrap items-center justify-between gap-x-3 gap-y-2',
-            bare ? 'mb-3' : 'border-b border-line px-4 py-3',
+            bare ? 'mb-3' : 'border-b border-line px-5 py-3.5',
           )}
         >
           <div className="min-w-0">
@@ -490,7 +492,7 @@ export function Menu({
       role="menu"
       style={{ [lugar.lado]: -lugar.corre }}
       className={cx(
-        'lit lit-alto absolute z-50 min-w-[190px] rounded-xl border border-line bg-surface p-1 shadow-lvl3',
+        'lit lit-alto absolute z-50 min-w-[11.875rem] rounded-xl border border-line bg-surface p-1 shadow-lvl3',
         arriba ? 'bottom-full mb-1.5' : 'top-full mt-1.5',
         closing ? 'menu-out' : 'menu-in',
         className,
@@ -543,6 +545,13 @@ export function Kbd({ children, className }: { children: React.ReactNode; classN
 }
 
 // ---------- Field ----------
+/** Si dentro hay una sola casilla (`.input`), va en la ficha con su rótulo dentro (ficha.css). */
+function esCasilla(hijo: React.ReactNode): boolean {
+  if (!React.isValidElement<{ className?: unknown; children?: React.ReactNode }>(hijo)) return false;
+  const clase = typeof hijo.props.className === 'string' ? hijo.props.className.split(/\s+/) : [];
+  return clase.includes('input') || (clase.includes('relative') && React.Children.toArray(hijo.props.children).some(esCasilla));
+}
+
 export function Field({
   label,
   hint,
@@ -565,18 +574,19 @@ export function Field({
   group?: boolean;
 }) {
   const Envoltorio = group ? 'fieldset' : 'label';
+  const celda = !group && esCasilla(children);
   const Rotulo = group ? 'legend' : 'span';
   return (
-    <Envoltorio className="block min-w-0">
+    <Envoltorio className={celda ? 'celda' : 'block min-w-0'}>
       {/* 18 px, el alto de una etiqueta «Configurado»: así el campo de al lado queda a la misma altura */}
-      <Rotulo className="mb-1.5 flex min-h-[18px] items-center gap-1.5 text-xs font-medium text-sub">{label}</Rotulo>
+      <Rotulo className="celda__rotulo mb-1.5 flex min-h-[1.125rem] items-center gap-1.5 text-xs font-medium text-sub">{label}</Rotulo>
       {children}
       {error ? (
-        <span className="mt-1 flex items-center gap-1 text-xs text-err">
+        <span className="celda__ayuda mt-1 flex items-center gap-1 text-xs text-err">
           <AlertCircle size={11} /> {error}
         </span>
       ) : (
-        hint && <span className="mt-1 block text-xs leading-4 text-subtle">{hint}</span>
+        hint && <span className="celda__ayuda mt-1 block text-xs leading-4 text-subtle">{hint}</span>
       )}
     </Envoltorio>
   );
@@ -664,7 +674,7 @@ export function EditorBar({
       </span>
       <div className="flex shrink-0 items-center gap-1.5">
         {dirty && onDiscard && (
-          <Button variant="ghost" size="sm" onClick={onDiscard} className="h-8 text-xs text-sub hover:text-txt">
+          <Button variant="ghost" size="sm" onClick={onDiscard} className="text-xs text-sub hover:text-txt">
             Descartar
           </Button>
         )}
@@ -675,7 +685,7 @@ export function EditorBar({
           loading={saving}
           disabled={!dirty}
           success={saved && !dirty}
-          className="h-8 px-3.5 text-xs"
+          className="px-3.5"
         >
           {saveLabel}
         </Button>
@@ -697,6 +707,15 @@ export function EditorBar({
  *
  * Un dato que no es un estado (rol, tipo, filtro) va en un `Chip` sin color.
  */
+/** El icono, un paso más vivo que la palabra. */
+const ESTADO_VIVO: Record<Tone, string> = {
+  ok: 'text-ok-vivo',
+  warn: 'text-warn-vivo',
+  err: 'text-err-vivo',
+  info: 'text-info-vivo',
+  neutral: 'text-subtle',
+};
+
 const ESTADO_TINTE: Record<Tone, string> = {
   ok: 'bg-ok-fondo text-ok',
   warn: 'bg-warn-fondo text-warn',
@@ -748,21 +767,43 @@ export function StatusBadge({
       title={title}
       data-estado={tone}
       className={cx(
-        'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full font-medium',
-        size === 'sm' ? 'px-1.5 py-px text-micro' : 'px-2 py-0.5 text-xs',
+        'inline-flex shrink-0 items-center whitespace-nowrap rounded-chip font-semibold',
+        size === 'sm' ? 'h-[1.125rem] gap-1 px-1.5 text-micro' : 'h-[1.375rem] gap-1.5 pl-1.5 pr-2 text-xs',
         ESTADO_TINTE[tone],
         className,
       )}
     >
-      <IconoEstado tone={tone} size={size === 'sm' ? 11 : 13} className={cx('shrink-0', pulse && 'pulse-soft')} />
+      <IconoEstado tone={tone} size={size === 'sm' ? 11 : 13} className={cx('shrink-0', ESTADO_VIVO[tone], pulse && 'pulse-soft')} />
       {label}
       {replicas && replicas.total > 1 && (
-        <span className={cx('tnum font-mono', replicas.running < replicas.total && 'text-warn')}>
+        <span className={cx('tnum', replicas.running < replicas.total && 'text-warn')}>
           {replicas.running}/{replicas.total}
         </span>
       )}
     </span>
   );
+}
+
+// ---------- Contador ----------
+const CONTADOR_TONO = {
+  neutral: 'bg-surface3 text-txt',
+  warn: 'bg-[#f5b53d] text-[#131928]',
+  err: 'bg-[#d92d20] text-white',
+};
+
+/** Una cifra junto a un nombre (menú, campana). Lleno de color solo si pide atención; por encima de 99, «99+». */
+export function Contador({ n, tone = 'neutral', className }: { n: number; tone?: keyof typeof CONTADOR_TONO; className?: string }) {
+  return (
+    <span className={cx('tnum inline-flex h-[1.125rem] min-w-[1.125rem] shrink-0 items-center justify-center rounded-chip px-1 text-micro font-bold leading-none', CONTADOR_TONO[tone], className)}>
+      {n > 99 ? '99+' : n}
+    </span>
+  );
+}
+
+/** El contador donde no cabe la cifra (el menú plegado): un punto de su mismo color. */
+export function PuntoContador({ tone = 'neutral', className }: { tone?: keyof typeof CONTADOR_TONO; className?: string }) {
+  const fondo = { neutral: 'bg-txt', warn: 'bg-[#f5b53d]', err: 'bg-[#d92d20]' }[tone];
+  return <span aria-hidden className={cx('size-2 rounded-full ring-2 ring-bg', fondo, className)} />;
 }
 
 // ---------- Skeleton ----------
@@ -1156,7 +1197,7 @@ export function Tabs({
         // animar left y width recalculaba la maquetación en cada fotograma.
         <span
           aria-hidden
-          className="absolute bottom-0 left-0 h-[3px] w-px origin-left bg-cursor transition-transform duration-200 ease-out"
+          className="absolute bottom-0 left-0 h-[0.1875rem] w-px origin-left bg-cursor transition-transform duration-200 ease-out"
           style={{ transform: `translateX(${bar.left}px) scaleX(${bar.width})` }}
         />
       )}
@@ -1285,9 +1326,9 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
           className={cx(
             'toast-pila pointer-events-none fixed z-[60] flex flex-col',
             // Escritorio: esquina inferior izquierda, lejos del panel del servicio.
-            'sm:bottom-[calc(20px+env(safe-area-inset-bottom))] sm:left-5 sm:w-[360px]',
+            'sm:bottom-[calc(1.25rem+env(safe-area-inset-bottom))] sm:left-5 sm:w-[22.5rem]',
             // Móvil: arriba, a todo el ancho con el mismo margen a cada lado.
-            'max-sm:inset-x-3 max-sm:top-[calc(8px+env(safe-area-inset-top))]',
+            'max-sm:inset-x-3 max-sm:top-[calc(0.5rem+env(safe-area-inset-top))]',
           )}
         >
           {toasts.map((t) => (

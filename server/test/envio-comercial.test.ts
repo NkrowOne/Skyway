@@ -48,6 +48,8 @@ interface Falso {
   carpeta?: 'inbox' | 'junk';
   tipo?: string;
   adjuntos?: { tipo: string; texto: string }[];
+  /** Lo que apunta nuestro servidor sobre el remitente. */
+  autenticacion?: string;
 }
 const blobs = new Map<string, string>();
 /** Cuántas descargas fallan antes de responder. */
@@ -89,6 +91,7 @@ async function jmapFalso(url: string, init?: RequestInit): Promise<Response> {
         bodyValues: { 1: { value: c.texto } },
         'header:Auto-Submitted:asText': c.auto,
         'header:Content-Type:asText': c.tipo,
+        'header:Authentication-Results:asText:all': c.autenticacion ? [c.autenticacion] : [],
         attachments: (c.adjuntos ?? []).map((a, i) => {
           blobs.set(`${c.id}-${i}`, a.texto);
           return { blobId: `${c.id}-${i}`, type: a.tipo, size: a.texto.length };
@@ -462,13 +465,18 @@ describe('pedir permiso', () => {
     it.each([
       [RESPUESTAS, 'No me escribáis más. Menuda desfachatez la vuestra.'],
       [RESPUESTAS, 'Dadme de baja de esa página que habéis hecho con mis fotos'],
-      [HOLA, 'No me escribáis más. Menuda desfachatez la vuestra.'],
     ])('con la baja, %s: «%s»', async (buzon, texto) => {
       llega(buzon, { de: 'info@bar-1.es', texto });
       const r = await permiso('bar-2');
       expect(codigos(r)).toEqual(['sin_leer']);
       expect(r.json.error).toContain('un mensaje sin leer: puede ser una queja');
       // La baja no espera a que nadie la lea.
+      expect(deBaja('bar-1')).toBe(true);
+    });
+
+    it('al buzón de envío no llega la IA: la baja queda registrada y no detiene los demás envíos', async () => {
+      llega(HOLA, { de: 'info@bar-1.es', texto: 'No me escribáis más. Menuda desfachatez la vuestra.' });
+      expect((await permiso('bar-2')).status).toBe(200);
       expect(deBaja('bar-1')).toBe(true);
     });
 
@@ -506,24 +514,21 @@ describe('pedir permiso', () => {
       expect(deBaja('bar-1')).toBe(true);
     });
 
-    it('el negocio que escribe a soporte cuenta aunque lo tenga que leer una persona; lo de un cliente, solo hasta leerlo', async () => {
+    it('lo que se deja a una persona no detiene los envíos a los demás negocios', async () => {
       llega(SOPORTE, { de: 'info@bar-1.es', texto: 'Habéis usado mi web sin preguntar a nadie.' });
       llega(SOPORTE, { de: 'cliente@otro-sitio.es', texto: 'Necesito cambiar el horario.' });
       expect((await permiso('bar-2')).json.error).toContain('2 mensajes sin leer: pueden ser una queja');
       negocioRun("UPDATE captacion_respuestas SET ia_estado = 'a_mano', ia_motivo = 'delicada'");
-      expect((await permiso('bar-2')).json.error).toContain('un mensaje sin leer');
-      expect(negocioAll('SELECT slug FROM captacion_respuestas ORDER BY slug')).toEqual([{ slug: null }, { slug: 'bar-1' }]);
-      negocioRun("UPDATE captacion_respuestas SET atendida_at = 1 WHERE slug = 'bar-1'");
       expect((await permiso('bar-2')).status).toBe(200);
     });
 
-    it('al buzón de envío no llega la IA: espera a que una persona lo lea y cierre el aviso', async () => {
-      llega(HOLA, { de: 'info@bar-1.es', texto: 'Habéis usado mi web sin preguntar a nadie.' });
-      expect(codigos(await permiso('bar-2'))).toEqual(['sin_leer']);
-      const aviso = listAlerts({ openOnly: true }).find((a) => a.dedupe_key === 'captacion:envio:persona:bar-1')!;
-      expect(aviso.message).toContain('hasta entonces no sale ningún correo a negocios');
-      expect((await call('POST', `/api/alerts/${aviso.id}/resolve`, admin(), {})).status).toBe(200);
+    it('un mensaje al buzón de envío deja su aviso y no detiene los demás envíos; una queja, sí', async () => {
+      llega(HOLA, { de: 'info@bar-1.es', texto: 'He recibido el correo.' });
       expect((await permiso('bar-2')).status).toBe(200);
+      const aviso = listAlerts({ openOnly: true }).find((a) => a.dedupe_key === 'captacion:envio:persona:bar-1')!;
+      expect(aviso.message).toContain('Los envíos a los demás negocios continúan');
+      llega(HOLA, { de: 'info@bar-1.es', texto: 'Esto es spam, dejad de molestar.' });
+      expect(codigos(await permiso('bar-3'))).toContain('detenido');
     });
 
     it('un correo a un cliente que vuelve por la reputación del servidor también detiene', async () => {
@@ -634,6 +639,12 @@ describe('correos devueltos y retrasos', () => {
     expect((await estado()).paradas).toEqual([expect.objectContaining({ causa: 'retrasos', conforme: 'ciberseguridad', hasta: null })]);
   });
 
+  it('la devolución de nuestro propio servidor, sin comprobación, no cuenta como correo nuestro: detiene igual', async () => {
+    presentada('bar-1');
+    vuelve('bar-1', { de: 'mailer-daemon@nubimio.test', texto: '<info@bar-1.es> 550 5.7.1 blocked using zen.spamhaus.org' });
+    expect((await estado()).paradas).toEqual([expect.objectContaining({ causa: 'reputacion' })]);
+  });
+
   it('un rechazo por reputación detiene todo desde el primero', async () => {
     presentada('bar-1');
     vuelve('bar-1', { texto: '<info@bar-1.es> 550 5.7.1 blocked using zen.spamhaus.org' });
@@ -714,11 +725,19 @@ describe('informes de abuso (ARF)', () => {
     expect(deBaja('bar-3')).toBe(true);
   });
 
-  it('lo demás que haya en no deseados ni se mira', async () => {
-    llega('soporte@nubimio.test', { carpeta: 'junk', texto: 'Esto es spam. Email feedback report', asunto: 'abuse report' });
+  it('con el remitente falso no da de baja a nadie', async () => {
+    const falso = 'mail.example.com; dmarc=fail header.from=hotmail.com';
+    presentada('bar-3');
+    presentada('bar-4');
+    informe('X-Envio-Ref: propuesta-bar-3', { carpeta: 'junk', autenticacion: falso });
     await estado();
     expect(causas()).toEqual([]);
-    expect(filas()).toEqual([]);
+    expect(deBaja('bar-3')).toBe(false);
+    // En la bandeja de entrada sí detiene, como cualquier queja, pero tampoco da de baja.
+    informe('X-Envio-Ref: propuesta-bar-4', { autenticacion: falso });
+    await estado();
+    expect(causas()).toEqual(['queja']);
+    expect(deBaja('bar-4')).toBe(false);
   });
 });
 

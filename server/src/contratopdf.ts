@@ -8,8 +8,9 @@
  * resultado depende solo de los datos que recibe (la fecha de creación
  * incluida). Importa porque la huella SHA-256 del fichero es lo que se firma.
  *
- * El cuerpo llega en un Markdown mínimo: `## título`, `- punto de lista`,
- * `**negrita**` y párrafos separados por una línea en blanco. Nada más: un
+ * El cuerpo llega en un Markdown mínimo: `# título de un documento entero`,
+ * `## título`, `- punto de lista`, `**negrita**` y párrafos separados por una
+ * línea en blanco. Nada más: un
  * texto legal no necesita más y cualquier otra marca se imprime tal cual.
  */
 import { FIGTREE_NORMAL } from './marcapdf';
@@ -242,11 +243,11 @@ export async function renderDocumentoPdf(d: DocumentoPdf): Promise<Buffer> {
     return bloques.slice(desde, fin < 0 ? undefined : fin).reduce((s, b) => s + altoDeBloque(b), 0);
   };
   for (const [i, b] of bloques.entries()) {
-    if (b.startsWith('## ')) {
+    if (b.startsWith('## ') || b.startsWith('# ')) {
       y -= 8;
       if (i === ultimo && altoCierre < ALTO - 98 - Y_MINIMO) asegura(altoCierre);
-      // Los anexos no son una cláusula más: filete encima y más cuerpo.
-      if (b.startsWith('## Anexo ')) {
+      // Los anexos y los documentos enteros no son una cláusula más: filete encima y más cuerpo.
+      if (b.startsWith('## Anexo ') || b.startsWith('# ')) {
         y -= 6;
         asegura(40 + INTERLINEA * 2);
         // Al empezar una página ya está el filete de la cabecera.
@@ -254,7 +255,7 @@ export async function renderDocumentoPdf(d: DocumentoPdf): Promise<Buffer> {
           raya(MARGEN, DERECHA, y + 8);
           y -= 16;
         }
-        for (const l of lineasDe(b.slice(3), UTIL, 14, true)) {
+        for (const l of lineasDe(b.slice(b.startsWith('# ') ? 2 : 3), UTIL, 14, true)) {
           pinta(l, MARGEN, y, 14);
           y -= 19;
         }
@@ -279,7 +280,8 @@ export async function renderDocumentoPdf(d: DocumentoPdf): Promise<Buffer> {
         else puntos[puntos.length - 1] += ` ${l.trim()}`;
       }
       puntos.forEach((p, i) => {
-        asegura(INTERLINEA);
+        // La raya no puede quedar sola al pie: `parrafo` pasa junto las dos primeras líneas.
+        asegura(INTERLINEA * Math.min(2, lineasDe(p, DERECHA - MARGEN - 16, CUERPO).length));
         texto(MARGEN + 2, y, '–', CUERPO, false, TINTA_2);
         parrafo(p, { x: MARGEN + 16, despues: i === puntos.length - 1 ? 6 : 2 });
       });

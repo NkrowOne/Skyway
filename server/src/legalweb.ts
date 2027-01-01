@@ -28,8 +28,8 @@ import { auditSystem } from './audit';
 import { getPortalSettings, notifyAdmin } from './brandmail';
 import { alertaAbierta, getSetting, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, setSetting, transaction } from './db';
 import { cuandoActivo, siActivo } from './esperavigia';
-import { DocumentoLegal, DocumentoLegalId, ID_DOCUMENTOS, LegalError, getDocumentosLegales, guardarDocumentoLegal } from './legal';
-import { HuellasLegales, huellasDePagina, sha256, textoDePagina } from './legaltexto';
+import { DocumentoLegal, DocumentoLegalId, ID_DOCUMENTOS, LegalError, documentosExigibles, esOpcional, getDocumentosLegales, guardarDocumentoLegal } from './legal';
+import { HuellasLegales, cuerpoDePagina, huellasDePagina, sha256, textoDePagina } from './legaltexto';
 import { safeParse } from './util';
 
 const AJUSTE = 'legal_web';
@@ -75,7 +75,7 @@ function guardarAjuste(cambios: Guardado): void {
 }
 
 const SIN_DIRECCIONES = 'Falta la dirección de la web o la de algún documento';
-const faltanDirecciones = () => !getPortalSettings().publicUrl || getDocumentosLegales().some((d) => !d.version || !d.url);
+const faltanDirecciones = () => !getPortalSettings().publicUrl || documentosExigibles().some((d) => !d.version || !d.url);
 
 export function estadoLegalWeb(): EstadoLegalWeb {
   const g = leerAjuste();
@@ -183,6 +183,8 @@ interface Leido {
   huella: string;
   /** null si la web todavía no marca el texto. */
   huellas: HuellasLegales | null;
+  /** El texto marcado con sus párrafos; vacío si la web no lo marca. */
+  cuerpo: string;
   nueva: boolean;
   /** Se ha comprobado que las cláusulas son las de la primera lectura de esa versión. */
   mismasClausulas: boolean;
@@ -194,10 +196,12 @@ async function leerDocumento(doc: DocumentoLegal, origen: URL, publicados: z.inf
   if (!publicado) throw new Incoherencia(`La web no publica «${doc.titulo}».`);
   if (publicado.ruta !== pagina.pathname) throw new Incoherencia(`La web publica «${doc.titulo}» en otra dirección (${publicado.ruta}).`);
   const { version } = publicado;
-  const orden = compararVersiones(version, doc.version);
-  if (orden === null) throw new Incoherencia(`La versión de «${doc.titulo}» no se puede comparar: la web dice ${version} y Skyway, ${doc.version}.`);
+  // Sin versión todavía (un documento opcional que se adopta ahora), la primera que publique la web vale.
+  const primera = doc.version === '';
+  const orden = primera ? (partes(version) ? 1 : null) : compararVersiones(version, doc.version);
+  if (orden === null) throw new Incoherencia(`La versión de «${doc.titulo}» no se puede comparar: la web dice ${version} y Skyway, ${doc.version || '(ninguna)'}.`);
   if (orden < 0) throw new Incoherencia(`La web publica la versión ${version} de «${doc.titulo}», anterior a la vigente (${doc.version}).`);
-  if (partes(version)![0] - partes(doc.version)![0] > 1) {
+  if (!primera && partes(version)![0] - partes(doc.version)![0] > 1) {
     throw new Incoherencia(`La web publica la versión ${version} de «${doc.titulo}» y la vigente es la ${doc.version}: es un salto demasiado grande.`);
   }
   const html = await descargar(pagina, MAX_PAGINA);
@@ -216,7 +220,7 @@ async function leerDocumento(doc: DocumentoLegal, origen: URL, publicados: z.inf
       `Las cláusulas o los subencargados de «${doc.titulo}» han cambiado sin subir la versión ${version}. Hay que publicar una versión nueva o recuperar el texto anterior.`,
     );
   }
-  return { doc, version, texto, huella: sha256(texto), huellas, nueva: orden > 0, mismasClausulas: huellas !== null && clausulas !== '' };
+  return { doc, version, texto, huella: sha256(texto), huellas, cuerpo: cuerpoDePagina(html), nueva: orden > 0, mismasClausulas: huellas !== null && clausulas !== '' };
 }
 
 // ---------- guardar lo leído ----------
@@ -249,6 +253,11 @@ export const subencargadosPublicados = (): string[] => leerAjuste().subencargado
 /** El último texto leído de una versión; vacío si no se ha leído ninguno. */
 export function textoVigente(documento: DocumentoLegalId, version: string): string {
   return textoLegal(huellaVigente(documento, version))?.texto ?? '';
+}
+
+/** La copia con sus párrafos del texto de una huella; vacía si no se guardó. */
+export function copiaLegal(huella: string): string {
+  return negocioGet<{ cuerpo: string }>("SELECT cuerpo FROM textos_legales WHERE huella = ? AND cuerpo <> '' LIMIT 1", huella)?.cuerpo ?? '';
 }
 
 export function textoLegal(huella: string): { documento: DocumentoLegalId; version: string; texto: string; at: number } | undefined {
@@ -285,7 +294,10 @@ function guardarLeido(leidos: Leido[]): { nuevas: Leido[]; cambiadas: Leido[] } 
         );
         if (antes && !l.nueva) cambiadas.push(l);
       }
-      // También en una copia guardada antes de que la web marcara sus cláusulas.
+      // También en una copia guardada antes de que la web marcara sus cláusulas o de que se guardara con sus párrafos.
+      if (l.cuerpo) {
+        negocioRun("UPDATE textos_legales SET cuerpo = ? WHERE documento = ? AND version = ? AND huella = ? AND cuerpo = ''", l.cuerpo, l.doc.id, l.version, l.huella);
+      }
       if (l.huellas) {
         negocioRun(
           "UPDATE textos_legales SET huella_texto = ? WHERE documento = ? AND version = ? AND huella = ? AND huella_texto = ''",
@@ -390,8 +402,14 @@ async function leerYGuardar(): Promise<boolean> {
     const origen = new URL(base);
     if (origen.protocol !== 'https:') throw new Error('La dirección de la web no es https');
     const { documentos } = publicadoSchema.parse(JSON.parse(await descargar(new URL('/publicado.json', origen.origin), MAX_JSON)));
-    // Los dos o ninguno: el cliente los acepta juntos.
-    const leidos = await Promise.all(docs.map((d) => leerDocumento(d, origen, documentos)));
+    // Un documento opcional que la web ya publica se adopta la primera vez: su dirección es la que dice la web.
+    const pedidos = docs.flatMap((d) => {
+      if (!esOpcional(d.id) || (d.version && d.url)) return [d];
+      const p = documentos.find((x) => x.id === d.id);
+      return p ? [{ ...d, url: new URL(p.ruta, origen.origin).href }] : [];
+    });
+    // Todos o ninguno: el cliente los acepta juntos.
+    const leidos = await Promise.all(pedidos.map((d) => leerDocumento(d, origen, documentos)));
     avisar(guardarLeido(leidos));
     cerrarSuperados(leidos);
     const huellas: Guardado['huellas'] = {};

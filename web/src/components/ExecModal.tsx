@@ -93,7 +93,7 @@ export default function ExecModal({
         <div className="relative">
           {/* En móvil la salida se acota al 40 % de la pantalla real (dvh): con
               el teclado abierto, 288 px fijos dejaban el campo de comando fuera. */}
-          <pre className="h-[min(288px,40dvh)] overflow-auto overscroll-contain whitespace-pre-wrap break-all rounded-lg border border-line bg-term p-3 font-mono text-xs leading-relaxed text-txt/[.88] sm:h-72">
+          <pre className="h-[min(18rem,40dvh)] overflow-auto overscroll-contain whitespace-pre-wrap break-all rounded-lg border border-line bg-term p-3 font-mono text-xs leading-relaxed text-txt/[.88] sm:h-72">
             {running ? 'Ejecutando…' : result ? result.output || '(sin salida)' : 'La salida se mostrará aquí. El comando se ejecuta con `sh -c` dentro del contenedor.'}
           </pre>
           {result && (

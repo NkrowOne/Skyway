@@ -32,6 +32,18 @@ describe('lo que decide el panel', () => {
     expect(situacionAccesos()).toMatchObject({ puertosInesperados: [], fail2ban: true });
   });
 
+  it('el puerto de SFTP es de la plataforma, también si se cambia con SFTP_PORT', () => {
+    leida({ puertos: [...BUENA.puertos, '2222/tcp'] });
+    expect(abiertas()).toEqual([]);
+    process.env.SFTP_PORT = '2022';
+    try {
+      leida({ puertos: [...BUENA.puertos, '2022/tcp', '2222/tcp'] });
+      expect(titulos()).toEqual(['Puerto 2222/tcp abierto en el servidor']);
+    } finally {
+      delete process.env.SFTP_PORT;
+    }
+  });
+
   it('avisa si SSH admite contraseña, una vez, y se cierra al corregirlo', () => {
     leida({ ssh: { ...SSH, contrasena: true }, fail2ban: false });
     vigilarAccesosTick();
@@ -50,6 +62,13 @@ describe('lo que decide el panel', () => {
     expect(titulos()).toEqual(['Puerto 3306/tcp abierto en el servidor', 'Puerto 9999/udp abierto en el servidor']);
     leida({ puertos: [...BUENA.puertos, '9999/udp'] });
     expect(titulos()).toEqual(['Puerto 9999/udp abierto en el servidor']);
+  });
+
+  it('un puerto adicional de un servicio es el esperado, solo con su protocolo', () => {
+    const p = createProject('Adicionales', 'adicionales');
+    createService(p.id, 'Voz', 'voz', 'image', { image: 'x', domains: [], extraPorts: [{ protocol: 'udp', port: 24454, hostPort: 24454 }] });
+    leida({ puertos: [...BUENA.puertos, '24454/udp', '24454/tcp'] });
+    expect(titulos()).toEqual(['Puerto 24454/tcp abierto en el servidor']);
   });
 
   it('un SSH en otro puerto es el esperado, y el 22 deja de serlo', () => {

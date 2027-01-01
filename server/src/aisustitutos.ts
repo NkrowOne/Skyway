@@ -142,28 +142,28 @@ export function textoCambioDeModelo(o: {
 }): Pick<BrandMail, 'subject' | 'label' | 'preheader' | 'heading' | 'paragraphs' | 'details'> {
   const sube = typeof o.precio === 'object' ? o.precio : null;
   const precio = sube
-    ? `${sube.pct > 0 ? `El precio por uso del modelo nuevo sube alrededor de un ${sube.pct} % de media.` : 'El precio por uso del modelo nuevo cambia, aunque de media no sube.'} **No se aplicará hasta el ${fechaLargaMadrid(o.subeDesde)}**; hasta entonces pagas como máximo lo mismo que ahora. Si no estás de acuerdo, responde a este correo antes de esa fecha para darte de baja de la IA sin coste. La baja cuenta desde el día de tu respuesta.`
+    ? `${sube.pct > 0 ? `El precio por uso del nuevo modelo aumenta alrededor de un ${sube.pct} % de media.` : 'El precio por uso del nuevo modelo cambia, aunque de media no aumenta.'} **No se aplicará hasta el ${fechaLargaMadrid(o.subeDesde)}**; hasta entonces, el precio máximo será el actual. Si no estás de acuerdo, responde a este correo antes de esa fecha para solicitar la baja del servicio de IA sin coste. La baja será efectiva desde el día de tu respuesta.`
     : o.precio === 'igual'
       // La misma cuenta puede tener además un servicio que paga al proveedor: solo se habla de lo que cobra Nubimio.
-      ? 'El precio que pagas a Nubimio no sube.'
-      : `La IA de este servicio se paga directamente a ${o.proveedor}, que cobra el modelo nuevo según su tarifa.`;
+      ? 'El precio que pagas a Nubimio no aumenta.'
+      : 'El nuevo modelo es facturado según la tarifa del proveedor.';
   return {
     subject: 'Cambio del modelo de IA de tu servicio',
     label: 'Inteligencia artificial',
-    preheader: sube ? 'El precio por uso cambia. Consulta la fecha y cómo darte de baja sin coste.' : 'El cambio es automático y no tienes que hacer nada.',
+    preheader: sube ? 'El precio por uso cambia. Consulta la fecha y las condiciones de baja sin coste.' : 'El cambio es automático y no requiere ninguna acción por tu parte.',
     heading: 'Cambio del modelo de IA',
     paragraphs: [
       o.hecho
-        ? `${o.proveedor} ha retirado el modelo de IA que usaba tu servicio. Lo hemos cambiado por otro equivalente del mismo proveedor. **No es necesario que hagas nada.**`
-        : `${o.proveedor} retira el modelo de IA que usa tu servicio. Lo cambiaremos por otro equivalente del mismo proveedor. **El cambio es automático y no tienes que hacer nada.**`,
+        ? `${o.proveedor} ha retirado el modelo de IA que utilizaba tu servicio. Se ha sustituido por un modelo equivalente del mismo proveedor. **No es necesaria ninguna acción por tu parte.**`
+        : `${o.proveedor} retirará el modelo de IA que utiliza tu servicio. Se sustituirá automáticamente por un modelo equivalente del mismo proveedor. **No es necesaria ninguna acción por tu parte.**`,
       precio,
-      `Si ${o.hecho ? '' : 'después del cambio '}notas algo distinto en las respuestas, responde a este correo y lo revisaremos.`,
+      `Si ${o.hecho ? '' : 'después del cambio '}detectas diferencias en las respuestas, responde a este correo y las revisaremos.`,
     ],
     details: [
       { label: o.hecho ? 'Modelo anterior' : 'Modelo actual', value: o.antes },
-      { label: 'Modelo nuevo', value: o.despues },
+      { label: 'Nuevo modelo', value: o.despues },
       { label: 'Fecha del cambio', value: fechaLargaMadrid(o.aplicarAt) },
-      ...(sube ? [{ label: 'Precio actual', value: sube.antes }, { label: 'Precio nuevo', value: sube.despues }] : []),
+      ...(sube ? [{ label: 'Precio actual', value: sube.antes }, { label: 'Nuevo precio', value: sube.despues }] : []),
       ...(o.retirada ? [{ label: `Retirada de ${o.proveedor}`, value: fechaLargaMadrid(Date.parse(`${o.retirada}T12:00:00Z`)) }] : []),
     ],
   };

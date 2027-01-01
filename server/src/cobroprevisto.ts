@@ -10,7 +10,7 @@
  * Con permiso para la cuota mensual, la factura del mes sigue sus propias reglas
  * (`cargocuota.ts`): el aviso es su correo.
  */
-import { CargoCuotaRow, DIAS_AVISO_CUOTA, anuncioDevuelto, cargoDeCuota, esFacturaDelMes, motivoSinCargo } from './cargocuota';
+import { CargoCuotaRow, DIAS_AVISO_CUOTA, MOTIVO_SUSPENDIDA, anuncioDevuelto, cargoDeCuota, esFacturaDelMes, motivoSinCargo, suspendidaPorImpago } from './cargocuota';
 import { stripeAdmiteCuenta } from './company';
 import { mismaAnualidad } from './cuotaanual';
 import { DIAS_AVISO, avisosEnviados, bajaDeCuentaPedida, dadaDeBaja } from './cuotavigente';
@@ -115,6 +115,7 @@ export function cobroPrevisto(inv: InvoiceRow, ahora = Date.now(), propio: Cobro
   if (!stripeAdmiteCuenta(inv.workspace_id)) return retener('Stripe está en modo de prueba para esta cuenta');
   const ws = getWorkspace(inv.workspace_id);
   if (!ws || ws.status !== 'active' || finDeContrato(ws.id) !== null) return retener('el contrato de la cuenta ha terminado', true);
+  if (suspendidaPorImpago(ws.id)) return retener(MOTIVO_SUSPENDIDA);
   const avisado = cubiertas.reduce((s, c) => s + c!.linea.totalCents, 0);
   // Un céntimo por unidad: la factura redondea el IVA y el descuento de todas las líneas juntas.
   const redondeo = cubiertas.reduce((s, c) => s + Math.max(1, Math.ceil(c!.linea.qty)), 0);

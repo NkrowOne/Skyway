@@ -11,6 +11,7 @@
  * - Nunca lanza y nunca se solapa: con una pasada en marcha, la siguiente no
  *   empieza. Trabaja por lotes, para no salir a la red de golpe.
  * - Un fallo suelto no avisa: hacen falta dos comprobaciones malas seguidas.
+ * - Antes de dar un DNS por malo se pregunta sin caché (`dnsConfirmado`).
  * - «No se ha podido saber» (el DNS no responde, Traefik no está al alcance,
  *   el nombre pasa por el proxy de Cloudflare y su zona no es nuestra) no
  *   cuenta ni como fallo ni como arreglo: se conserva lo último que se supo.
@@ -71,9 +72,20 @@ export interface SondasDominio {
   tlsActivo: () => boolean;
 }
 
-const SONDAS_REALES: SondasDominio = {
+/**
+ * El DNS de un nombre. Si parece que no apunta aquí, se confirma con los servidores DNS del propio dominio: el
+ * resolutor del servidor puede guardar hasta un día la delegación anterior, y el proveedor que el cliente ha dejado
+ * sigue contestando con su zona. Así salió «ya no apunta a este servidor» de nbmio.es (27-12-2026), que sí apuntaba.
+ */
+export async function dnsConfirmado(host: string): Promise<DomainCheck> {
   // Con la API de Cloudflare, un nombre tras su proxy también se puede comprobar.
-  dns: (host) => checkDomain(host, { verificar: verificarEnCloudflare }),
+  const chk = await checkDomain(host, { verificar: verificarEnCloudflare });
+  if (chk.sinCache || (chk.status !== 'wrong_ip' && chk.status !== 'no_record')) return chk;
+  return checkDomain(host, { verificar: verificarEnCloudflare, sinCache: true });
+}
+
+const SONDAS_REALES: SondasDominio = {
+  dns: dnsConfirmado,
   tls: (host) => sondearTlsLocal(host),
   tlsActivo: tlsEnabled,
 };
@@ -131,6 +143,11 @@ function sincronizar(ahora: number): void {
   for (const [host, servicio] of actuales) {
     negocioRun('INSERT OR IGNORE INTO domain_watch (host, service_id, created_at) VALUES (?, ?, ?)', host, servicio, ahora);
   }
+}
+
+/** Los nombres de un dominio que acaba de cambiar de registrador se miran en la pasada siguiente, no a las seis horas. */
+export function volverAMirarDominio(dominio: string): void {
+  negocioRun("UPDATE domain_watch SET checked_at = NULL WHERE host = ? OR substr(host, -length(?) - 1) = '.' || ?", dominio, dominio, dominio);
 }
 
 // ---------------------------------------------------------------------------

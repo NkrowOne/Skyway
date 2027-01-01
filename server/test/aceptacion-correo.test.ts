@@ -15,6 +15,8 @@ const correo = vi.hoisted(() => ({
     details?: { label: string; value: string }[];
     attachments?: { filename: string; content: Buffer; contentType: string }[];
     choices?: { label: string; url: string }[];
+    action?: { label: string; url: string };
+    enlace?: { label: string; url: string };
   }[],
   falla: false,
   avisos: [] as string[],
@@ -118,6 +120,24 @@ describe('correo de aceptación', () => {
     );
     expect(m.paragraphs.join(' ')).toMatch(/adjuntamos el presupuesto aceptado en PDF/);
     expect(m.paragraphs.join(' ')).toMatch(/versiones de los documentos/);
+    // Sin texto guardado (versión puesta a mano) no hay copia que adjuntar.
+    expect(m.paragraphs.join(' ')).not.toMatch(/copia en PDF/);
+  });
+
+  it('con el texto de la web guardado, adjunta una copia de lo aceptado', async () => {
+    negocioRun(
+      "INSERT INTO textos_legales (documento, version, huella, texto, url, at, cuerpo) VALUES ('encargo', '1', ?, 't', 'u', 0, ?)",
+      'a'.repeat(64),
+      '## 1. Objeto\n\nNubimio trata los datos por cuenta del Cliente.\n\n- Correo\n- Web',
+    );
+    const q = await presupuestoEnviado('copia@cliente.test');
+    await aceptar(q);
+    const m = await esperarCorreo('copia@cliente.test');
+    const copia = m.attachments?.find((a) => a.filename === `condiciones-aceptadas-${q.number}.pdf`);
+    expect(copia, 'la copia de las condiciones va adjunta').toBeTruthy();
+    expect(copia!.content.subarray(0, 5).toString()).toBe('%PDF-');
+    expect(m.paragraphs.join(' ')).toMatch(/Te adjuntamos una copia en PDF/);
+    negocioRun('DELETE FROM textos_legales');
   });
 
   describe('un solo correo', () => {
@@ -142,7 +162,11 @@ describe('correo de aceptación', () => {
       expect(m.attachments![1].filename).toMatch(/^factura-/);
       expect(m.details).toEqual(expect.arrayContaining([{ label: 'Factura nº', value: factura.number }]));
       expect(m.details!.map((d) => d.label)).toEqual(expect.arrayContaining(['IBAN', 'Concepto']));
-      expect(m.choices).toEqual([{ label: 'Acceder al Área de clientes', url: 'https://www.nubimio.test/clientes/entrar' }]);
+      // Hay un pago pendiente: el botón lleva a pagar, y el acceso va debajo.
+      expect(m.action?.label).toBe('Realizar el pago');
+      expect(m.action?.url).toMatch(/\/presupuesto\/[\w-]{43}#pago$/);
+      expect(m.choices).toBeUndefined();
+      expect(m.enlace).toEqual({ label: 'Acceder al Área de clientes', url: 'https://www.nubimio.test/clientes/entrar' });
       // Consta como enviada: la ficha no la da por pendiente.
       expect(factura.emailed_at).toBeTruthy();
     });

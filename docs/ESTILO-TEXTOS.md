@@ -10,7 +10,7 @@ Objetivo: que todo texto visible por el usuario suene como el software profesion
 - Acciones de botones y menús en **infinitivo**: «Importar», «Guardar cambios», «Volver a desplegar», «Ver registro», «Consultar». Diálogos con «Aceptar» / «Cancelar».
 - Frases completas, con punto final en descripciones y mensajes; sin punto en etiquetas y botones.
 - Sin primera persona en el sistema: nunca «He revisado…», «te aviso», «no encuentro». En su lugar: «Se ha revisado el servicio…», «No se ha encontrado…».
-- Sin humor, sin exclamaciones, sin emojis, sin preguntas retóricas, sin muletillas («ojo», «vaya», «de verdad», «a secas», «sin más», «y ya», «de golpe», «a pelo», «a ojo», «total», «pues»).
+- Sin humor, sin exclamaciones, sin emojis (salvo en WhatsApp: uno por mensaje como mucho, ver `docs/FUNCIONALIDAD.md` §6.13), sin preguntas retóricas, sin muletillas («ojo», «vaya», «de verdad», «a secas», «sin más», «y ya», «de golpe», «a pelo», «a ojo», «total», «pues»).
 - Sin metáforas ni coloquialismos: «delata» → «indica», «huele a» → «parece», «pista» → «detalle», «revienta» → «falla», «se traga» → «bloquea», «tirar abajo» → «detener», «clavado» → «bloqueado», «se queda colgado» → «no responde», «pisar» → «sobrescribir», «machacar» → «sobrescribir», «cablear» → «conectar», «chocar» → «entrar en conflicto», «la web de detrás» → «la página».
 - Sin diminutivos ni intensificadores («un poquito», «muy muy», «súper»).
 - Puntos suspensivos solo en acciones en curso («Cargando…», «Importando…»).
@@ -92,6 +92,8 @@ repetidas. Al añadir una expresión, se añade en los tres repositorios.
 - dominio, certificado TLS, registro DNS
 - base de datos, copia de seguridad, restaurar
 - cuenta, usuario, rol, permisos, iniciar sesión, cerrar sesión, contraseña, correo electrónico
+- «NIF/CIF» en lo que ve un cliente en pantalla: etiquetas, ayudas y errores (no «NIF» solo ni «NIF o CIF»). Siguen con «NIF» las facturas, los contratos, el aviso legal publicado y el dato de la persona que firma. Decisión del usuario, 26-12-2026
+- llave de acceso (nunca «passkey»; el botón es «Usar llave de acceso», igual que en Mailway)
 - «Causa» / «Solución recomendada» / «Detalle del registro» / «Acciones» como rótulos de un diagnóstico
 - Gravedad: «Crítico», «Advertencia», «Información»
 - «Se recomienda…», «Es necesario…», «No es posible…», «No se ha podido…», «Se ha producido un error al…»

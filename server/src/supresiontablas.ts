@@ -8,16 +8,23 @@ export type Destino = 'se_borra' | 'se_vacia' | 'se_conserva';
 
 export const DESTINO_DE_TABLAS: Readonly<Record<string, readonly [Destino, string]>> = {
   // Personas, accesos y conversaciones.
+  site_access_aceptaciones: ['se_conserva', 'Aceptación del aviso de riesgo sobre los archivos de la web: prueba, 5 años como el contrato'],
   users: ['se_borra', 'Con sus sesiones, llaves y códigos'],
   portal_login_tokens: ['se_borra', 'Enlaces de acceso'],
   sso_tickets: ['se_borra', 'Saltos de un solo uso'],
+  sms_envios: ['se_borra', 'Números a los que se envió un código'],
+  sms_moviles: ['se_borra', 'Móvil verificado'],
   whatsapp_numbers: ['se_borra', 'Números verificados'],
   whatsapp_verifications: ['se_borra', 'Códigos y números por verificar'],
   whatsapp_acciones: ['se_borra', 'Acciones pendientes del bot'],
   whatsapp_conversations: ['se_borra', 'Con sus mensajes'],
+  whatsapp_notas: ['se_borra', 'Notas del equipo sobre la conversación, también si el número es ya de otra cuenta'],
+  whatsapp_tramos: ['se_borra', 'Lo hablado desde un número que ya no tiene, con sus mensajes'],
   workspace_api_keys: ['se_borra', 'Claves de IA'],
   alojamiento_keys: ['se_borra', 'Claves de alojamiento'],
   traslados_entrada: ['se_borra', 'Dominios que traía de otro proveedor'],
+  traslados_preparados: ['se_borra', 'Traslados que empezó a preparar'],
+  traslados_dns: ['se_borra', 'Servidores DNS de los dominios que traía, con la copia de sus registros'],
   recomendaciones: ['se_borra', 'También si es el recomendado; un premio ya concedido queda sin decir de quién vino'],
   recomendaciones_codigos: ['se_borra', 'Código para recomendar'],
   avisos_buzon: ['se_borra', 'Avisos de buzón casi lleno'],
@@ -51,6 +58,7 @@ export const DESTINO_DE_TABLAS: Readonly<Record<string, readonly [Destino, strin
   cobros_tarjeta: ['se_conserva', 'Contabilidad del cobro, sin datos personales'],
   cargos_cuota: ['se_conserva', 'Fecha e importe de cada cargo anunciado, sin destinatario'],
   cuotas_vigentes: ['se_conserva', 'Precio de cada cuota, sin datos personales'],
+  billing_skipped_periods: ['se_conserva', 'Periodos que se decidió no facturar: fechas, motivo e importe, sin datos del cliente'],
   stripe_cobros: ['se_conserva', 'Contabilidad del cobro, sin datos personales'],
   cobros_retirados: ['se_conserva', 'Contabilidad del cobro, sin datos personales'],
   minutos_cargos: ['se_conserva', 'Meses y tramos de los cargos por cambios, sin datos personales'],
@@ -90,5 +98,5 @@ export const ALTAS_WEB_SE_CONSERVA: readonly string[] = [
   'proyecto_id', 'servicio_id', 'mail_domain_id', 'buzon_id', 'recordatorios', 'recordatorio_at', 'intentos', 'siguiente_at',
   'created_at', 'updated_at', 'hecha_at', 'tipo', 'extension', 'fase', 'fase_at', 'buzones_max', 'aviso_pedido_at', 'revisada_at', 'revisada_por', 'revisada_huella',
   'primeros_pasos', 'primeros_pasos_at', 'web_at', 'cookies_pendiente', 'dns_web_at', 'publicando_at', 'retraso_avisado_at', 'retraso_cliente_at', 'sobrecoste_pagado_cents',
-  'zona_id', 'zona_pedida', 'servidores_at', 'correo_cambio_at',
+  'zona_id', 'zona_pedida', 'servidores_at', 'correo_cambio_at', 'correo_previo', 'buzones_quote_id', 'correo_fuera_at',
 ];

@@ -1,11 +1,12 @@
 /**
  * Confirmación al cliente de un presupuesto aceptado: UN solo correo.
  *
- * Antes salían hasta tres seguidos (acceso al Área de clientes, factura y
- * confirmación) con los mismos datos de pago repetidos. Ahora va todo junto: el
+ * Antes salían hasta cuatro seguidos (acceso al Área de clientes, factura,
+ * contrato y confirmación) con los mismos datos de pago repetidos. Ahora va todo junto: el
  * presupuesto aceptado en PDF, la versión de cada documento legal aceptado
  * (LSSI art. 28), cómo pagar, la factura si ya está emitida y toca enviarla, y
- * el acceso al Área de clientes si se acaba de crear.
+ * el acceso al Área de clientes si se acaba de crear, y el contrato firmado
+ * si se ha podido generar.
  *
  * Lo que no pueda ir en ese correo sale por su camino de siempre, con sus avisos:
  * la factura, si la cuenta la recibe en otra dirección; y la factura y el acceso,
@@ -13,10 +14,12 @@
  * silencio.
  */
 import { auditSystem } from './audit';
-import { EMAIL_RE, brandName, canSendMail, fechaCorreo, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
+import { type BrandMail, EMAIL_RE, brandName, canSendMail, fechaCorreo, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { sendPortalWelcome } from './clientaccounts';
 import { getInvoice, getUser, getWorkspace, markInvoiceEmailed } from './db';
+import { renderDocumentoPdf } from './contratopdf';
 import { versionesAceptadas } from './legal';
+import { copiaLegal } from './legalweb';
 import {
   QuoteRow,
   acceptedContent,
@@ -48,6 +51,35 @@ const mismoCorreo = (a: string | null | undefined, b: string | null | undefined)
 
 const pdfAdjunto = (filename: string, content: Buffer): Adjunto => ({ filename, content, contentType: 'application/pdf' });
 
+/**
+ * La copia de las condiciones aceptadas, para que el cliente las conserve (LSSI
+ * art. 27.4): un PDF con el texto de cada documento. Sin texto guardado (una web
+ * anterior o una versión puesta a mano) quedan la versión y la dirección.
+ */
+async function adjuntoCondiciones(q: QuoteRow, versiones: ReturnType<typeof versionesAceptadas>): Promise<Adjunto | null> {
+  const textos = versiones.flatMap((v) => {
+    const cuerpo = copiaLegal(v.huella);
+    return cuerpo ? [`# ${v.titulo} · versión ${v.version}\n\n${cuerpo}`] : [];
+  });
+  if (!textos.length) return null;
+  try {
+    const creado = q.accepted_at ?? Date.now();
+    const pdf = await renderDocumentoPdf({
+      referencia: q.number,
+      titulo: 'Condiciones aceptadas',
+      datos: [`Presupuesto ${q.number}`, `Aceptado el ${fechaCorreo(creado)}`],
+      cuerpo: textos.join('\n\n'),
+      pie: `${brandName()} · Condiciones aceptadas`,
+      autor: brandName(),
+      creado,
+    });
+    return pdfAdjunto(`condiciones-aceptadas-${q.number}.pdf`, pdf);
+  } catch {
+    auditSystem('quote_email_failed', `${q.number} (aceptado): no se ha podido generar la copia de las condiciones`, { type: 'quote', id: q.id });
+    return null;
+  }
+}
+
 /** La factura en PDF, o null si no se puede generar (saldrá en su propio correo, que avisa del fallo). */
 async function adjuntoFactura(inv: InvoiceRow): Promise<Adjunto | null> {
   try {
@@ -56,6 +88,9 @@ async function adjuntoFactura(inv: InvoiceRow): Promise<Adjunto | null> {
     return null;
   }
 }
+
+/** Cuánto se espera al contrato antes de escribir sin él (la web de Legal puede tardar). */
+const ESPERA_CONTRATO_MS = 20_000;
 
 /** Cómo ha ido. Sin enviar, `opciones` es lo que sigue faltando para el intento siguiente. */
 export type ResultadoConfirmacion = { enviada: true } | { enviada: false; error: string; opciones: OpcionesConfirmacion };
@@ -127,7 +162,9 @@ export async function enviarConfirmacionAceptacion(q: QuoteRow, opts: OpcionesCo
 
   const versiones = q.workspace_id ? versionesAceptadas(q.workspace_id, q.id) : [];
   if (versiones.length) {
-    parrafos.push('Con el presupuesto has aceptado las versiones de los documentos que figuran a continuación.');
+    const copia = await adjuntoCondiciones(q, versiones);
+    if (copia) adjuntos.push(copia);
+    parrafos.push(`Con el presupuesto has aceptado las versiones de los documentos que figuran a continuación.${copia ? ' Te adjuntamos una copia en PDF.' : ''}`);
     for (const v of versiones) detalles.push({ label: v.titulo, value: `Versión ${v.version} · ${v.url}` });
   }
 
@@ -139,7 +176,16 @@ export async function enviarConfirmacionAceptacion(q: QuoteRow, opts: OpcionesCo
     );
   }
 
-  const res = await sendBrandMail({
+  const acceso = conAcceso ? { label: 'Acceder al Área de clientes', url: `${area}/clientes/entrar` } : undefined;
+  // El contrato, en este mismo correo: se genera antes de escribirlo, sin hacer esperar más de lo razonable.
+  // Al vuelo: con un `import` arriba, el ciclo con las rutas de documentos impide arrancar.
+  const { copiaDeContratoPendiente, copiaEnviada } = await import('./documentos');
+  const { contratosAutomaticosTick } = await import('./firmaautomatica');
+  await Promise.race([contratosAutomaticosTick(), new Promise<void>((seguir) => setTimeout(seguir, ESPERA_CONTRATO_MS).unref())]);
+  const contrato = await copiaDeContratoPendiente(q.id);
+  const conContrato = 'También te adjuntamos una copia del contrato aceptado con este presupuesto y el justificante de la aceptación. No es necesaria ninguna otra firma.';
+
+  const correo: BrandMail = {
     to: c.email,
     kind: 'quote_accepted',
     workspaceId: q.workspace_id,
@@ -149,11 +195,22 @@ export async function enviarConfirmacionAceptacion(q: QuoteRow, opts: OpcionesCo
     heading: `Presupuesto ${q.number} aceptado`,
     paragraphs: parrafos,
     details: detalles,
-    choices: conAcceso ? [{ label: 'Acceder al Área de clientes', url: `${area}/clientes/entrar` }] : undefined,
-    action: url ? { label: 'Ver el presupuesto aceptado', url } : undefined,
+    // Un solo botón. Con un pago pendiente lleva a pagar, que no necesita iniciar sesión; el acceso queda debajo.
+    enlace: acceso,
+    action: url ? (conPago ? { label: 'Realizar el pago', url: `${url}#pago` } : { label: 'Ver el presupuesto aceptado', url }) : undefined,
     footnote: 'Si tienes cualquier duda, responde a este correo y te atenderemos personalmente.',
     attachments: adjuntos.length ? adjuntos : undefined,
-  });
+    // Con esto, una respuesta perdida por SMTP se da por incierta y no se envía otra copia a continuación.
+    antesDeEnviar: () => undefined,
+  };
+  let res = contrato
+    ? await sendBrandMail({ ...correo, paragraphs: [...parrafos, conContrato], attachments: [...adjuntos, ...contrato.adjuntos] })
+    : await sendBrandMail(correo);
+  if (contrato) {
+    if (res.ok) copiaEnviada(contrato.docId, c.email);
+    // Un Mailway anterior admite menos adjuntos: la confirmación sale sin el contrato, que va aparte.
+    else if (!res.incierto) res = await sendBrandMail(correo);
+  }
 
   if (!res.ok) {
     auditSystem('quote_email_failed', `${q.number} (aceptado): ${res.error}`, { type: 'quote', id: q.id });

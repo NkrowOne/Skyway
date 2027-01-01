@@ -279,7 +279,7 @@ describe('acceso por enlace de correo', () => {
     const token = new URL(correo.enviados[0].action!.url).searchParams.get('t')!;
     const r = await call('POST', '/api/portal/access/verify', portal(), { token });
     expect(r.status).toBe(200);
-    expect(r.json).toEqual({ user: { id: ownerA.id, email: ownerA.email, role: 'owner' }, workspace: { id: wsA.id, name: 'Cliente A' } });
+    expect(r.json).toEqual({ user: { id: ownerA.id, email: ownerA.email, role: 'owner' }, workspace: { id: wsA.id, name: 'Cliente A' }, epoch: ownerA.session_epoch });
     const otra = await call('POST', '/api/portal/access/verify', portal(), { token });
     expect(otra.status).toBe(401);
     expect(otra.json.code).toBe('invalid_token');
@@ -480,7 +480,7 @@ describe('recomendaciones por correo (LSSI, art. 21)', () => {
   const recibe = async () => (await call('GET', `/api/portal/accounts/${wsA.id}/overview`, como(ownerA))).json.offers;
 
   it('están desactivadas hasta que el cliente las activa, y quedan la fecha y quién', async () => {
-    expect(await recibe()).toEqual({ receive: false });
+    expect(await recibe()).toEqual({ receive: false, rejected: false });
     const r = await call('PUT', url(), como(ownerA, { 'x-portal-client-ip': '203.0.113.7' }), { receive: true });
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     expect(r.json.offers).toEqual({ receive: true });

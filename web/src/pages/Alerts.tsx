@@ -5,6 +5,7 @@ import { Archive, Bell, Check, Cpu, FileText, Inbox, KeyRound, ListChecks, Mail,
 import { GrupoAlertas, agruparAlertas } from '../alertas';
 import { api } from '../api';
 import { coincide } from '../busqueda';
+import { EnlaceDestino, saleASuPanel } from '../components/EnlaceDestino';
 import { BarraLista, Buscador, FiltroUnico, useBusqueda, useParametro } from '../components/listas';
 import { ResumenDiarioAjuste } from '../components/pendientes/ResumenDiarioAjuste';
 import { Button, Chip, EmptyState, ErrorState, PageHeader, Segmented, Skeleton, StatusBadge, useToast } from '../components/ui';
@@ -86,7 +87,6 @@ function BotonReintentar({ alert, onDeploy, onRollback, ocupada }: { alert: Aler
     <Button
       size="sm"
       variant="secondary"
-      className="h-[30px] max-sm:h-10"
       onClick={() => (vuelta ? onRollback(vuelta) : onDeploy(alert.service_id!))}
       loading={ocupada}
     >
@@ -139,15 +139,15 @@ const AlertCard = memo(function AlertCard({ alert, resolving, reintentando, ...a
       {alert.explanation && <p className="mt-1 max-w-[88ch] break-words text-pretty text-xs leading-relaxed text-subtle">{alert.explanation}</p>}
       <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5">
         {alert.enlace && (
-          <Link to={alert.enlace} className="tap text-xs font-semibold text-acc-soft hover:underline">
-            {textoDestino(alert.enlace, alert.type)}
-          </Link>
+          <EnlaceDestino destino={alert} className="tap text-xs font-semibold text-acc-soft hover:underline">
+            {saleASuPanel(alert) ? 'Abrir en el panel de Nubimio' : textoDestino(alert.enlace, alert.type)}
+          </EnlaceDestino>
         )}
         <BotonReintentar alert={alert} ocupada={reintentando} {...acciones} />
         <Button
           size="sm"
           variant="ghost"
-          className="ml-auto h-[30px] max-sm:h-10"
+          className="ml-auto"
           onClick={() => acciones.onResolve(alert.id)}
           loading={resolving}
           title="Las alertas se resuelven automáticamente cuando desaparece la causa"
@@ -186,9 +186,9 @@ function GrupoDeAlertas({ grupo, resolviendo, reintentando, ...acciones }: { gru
             <div className="min-w-0 flex-1 max-sm:basis-full lg:flex lg:items-baseline lg:gap-3">
               {a.enlace ? (
                 // El enlace se estira a toda la fila; los botones van por encima.
-                <Link to={a.enlace} className="block truncate text-sm font-medium text-txt after:absolute after:inset-0 hover:underline lg:shrink-0 lg:max-w-[50%]">
+                <EnlaceDestino destino={a} className="block truncate text-sm font-medium text-txt after:absolute after:inset-0 hover:underline lg:shrink-0 lg:max-w-[50%]">
                   {grupo.asuntos[i]}
-                </Link>
+                </EnlaceDestino>
               ) : (
                 <span className="block truncate text-sm font-medium text-txt lg:shrink-0 lg:max-w-[50%]">{grupo.asuntos[i]}</span>
               )}
@@ -206,7 +206,7 @@ function GrupoDeAlertas({ grupo, resolviendo, reintentando, ...acciones }: { gru
               <Button
                 size="sm"
                 variant="ghost"
-                className="w-8 !px-0 max-sm:h-10 max-sm:w-10"
+                className="w-8 !px-0 max-sm:w-10"
                 onClick={() => acciones.onResolve(a.id)}
                 loading={resolviendo === a.id}
                 title="Marcar como resuelta"
@@ -232,9 +232,9 @@ function FilaHistorial({ alert }: { alert: Alert }) {
   return (
     <li className={cx('relative grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-0.5 px-4 py-3', alert.enlace && 'hover:bg-surface2/60')}>
       {alert.enlace ? (
-        <Link to={alert.enlace} className="line-clamp-2 break-words text-sm font-medium text-txt after:absolute after:inset-0 lg:line-clamp-1">
+        <EnlaceDestino destino={alert} className="line-clamp-2 break-words text-sm font-medium text-txt after:absolute after:inset-0 lg:line-clamp-1">
           {alert.title}
-        </Link>
+        </EnlaceDestino>
       ) : (
         <span className="line-clamp-2 break-words text-sm font-medium text-txt lg:line-clamp-1">{alert.title}</span>
       )}
@@ -365,7 +365,7 @@ export default function AlertsPage() {
     a.rollback_to ? rollback.isPending && rollback.variables === a.rollback_to : deploy.isPending && deploy.variables === a.service_id;
 
   return (
-    <div className="mx-auto flex max-w-[1120px] flex-col gap-4 px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto flex max-w-[70rem] flex-col gap-4 px-4 py-7 sm:px-8 sm:py-8">
       <PageHeader
         title="Alertas"
         actions={

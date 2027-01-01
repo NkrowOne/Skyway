@@ -28,6 +28,7 @@ import {
 } from '../GithubSource';
 import { ModuleLogo, moduleKind } from '../ModuleIcon';
 import { esWebDeRepositorio, esWebSubida } from '../../webEstatica';
+import PuertosAdicionales, { FilaPuerto, puertosParaGuardar } from '../PuertosAdicionales';
 import OpcionesWeb from '../web-estatica/OpcionesWeb';
 import { Button, ConfirmModal, CopyButton, EditorBar, Field, useFlash, useToast } from '../ui';
 
@@ -100,6 +101,8 @@ interface FormState {
   /** Dominios cuya pareja con o sin www se ha descartado (`dominiosSinPareja`). */
   sinPareja: string[];
   hostPort: string;
+  /** Puertos públicos adicionales; `hostPort` vacío = lo asigna Skyway. */
+  extraPorts: FilaPuerto[];
   cpus: string;
   memoryMb: string;
   diskMb: string;
@@ -139,6 +142,7 @@ function formFromService(service: Service): FormState {
     domains: cfg.domains ?? [],
     sinPareja: cfg.dominiosSinPareja ?? [],
     hostPort: cfg.hostPort ? String(cfg.hostPort) : '',
+    extraPorts: (cfg.extraPorts ?? []).map((p) => ({ protocol: p.protocol, port: String(p.port), hostPort: String(p.hostPort) })),
     cpus: cfg.cpus ? String(cfg.cpus) : '',
     memoryMb: cfg.memoryMb ? String(cfg.memoryMb) : '',
     diskMb: cfg.diskMb ? String(cfg.diskMb) : '',
@@ -308,6 +312,7 @@ export default function ServiceSettingsTab({
               deployStrategy: form.deployStrategy,
               stopCommand: form.stopCommand.trim() || null,
               visitas: form.visitas,
+              ...(isAdmin && !webSubida ? { extraPorts: puertosParaGuardar(form.extraPorts) } : {}),
               ...(isAdmin ? { analitica: form.analitica ? 'propia' : null, pruebaCookies: form.pruebaCookies, resenasGoogle: form.resenasGoogle } : {}),
             }
           : {}),
@@ -440,7 +445,8 @@ export default function ServiceSettingsTab({
   // healthcheck del repositorio y las bibliotecas de Telegram o Discord solo los
   // sabe el servidor (`deploy`). Un servicio de imagen sin puerto no tiene
   // router ni sonda: su dominio o su healthcheck no le llevan tráfico.
-  const conEstado = form.volumePaths.length > 0 || form.hostPort.trim() !== '';
+  const conPuertoPublico = form.hostPort.trim() !== '' || puertosParaGuardar(form.extraPorts).length > 0;
+  const conEstado = form.volumePaths.length > 0 || conPuertoPublico;
   const sinPuerto = isImage && form.port.trim() === '';
   const conDominio = !sinPuerto && form.domains.length > 0;
   const healthcheckRepo = deploy?.repoHealthcheckPath ?? null;
@@ -628,7 +634,7 @@ export default function ServiceSettingsTab({
                 type="checkbox"
                 checked={form.visitas}
                 onChange={(e) => set('visitas', e.target.checked)}
-                className="mt-0.5 h-[15px] w-[15px] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
+                className="mt-0.5 h-[0.9375rem] w-[0.9375rem] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
               />
               <span className="text-sm">
                 <span className="font-medium">Recuento de visitas</span>
@@ -644,7 +650,7 @@ export default function ServiceSettingsTab({
                   type="checkbox"
                   checked={form.analitica}
                   onChange={(e) => set('analitica', e.target.checked)}
-                  className="mt-0.5 h-[15px] w-[15px] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
+                  className="mt-0.5 h-[0.9375rem] w-[0.9375rem] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
                 />
                 <span className="text-sm">
                   <span className="font-medium">Analítica completa, con aviso de cookies</span>
@@ -661,7 +667,7 @@ export default function ServiceSettingsTab({
                   type="checkbox"
                   checked={form.pruebaCookies}
                   onChange={(e) => set('pruebaCookies', e.target.checked)}
-                  className="mt-0.5 h-[15px] w-[15px] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
+                  className="mt-0.5 h-[0.9375rem] w-[0.9375rem] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
                 />
                 <span className="text-sm">
                   <span className="font-medium">Registro del permiso de cookies</span>
@@ -682,7 +688,7 @@ export default function ServiceSettingsTab({
                 type="checkbox"
                 checked={form.resenasGoogle}
                 onChange={(e) => set('resenasGoogle', e.target.checked)}
-                className="mt-0.5 h-[15px] w-[15px] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
+                className="mt-0.5 h-[0.9375rem] w-[0.9375rem] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
               />
               <span className="text-sm">
                 <span className="font-medium">Mostrar las reseñas en la web</span>
@@ -701,7 +707,7 @@ export default function ServiceSettingsTab({
                 type="checkbox"
                 checked={form.autoDeploy}
                 onChange={(e) => set('autoDeploy', e.target.checked)}
-                className="mt-0.5 h-[15px] w-[15px] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
+                className="mt-0.5 h-[0.9375rem] w-[0.9375rem] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
               />
               <span className="text-sm">
                 <span className="font-medium">Desplegar automáticamente al hacer push a <span className="font-mono">{form.branch}</span></span>
@@ -763,7 +769,7 @@ export default function ServiceSettingsTab({
                 type="checkbox"
                 checked={form.autoImportEnv}
                 onChange={(e) => set('autoImportEnv', e.target.checked)}
-                className="mt-0.5 h-[15px] w-[15px] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
+                className="mt-0.5 h-[0.9375rem] w-[0.9375rem] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
               />
               <span className="text-sm">
                 <span className="font-medium">Importar las variables del .env del repositorio al desplegar</span>
@@ -852,6 +858,9 @@ export default function ServiceSettingsTab({
               </p>
             )
           )}
+          {!isDb && !webSubida && (isAdmin || form.extraPorts.length > 0) && (
+            <PuertosAdicionales puertos={form.extraPorts} onChange={isAdmin ? (p) => set('extraPorts', p) : undefined} />
+          )}
         </SectionCard>
 
         <SectionCard
@@ -908,7 +917,7 @@ export default function ServiceSettingsTab({
                 ? `Con ${replicasN} réplicas, el tráfico se reparte y siempre queda una en servicio al desplegar. `
                 : 'Con una sola copia, todas las réplicas se detienen antes de iniciar las nuevas. '}
               Requiere un servicio <strong className="text-txt">sin volúmenes ni puerto público</strong>
-              {(form.volumePaths.length > 0 || form.hostPort) && (
+              {conEstado && (
                 <span className="text-err"> (esta condición no se cumple actualmente: retíralos antes de guardar)</span>
               )}
               .
@@ -920,7 +929,7 @@ export default function ServiceSettingsTab({
               type="checkbox"
               checked={form.alertsMuted}
               onChange={(e) => set('alertsMuted', e.target.checked)}
-              className="h-[15px] w-[15px] accent-acc max-sm:h-4 max-sm:w-4"
+              className="h-[0.9375rem] w-[0.9375rem] accent-acc max-sm:h-4 max-sm:w-4"
             />
             Silenciar alertas de este servicio
           </label>
@@ -977,7 +986,7 @@ export default function ServiceSettingsTab({
                     }
                   }}
                 />
-                <Button size="sm" variant="secondary" className="h-9" onClick={addVolume} aria-label="Añadir volumen">
+                <Button size="sm" variant="secondary" className="h-campo" onClick={addVolume} aria-label="Añadir volumen">
                   <Plus size={13} />
                 </Button>
               </div>

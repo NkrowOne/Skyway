@@ -81,6 +81,17 @@ export interface DetectedNeeds {
   detectedAt: number;
 }
 
+export type ProtocoloPuerto = 'tcp' | 'udp';
+
+/** Puerto público adicional al principal (`hostPort`, siempre TCP): ver `puertospublicos.ts`. */
+export interface PuertoExtra {
+  protocol: ProtocoloPuerto;
+  /** Puerto en el que escucha la aplicación dentro del contenedor. */
+  port: number;
+  /** Puerto del servidor. Siempre con número: el que asigna Skyway se guarda. */
+  hostPort: number;
+}
+
 export interface GitConfig {
   repoUrl: string;
   branch: string;
@@ -159,6 +170,8 @@ export interface GitConfig {
   /** La web muestra las reseñas de Google de su negocio (`resenasgoogle.ts`). Solo un administrador. */
   resenasGoogle?: boolean;
   hostPort?: number | null;
+  /** Puertos públicos adicionales, TCP o UDP. Solo un administrador. Ausente = ninguno. */
+  extraPorts?: PuertoExtra[];
   cpus?: number | null;
   memoryMb?: number | null;
   /** Límites que puso Skyway al aplicar el tope de la cuenta (no la persona); se quita al cambiarlos a mano. */
@@ -296,6 +309,8 @@ export interface ImageConfig {
   /** La web muestra las reseñas de Google de su negocio (`resenasgoogle.ts`). Solo un administrador. */
   resenasGoogle?: boolean;
   hostPort?: number | null;
+  /** Puertos públicos adicionales, TCP o UDP. Solo un administrador. Ausente = ninguno. */
+  extraPorts?: PuertoExtra[];
   cpus?: number | null;
   memoryMb?: number | null;
   /** Límites que puso Skyway al aplicar el tope de la cuenta (no la persona); se quita al cambiarlos a mano. */
@@ -711,6 +726,8 @@ export interface WorkspaceRow {
   last_dunning_action_at: number | null;
   /** Cuenta exenta del corte automático por impago (clientes de trato especial). */
   dunning_exempt: number;
+  /** «Sin facturación»: no se le generan facturas automáticas. */
+  billing_exempt: number;
   /** Servicio de IA cortado por impago. */
   ai_suspended: number;
   // Gateway de IA por cuenta (ver `aigateway.ts`). Opcionales en el tipo porque
@@ -824,8 +841,10 @@ export interface InvoiceLine {
   annualPlan?: boolean;
   /** No consta que el cliente la haya aceptado (un cargo o un cambio hecho a mano): la factura no se carga automáticamente. */
   noAceptada?: boolean;
-  /** Premio de una recomendación que descuenta la línea: constancia de que ya está utilizado. */
+  /** Premio de una invitación que descuenta la línea: constancia de cuánto se ha gastado de él. */
   recomendacionId?: string;
+  /** Descuento de bienvenida de una invitación: el que lleva el anticipo no se repite en el resto. */
+  invitacionId?: string;
 }
 
 /** Desglose de bases y cuotas por tipo impositivo (obligatorio si concurren varios tipos). */

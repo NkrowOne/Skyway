@@ -59,7 +59,7 @@ export default class ErrorBoundary extends Component<Props, State> {
     if (!error) return this.props.children;
 
     return (
-      <div className="flex min-h-[240px] flex-col items-center justify-center gap-3 px-6 py-12 text-center">
+      <div className="flex min-h-[15rem] flex-col items-center justify-center gap-3 px-6 py-12 text-center">
         <span className="flex h-11 w-11 items-center justify-center rounded-full bg-err/[.12] text-err">
           <AlertTriangle size={20} />
         </span>

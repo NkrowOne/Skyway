@@ -13,7 +13,7 @@ import { FACTURA_DOMINIO_DIAS, anualidadDeCaducidad, cuotasDeDominio, dominiosPo
 import { CARGO_TRAS_FACTURA_MS } from './cargocuota';
 import { precioDeHoy } from './cuotavigente';
 import { getPlan, negocioAll, negocioGet } from './db';
-import { descuentoAplicable, esRenovacionConPremio, premioPendiente } from './recomendaciones';
+import { gastarSaldo, saldos } from './recomendaciones';
 import { cutoffAfter } from './routes/billing';
 import { Permiso, tarjetaActiva } from './tarjetaguardada';
 import type { WorkspaceRow } from './types';
@@ -40,7 +40,7 @@ export interface CuotaPorRenovar {
   hoyCents: number;
   taxRate: number;
   irpfRate: number;
-  /** Descuento por recomendación que gasta esta renovación, sin IVA. */
+  /** Saldo de invitaciones que gasta esta renovación, sin IVA. */
   descuentoCents: number;
   /** ¿Se puede cobrar con la tarjeta guardada? */
   cobrable: boolean;
@@ -53,6 +53,8 @@ export function tieneCuotaMensual(ws: Pick<WorkspaceRow, 'id' | 'plan_id'>): boo
 
 /** `conFacturadas`: también los dominios cuya próxima anualidad ya tiene factura. */
 export function cuotasPorRenovar(ws: WorkspaceRow, nowMs: number, conFacturadas = false): CuotaPorRenovar[] {
+  // Sin facturación no hay renovación que anunciar ni que cobrar.
+  if (ws.billing_exempt) return [];
   const descuento = ws.discount_pct ?? (ws.plan_id ? getPlan(ws.plan_id)?.discount_pct : 0) ?? 0;
   const mensual = tieneCuotaMensual(ws);
   const cuota = !!tarjetaActiva(ws.id)?.cuota;
@@ -84,7 +86,9 @@ export function cuotasPorRenovar(ws: WorkspaceRow, nowMs: number, conFacturadas 
       cobrable: true,
     });
   }
-  let premio = premioPendiente(ws.id);
+  // Con cuota mensual, el saldo de invitaciones lo gastan antes las facturas del mes: no se anuncia aquí,
+  // que lo cobrado con la tarjeta nunca puede pasar de lo avisado.
+  const saldo = mensual ? [] : saldos(ws.id);
   const otras = negocioAll<{
     id: string; workspace_id: string; product_id: string; qty: number; unit_cents: number | null; currency: string; started_at: number; created_at: number;
     producto: string; price_cents: number; tax_rate: number; tax_exempt: number; irpf_rate: number | null;
@@ -102,8 +106,7 @@ export function cuotasPorRenovar(ws: WorkspaceRow, nowMs: number, conFacturadas 
     for (let k: number = primeraRenovacion(c); k < 200 && vence <= nowMs; k++) vence = aniversario(c.started_at, k);
     if (vence <= nowMs || sinOtroAnio(c, vence)) continue;
     const hoy = precioDeHoy(c, c.price_cents, descuento);
-    const resta = esRenovacionConPremio(c, vence) ? descuentoAplicable(premio, Math.round(hoy * c.qty)) : 0;
-    if (resta) premio = null;
+    const resta = gastarSaldo(saldo, Math.round(hoy * c.qty));
     const facturaMs = cutoffAfter(vence, ws.billing_day);
     out.push({
       subId: c.id,
@@ -143,6 +146,7 @@ export function baseAnualCobrable(ws: WorkspaceRow, nowMs = Date.now(), soloDomi
  * sin cuota mensual en euros, o con una anualidad del plan: esa no se cobra así.
  */
 export function cuotaMensual(ws: WorkspaceRow): Permiso['cuota'] {
+  if (ws.billing_exempt) return null;
   const plan = ws.plan_id ? getPlan(ws.plan_id) : undefined;
   if (plan && (plan.interval === 'yearly' || plan.currency.toUpperCase() !== 'EUR')) return null;
   const descuento = ws.discount_pct ?? plan?.discount_pct ?? 0;

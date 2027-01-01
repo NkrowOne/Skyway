@@ -106,8 +106,12 @@ import { DIAS_DESCARGA, DOCUMENTO_CONFORMIDAD, finDeContrato, finDeDescarga, rea
 import { getStripeSecretKey } from './company';
 import { ID_CLIENTE_STRIPE, ResultadoFicha, eliminarFichaStripe } from './stripeficha';
 import { DIAS_TITULAR, borrarDominiosDeSuprimidas, conservaTitular, dominiosDeCuenta, guardarTitular } from './titulardominio';
+import { olvidarDnsDeCuenta } from './trasladodns';
 import { WorkspaceRow } from './types';
 import { id as newId } from './util';
+import { suprimirImagenesDeSolicitudes } from './imagenessolicitud';
+import { suprimirArchivosDeCuenta } from './whatsapparchivos';
+import { suprimirConversaciones } from './whatsapptramos';
 
 const DAY_MS = 86_400_000;
 /** Plazo máximo de las copias externas (Legal y Copias, 21-12-2026; Skyway #192). */
@@ -512,7 +516,7 @@ function vaciarDatosPersonales(s: SupresionRow, conservarCobro: boolean): void {
   const ws = s.workspace_id;
   // Los correos de antes de tener cuenta (su primer presupuesto) constan sin ella: se buscan por sus direcciones, que se vacían después.
   negocioRun(
-    `UPDATE mail_log SET to_addr = '', subject = '' WHERE workspace_id IS NULL AND kind <> 'legal_supresion' AND lower(to_addr) IN (
+    `UPDATE mail_log SET to_addr = '', subject = '', cuerpo = NULL WHERE workspace_id IS NULL AND kind <> 'legal_supresion' AND lower(to_addr) IN (
       SELECT lower(email) FROM users WHERE workspace_id = ? UNION SELECT lower(email) FROM quotes WHERE workspace_id = ?
       UNION SELECT lower(email) FROM requests WHERE workspace_id = ? UNION SELECT lower(billing_email) FROM workspaces WHERE id = ? UNION SELECT lower(?))`,
     ws,
@@ -524,12 +528,18 @@ function vaciarDatosPersonales(s: SupresionRow, conservarCobro: boolean): void {
   borrarAvisosQueNombran(ws);
   for (const u of listWorkspaceUsers(ws)) deleteUser(u.id);
   negocioRun('DELETE FROM whatsapp_numbers WHERE workspace_id = ?', ws);
+  negocioRun('DELETE FROM sms_envios WHERE workspace_id = ?', ws);
+  negocioRun('DELETE FROM sms_moviles WHERE workspace_id = ?', ws);
   negocioRun('DELETE FROM whatsapp_verifications WHERE workspace_id = ?', ws);
   negocioRun('DELETE FROM whatsapp_acciones WHERE workspace_id = ?', ws);
-  negocioRun('DELETE FROM whatsapp_conversations WHERE workspace_id = ?', ws);
+  negocioRun("DELETE FROM whatsapp_bloqueos WHERE tipo = 'telefono_anterior' AND clave GLOB ? || ':*'", ws);
+  suprimirArchivosDeCuenta(ws);
+  suprimirConversaciones(ws);
   negocioRun('DELETE FROM workspace_api_keys WHERE workspace_id = ?', ws);
   negocioRun('DELETE FROM alojamiento_keys WHERE workspace_id = ?', ws);
   negocioRun('DELETE FROM traslados_entrada WHERE workspace_id = ?', ws);
+  negocioRun('DELETE FROM traslados_preparados WHERE workspace_id = ?', ws);
+  olvidarDnsDeCuenta(ws);
   negocioRun('DELETE FROM alerts WHERE workspace_id = ?', ws);
   negocioRun('DELETE FROM avisos_buzon WHERE workspace_id = ?', ws);
   negocioRun('DELETE FROM buzones_cuenta WHERE workspace_id = ?', ws);
@@ -538,6 +548,7 @@ function vaciarDatosPersonales(s: SupresionRow, conservarCobro: boolean): void {
   quitarAvisosDeCuenta(ws);
   negocioRun("UPDATE provision_jobs SET payload = '{}', result = NULL, last_error = NULL WHERE workspace_id = ?", ws);
   negocioRun('DELETE FROM cambio_imagenes WHERE solicitud_id IN (SELECT id FROM requests WHERE workspace_id = ?)', ws);
+  suprimirImagenesDeSolicitudes(ws);
   negocioRun(
     "UPDATE requests SET name = 'Cliente suprimido', company = '', email = '', phone = '', subject = '', message = '', meta = '{}', notes = '', user_email = NULL WHERE workspace_id = ?",
     ws,
@@ -555,7 +566,7 @@ function vaciarDatosPersonales(s: SupresionRow, conservarCobro: boolean): void {
     vaciarEncargo(q.id);
   }
   separarMinutosDeCuenta(ws);
-  negocioRun("UPDATE mail_log SET to_addr = '', subject = '' WHERE workspace_id = ?", ws);
+  negocioRun("UPDATE mail_log SET to_addr = '', subject = '', cuerpo = NULL WHERE workspace_id = ?", ws);
   // La oportunidad de captación de la que nació (Arquitecto, punto 4). Las bajas no se tocan.
   negocioRun(
     `UPDATE captacion_oportunidades SET nombre = 'Suprimida', datos = '{}' WHERE slug IN (${SLUGS_DE_LA_CUENTA})`,
@@ -563,7 +574,7 @@ function vaciarDatosPersonales(s: SupresionRow, conservarCobro: boolean): void {
     ws,
   );
   negocioRun(`UPDATE captacion_respuestas SET resumen = NULL, borrador = NULL WHERE slug IN (${SLUGS_DE_LA_CUENTA})`, ws, ws);
-  negocioRun("UPDATE altas_web SET negocio = '', municipio = NULL, buzon = NULL, buzones = NULL, buzones_creados = '[]', opciones = '[]', ultimo_error = NULL, token_enc = NULL, aviso_legal = NULL, dominio_pedido = NULL, estado_dns = NULL, servidores = NULL WHERE workspace_id = ?", ws);
+  negocioRun("UPDATE altas_web SET negocio = '', municipio = NULL, buzon = NULL, buzones = NULL, buzones_extra = NULL, buzones_creados = '[]', opciones = '[]', ultimo_error = NULL, token_enc = NULL, aviso_legal = NULL, contenidos_donde = NULL, dominio_pedido = NULL, estado_dns = NULL, servidores = NULL WHERE workspace_id = ?", ws);
   // Lo guardado para deshacer el fin lleva las direcciones de correo del cliente, y con la supresión pedida ya no se deshace.
   negocioRun('UPDATE contratos_fin SET antes = NULL WHERE workspace_id = ?', ws);
   // El dominio que registró Nubimio se borra más tarde, con su aviso (`titulardominio.ts`); el que trajo el cliente, ahora.

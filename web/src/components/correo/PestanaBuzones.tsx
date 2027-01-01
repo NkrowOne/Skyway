@@ -134,7 +134,6 @@ export function MailboxesTab({
               type="submit"
               loading={create.isPending}
               disabled={!localPart.trim() || blocked || !!selectedDomain?.ownershipPending}
-              className="max-sm:h-11"
             >
               <Inbox size={13} /> Crear buzón
             </Button>
@@ -270,7 +269,7 @@ function MailboxRow({
           >
             <MoreHorizontal size={16} />
           </button>
-          <Menu open={menuOpen} onClose={() => setMenuOpen(false)} align="right" className="w-[240px]">
+          <Menu open={menuOpen} onClose={() => setMenuOpen(false)} align="right" className="w-[15rem]">
             <MenuItem
               icon={<Link2 size={14} />}
               onClick={() => {

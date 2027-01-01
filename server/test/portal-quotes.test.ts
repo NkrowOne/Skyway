@@ -228,7 +228,7 @@ describe('solicitudes', () => {
     expect(a.status, JSON.stringify(a.json)).toBe(200);
     expect(a.json.created).toBe(true);
     const b = await call('POST', '/api/portal/requests', portal(), base);
-    expect(b.json).toEqual({ id: a.json.id, created: false });
+    expect(b.json).toEqual({ id: a.json.id, created: false, numero: a.json.numero });
   });
 
   it('desde el Área de clientes se comprueba la pertenencia', async () => {
@@ -242,6 +242,12 @@ describe('solicitudes', () => {
   });
 
   it('datos no válidos: 400 validation con el campo', async () => {
+    // Una solicitud de llamada entra sin correo; un presupuesto, no.
+    const llamada = { ...base, externalId: 'web-0000-0009', kind: 'other', email: '', phone: '600 123 456' };
+    expect((await call('POST', '/api/portal/requests', portal(), llamada)).status).toBe(200);
+    const sinCorreo = await call('POST', '/api/portal/requests', portal(), { ...llamada, externalId: 'web-0000-0010', kind: 'quote' });
+    expect(sinCorreo.status).toBe(400);
+    expect(sinCorreo.json.errors.email).toBeTruthy();
     const r = await call('POST', '/api/portal/requests', portal(), { ...base, externalId: 'corto', email: 'no' });
     expect(r.status).toBe(400);
     expect(r.json.code).toBe('validation');
@@ -288,7 +294,7 @@ describe('gestión contractual estructurada, solo revisión', () => {
     const b=base(3);const antes=getWorkspace(wsB.id);
     const ok=await peticion(b);
     expect(ok.status).toBe(200);
-    expect((await peticion(b)).json).toEqual({id:ok.json.id,created:false});
+    expect((await peticion(b)).json).toEqual({id:ok.json.id,created:false,numero:ok.json.numero});
     expect((await peticion({...b,message:'Otra petición'})).status).toBe(409);
     const guardada=negocioGet<{email:string;subject:string;kind:string}>("SELECT email, subject, kind FROM requests WHERE id=?",ok.json.id);
     expect(guardada).toMatchObject({email:ownerB.email,subject:expect.stringMatching(/^Gestión de contrato: /),kind:'support'});
@@ -323,7 +329,7 @@ describe('solicitud contextual de cambio de contenido', () => {
     expect((await pedir(b(102,noWeb.id))).status).toBe(409);
     const ok=await pedir(base);
     expect(ok.status).toBe(200);
-    expect((await pedir(base)).json).toEqual({id:ok.json.id,created:false});
+    expect((await pedir(base)).json).toMatchObject({id:ok.json.id,created:false,numero:ok.json.numero});
     expect((await pedir({...base,message:'Otra petición'})).status).toBe(409);
     expect(negocioGet("SELECT email, subject, referencia FROM requests WHERE id=?",ok.json.id)).toMatchObject({email:ownerB.email,subject:'Contenido web: Mi web · ejemplo.test',referencia:null});
     // Ni siquiera una referencia añadida después autoriza derivación automática por correo.
@@ -348,6 +354,6 @@ describe('solicitud contextual de cambio de contenido', () => {
     expect(negocioGet("SELECT etapa FROM encargos_web WHERE id='enc_test_propio'")).toMatchObject({etapa:'ficha'});
     negocioRun("UPDATE encargos_web SET etapa='cancelado' WHERE id='enc_test_propio'");
     expect((await pedir(b(105,'enc_test_propio','encargo'))).status).toBe(409);
-    expect((await pedir(base)).json).toEqual({id:ok.json.id,created:false});
+    expect((await pedir(base)).json).toMatchObject({id:ok.json.id,created:false,numero:ok.json.numero});
   });
 });

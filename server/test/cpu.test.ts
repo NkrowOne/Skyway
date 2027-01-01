@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { baselineFrom, cpuPercentFromBaseline, cpuPercentFromDocker, DockerStatsSample } from '../src/docker/cpu';
+import { baselineFrom, cpuPercentFromBaseline, cpuPercentFromDocker, DockerStatsSample, memoriaEnUso } from '../src/docker/cpu';
 
 /** Muestra de Docker con `n` ns de CPU del contenedor y `sys` ns del host (4 núcleos). */
 function sample(id: string, n: number, sys: number, extra: Partial<DockerStatsSample> = {}): DockerStatsSample {
@@ -46,5 +46,18 @@ describe('CPU a partir de stats de Docker', () => {
     expect(cpuPercentFromDocker(sample('c1', 3_000_000, 12_000_000))).toBe(100);
     // Sin avance de ninguno de los dos contadores: 0, nunca un valor inventado.
     expect(cpuPercentFromDocker({ cpu_stats: { cpu_usage: { total_usage: 10 }, system_cpu_usage: 10 }, precpu_stats: { cpu_usage: { total_usage: 10 }, system_cpu_usage: 10 } })).toBe(0);
+  });
+});
+
+describe('RAM ocupada a partir de stats de Docker', () => {
+  const MB = 1024 ** 2;
+  it('no cuenta la caché de ficheros inactiva (cgroup v2 y v1), como `docker stats`', () => {
+    expect(memoriaEnUso({ memory_stats: { usage: 512 * MB, stats: { inactive_file: 200 * MB } } })).toBe(312 * MB);
+    expect(memoriaEnUso({ memory_stats: { usage: 512 * MB, stats: { inactive_file: 1 * MB, total_inactive_file: 100 * MB } } })).toBe(412 * MB);
+  });
+  it('sin ese dato, o si no tiene sentido, se queda con el uso', () => {
+    expect(memoriaEnUso({ memory_stats: { usage: 100 * MB } })).toBe(100 * MB);
+    expect(memoriaEnUso({ memory_stats: { usage: 100 * MB, stats: { inactive_file: 500 * MB } } })).toBe(100 * MB);
+    expect(memoriaEnUso({})).toBe(0);
   });
 });

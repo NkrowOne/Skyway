@@ -158,7 +158,7 @@ La ruta de healthcheck solo se consulta al desplegar. Si la imagen declara `HEAL
 envía tráfico a la copia hasta que está `healthy`.
 
 Estrategia (`config.deployStrategy`: `auto`, `overlap`, `recreate`), por orden: 1) base de datos →
-una sola copia; 2) volúmenes o `hostPort` → una sola copia (fijo); 3) la elegida; 4) bot de Telegram
+una sola copia; 2) volúmenes, `hostPort` o `extraPorts` → una sola copia (fijo); 3) la elegida; 4) bot de Telegram
 o Discord sin dominio → una sola copia; 5) sin dominio, sin healthcheck y sin referencias de otros
 servicios → una sola copia; en otro caso, sin corte. `GET /api/services/:id` → `deploy` da la
 efectiva y su motivo.
@@ -181,7 +181,9 @@ efectiva y su motivo.
   absoluta). El primero se publica en `RAILWAY_VOLUME_MOUNT_PATH`. Con volúmenes: una sola copia y 1
   réplica (400 si no).
 - Las rutas `VOLUME` de la imagen sin volumen se vacían en cada despliegue.
-- `config.replicas`: 1–10, sin volúmenes ni `hostPort`. Cada copia recibe `SKYWAY_REPLICA` (1…N) y
+- Más puertos públicos, TCP o UDP (solo un administrador): `config.extraPorts`, la lista entera, como
+  `[{"protocol":"udp","port":19132,"hostPort":19132}]`. Sin `hostPort`, Skyway asigna uno. Se aplica al desplegar.
+- `config.replicas`: 1–10, sin volúmenes, `hostPort` ni `extraPorts`. Cada copia recibe `SKYWAY_REPLICA` (1…N) y
   `SKYWAY_REPLICAS`.
 - `config.cpus` y `config.memoryMb` se aplican en caliente.
 
@@ -320,13 +322,14 @@ completo: [MANIFIESTO.md](MANIFIESTO.md).
 - En la raíz del repositorio o de `rootDir` (este manda). Máximo 64 KB y 100 variables.
 - Esquema estricto: una clave desconocida (por ejemplo `$schema`) invalida el manifiesto entero, y
   uno no válido no aplica nada.
-- `integrations`: solo `postgres`, `redis` y `mail`.
-- `from`: `postgres.url`, `redis.url`, `self.public_url` o `mail.<papel>` (papeles en
+- `integrations`: solo `postgres`, `redis`, `mysql`, `mail` y `volumes` (carpetas que se conservan:
+  `["/app/uploads"]`, hasta 4).
+- `from`: `postgres.url`, `redis.url`, `mysql.url` (o `host`, `port`, `user`, `password`, `database`), `self.public_url` o `mail.<papel>` (papeles en
   MANIFIESTO.md). `generate.bytes`: 16–64 (def. 32), hexadecimal, nunca se regenera. `value`: texto
   no secreto, hasta 1000 caracteres, sin `${{…}}`.
 - Prohibidas: `PORT` y cualquier `SKYWAY_*`.
 - Lo inofensivo (secretos generados, URL propia, literales) se aplica solo. Lo privilegiado (crear o
-  conectar una base, el correo) exige aprobación con la huella del plan: `expect` =
+  conectar una base, conservar una carpeta, el correo) exige aprobación con la huella del plan: `expect` =
   `plan.fingerprint` (§9).
 
 ## 8. Dominios y TLS
@@ -651,7 +654,7 @@ Texto del registro de despliegue (o de la aplicación), causa y solución. El di
 | `⚠ Referencias sin resolver en …` | servicio o variable referenciada inexistente | crear el servicio o corregir el nombre en `${{…}}` |
 | `⚠ … no terminó con SIGTERM en N s y se detuvo con SIGKILL` | el manejador de `SIGTERM` no sale; o la copia se creó sin init | que el manejador cierre y llame a `exit`; volver a desplegar una vez |
 | `409 Conflict: terminated by other getUpdates request` (aplicación) | dos copias del bot | `replicas: 1` y `deployStrategy: recreate` |
-| `port is already allocated`, `address already in use` | `hostPort` ocupado | otro `hostPort` o usar un dominio |
+| `port is already allocated`, `address already in use` | `hostPort` o un puerto de `extraPorts` ocupado | otro puerto público o usar un dominio |
 | `pull access denied`, `manifest unknown`, `toomanyrequests` | imagen o tag inexistente; límite de Docker Hub | corregir la imagen o `version`; esperar |
 | `database files are incompatible with server` | versión mayor de Postgres distinta de la del volumen | volver a la versión anterior o migrar con copia de seguridad |
 | HTTP 403 `El módulo «…» no está activo` | módulo desactivado en el workspace | pedirlo al administrador |

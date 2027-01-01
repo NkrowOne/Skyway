@@ -12,7 +12,7 @@ import { destinoAncla } from './contabilidad';
 
 /** Enlace con aspecto de botón secundario pequeño: para las acciones que llevan a otra pantalla. */
 export const ENLACE_BOTON =
-  'inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-line bg-surface2 font-semibold text-txt transition-colors duration-[--dur-1] hover:border-line2 hover:bg-surface3 h-8 px-3 text-xs';
+  'inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-line bg-surface2 font-semibold text-txt transition-colors duration-[--dur-1] hover:border-line2 hover:bg-surface3 h-mini px-3 text-xs';
 
 /** Enlace de texto dentro de una frase. */
 export const ENLACE_TEXTO = 'tap font-medium text-acc-soft underline-offset-2 hover:underline';
@@ -177,7 +177,7 @@ export function Indice({
 /** Índice a la izquierda y secciones a la derecha; en el móvil, el índice encima. */
 export function ConIndice({ indice, children }: { indice: React.ReactNode; children: React.ReactNode }) {
   return (
-    <div className="lg:grid lg:grid-cols-[208px_minmax(0,1fr)] lg:items-start lg:gap-8">
+    <div className="lg:grid lg:grid-cols-[13rem_minmax(0,1fr)] lg:items-start lg:gap-8">
       {indice}
       <div className="flex min-w-0 flex-col gap-5">{children}</div>
     </div>

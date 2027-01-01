@@ -77,7 +77,7 @@ export function ParaQuien({
                 maxLength={160}
                 aria-invalid={!!err('customer.name')}
                 onChange={(e) => onCliente({ name: e.target.value })}
-                placeholder="Acme S.L."
+                placeholder="Ej.: Acme S.L."
                 autoComplete="organization"
               />
             </Field>
@@ -91,7 +91,7 @@ export function ParaQuien({
                 value={c.email}
                 aria-invalid={!!err('customer.email')}
                 onChange={(e) => onCliente({ email: e.target.value })}
-                placeholder="nombre@empresa.com"
+                placeholder="Ej.: nombre@empresa.com"
               />
             </Field>
             <Field label="Persona de contacto" error={err('customer.contactName')}>

@@ -15,7 +15,9 @@ import { EXTENSIONES_DOMINIO } from '../provision';
 import {
   AltaError,
   AltaRow,
+  asignarMaqueta,
   cancelarAlta,
+  anotarContenidosRecibidos,
   elegirPrimerosPasos,
   completarTitular,
   comprobarNombre,
@@ -36,6 +38,7 @@ import {
   vistaPortal,
   cambiarServidores,
   recibirCorreoAqui,
+  dejarCorreo,
 } from '../altaweb';
 import { audit } from '../audit';
 import { currentUser, requireAdmin, requireAuth } from '../auth';
@@ -53,12 +56,17 @@ import {
   vistaContenido,
   vistaContenidos,
 } from '../contenidos';
+import { imagenesParaAlta } from '../imagenessolicitud';
 import { portalAudit, portalClient, portalError, requirePortalOwner } from '../portalauth';
+import { CONTRASENA_MAX, CONTRASENA_MIN, correoWebDe, crearContrasena, enlaceDispositivos } from '../altaactivar';
 import { rateLimit } from '../ratelimit';
 import { RegistradorError } from '../registrador';
+import { avisarSinSesion } from '../sinsesion';
 
 const nombreSchema = z.object({ nombre: z.string().trim().min(1).max(253) }).strict();
-const buzonesSchema = z.object({ buzones: z.array(z.string().trim().min(1).max(320)).min(1).max(50), faltan: z.boolean().optional() }).strict();
+const buzonesSchema = z.object({ buzones: z.array(z.string().trim().min(1).max(320)).min(1).max(50), faltan: z.boolean().optional(), correo: z.enum(['si', 'no']).optional(), anadir: z.boolean().optional() }).strict();
+const buzonSchema = z.object({ buzon: z.string().trim().min(3).max(320) }).strict();
+const contrasenaSchema = buzonSchema.extend({ contrasena: z.string().min(CONTRASENA_MIN).max(CONTRASENA_MAX) });
 const linea = (max: number) => z.string().trim().max(max);
 const avisoSchema = z
   .object({
@@ -161,7 +169,10 @@ export async function altaPortalRoutes(app: FastifyInstance): Promise<void> {
     const vista = vistaPortal(a);
     // Se van comprobando mientras lee la pregunta: así salen en cuanto dice que no tiene dominio.
     if (vista.puedeIndicarPropio && vista.puedePedirNuevo) void proponerDominios(a).catch(() => undefined);
-    return { alta: { ...vista, contenidos: vistaContenidos(a) } };
+    const activar = vista.activarCorreo;
+    // Con la contraseña creada, la pantalla ofrece abrir el correo web.
+    const correoWeb = activar && activar.buzones.every((b) => b.estado !== 'pendiente') ? await correoWebDe(a) : null;
+    return { alta: { ...vista, activarCorreo: activar && { ...activar, correoWeb }, contenidos: vistaContenidos(a) } };
   });
 
   app.get(`${base}/propuestas`, { preHandler: limiteComprobar() }, async (req, reply) => {
@@ -229,7 +240,7 @@ export async function altaPortalRoutes(app: FastifyInstance): Promise<void> {
   });
 
   // Cambiar los servidores DNS en lugar de añadir los registros, y pasar después el correo (`altaservidores.ts`).
-  for (const [ruta, hacer] of [['servidores', cambiarServidores], ['correo', recibirCorreoAqui]] as const) {
+  for (const [ruta, hacer] of [['servidores', cambiarServidores], ['correo', recibirCorreoAqui], ['correo-fuera', dejarCorreo]] as const) {
     app.post(`${base}/${ruta}`, { preHandler: limiteAcciones() }, async (req, reply) => {
       const a = cargar((req.params as { token: string }).token, reply);
       if (!a) return reply;
@@ -241,13 +252,41 @@ export async function altaPortalRoutes(app: FastifyInstance): Promise<void> {
     });
   }
 
+  // La contraseña de un buzón del alta: ni se guarda ni se devuelve, y se crea una sola vez (`altaactivar.ts`).
+  app.post(`${base}/contrasena`, { preHandler: limiteAcciones() }, async (req, reply) => {
+    const a = cargar((req.params as { token: string }).token, reply);
+    if (!a) return reply;
+    const body = contrasenaSchema.safeParse(req.body ?? {});
+    if (!body.success) return portalError(reply, 400, 'contrasena_invalida', `Escribe entre ${CONTRASENA_MIN} y ${CONTRASENA_MAX} caracteres.`);
+    try {
+      return { alta: vistaPortal(await crearContrasena(a, body.data.buzon, body.data.contrasena)) };
+    } catch (err) {
+      return enviarError(reply, err);
+    }
+  });
+
+  app.post(`${base}/dispositivos`, { preHandler: limiteAcciones() }, async (req, reply) => {
+    const a = cargar((req.params as { token: string }).token, reply);
+    if (!a) return reply;
+    const body = buzonSchema.safeParse(req.body ?? {});
+    if (!body.success) return portalError(reply, 400, 'buzon_no_disponible', 'Este buzón no está disponible.');
+    reply.header('Cache-Control', 'no-store');
+    try {
+      return { url: await enlaceDispositivos(a, body.data.buzon) };
+    } catch (err) {
+      return enviarError(reply, err);
+    }
+  });
+
   app.post(`${base}/buzones`, { preHandler: limiteAcciones() }, async (req, reply) => {
     const a = cargar((req.params as { token: string }).token, reply);
     if (!a) return reply;
     const body = buzonesSchema.safeParse(req.body ?? {});
     if (!body.success) return portalError(reply, 400, 'buzones_invalidos', 'Escribe al menos una dirección, por ejemplo «info».');
     try {
-      return { alta: vistaPortal(await indicarBuzones(a, body.data.buzones, !!body.data.faltan)) };
+      const { buzones, ...opciones } = body.data;
+      const r = await indicarBuzones(a, buzones, opciones);
+      return { alta: vistaPortal(r.alta), ...(r.presupuestoUrl ? { presupuestoUrl: r.presupuestoUrl } : {}) };
     } catch (err) {
       return enviarError(reply, err);
     }
@@ -357,14 +396,16 @@ export async function altaWebRoutes(app: FastifyInstance): Promise<void> {
     const a = getAlta((req.params as { id: string }).id);
     if (!a) return reply.code(404).send({ error: 'El alta no existe.', code: 'not_found' });
     // La huella viaja con la ficha para que la marca de «revisada» valga para lo que se ha mirado.
-    return { alta: { ...vistaAdmin(a, true), maquetaHuella: await huellaPorRevisar(a), contenidos: contenidosDeAlta(a.id).map(vistaContenido) } };
+    return { alta: { ...vistaAdmin(a, true), maquetaHuella: await huellaPorRevisar(a), contenidos: contenidosDeAlta(a.id).map(vistaContenido), imagenes: imagenesParaAlta(a.quote_id, a.workspace_id) } };
   });
 
   app.get('/api/altas-web/:id/contenidos/:contenido', async (req, reply) => {
     const { id, contenido } = req.params as { id: string; contenido: string };
     try {
       const { fila, datos } = await descargarContenido(id, contenido);
-      audit(req, 'alta_web_contenido_descargado', { type: 'alta_web', id, detail: fila.id });
+      // El panel pinta las miniaturas con `?vista=1`: se anota igual, con su nombre.
+      const vista = (req.query as { vista?: string }).vista === '1' && fila.tipo !== 'text/plain';
+      audit(req, vista ? 'alta_web_contenido_visto' : 'alta_web_contenido_descargado', { type: 'alta_web', id, detail: fila.id });
       return reply
         .header('Content-Disposition', `attachment; filename="${fila.nombre.replace(/[^A-Za-z0-9._-]/g, '-')}"`)
         .header('Cache-Control', 'no-store')
@@ -390,6 +431,26 @@ export async function altaWebRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
+  // El presupuesto aceptado no se edita: la maqueta que falta o está mal se pone aquí, antes de publicar.
+  app.post('/api/altas-web/:id/maqueta', async (req, reply) => {
+    const body = z.object({ slug: z.string().trim().min(1).max(63).regex(/^[a-z0-9-]+$/) }).strict().safeParse(req.body ?? {});
+    if (!body.success) return reply.code(400).send({ error: 'Escribe la maqueta con minúsculas, cifras y guiones, por ejemplo «panaderia-ruiz».', code: 'validation' });
+    try {
+      const id = (req.params as { id: string }).id;
+      const previa = getAlta(id);
+      const antes = previa?.propuesta_slug ?? null;
+      const quien = (req.authActor ?? currentUser(req)!.email).replace(' · token:', ' · clave de API ');
+      const a = await asignarMaqueta(id, body.data.slug, quien);
+      if (antes !== a.propuesta_slug || previa?.estado !== a.estado) {
+        audit(req, 'alta_web_maqueta', { type: 'alta_web', id: a.id, detail: `${a.negocio}: ${antes ?? 'sin maqueta'} → ${a.propuesta_slug}` });
+        avisarSinSesion(req, 'Cambiada la maqueta de un alta', `${a.negocio}: ${antes ?? 'sin maqueta'} → ${a.propuesta_slug}`);
+      }
+      return { alta: vistaAdmin(a, true) };
+    } catch (err) {
+      return errorAdmin(reply, err);
+    }
+  });
+
   app.post('/api/altas-web/:id/reintentar', async (req, reply) => {
     try {
       const a = await reintentarAlta((req.params as { id: string }).id);
@@ -404,6 +465,19 @@ export async function altaWebRoutes(app: FastifyInstance): Promise<void> {
     try {
       const a = cancelarAlta((req.params as { id: string }).id);
       audit(req, 'alta_web_cancelar', { type: 'alta_web', id: a.id, detail: a.negocio });
+      return { alta: vistaAdmin(a, true) };
+    } catch (err) {
+      return errorAdmin(reply, err);
+    }
+  });
+
+  // Las fotografías llegaron por correo o por WhatsApp: al cliente no se le vuelven a pedir.
+  app.post('/api/altas-web/:id/contenidos-recibidos', async (req, reply) => {
+    const body = z.object({ donde: z.string().max(200).transform((t) => t.replace(/[\s\p{Cc}]+/gu, ' ').trim()) }).strict().safeParse(req.body ?? {});
+    if (!body.success) return reply.code(400).send({ error: 'Indica dónde están las fotografías, en 200 caracteres como máximo.', code: 'validation' });
+    try {
+      const a = anotarContenidosRecibidos((req.params as { id: string }).id, body.data.donde);
+      audit(req, 'alta_web_contenidos_recibidos', { type: 'alta_web', id: a.id, detail: body.data.donde ? 'constan' : 'retirado' });
       return { alta: vistaAdmin(a, true) };
     } catch (err) {
       return errorAdmin(reply, err);

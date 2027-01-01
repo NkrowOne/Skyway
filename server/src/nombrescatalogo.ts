@@ -19,4 +19,11 @@ export const NOMBRES_CORREO_BUZON: readonly string[] = [PRODUCTO_CORREO_BUZON, '
  * sabe que, tras el pago, hay un traslado por hacer.
  */
 export const LINEA_TRASLADO = 'Traslado del dominio';
+/**
+ * Comienzo de las líneas de alta de las webs que prepara el equipo con lo que envía el
+ * cliente. La web de una página no está: su alta automática ya le pide los datos.
+ */
+export const WEBS_CON_DATOS: readonly string[] = ['Web Esencial', 'Web Profesional', 'Web a medida'];
+/** La tienda online: antes de montarla solo hacen falta cuatro datos; los productos los pide después su asistente. */
+export const ALTA_TIENDA = 'Tienda online';
 export const PRODUCTOS_CORREO_NEGOCIO: readonly string[] = ['Solo correo Negocio: alta', 'Solo correo Negocio: buzón al año'];

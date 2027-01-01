@@ -119,7 +119,7 @@ export interface QuoteAdmin extends QuoteSummary {
   depositPct: number;
   recurringStart: RecurringStart;
   planId: string | null;
-  /** Descuento por recomendación, sin IVA: ya restado en `totals`. */
+  /** Descuentos de invitación, sin IVA: ya restados en `totals`. */
   descuentoRecomendacionCents?: number;
   totals: QuoteTotals;
   acceptance: null | { name: string; taxId: string; ip: string; ua?: string; via: string; version: number; hash: string; at: number; offersNotice?: string | null };
@@ -223,8 +223,13 @@ export const TIPOS_CONDICIONES: { clave: ClaveCondiciones; label: string }[] = [
 export type RequestKind = 'quote' | 'change' | 'support' | 'other';
 export type RequestStatus = 'new' | 'in_progress' | 'done' | 'archived';
 
+export type RequestCanal = 'web' | 'area' | 'nubi' | 'whatsapp' | 'panel';
+
 export interface RequestRow {
   id: string;
+  /** «SOL-7K4Q»: el que ve el cliente. Las antiguas no tienen. */
+  numero: string | null;
+  canal: RequestCanal;
   kind: RequestKind;
   status: RequestStatus;
   source: 'web_form' | 'portal' | 'admin';
@@ -243,6 +248,19 @@ export interface RequestRow {
   notes: string;
   createdAt: number;
   updatedAt: number;
+}
+
+/** Los cambios de «Gestión de tienda» que lleva una solicitud. */
+export interface CambiosTienda {
+  cambios: number;
+  usadosMes: number;
+  incluidosMes: number;
+  /** Los de más que aceptó pagar, y a cuánto. */
+  aceptados: number;
+  extraCents: number;
+  /** Los que se cobran, o se han cobrado, al resolverla. */
+  cobro: number;
+  cargo: 'pendiente' | 'facturado' | null;
 }
 
 export interface RequestListResponse {
@@ -297,15 +315,42 @@ export interface PortalSettings {
   skywayUrlFromEnv?: boolean;
   /** Qué gestiona el propio cliente desde su área. */
   selfService?: PortalSelfService;
+  /** Dominios que se trasladan automáticamente con el general desactivado, cada uno para una cuenta. Un .es sale de la lista al solicitarse; un .com, al terminar. */
+  transferDomains?: { dominio: string; cuenta: string; nombre: string }[];
 }
+
+/** Un .com que una cuenta está preparando o trasladando. */
+export interface TrasladoCom {
+  dominio: string;
+  cuenta: string;
+  nombre: string;
+  situacion: keyof typeof TRASLADO_COM;
+  desde: number;
+}
+
+/** En ámbar, lo que espera a la administración. */
+export const TRASLADO_COM = {
+  preparando: { label: 'En preparación', tone: 'info' },
+  otra_cuenta: { label: 'Consta en otra cuenta', tone: 'warn' },
+  por_aceptar: { label: 'Presupuesto por aceptar', tone: 'info' },
+  por_pagar: { label: 'Por pagar', tone: 'info' },
+  por_autorizar: { label: 'Por autorizar', tone: 'warn' },
+  codigo: { label: 'Falta el código del cliente', tone: 'info' },
+  devuelto: { label: 'Pago devuelto', tone: 'warn' },
+  en_duda: { label: 'Pago por revisar', tone: 'warn' },
+  solicitado: { label: 'Solicitado a Cloudflare', tone: 'info' },
+} satisfies Record<string, { label: string; tone: Tone }>;
 
 export interface PortalSelfService {
   ai: boolean;
   mail: boolean;
   team: boolean;
   hosting: boolean;
+  files: boolean;
   domains: boolean;
   transfers: boolean;
+  /** Un Skyway anterior no lo da. */
+  transfersCom?: boolean;
 }
 
 export interface PortalKey {
@@ -388,10 +433,12 @@ export const REQUEST_STATUS_TONE: Record<RequestStatus, Tone> = {
   archived: 'neutral',
 };
 
-export const REQUEST_SOURCE_LABEL: Record<RequestRow['source'], string> = {
-  web_form: 'Formulario de la web',
-  portal: 'Área de clientes',
-  admin: 'Panel',
+export const REQUEST_CANAL_LABEL: Record<RequestCanal, string> = {
+  web: 'Formulario de la web',
+  area: 'Área de clientes',
+  nubi: 'Nubi',
+  whatsapp: 'WhatsApp',
+  panel: 'Panel',
 };
 
 /** Nombre legible de los campos de `meta` que manda el formulario de la web. */

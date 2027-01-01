@@ -39,6 +39,7 @@ const CUBIERTOS: Record<string, string[]> = {
 const NO_SE_COPIAN: Record<string, string> = {
   'registro-visitas': 'el registro de accesos de las webs: en memoria y borrado cada minuto',
   'escudo-clave': 'la clave entre Traefik y CrowdSec: si falta, escudo/arranque-traefik.sh genera otra',
+  'sftp-claves': 'la identidad del servidor SFTP: si falta, sftp.ts genera otra',
 };
 
 /** Claves de primer nivel de «volumes:» en el compose (sin dependencias de YAML). */

@@ -30,6 +30,7 @@ export interface CuotaDominio {
   id: string;
   workspace_id: string;
   status: 'active' | 'paused' | 'cancelled';
+  paused_by: 'dunning' | 'manual' | null;
   qty: number;
   currency: string;
   started_at: number;
@@ -48,7 +49,7 @@ export interface CuotaDominio {
 /** Cuotas anuales de dominio, de una cuenta o de todas, de la más antigua a la más reciente. */
 export function cuotasDeDominio(workspaceId?: string): CuotaDominio[] {
   return negocioAll<CuotaDominio & { provision: string }>(
-    `SELECT s.id, s.workspace_id, s.status, s.qty, s.currency, s.started_at, s.created_at, s.unit_cents,
+    `SELECT s.id, s.workspace_id, s.status, s.paused_by, s.qty, s.currency, s.started_at, s.created_at, s.unit_cents,
             p.price_cents, p.name AS producto, p.tax_rate, p.tax_exempt, p.irpf_rate, p.provision
        FROM workspace_subscriptions s JOIN catalog_products p ON p.id = s.product_id
       WHERE s.interval = 'yearly' AND json_extract(p.provision, '$.kind') = 'domain'${workspaceId ? ' AND s.workspace_id = ?' : ''}
@@ -189,8 +190,16 @@ function yaTuvoFactura(facturas: LineaConCuota[][], subId: string, dueAt: number
 }
 
 /**
+ * El año que el registrador renovó al trasladar el dominio, porque le quedaban 30 días o menos: su
+ * vencimiento es la caducidad que tenía, y no paga la siguiente (`anualidadDeCaducidad`). Legal
+ * (26-12-2026): es la cuota de ese año, ya aceptada, y su factura sale al terminar el traslado.
+ */
+const anioDelTraslado = (c: Pick<CuotaDominio, 'id' | 'started_at'>): number | null =>
+  negocioGet('SELECT 1 FROM traslados_entrada WHERE anio_sub_id = ?', c.id) ? aniversario(c.started_at, -1) : null;
+
+/**
  * Borrador con las cuotas de dominio de la cuenta que se renuevan en los
- * próximos 30 días y aún no tienen factura; null si no hay ninguna. Una factura
+ * próximos 30 días, o que se renovaron al trasladarlo, y aún no tienen factura; null si no hay ninguna. Una factura
  * por moneda: lo que quede en otra sale en el ciclo siguiente.
  */
 export function borradorRenovacionDominio(ws: WorkspaceRow, cuotas: CuotaDominio[], nowMs: number): InvoiceRow | null {
@@ -200,8 +209,27 @@ export function borradorRenovacionDominio(ws: WorkspaceRow, cuotas: CuotaDominio
   let moneda = '';
   const descuento = ws.discount_pct ?? (ws.plan_id ? getPlan(ws.plan_id)?.discount_pct : 0) ?? 0;
   for (const c of cuotas) {
-    if (c.status !== 'active' || estaIncluida(c)) continue;
+    // Con la cuenta suspendida por impago, el dominio sigue caducando: sin su factura, el
+    // cliente no sabría que tiene que pagarlo ni podría conservarlo (Legal, 26-12-2026).
+    const vigente = c.status === 'active' || (c.status === 'paused' && c.paused_by === 'dunning');
+    if (!vigente || estaIncluida(c)) continue;
     const d = dominios.get(c.id);
+    const incluido = anioDelTraslado(c);
+    if (incluido !== null && !yaTuvoFactura(facturas, c.id, incluido)) {
+      moneda ||= c.currency.toUpperCase();
+      if (c.currency.toUpperCase() !== moneda) continue;
+      lineas.push({
+        label: `${c.producto}${d ? `: ${d.dominio}` : ''} (año incluido en el traslado)`.slice(0, 120),
+        kind: 'subscription',
+        qty: c.qty,
+        unitCents: c.unit_cents ?? c.price_cents,
+        taxRate: c.tax_exempt ? 0 : c.tax_rate,
+        irpfRate: c.irpf_rate || 0,
+        annualFee: { subscriptionId: c.id, dueAt: incluido, domain: true },
+        discountable: c.unit_cents === null,
+      });
+      continue;
+    }
     const caduca = d?.expira_at && d.expira_at > nowMs ? d.expira_at : null;
     const vence = caduca ? anualidadDeCaducidad(c, d!.dominio, caduca) : proximaRenovacionDominio(c, nowMs);
     if (vence === null || terminaAntesDeCaducar(ws.id, caduca ?? vence)) continue;

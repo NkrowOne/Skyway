@@ -58,7 +58,7 @@ function ParaHacer({ tareas, cargando, className }: { tareas: Tarea[]; cargando:
                   <span className="block text-xs leading-5 text-subtle">{t.detalle}</span>
                 </span>
               </div>
-              <Link to={t.to} className={cx(ENLACE_BOTON, 'ml-[26px] self-start sm:ml-0 sm:self-center')}>
+              <Link to={t.to} className={cx(ENLACE_BOTON, 'ml-[1.625rem] self-start sm:ml-0 sm:self-center')}>
                 {t.accion}
               </Link>
             </li>
@@ -219,13 +219,13 @@ export function ResumenTab() {
   return (
     // En el móvil las dos columnas se deshacen y cada bloque toma su turno:
     // tareas, cifras, gráfica y automatización.
-    <div className="flex flex-col gap-5 lg:grid lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
+    <div className="flex flex-col gap-5 lg:grid lg:grid-cols-[minmax(0,1fr)_21.25rem] lg:items-start">
       <div className="contents lg:flex lg:min-w-0 lg:flex-col lg:gap-5">
         <ParaHacer tareas={tareas} cargando={resumen.isLoading || perfil.isLoading} className="order-1" />
 
         <div className="order-3 min-w-0">
           {!s ? (
-            <Skeleton className="h-[268px] w-full" />
+            <Skeleton className="h-[16.75rem] w-full" />
           ) : (
             <>
               <RevenueBars points={s.series} format={dinero} labelFor={etiquetaMes} />

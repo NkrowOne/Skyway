@@ -20,6 +20,7 @@ import {
 } from '../utils';
 
 // El alta de una web estática (con el selector de repositorios de GitHub) solo se descarga al abrirla.
+const AccesosAbiertos = lazy(() => import('../components/web-estatica/AccesosAbiertos'));
 const NuevaWebEstatica = lazy(() => import('../components/web-estatica/NuevaWebEstatica'));
 
 /**
@@ -97,8 +98,8 @@ const SiteCard = memo(function SiteCard({
         <StatusBadge tone={estado.tone} label={estado.label} pulse={estado.pulse} title={estado.detail} replicas={site.replicas} />
       </div>
 
-      <div className="mt-3 flex min-h-[26px] flex-wrap items-center gap-1.5">
-        {site.domains.length === 0 && site.hostPort === null && (
+      <div className="mt-3 flex min-h-[1.625rem] flex-wrap items-center gap-1.5">
+        {site.domains.length === 0 && site.hostPort === null && site.extraPorts.length === 0 && (
           <span className="text-xs text-subtle">Sin dominio. Puedes añadirlo en los ajustes del servicio</span>
         )}
         {site.domains.map((d) => (
@@ -127,6 +128,15 @@ const SiteCard = memo(function SiteCard({
             <ExternalLink size={10} className="shrink-0 opacity-60" />
           </a>
         )}
+        {site.extraPorts.map((p) => (
+          <span
+            key={`${p.hostPort}/${p.protocol}`}
+            className="inline-flex items-center rounded-md border border-line bg-surface px-1.5 py-0.5 font-mono text-xs text-sub"
+            title="Puerto público adicional"
+          >
+            :{p.hostPort}/{p.protocol}
+          </span>
+        ))}
       </div>
 
       <div className="mt-auto flex items-center justify-between gap-2 pt-3">
@@ -258,10 +268,10 @@ export default function SitesPage() {
   const online = all.filter((s) => s.state === 'running').length;
 
   return (
-    <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-9">
+    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-8 sm:py-8">
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="flex items-center gap-2.5 text-2xl font-semibold leading-[30px]">
+          <h1 className="flex items-center gap-2.5 text-2xl font-semibold leading-[1.875rem]">
             <Globe size={22} className="text-acc-soft" /> Sitios web
           </h1>
           <p className="mt-1.5 text-sm text-sub">Sitios web y servicios accesibles desde fuera del servidor.</p>
@@ -271,7 +281,7 @@ export default function SitesPage() {
           <div className="relative w-full sm:w-auto">
             <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-subtle" />
             <input
-              className="input h-9 w-full pl-8 sm:w-56 sm:text-xs"
+              className="input w-full pl-8 sm:w-56"
               placeholder="Buscar servicio, dominio o proyecto"
               value={text}
               onChange={(e) => setText(e.target.value)}
@@ -310,7 +320,7 @@ export default function SitesPage() {
       )}
 
       {sites.isLoading && (
-        <div aria-busy className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-4">
+        <div aria-busy className="grid grid-cols-[repeat(auto-fill,minmax(18.75rem,1fr))] gap-4">
           {Array.from({ length: 6 }).map((_, i) => (
             <Skeleton key={i} className="h-36 rounded-xl" />
           ))}
@@ -350,7 +360,7 @@ export default function SitesPage() {
         <p className="card px-4 py-10 text-center text-xs text-subtle">Ningún servicio coincide con el filtro.</p>
       )}
 
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-4">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(18.75rem,1fr))] gap-4">
         {filtered.map((s) => (
           <SiteCard
             key={s.id}
@@ -363,6 +373,10 @@ export default function SitesPage() {
           />
         ))}
       </div>
+
+      <Suspense fallback={null}>
+        <AccesosAbiertos />
+      </Suspense>
 
       <Modal
         open={nuevaWeb}

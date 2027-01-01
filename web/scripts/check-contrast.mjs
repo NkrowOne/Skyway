@@ -3,11 +3,11 @@
  * de verdad se pintan en el panel y en «Skyway Web», y sale con error si alguno
  * baja del mínimo.
  *
- * Lee los tokens de donde viven: `src/index.css` (`:root`, variables
- * `--color-*`), `tailwind.config.js` (los mismos valores, para las clases con
- * opacidad como `bg-acc/10`) y `src/hosting/hosting.css` (`.mw`, variables
- * `--mw-*`). Antes de medir comprueba que `index.css` y Tailwind dicen lo mismo:
- * la paleta está duplicada a propósito y lo peligroso es que se separe.
+ * Lee los tokens de donde viven: `src/index.css` (un bloque por aspecto, claro y
+ * oscuro, con tripletas RGB `--c-*`) y `src/hosting/hosting.css` (`.mw`,
+ * variables `--mw-*`). Antes de medir comprueba que los dos aspectos definen lo
+ * mismo y que cada color de Tailwind sale de su variable: un valor escrito en
+ * `tailwind.config.js` no cambiaría con el aspecto.
  *
  * Uso: node scripts/check-contrast.mjs (desde web/). Tablas y razones de cada
  * valor en docs/DISENO.md.
@@ -16,6 +16,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+const fallos = [];
 const raiz = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** Variables `--prefijo-nombre: #hex;` de un bloque CSS. Solo hex: es lo que se puede medir sin ambigüedad. */
@@ -23,6 +24,16 @@ function variables(css, prefijo) {
   const out = {};
   for (const m of css.matchAll(new RegExp(`--${prefijo}-([a-z0-9-]+):\\s*(#[0-9a-fA-F]{6})\\b`, 'g'))) {
     if (!(m[1] in out)) out[m[1]] = m[2].toLowerCase();
+  }
+  return out;
+}
+
+/** Tripletas `--c-nombre: r g b;` de un aspecto, pasadas a hex para medirlas. */
+function tripletas(css) {
+  const out = {};
+  for (const m of css.matchAll(/--c-([a-z0-9-]+):\s*(\d{1,3}) (\d{1,3}) (\d{1,3});(?:\s*\/\* (#[0-9a-f]{6}))?/g)) {
+    out[m[1]] = `#${[m[2], m[3], m[4]].map((n) => Number(n).toString(16).padStart(2, '0')).join('')}`;
+    if (m[5] && m[5] !== out[m[1]]) fallos.push(`--c-${m[1]} vale ${out[m[1]]} y su comentario dice ${m[5]}`);
   }
   return out;
 }
@@ -35,23 +46,20 @@ function bloque(css, selector) {
 
 const indexCss = readFileSync(join(raiz, 'src/index.css'), 'utf8');
 const hostingCss = readFileSync(join(raiz, 'src/hosting/hosting.css'), 'utf8');
-const noche = variables(bloque(indexCss, ':root'), 'color');
-const claro = variables(bloque(hostingCss, '.mw'), 'mw');
+const aspectos = {
+  claro: tripletas(bloque(indexCss, "[data-tema='claro']")),
+  oscuro: tripletas(bloque(indexCss, '.bg-term')),
+};
+const claro = variables(bloque(hostingCss, '\n.mw'), 'mw');
+const web = { 'Web claro': claro, 'Web oscuro': { ...claro, ...variables(bloque(hostingCss, "[data-tema='noche'] .mw"), 'mw') } };
 const tw = (await import(pathToFileURL(join(raiz, 'tailwind.config.js')).href)).default.theme.extend.colors;
 
-// Nombre en Tailwind → nombre de la variable en index.css.
-const CORRESPONDENCIA = {
-  bg: 'bg', surface: 'surface', surface2: 'surface-2', surface3: 'surface-3', line: 'line', line2: 'line-2',
-  txt: 'txt', sub: 'sub', subtle: 'subtle', acc: 'acc', 'acc-soft': 'acc-soft', ok: 'ok', warn: 'warn',
-  err: 'err', info: 'info', term: 'term', term2: 'term-2', cursor: 'cursor',
-};
-
-const fallos = [];
-for (const [clave, variable] of Object.entries(CORRESPONDENCIA)) {
-  const enTw = typeof tw[clave] === 'string' ? tw[clave].toLowerCase() : undefined;
-  const enCss = noche[variable];
-  if (!enCss) fallos.push(`index.css no define --color-${variable} en hexadecimal`);
-  else if (enTw !== enCss) fallos.push(`tailwind.config.js (${clave} = ${enTw}) y index.css (--color-${variable} = ${enCss}) no coinciden`);
+for (const [uno, otro] of [['claro', 'oscuro'], ['oscuro', 'claro']]) {
+  for (const n of Object.keys(aspectos[uno])) if (!(n in aspectos[otro])) fallos.push(`--c-${n} está en el aspecto ${uno} y falta en el ${otro}`);
+}
+for (const [clave, valor] of Object.entries(tw)) {
+  const v = typeof valor === 'string' ? /^rgb\(var\(--c-([a-z0-9-]+)\)/.exec(valor)?.[1] : undefined;
+  if (v ? !(v in aspectos.claro) : !/^var\(--color-/.test(String(valor))) fallos.push(`tailwind.config.js: ${clave} no sale de una variable de index.css (${valor})`);
 }
 
 function luminancia(hex) {
@@ -81,40 +89,57 @@ function medir(tabla, paleta, delante, detras, minimo, uso) {
   if (!ok) fallos.push(`${tabla}: ${delante} (${a}) sobre ${detras} (${b}) da ${r.toFixed(2)}:1, mínimo ${minimo}:1 (${uso})`);
 }
 
-// ---- Panel (la noche de Nubimio) ----
+// ---- Panel, en sus dos aspectos ----
 const FONDOS = ['bg', 'surface', 'surface-2'];
-for (const fondo of FONDOS) {
-  for (const texto of ['txt', 'sub', 'subtle', 'acc-soft', 'info', 'ok', 'warn', 'err']) {
-    medir('panel', noche, texto, fondo, 4.5, 'texto');
+for (const [aspecto, paleta] of Object.entries(aspectos)) {
+  for (const fondo of FONDOS) {
+    for (const texto of ['txt', 'sub', 'subtle', 'acc-soft', 'info', 'ok', 'warn', 'err']) {
+      medir(aspecto, paleta, texto, fondo, 4.5, 'texto');
+    }
+  }
+  // surface3 es fila elegida o pulsada: el texto principal sigue en AA; el
+  // terciario y los semánticos se aceptan a 3:1 porque ahí acompañan a un icono
+  // o a una etiqueta que ya se leyó antes de pulsar.
+  medir(aspecto, paleta, 'txt', 'surface-3', 4.5, 'texto sobre fila elegida');
+  medir(aspecto, paleta, 'sub', 'surface-3', 4.5, 'texto sobre fila elegida');
+  for (const t of ['subtle', 'acc-soft', 'ok', 'warn', 'err']) medir(aspecto, paleta, t, 'surface-3', 3, 'sobre fila elegida (no texto largo)');
+  // Cápsulas de estado.
+  for (const t of ['ok', 'warn', 'err', 'info']) medir(aspecto, paleta, t, `${t}-fondo`, 4.5, 'cápsula de estado');
+  medir(aspecto, paleta, 'sub', 'neutro-fondo', 4.5, 'cápsula de estado');
+  for (const t of ['ok', 'warn', 'err', 'info']) medir(aspecto, paleta, `${t}-vivo`, `${t}-fondo`, 3, 'icono de estado');
+  // Botón principal.
+  medir(aspecto, paleta, 'bg', 'acc', 4.5, 'texto del botón principal');
+  medir(aspecto, paleta, 'bg', 'acc-encima', 4.5, 'botón principal al pasar');
+  // Lo que se ve sin leerlo: borde de campo y anillo de foco.
+  for (const fondo of ['bg', 'surface']) medir(aspecto, paleta, 'ficha', fondo, 3, 'borde de campo (componente)');
+  for (const fondo of [...FONDOS, 'surface-3']) medir(aspecto, paleta, 'foco', fondo, 3, 'anillo de foco');
+}
+// El menú y la barra superior van en el azul de Skyway y la consola, de noche, en los dos aspectos.
+const { oscuro } = aspectos;
+for (const [nombre, selector] of [['menú claro', "\n[data-tema='skyway']"], ['menú noche', "\n[data-tema='noche'] [data-tema='skyway']"]]) {
+  const menu = { ...oscuro, ...tripletas(bloque(indexCss, selector)) };
+  for (const fondo of ['bg', 'surface', 'surface-2']) for (const t of ['txt', 'sub']) medir(nombre, menu, t, fondo, 4.5, 'menú lateral');
+  for (const fondo of ['bg', 'surface']) medir(nombre, menu, 'subtle', fondo, 4.5, 'menú lateral');
+  for (const fondo of ['bg', 'surface-2']) medir(nombre, menu, 'cursor', fondo, 3, 'gráfico: marca de la sección y foco');
+}
+for (const t of ['txt', 'sub', 'subtle', 'ok', 'warn', 'err']) medir('oscuro', oscuro, t, 'term', 4.5, 'texto de la consola');
+
+// ---- «Skyway Web», en sus dos aspectos ----
+for (const [aspecto, paleta] of Object.entries(web)) {
+  for (const fondo of ['papel', 'blanco', 'pozo']) {
+    for (const texto of ['tinta', 'tinta-2', 'tinta-3']) medir(aspecto, paleta, texto, fondo, 4.5, 'texto');
+  }
+  medir(aspecto, paleta, 'boton-texto', 'boton', 4.5, 'texto del botón principal');
+  medir(aspecto, paleta, 'boton-texto', 'boton-encima', 4.5, 'botón principal al pasar');
+  medir(aspecto, paleta, 'borde-campo', 'blanco', 3, 'borde de campo (componente)');
+  medir(aspecto, paleta, 'borde-campo', 'papel', 3, 'borde de campo (componente)');
+  medir(aspecto, paleta, 'tinta', 'papel', 3, 'anillo de foco');
+  medir(aspecto, paleta, 'papel', 'tinta', 4.5, 'aviso flotante');
+  for (const t of ['hoja', 'ambar', 'coral', 'ok', 'curso']) {
+    medir(aspecto, paleta, t, `${t}-bg`, 4.5, 'estado');
+    medir(aspecto, paleta, t, 'blanco', 4.5, 'estado');
   }
 }
-// surface3 es fila elegida o pulsada: el texto principal sigue en AA; el
-// terciario y los semánticos se aceptan a 3:1 porque ahí acompañan a un icono
-// o a una etiqueta que ya se leyó antes de pulsar.
-medir('panel', noche, 'txt', 'surface-3', 4.5, 'texto sobre fila elegida');
-medir('panel', noche, 'sub', 'surface-3', 4.5, 'texto sobre fila elegida');
-for (const t of ['subtle', 'acc-soft', 'ok', 'warn', 'err']) medir('panel', noche, t, 'surface-3', 3, 'sobre fila elegida (no texto largo)');
-// Botón principal: tinta sobre claro.
-medir('panel', noche, 'bg', 'acc', 4.5, 'texto del botón principal');
-// Cursor cian: es gráfico (guion del logo, foco, «aquí estás»), basta 3:1.
-for (const fondo of [...FONDOS, 'surface-3']) medir('panel', noche, 'cursor', fondo, 3, 'gráfico: foco y marca de lo activo');
-// Consola.
-for (const t of ['txt', 'sub', 'subtle', 'ok', 'warn', 'err']) medir('panel', noche, t, 'term', 4.5, 'texto de la consola');
-
-// ---- «Skyway Web» (papel de Nubimio) ----
-for (const fondo of ['papel', 'blanco', 'pozo']) {
-  for (const texto of ['tinta', 'tinta-2', 'tinta-3']) medir('Skyway Web', claro, texto, fondo, 4.5, 'texto');
-}
-medir('Skyway Web', claro, 'blanco', 'boton', 4.5, 'texto del botón principal');
-medir('Skyway Web', claro, 'blanco', 'boton-encima', 4.5, 'botón principal al pasar');
-medir('Skyway Web', claro, 'borde-campo', 'blanco', 3, 'borde de campo (componente)');
-medir('Skyway Web', claro, 'borde-campo', 'papel', 3, 'borde de campo (componente)');
-medir('Skyway Web', claro, 'tinta', 'papel', 3, 'anillo de foco');
-medir('Skyway Web', claro, 'blanco', 'coral', 4.5, 'aviso flotante de error');
-for (const [t, f] of [['hoja', 'hoja-bg'], ['ambar', 'ambar-bg'], ['coral', 'coral-bg'], ['hoja', 'blanco'], ['ambar', 'blanco'], ['coral', 'blanco']]) {
-  medir('Skyway Web', claro, t, f, 4.5, 'estado');
-}
-medir('Skyway Web', claro, 'cursor', 'tinta', 3, 'gráfico: guion del logo sobre tinta');
 
 const ancho = Math.max(...filas.map((f) => f.par.length));
 let tabla = '';

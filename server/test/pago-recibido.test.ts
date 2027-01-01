@@ -207,6 +207,17 @@ describe('llega el pago de un presupuesto', () => {
     expect(abierta('trabajo_pagado', `quote:${q.id}:trabajo`)).toBeUndefined();
   });
 
+  it('de una web o una tienda que prepara el equipo: el cliente lee qué tiene que enviar', async () => {
+    for (const [label, pide] of [['Web Esencial, alta', 'el dominio, los textos, el logotipo'], ['Tienda online, alta', 'el nombre de la tienda, qué vendes']]) {
+      const q = await aceptado(true, [{ label, qty: 1, unitCents: 44_900, taxRate: 21, period: 'once' as const }]);
+      await pagaConTarjeta(q);
+      const [c] = alCliente();
+      expect(c.text).toContain('Siguiente paso');
+      expect(c.text).toContain(pide);
+      expect(c.text).toContain('Enviar los datos');
+    }
+  });
+
   it('un traslado de dominio tiene su propia fila en «Pendiente»: no sale dos veces', async () => {
     const q = await aceptado(true, [PAGINA, { label: 'Traslado del dominio .com, con un año de renovación', qty: 1, unitCents: 1_500, taxRate: 21, period: 'once' }]);
     await pagaConTarjeta(q);

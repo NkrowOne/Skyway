@@ -81,6 +81,21 @@ export function cobroVigente(inv: InvoiceRow): number {
   return saldadasCon(inv).reduce((suma, r) => suma + r.total_cents, inv.total_cents);
 }
 
+/**
+ * ¿Se puede gastar contando con este cobro? Una devolución no borra que se pagó, así que no basta con mirar si está
+ * pagada. `devuelto`: anulada o abonada entera. `en_duda`: abonada en parte, devuelta en Stripe o reclamada al banco;
+ * lo decide una persona.
+ */
+export type EstadoCobro = 'firme' | 'sin_cobrar' | 'devuelto' | 'en_duda';
+
+export function estadoDelCobro(inv: InvoiceRow): EstadoCobro {
+  if (inv.status === 'void') return 'devuelto';
+  const abonado = listRectificationsOf(inv.id).reduce((suma, r) => suma + Math.min(0, r.total_cents), 0);
+  if (abonado < 0) return inv.total_cents + abonado <= 0 ? 'devuelto' : 'en_duda';
+  if (inv.status !== 'paid') return 'sin_cobrar';
+  return negocioGet('SELECT 1 FROM stripe_cobros WHERE session_id = ? AND retirado IS NOT NULL', inv.stripe_session_id) ? 'en_duda' : 'firme';
+}
+
 export type ResultadoRetirada =
   | { ok: true; invoice: InvoiceRow; repetido: boolean }
   | { ok: false; status: 400 | 409; code: string; error: string };

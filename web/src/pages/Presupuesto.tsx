@@ -163,10 +163,10 @@ export default function PresupuestoPage() {
 
   if (q.isLoading) {
     return (
-      <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-10" aria-busy>
+      <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-8 sm:py-8" aria-busy>
         <Skeleton className="h-8 w-72" />
         <Skeleton className="mt-6 h-28 w-full" />
-        <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,1fr)_21.25rem]">
           <Skeleton className="h-80 w-full" />
           <Skeleton className="h-80 w-full" />
         </div>
@@ -175,7 +175,7 @@ export default function PresupuestoPage() {
   }
   if (q.isError || !q.data || !quote) {
     return (
-      <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-10">
+      <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-8 sm:py-8">
         <Link to="/quotes" className="mb-4 inline-flex items-center gap-1.5 text-xs text-subtle hover:text-txt">
           <ArrowLeft size={13} /> Presupuestos
         </Link>
@@ -275,7 +275,7 @@ export default function PresupuestoPage() {
   const titular = p?.accountHolder?.trim() || p?.companyName || '';
 
   return (
-    <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-8 sm:py-8">
       <Link to="/quotes" className="mb-4 inline-flex items-center gap-1.5 text-xs text-subtle hover:text-txt max-sm:py-2">
         <ArrowLeft size={13} /> Presupuestos
       </Link>
@@ -311,7 +311,7 @@ export default function PresupuestoPage() {
             href={`/api/quotes/${quote.id}/pdf`}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-surface2 px-2.5 text-xs font-medium text-txt hover:border-line2 hover:bg-surface3"
+            className="inline-flex h-mini items-center gap-1.5 rounded-lg border border-line bg-surface2 px-2.5 text-xs font-medium text-txt hover:border-line2 hover:bg-surface3"
           >
             <Download size={13} /> PDF
           </a>
@@ -377,7 +377,7 @@ export default function PresupuestoPage() {
         </div>
       </section>
 
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_21.25rem] lg:items-start">
         <div className="flex min-w-0 flex-col gap-5">
           <ActivacionPresupuesto quote={quote} />
 
@@ -436,7 +436,7 @@ export default function PresupuestoPage() {
             <div className="border-t border-line px-4 py-4 sm:ml-auto sm:max-w-sm">
               {quote.discountPct > 0 && <p className="mb-2 text-xs text-sub">Descuento del {numero(quote.discountPct)} % aplicado a todas las líneas.</p>}
               {!!quote.descuentoRecomendacionCents && (
-                <p className="mb-2 text-xs text-sub">Descuento por recomendación: −{dinero(quote.descuentoRecomendacionCents, quote.currency)}, ya restado.</p>
+                <p className="mb-2 text-xs text-sub">Descuentos de invitación: −{dinero(quote.descuentoRecomendacionCents, quote.currency)}, ya restado.</p>
               )}
               <TotalesPresupuesto totals={quote.totals} currency={quote.currency} depositPct={quote.depositPct} />
             </div>
@@ -455,7 +455,7 @@ export default function PresupuestoPage() {
               <Dato label="Persona de contacto">{quote.contactName}</Dato>
               <Dato label="Correo electrónico">{quote.email}</Dato>
               <Dato label="Teléfono">{quote.phone}</Dato>
-              <Dato label="NIF / CIF">{quote.taxId}</Dato>
+              <Dato label="NIF/CIF">{quote.taxId}</Dato>
               <Dato label="País">{quote.country ? countryName(quote.country) : ''}</Dato>
               <div className="sm:col-span-2">
                 <Dato label="Domicilio fiscal">{quote.address}</Dato>
@@ -670,7 +670,7 @@ function Aceptado({
         {a ? (
           <dl className="mt-3 grid gap-3 sm:grid-cols-2">
             <Dato label="Aceptado por">{a.name}</Dato>
-            <Dato label="NIF / CIF">{a.taxId}</Dato>
+            <Dato label="NIF/CIF">{a.taxId}</Dato>
             <Dato label="Fecha">{fechaHora(a.at)}</Dato>
             <Dato label="Vía">{ACCEPT_VIA_LABEL[a.via] ?? a.via}</Dato>
             <Dato label="Versión aceptada">{`Versión ${a.version}`}</Dato>
@@ -851,7 +851,7 @@ function Historial({ events, versions }: { events: QuoteEvent[]; versions: { ver
               <span
                 aria-hidden
                 className={cx(
-                  'absolute -left-[21px] top-1.5 h-2 w-2 rounded-full border-2 border-surface',
+                  'absolute -left-[1.3125rem] top-1.5 h-2 w-2 rounded-full border-2 border-surface',
                   e.type === 'accepted' || e.type === 'paid' ? 'bg-ok' : e.type === 'rejected' || e.type === 'email_failed' ? 'bg-err' : e.type === 'comment' || e.type === 'changes_requested' ? 'bg-warn' : 'bg-subtle',
                 )}
               />

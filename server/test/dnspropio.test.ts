@@ -1,12 +1,12 @@
 /** La copia de los registros de un dominio ajeno (`dnspropio.ts`), con los servidores DNS y Cloudflare simulados. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const falso = vi.hoisted(() => ({ zona: {} as Record<string, unknown[]>, comodin: null as string | null, caido: '' }));
+const falso = vi.hoisted(() => ({ zona: {} as Record<string, unknown[]>, comodin: null as string | null, caido: '', codigo: 'ETIMEOUT' }));
 vi.mock('../src/domains', async (o) => ({ ...(await o<object>()), servidoresDelDominio: async () => ['192.0.2.53'] }));
 vi.mock('dns', async (o) => {
   const real = await o<any>();
   const pedir = (tipo: string) => async (nombre: string) => {
-    if (falso.caido && nombre === falso.caido) throw Object.assign(new Error('timeout'), { code: 'ETIMEOUT' });
+    if (falso.caido && nombre === falso.caido) throw Object.assign(new Error('timeout'), { code: falso.codigo });
     const x = falso.zona[`${tipo} ${nombre}`] ?? (tipo === 'A' && falso.comodin && nombre.endsWith('.ejemplo.es') && !Object.keys(falso.zona).some((k) => k.endsWith(` ${nombre}`)) ? [falso.comodin] : undefined);
     if (!x) throw Object.assign(new Error('nada'), { code: 'ENODATA' });
     return x;
@@ -26,7 +26,7 @@ vi.mock('dns', async (o) => {
 });
 
 import { COMENTARIO_CLIENTE, CloudflareClient } from '../src/cloudflare';
-import { DnsPropioError, copiarEnZona, leerRegistros, proveedorDe, quitarWebAnterior, usaServidores } from '../src/dnspropio';
+import { DnsPropioError, copiarEnZona, leerRegistros, leerServidores, proveedorDe, quitarWebAnterior, usaServidores } from '../src/dnspropio';
 import { cf, cloudflareFetch, registro, reiniciarCloudflare, zona } from './cloudflarefake';
 
 const TOKEN = 'token-de-cloudflare-de-prueba-0001';
@@ -35,6 +35,7 @@ const LARGO = `v=DKIM1; k=rsa; p=${'A'.repeat(392)}`;
 beforeEach(() => {
   falso.comodin = null;
   falso.caido = '';
+  falso.codigo = 'ETIMEOUT';
   falso.zona = {
     'A ejemplo.es': ['198.51.100.7'],
     'CNAME www.ejemplo.es': ['Ejemplo.es.'],
@@ -44,6 +45,18 @@ beforeEach(() => {
     'SRV _autodiscover._tcp.ejemplo.es': [{ priority: 0, weight: 0, port: 443, name: 'autodiscover.ionos.es' }],
   };
   reiniciarCloudflare();
+});
+
+it('solo un dominio que no existe deja vacía la lista de servidores; un fallo del DNS no se da por vacío', async () => {
+  falso.zona['NS ejemplo.es'] = ['NS1.Ejemplo.net.'];
+  expect(await leerServidores('ejemplo.es')).toEqual(['ns1.ejemplo.net']);
+  falso.caido = 'ejemplo.es';
+  for (const codigo of ['ESERVFAIL', 'ETIMEOUT', 'EREFUSED', 'ENODATA']) {
+    falso.codigo = codigo;
+    expect(await leerServidores('ejemplo.es')).toBeNull();
+  }
+  falso.codigo = 'ENOTFOUND';
+  expect(await leerServidores('ejemplo.es')).toEqual([]);
 });
 
 describe('proveedor por sus servidores DNS', () => {

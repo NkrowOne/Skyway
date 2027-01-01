@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Mail, PackageCheck } from 'lucide-react';
+import { HardDrive, Mail, PackageCheck } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api, ApiError } from '../api';
 import { IntegrationPlan, PlanApplyResult, PlanResource, PlanStatus, PlanVar } from '../types';
@@ -32,6 +32,7 @@ function resourceText(r: PlanResource): string {
     if (r.action === 'reuse') return `Correo (${modo}): credencial del buzón ${r.target}`;
     return `Correo (${modo})`;
   }
+  if (r.key === 'volumes') return `${r.label}: conservar su contenido`;
   return r.action === 'reuse' ? `${r.label}: conectar a «${r.target}» del proyecto` : `${r.label}: crear la base en el proyecto`;
 }
 
@@ -42,7 +43,10 @@ function resourceOf(plan: IntegrationPlan, v: PlanVar): PlanResource | undefined
 
 /** ¿Hay algo que quien mira el plan pueda aplicar ahora (lo inofensivo o lo que puede aprobar)? */
 export function planHasApplicable(plan: IntegrationPlan): boolean {
-  return plan.vars.some((v) => v.status === 'apply' && (!v.privileged || !!resourceOf(plan, v)?.canApprove));
+  return (
+    plan.vars.some((v) => v.status === 'apply' && (!v.privileged || !!resourceOf(plan, v)?.canApprove)) ||
+    plan.resources.some((r) => r.key === 'volumes' && r.status === 'apply' && r.canApprove)
+  );
 }
 
 /** Recurso que pide confirmar expresamente el acceso al buzón, si quien mira puede aprobarlo. */
@@ -93,18 +97,23 @@ export function IntegrationPlanView({
             const body = (
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="flex flex-wrap items-center gap-1.5">
-                  <span className="shrink-0" style={kind ? { color: moduleFg(kind) } : undefined}>
-                    {kind ? <ModuleLogo kind={kind} size={13} /> : <Mail size={13} className="text-acc-soft" aria-hidden />}
+                  {/* El icono va con su texto: si la línea se parte, no se queda aparte. */}
+                  <span className="flex min-w-0 items-start gap-1.5">
+                    <span className="mt-px shrink-0" style={kind ? { color: moduleFg(kind) } : undefined}>
+                      {kind ? <ModuleLogo kind={kind} size={13} /> : r.key === 'volumes' ? <HardDrive size={13} className="text-acc-soft" aria-hidden /> : <Mail size={13} className="text-acc-soft" aria-hidden />}
+                    </span>
+                    <span className="text-txt">{resourceText(r)}</span>
                   </span>
-                  <span className="text-txt">{resourceText(r)}</span>
                   <StatusBadge size="sm" tone={chip.tone} label={chip.label} />
                 </span>
                 {r.reason && <span className="text-subtle">{r.reason}</span>}
                 <span className="break-words font-mono text-subtle">
-                  {plan.vars
-                    .filter((v) => v.resource === r.key)
-                    .map((v) => v.name)
-                    .join(', ')}
+                  {r.key === 'volumes'
+                    ? r.target
+                    : plan.vars
+                        .filter((v) => v.resource === r.key)
+                        .map((v) => v.name)
+                        .join(', ')}
                 </span>
               </span>
             );
@@ -215,8 +224,10 @@ export function IntegrationsPanel({ serviceId, dirty }: { serviceId: string; dir
       queryClient.invalidateQueries({ queryKey: ['env', serviceId] });
       queryClient.invalidateQueries({ queryKey: ['service', serviceId] });
       const partes: string[] = [];
-      if (res.result.applied.length > 0) partes.push(`Se han aplicado ${res.result.applied.length} variable(s)${res.deploymentId ? ' y se ha iniciado un despliegue' : ''}.`);
-      if (res.result.pending.length > 0) partes.push(`Quedan ${res.result.pending.length} pendientes de aprobar.`);
+      const hechos = res.result.applied.length;
+      const quedan = res.result.pending.length;
+      if (hechos > 0) partes.push(`${hechos === 1 ? 'Se ha aplicado 1 cambio' : `Se han aplicado ${hechos} cambios`}${res.deploymentId ? ' y se ha iniciado un despliegue' : ''}.`);
+      if (quedan > 0) partes.push(quedan === 1 ? 'Queda 1 pendiente de aprobar.' : `Quedan ${quedan} pendientes de aprobar.`);
       if (res.result.errors.length > 0) partes.push(res.result.errors.join(' '));
       toast(partes.join(' ') || 'No había cambios que aplicar.', res.result.errors.length > 0 ? 'err' : 'ok');
     },
@@ -235,7 +246,7 @@ export function IntegrationsPanel({ serviceId, dirty }: { serviceId: string; dir
   return (
     <div className={cx('rounded-xl border p-3.5', pendientes ? 'border-warn/35 bg-warn/[.07]' : 'border-line bg-surface')}>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <p className={cx('flex items-center gap-1.5 text-xs font-semibold', pendientes ? 'text-warn' : 'text-txt')}>
+        <p className={cx('flex flex-wrap items-center gap-x-1.5 text-xs font-semibold', pendientes ? 'text-warn' : 'text-txt')}>
           <PackageCheck size={14} aria-hidden />
           {pendientes ? 'Cambios pendientes de aprobar' : 'Integraciones'}
           <span className="font-normal text-subtle">· según {plan.manifestFile}</span>
