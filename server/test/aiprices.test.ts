@@ -424,6 +424,7 @@ beforeEach(() => {
   for (const k of ['ai.prices.lastAt', 'ai.prices.last', 'ai.prices.fx', 'ai.prices.fxAt', 'ai.prices.lists']) setSetting(k, null);
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   process.env.SKYWAY_AI_PRICES_SYNC = 'off';
 });
@@ -629,6 +630,8 @@ describe('modelos de Gemini disponibles', () => {
   const nombres = () => deGemini().map((m) => m.model);
 
   it('ofrece con su precio lo que Google publica y aún no está permitido, sin depender de la clave', async () => {
+    // La página lleva precios con vigencia: sin fijar la fecha, la prueba falla desde el 1-1-2027.
+    vi.useFakeTimers({ toFake: ['Date'], now: DIC_2026 });
     await syncAiModelPrices('manual');
     const flash = deGemini().find((m) => m.model === 'gemini-3.8-flash');
     // El precio es el de la página (el de lanzamiento), no el del catálogo; sin clave no se sabe si la lista.
@@ -844,6 +847,7 @@ describe('rutas de precios', () => {
   });
 
   it('el listado ofrece los modelos disponibles y «Permitir» guarda su coste y lo añade a los permitidos', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: DIC_2026 });
     await syncAiModelPrices('manual');
     const leer = async () => (await app.inject({ method: 'GET', url: '/api/ai/gateway/prices', headers: admin() })).json();
     const antes = await leer();
