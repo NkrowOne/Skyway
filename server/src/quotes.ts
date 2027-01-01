@@ -462,6 +462,7 @@ export interface PortalQuoteSummary {
   monthlyTotalCents: number;
   yearlyTotalCents: number;
   /** La cuota entera no se paga hasta el segundo año (con otra que empieza ya, el importe es el de entonces). */
+  monthlyFirstYearCents?: number;
   monthlyFromSecondYear?: true;
   yearlyFromSecondYear?: true;
   currency: string;
@@ -1040,6 +1041,9 @@ export interface QuoteSummary {
   onceTotalCents: number;
   monthlyTotalCents: number;
   yearlyTotalCents: number;
+  monthlyFirstYearCents?: number;
+  monthlyFromSecondYear?: true;
+  yearlyFromSecondYear?: true;
   currency: string;
   validUntil: number | null;
   sentAt: number | null;
@@ -1069,6 +1073,8 @@ export function quoteSummary(q: QuoteRow): QuoteSummary {
     onceTotalCents: t.once.totalCents,
     monthlyTotalCents: t.monthly.totalCents,
     yearlyTotalCents: t.yearly.totalCents,
+    ...(t.monthlyFirstYear ? { monthlyFromSecondYear: true as const, monthlyFirstYearCents: t.monthlyFirstYear.totalCents } : {}),
+    ...(t.yearlyFromSecondYear ? { yearlyFromSecondYear: true as const } : {}),
     currency: q.currency,
     validUntil: q.valid_until,
     sentAt: q.sent_at,
@@ -1487,7 +1493,7 @@ export function portalQuoteSummaries(workspaceId: string, limite = 50): PortalQu
       onceTotalCents: t.once.totalCents,
       monthlyTotalCents: t.monthly.totalCents,
       yearlyTotalCents: t.yearly.totalCents,
-      ...(t.monthlyFirstYear ? { monthlyFromSecondYear: true as const } : {}),
+      ...(t.monthlyFirstYear ? { monthlyFromSecondYear: true as const, monthlyFirstYearCents: t.monthlyFirstYear.totalCents } : {}),
       ...(t.yearlyFromSecondYear ? { yearlyFromSecondYear: true as const } : {}),
       currency: c.currency,
       validUntil: q.valid_until,

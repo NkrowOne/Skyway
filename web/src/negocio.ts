@@ -46,6 +46,10 @@ export interface QuoteTotals {
   monthly: QuoteBucket;
   yearly: QuoteBucket;
   dueOnAccept: { baseCents: number; taxCents: number; irpfCents?: number; totalCents: number; firstYearCents?: number };
+  /** Total mensual del primer año, cuando el servidor distingue la cuota posterior. */
+  monthlyFirstYear?: QuoteBucket;
+  /** Las cuotas anuales no se vuelven a pagar hasta el segundo año. */
+  yearlyFromSecondYear?: true;
 }
 
 export interface QuoteInput {
@@ -83,7 +87,10 @@ export interface QuoteSummary {
   workspaceName: string | null;
   onceTotalCents: number;
   monthlyTotalCents: number;
+  monthlyFirstYearCents?: number;
+  monthlyFromSecondYear?: true;
   yearlyTotalCents: number;
+  yearlyFromSecondYear?: true;
   currency: string;
   validUntil: number | null;
   sentAt: number | null;
@@ -100,7 +107,7 @@ export interface QuoteSummary {
 /** Columnas por las que se ordena la lista de presupuestos, con las claves del panel de Nubimio. */
 export const COLUMNAS_PRESUPUESTOS: readonly Columna<QuoteSummary>[] = [
   { clave: 'fecha', texto: 'Fecha', tipo: 'fecha', valor: (q) => q.createdAt },
-  { clave: 'total', texto: 'Importe', tipo: 'numero', valor: (q) => q.onceTotalCents || q.monthlyTotalCents || q.yearlyTotalCents },
+  { clave: 'total', texto: 'Importe', tipo: 'numero', valor: (q) => q.onceTotalCents || q.monthlyFirstYearCents || q.monthlyTotalCents || q.yearlyTotalCents },
   { clave: 'cliente', texto: 'Cliente', tipo: 'texto', valor: (q) => q.customerName },
 ];
 

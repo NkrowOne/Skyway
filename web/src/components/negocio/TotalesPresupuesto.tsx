@@ -51,8 +51,13 @@ export function TotalesPresupuesto({ totals, currency, depositPct }: { totals: Q
   return (
     <div className="flex flex-col gap-4">
       {hayUnico && <Bloque titulo="Pago único" b={totals.once} currency={currency} sufijo="" />}
-      {hayMes && <Bloque titulo="Cada mes" b={totals.monthly} currency={currency} sufijo=" /mes" />}
-      {hayAno && <Bloque titulo="Cada año" b={totals.yearly} currency={currency} sufijo=" /año" />}
+      {hayMes && totals.monthlyFirstYear && (
+        vacio(totals.monthlyFirstYear)
+          ? <p className="text-xs text-subtle">Sin cuota mensual durante el primer año.</p>
+          : <Bloque titulo="Cada mes, primer año" b={totals.monthlyFirstYear} currency={currency} sufijo=" /mes" />
+      )}
+      {hayMes && <Bloque titulo={totals.monthlyFirstYear ? 'Cada mes, desde el segundo año' : 'Cada mes'} b={totals.monthly} currency={currency} sufijo=" /mes" />}
+      {hayAno && <Bloque titulo={totals.yearlyFromSecondYear ? 'Cada año, desde el segundo año' : 'Cada año'} b={totals.yearly} currency={currency} sufijo=" /año" />}
       {(hayUnico || anualidad > 0) && (
         <div className="rounded-lg border border-acc/30 bg-acc/[.08] px-3 py-2.5">
           <Fila
