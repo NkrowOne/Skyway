@@ -4182,7 +4182,8 @@ esa copia nace atendida (`esCopiaDeCaptacion`), porque ya se trata en captación
   servidor de envío y Microsoft conserva, o la dirección cuando el proveedor la da), el correo
   queda unido a ese negocio. La baja es automática solo si lo envía `staff@hotmail.com`
   (Microsoft) o `feedback@arf.mail.yahoo.com` (Yahoo), nuestro servidor lo ha comprobado
-  (DMARC) y el negocio no es cliente: cualquiera puede escribir un informe con el nombre de
+  (DMARC), `X-Envio-Ref` trae la firma del correo que se le envió (la da `envio/permiso` y
+  solo la conoce quien lo recibió) y el negocio no es cliente: cualquiera puede escribir un informe con el nombre de
   otro, así que en los demás casos decide una persona. La IA no lee estos informes. De cada
   uno se leen tres partes como mucho y los primeros 64 KB de cada una; si una no se descarga
   al tercer intento, el correo queda pendiente y se sigue con los demás (`informesabuso.ts`).
