@@ -527,6 +527,24 @@ describe('baja', () => {
     expect(alAdmin(c).map((e) => e.subject)).toEqual([`Dominio trasladado a otro proveedor: ${c.dominio}`]);
   });
 
+  it('un traslado con dos dominios históricos de la misma extensión no cancela cuotas por orden', async () => {
+    const c = cliente();
+    const otro = cliente();
+    negocioRun('UPDATE workspace_subscriptions SET workspace_id = ? WHERE id = ?', c.ws.id, otro.cuotaDominio);
+    negocioRun('UPDATE registros_dominio SET workspace_id = ? WHERE dominio = ?', c.ws.id, otro.dominio);
+    registro.caducidad.delete(c.dominio);
+    await vivirHasta(c.alta + 10 * DAY);
+    expect(fila(c)?.trasladado_at).toBeTruthy();
+    expect(negocioGet('SELECT cuota_terminada FROM registros_dominio WHERE dominio = ?', c.dominio)).toEqual({ cuota_terminada: null });
+    expect(listWorkspaceAlerts(c.ws.id).filter((a) => a.title.includes('Revisa la cuota del dominio'))).toHaveLength(1);
+    const estados = () => negocioAll('SELECT status FROM workspace_subscriptions WHERE id IN (?, ?)', c.cuotaDominio, otro.cuotaDominio);
+    expect(estados()).toEqual([{ status: 'active' }, { status: 'active' }]);
+    registro.caducidad.delete(otro.dominio);
+    await vivirHasta(c.alta + 20 * DAY);
+    expect(fila(otro)?.trasladado_at).toBeTruthy();
+    expect(estados()).toEqual([{ status: 'active' }, { status: 'active' }]);
+  });
+
   it('con los servicios contratados, un dominio que se va no se vuelve a cobrar; si reaparece, sigue su cuota', async () => {
     const c = cliente();
     const cuota = () => negocioGet<{ status: string }>('SELECT status FROM workspace_subscriptions WHERE id = ?', c.cuotaDominio)!.status;

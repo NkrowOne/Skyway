@@ -32,7 +32,7 @@ import { BrandMail, brandName, fechaCorreo, notifyAdmin, portalPublicUrl, saludo
 import { lecturaDeCobros } from './cobroporconfirmar';
 import { getBillingProfile } from './company';
 import { aniversario, mismaAnualidad, primeraRenovacion, sinOtroAnio } from './cuotaanual';
-import { anualidadDeCaducidad, cuotaDelDominio, cuotasDeDominio, FACTURA_DOMINIO_DIAS, dominiosPorCuota, esFacturaDeUnDominio, estaIncluida, facturaDeAnualidad, nombraDominio, terminaAntesDeCaducar, terminacion } from './cuotadominio';
+import { anualidadDeCaducidad, cuotaDelDominio, cuotaParaCierreRegistral, cuotasDeDominio, FACTURA_DOMINIO_DIAS, dominiosPorCuota, esFacturaDeUnDominio, estaIncluida, facturaDeAnualidad, nombraDominio, terminaAntesDeCaducar, terminacion } from './cuotadominio';
 import { confirmacionEnvioAutomatico, mailReady } from './correo';
 import { avisosEnviados, dadaDeBaja, precioDeHoy, precioDeRenovacion } from './cuotavigente';
 import { tieneCuotaMensual } from './cuotascobrables';
@@ -1001,7 +1001,7 @@ async function anotarFuera(d: FilaDominio, expiraMs: number, nowMs: number): Pro
   }
   if (nowMs - d.fuera_desde < TRASLADADO_DIAS * DAY) return;
   // Se mira antes de marcarlo: un dominio que se ha ido ya no se empareja con su cuota.
-  const cuota = d.workspace_id ? cuotaDelDominio(d.workspace_id, d.dominio) : null;
+  const cuota = cuotaAlSalir(d);
   // También la incluida en un plan (0 €): viva y sin su dominio, el siguiente de la cuenta no cuadraría con su cuota.
   // También la que está en pausa por impago: su factura sale igual.
   const termina = cuota && cuota.status !== 'cancelled' ? cuota : null;
@@ -1091,13 +1091,28 @@ async function vuelveAEstar(d: FilaDominio, nowMs: number): Promise<boolean> {
   return true;
 }
 
+// Una coincidencia por orden sirve para mostrar información, nunca para cancelar.
+function cuotaAlSalir(d: FilaDominio) {
+  if (!d.workspace_id) return null;
+  const cuota = cuotaParaCierreRegistral(d.workspace_id, d.id);
+  if (!cuota && cuotasDeDominio(d.workspace_id).some((c) => c.status !== 'cancelled' && (c.extension === null || c.extension === terminacion(d.dominio)))) {
+    fireWorkspaceAlert({
+      workspaceId: d.workspace_id, severity: 'warning', type: 'negocio', quiet: true,
+      title: 'Revisa la cuota del dominio antes de facturar',
+      message: `No se ha cancelado ninguna cuota para ${d.dominio}. Comprueba el registro y las anualidades pendientes antes del próximo cobro.`,
+      dedupeKey: `dominio-cuota-ambigua:${d.id}`,
+    });
+  }
+  return cuota;
+}
+
 /**
  * Un dominio perdido no se vuelve a facturar: termina su cuota. La factura
  * emitida y sin pagar la decide una persona (anularla es un acto fiscal).
  */
 async function darPorCaducado(d: FilaDominio, p: FilaRenovacion, expiraMs: number): Promise<void> {
   // Se mira antes de marcarlo: un dominio caducado ya no se empareja con su cuota.
-  const cuota = d.workspace_id ? cuotaDelDominio(d.workspace_id, d.dominio) : null;
+  const cuota = cuotaAlSalir(d);
   const termina = !!cuota && !estaIncluida(cuota);
   // A la vez: con el periodo cerrado y la cuota viva, se facturaría cada año un dominio perdido.
   transaction(() => {

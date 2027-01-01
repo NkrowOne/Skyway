@@ -145,6 +145,7 @@ import {
   listAudit,
   listWorkspaceAlerts,
   negocioAll,
+  negocioGet,
   negocioRun,
   listSubscriptions,
   setSetting,
@@ -339,6 +340,34 @@ describe('inicio tras el cobro', () => {
     await iniciarAltaDesdePresupuesto(quoteId, a.workspace_id);
     expect(negocioAll('SELECT id FROM altas_web WHERE quote_id = ?', quoteId)).toHaveLength(1);
     expect(correosA(email).length).toBe(antes);
+  });
+
+  it('un dominio comprado conserva la cuota de la única línea anual aceptada de su alta', async () => {
+    const prodAnual = await call('POST', '/api/products', admin, {
+      name: 'Dominio anual propio', billingModel: 'subscription', interval: 'yearly', priceCents: 1400,
+      provision: { kind: 'domain', extension: 'es' },
+    });
+    expect(prodAnual.status).toBe(201);
+    try {
+      const { quoteId, workspaceId } = await contratarYCobrar({ conDominio: false, negocio: 'Vinculo Anual', extra: {
+        label: 'Dominio anual propio', qty: 1, unitCents: 1400, period: 'yearly', productId: prodAnual.json.product.id,
+      } });
+      const a = altaDe(quoteId);
+      const origen = negocioGet<{ subscription_id: string; linea_id: string }>(
+        'SELECT subscription_id, linea_id FROM origen_cuotas_dominio WHERE quote_id = ?', quoteId,
+      );
+      expect(origen?.subscription_id).toBeTruthy();
+      const dominio = JSON.parse(a.opciones)[0].dominio as string;
+      // El doble de registrador no guarda filas: reproduce una compra ya confirmada antes de un reinicio.
+      negocioRun("INSERT INTO registros_dominio (id, dominio, alta_id, workspace_id, estado, registrador, created_at, updated_at) VALUES (?, ?, ?, ?, 'hecho', 'dondominio', ?, ?)",
+        'dom_vinculo_anual', dominio, a.id, workspaceId, Date.now(), Date.now());
+      negocioRun("UPDATE altas_web SET dominio = ?, estado = 'registrando', siguiente_at = 1 WHERE id = ?", dominio, a.id);
+      await altasTick(Date.now());
+      expect(negocioGet('SELECT cuota_id FROM registros_dominio WHERE id = ?', 'dom_vinculo_anual')).toEqual({ cuota_id: origen!.subscription_id });
+      expect(altaDe(quoteId).registrador).toBeTruthy();
+    } finally {
+      updateProduct(prodAnual.json.product.id, { active: 0 });
+    }
   });
 
   it('un presupuesto de 0 € arranca al aceptarlo, sin factura y sin agradecer un pago', async () => {
