@@ -330,7 +330,7 @@ describe('del pago al acceso, sin que intervenga nadie', () => {
     a = getAlta(c.altaId)!;
     const [base, web] = [listServices(a.proyecto_id!).find((s) => s.type === 'database')!, getService(a.servicio_id!)!];
     expect(base.config as DatabaseConfig).toMatchObject({ template: 'mysql', memoryMb: 512, cpus: 0.5 });
-    expect(web.config as GitConfig).toMatchObject({ rootDir: 'tienda', autoDeploy: false, origenAdmin: true, port: 80, healthcheckPath: '/salud.php', domains: [`www.${c.dominio}`, c.dominio] });
+    expect(web.config as GitConfig).toMatchObject({ rootDir: 'tienda', cpus: 2, memoryMb: 512, autoDeploy: false, origenAdmin: true, port: 80, healthcheckPath: '/salud.php', domains: [`www.${c.dominio}`, c.dominio] });
     const env = getEnv(web.id);
     expect(env).toMatchObject({ OWNER_EMAIL: c.email, TIENDA_ACCESO: 'skyway', WORDPRESS_DB_HOST: `\${{${base.name}.MYSQL_HOST}}` });
     expect(env.TIENDA_MUESTRA).toBeUndefined();
@@ -515,13 +515,13 @@ describe('lo que falla', () => {
     await pedir(c);
     await pasadas(c.altaId);
     expect(defectos(c)).toEqual([]);
-    expect(getWorkspace(c.ws)).toMatchObject({ cpu_cores: 1, memory_mb: 1024, max_projects: 1, max_services: 2 });
+    expect(getWorkspace(c.ws)).toMatchObject({ cpu_cores: 2.5, memory_mb: 1024, max_projects: 1, max_services: 2 });
     expect(eventosDeAlta(c.altaId).filter((e: Json) => e.tipo === 'cuota')).toHaveLength(1);
   });
 
   it('si el cliente elimina su tienda, no se monta otra ni crece su cuenta: lo decide una persona', async () => {
     const c = await cliente('net');
-    updateWorkspace(c.ws, { cpu_cores: 1, memory_mb: 1024, max_projects: 1, max_services: 2 });
+    updateWorkspace(c.ws, { cpu_cores: 2.5, memory_mb: 1024, max_projects: 1, max_services: 2 });
     await conectar(c);
     await pasadas(c.altaId, 3);
     const proyecto = getAlta(c.altaId)!.proyecto_id!;
@@ -538,7 +538,7 @@ describe('lo que falla', () => {
     expect(listServices(proyecto)).toEqual([]);
     expect(cuota()).toMatchObject({ cpu_cores: 0.5, memory_mb: antes!.memory_mb, max_services: antes!.max_services });
     // Con sitio, «Reintentar» la monta una vez; si vuelve a desaparecer, se vuelve a parar.
-    updateWorkspace(c.ws, { cpu_cores: 1 });
+    updateWorkspace(c.ws, { cpu_cores: 2.5 });
     await post(`/api/altas-web/${c.altaId}/reintentar`, admin);
     expect(listServices(proyecto)).toHaveLength(2);
     eliminar('git');
@@ -552,7 +552,7 @@ describe('lo que falla', () => {
     anadirRegistros(c);
     await pasadas(c.altaId);
     expect(getAlta(c.altaId)).toMatchObject({ estado: 'hecho' });
-    expect(cuota()).toMatchObject({ cpu_cores: 1, memory_mb: 1024, max_projects: 1, max_services: 2 });
+    expect(cuota()).toMatchObject({ cpu_cores: 2.5, memory_mb: 1024, max_projects: 1, max_services: 2 });
   });
 
   it('con el cobro retirado después de empezar, la tienda espera; cobrada otra vez, termina', async () => {
