@@ -72,7 +72,7 @@ import {
 import { renderInvoicePdf } from './invoicepdf';
 import { diaMadrid } from './fechamadrid';
 import { INTENTOS_ENVIO, LineDraft, applyAccountDiscount, computeTotals, cuota, esperaTrasIntento, issueInvoice, legalMention, markIssuedInvoicePaid, roundCents } from './routes/billing';
-import { NOMBRES_RENOVACION, NOMBRES_WEB, PRODUCTO_WEB_RENOVACION } from './nombrescatalogo';
+import { NOMBRES_RENOVACION, NOMBRES_WEB, PRODUCTO_WEB_RENOVACION, conAltaDeWebConDatos } from './nombrescatalogo';
 import { getBillingAutomation } from './billingsettings';
 import { alCobrarFactura, alEmitirFactura, presupuestoCobrado } from './pagos';
 import { pendienteDeFactura } from './saldofacturas';
@@ -1570,6 +1570,7 @@ export function createQuote(input: QuoteInput, actor: string, createdBy: string 
   const settings = getQuoteSettings();
   const profile = getBillingProfile();
   const lines = normalizeLines(input.lines);
+  const enDosPagos = conAltaDeWebConDatos(lines);
   const id = newId('quo');
   const t = Date.now();
   transaction(() => {
@@ -1597,8 +1598,9 @@ export function createQuote(input: QuoteInput, actor: string, createdBy: string 
       input.notesInternal ?? '',
       JSON.stringify(lines),
       input.discountPct ?? 0,
-      input.depositPct ?? 100,
-      input.recurringStart ?? settings.defaultStart,
+      input.depositPct ?? (enDosPagos ? 50 : 100),
+      // «manual»: las cuotas se inician desde la ficha al publicar la web.
+      input.recurringStart ?? (enDosPagos ? 'manual' : settings.defaultStart),
       input.planId ?? null,
       input.validUntil ?? null,
       (input.currency ?? profile.currency).toUpperCase(),

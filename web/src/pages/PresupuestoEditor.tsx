@@ -30,6 +30,8 @@ import {
   inicioServicios,
   parseDecimal,
   parseEuros,
+  conAltaDeWebEnDosPagos,
+  condicionesDeWeb,
 } from '../negocio';
 import { BillingProfileResponse, Plan, Product, Workspace } from '../types';
 import { LaunchOptions, Provision, textoActiva } from '../lanzamiento';
@@ -449,7 +451,12 @@ function Editor({
       [lines[i], lines[j]] = [lines[j], lines[i]];
       return { ...prev, lines };
     });
-  const quitarLinea = (i: number) => setB((prev) => ({ ...prev, lines: prev.lines.filter((_, j) => j !== i) }));
+  /** Cambia las líneas y, si entra o sale el alta de una web en dos pagos, sus condiciones. */
+  const conLineas = (prev: Borrador, lines: LineaEd[]): Borrador => {
+    const hay = (ls: LineaEd[]) => conAltaDeWebEnDosPagos(ls.map((l) => ({ label: l.label, period: l.period, precio: parseEuros(l.precio) })));
+    return condicionesDeWeb({ ...prev, lines }, hay(prev.lines), hay(lines), settings?.defaultStart ?? 'on_payment');
+  };
+  const quitarLinea = (i: number) => setB((prev) => conLineas(prev, prev.lines.filter((_, j) => j !== i)));
 
   // ---------- Totales del servidor, con espera ----------
   const [preview, setPreview] = useState<QuotePreviewResponse | null>(null);
@@ -829,7 +836,7 @@ function Editor({
                     // Una primera línea vacía se sustituye en vez de quedarse colgando.
                     setB((prev) => {
                       const soloVacia = prev.lines.length === 1 && !prev.lines[0].label.trim() && !prev.lines[0].precio.trim();
-                      return { ...prev, lines: soloVacia ? [linea] : [...prev.lines, linea] };
+                      return conLineas(prev, soloVacia ? [linea] : [...prev.lines, linea]);
                     });
                   }}
                 >

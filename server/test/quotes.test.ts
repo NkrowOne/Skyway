@@ -702,3 +702,28 @@ describe('la oferta estándar usa exactamente su renovación a los 12 meses', ()
     expect(especial.status).toBe('sent');
   });
 });
+
+describe('webs Esencial, Profesional y a medida: dos pagos y cuotas desde la publicación', () => {
+  const alta = (label: string) => ({ label, qty: 1, unitCents: 39900, period: 'once' as const });
+  const crear = (lines: Record<string, unknown>[], extra: Record<string, unknown> = {}) =>
+    createQuote({ customerName: 'Cliente SL', title: 'Web', lines: lines as never, ...extra }, 'pruebas');
+
+  it('salen de serie con el 50 % y el inicio manual', () => {
+    for (const nombre of ['Web Esencial', 'Web Profesional', 'Web a medida: alta']) {
+      const q = crear([alta(nombre)]);
+      expect([q.deposit_pct, q.recurring_start], nombre).toEqual([50, 'manual']);
+    }
+  });
+
+  it('la web de una página, la tienda y una cuota suelta se quedan como estaban', () => {
+    for (const lines of [[alta('Web de una página')], [alta('Tienda online')], [{ label: 'Web Esencial, cuota', qty: 1, unitCents: 1990, period: 'monthly' }]]) {
+      const q = crear(lines);
+      expect([q.deposit_pct, q.recurring_start]).toEqual([100, 'on_payment']);
+    }
+  });
+
+  it('lo que indica quien lo prepara manda', () => {
+    const q = crear([alta('Web Esencial')], { depositPct: 100, recurringStart: 'on_payment' });
+    expect([q.deposit_pct, q.recurring_start]).toEqual([100, 'on_payment']);
+  });
+});
