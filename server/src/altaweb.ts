@@ -3191,7 +3191,7 @@ async function correoRegistros(a: AltaRow, dns: EstadoDns, recordatorio: boolean
       preheader: conTienda ? 'Tu tienda está montada. Falta conectar tu dominio.' : preparados(a),
       heading: conTienda ? 'Publica tu tienda' : 'Activa tu correo',
       paragraphs: [
-        ...(conTienda ? [`Tu tienda ya está montada. Para publicarla en ${a.dominio}, falta conectar el dominio. Si ya tienes una web en ese dominio, la tienda la sustituirá cuando añadas los registros.`] : []),
+        ...(conTienda ? [`Tu tienda ya está preparada. Para publicarla en ${a.dominio}, falta conectar el dominio. Si ya tienes una web en ese dominio, la tienda la sustituirá cuando añadas los registros.`] : []),
         `${preparados(a)} Pulsa el botón: verás los registros que tienes que añadir en tu proveedor de dominio y, después, crearás tu contraseña.`,
         ...(a.correo_previo === 'no' ? [] : [HASTA_EL_CAMBIO]),
         ...avisosDeRegistros(dns),
