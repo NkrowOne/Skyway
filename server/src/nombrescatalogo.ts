@@ -24,6 +24,12 @@ export const LINEA_TRASLADO = 'Traslado del dominio';
  * cliente. La web de una página no está: su alta automática ya le pide los datos.
  */
 export const WEBS_CON_DATOS: readonly string[] = ['Web Esencial', 'Web Profesional', 'Web a medida'];
+/**
+ * ¿Hay el alta de una de esas webs? Su presupuesto sale de serie con el 50 % al aceptar y sin
+ * cuota hasta publicar, como dice la web (Legal, 1-1-2027). Quien lo prepara puede cambiarlo.
+ */
+export const conAltaDeWebConDatos = (lines: readonly { label: string; period: string; unitCents: number }[]): boolean =>
+  lines.some((l) => l.period === 'once' && l.unitCents > 0 && WEBS_CON_DATOS.some((n) => l.label.startsWith(n)));
 /** La tienda online: antes de montarla solo hacen falta cuatro datos; los productos los pide después su asistente. */
 export const ALTA_TIENDA = 'Tienda online';
 export const PRODUCTOS_CORREO_NEGOCIO: readonly string[] = ['Solo correo Negocio: alta', 'Solo correo Negocio: buzón al año'];
