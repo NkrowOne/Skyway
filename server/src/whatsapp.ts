@@ -65,7 +65,7 @@ import { enlaceStripeFactura, urlsDeVuelta, vueltaFacturasAreaClientes } from '.
 import { accountCurrency } from './routes/launch';
 import { serviciosDeProyectos } from './routes/portal';
 import { InvoiceRow, WorkspaceRow } from './types';
-import { RETENCION_SIN_CUENTA_MS, TEXTO_HECHA, avisarAlTitular, prepararGestion, registrarGestion } from './whatsappgestiones';
+import { RETENCION_SIN_CUENTA_MS, TEXTO_HECHA, avisarAlTitular, condicionesCambioWeb, prepararGestion, registrarGestion } from './whatsappgestiones';
 import { DATO_RETIRADO, admiteBuzones, motivoReservado, nombraClave, retirarDatos, sinAccesos } from './whatsappprivacidad';
 import { pideBaja } from './captacionrespuestas';
 import { nombreDeNegocio, pideQueNoSeLeEscriba, quienAtiende, retiraElPermiso } from './whatsappnegocios';
@@ -1186,7 +1186,7 @@ async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record
     }
     case 'cambio_web': {
       exigirSolicitud(ws);
-      return resumenCambio(String(params.texto));
+      return resumenCambio(ws, String(params.texto));
     }
     case 'aviso_transferencia': {
       const inv = facturaPagable(ws, String(params.facturaId));
@@ -1224,8 +1224,8 @@ function resumenConTexto(inicio: string, texto: string, final: string[]): string
 }
 
 /** El texto es de Legal. El código para las fotografías se da después, a quien ya ha aceptado la declaración. */
-const resumenCambio = (cambio: string): string =>
-  resumenConTexto('✏️ *Solicitar un cambio en tu web*\n\nEnviaré esta petición al equipo de Nubimio:', cambio, ['Si el cambio tiene un coste adicional, recibirás antes el presupuesto.', DECLARACION_CAMBIO.texto]);
+const resumenCambio = (ws: WorkspaceRow, cambio: string): string =>
+  resumenConTexto('✏️ *Solicitar un cambio en tu web*\n\nEnviaré esta petición al equipo de Nubimio:', cambio, [condicionesCambioWeb(ws), DECLARACION_CAMBIO.texto]);
 
 /** Solicitudes confirmadas por WhatsApp que admite una cuenta al día: cada una llega a una persona. */
 export const SOLICITUDES_POR_CUENTA_Y_DIA = 5;

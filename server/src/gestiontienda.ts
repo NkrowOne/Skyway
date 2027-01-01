@@ -74,13 +74,14 @@ function usadosEn(workspaceId: string, ms: number): number {
 
 function urlDeTienda(workspaceId: string): string | null {
   const servicios = [...listServicesForProjects(listWorkspaceProjects(workspaceId).map((p) => p.id)).values()].flat();
-  for (const s of servicios) {
-    // Las tiendas (`tienda/`, en skyway-tools) son lo único que se despliega con WordPress.
-    if (s.type === 'database' || !('WORDPRESS_DB_HOST' in getEnv(s.id))) continue;
-    const dominio = dominioPrincipal((s.config as { domains?: string[] }).domains);
-    if (dominio) return `https://${dominio}/wp-admin/admin.php?page=mi-tienda&ver=productos`;
-  }
-  return null;
+  // Sin una vinculación persistente entre la cuota y la tienda, el indicador de
+  // WordPress solo es una heurística. Conserva el caso único; con varios
+  // candidatos no atribuye una dirección por orden de proyecto, aunque alguno
+  // todavía no tenga dominio. Los derechos y las solicitudes no usan la URL.
+  const candidatos = servicios.filter((s) => s.type !== 'database' && 'WORDPRESS_DB_HOST' in getEnv(s.id));
+  if (candidatos.length !== 1) return null;
+  const dominio = dominioPrincipal((candidatos[0]!.config as { domains?: string[] }).domains);
+  return dominio ? `https://${dominio}/wp-admin/admin.php?page=mi-tienda&ver=productos` : null;
 }
 
 /** `null`: la cuenta no tiene tienda. */

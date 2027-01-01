@@ -137,12 +137,47 @@ describe('gestión de tienda', () => {
     }
   });
 
+  it('no atribuye un enlace de tienda a un WordPress de otro proyecto de la misma cuenta', async () => {
+    const c = cuenta(tienda, gestion);
+    const primero = createProject('Tienda', `tienda-ambigua-${n}`, null, c.ws);
+    const segundo = createProject('Otro sitio WordPress', `otro-wordpress-${n}`, null, c.ws);
+    // El sitio que no corresponde a la tienda es el proyecto más reciente.
+    negocioRun('UPDATE projects SET created_at = ? WHERE id = ?', 1, primero.id);
+    negocioRun('UPDATE projects SET created_at = ? WHERE id = ?', 2, segundo.id);
+    const s = createService(primero.id, 'tienda', `tienda-${n}`, 'image', { image: 'x', domains: ['tienda.cliente.test'] } as never);
+    const otro = createService(segundo.id, 'web', `otro-${n}`, 'image', { image: 'x', domains: ['otro.cliente.test'] } as never);
+    setEnv(s.id, { WORDPRESS_DB_HOST: 'base' });
+    setEnv(otro.id, { WORDPRESS_DB_HOST: 'base' });
+
+    // Los derechos y el registro de la solicitud para el equipo no dependen de la dirección.
+    const r = await solicitar(c);
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(getRequest(r.json.id)!.meta.tienda).toBeDefined();
+    expect((await resumen(c)).store).toMatchObject({
+      managed: true, gestion: true, url: null, changes: { included: 30, used: 1, left: 29, extraCents: 599 },
+    });
+  });
+
+  it('no da por identificada la tienda porque solo uno de varios WordPress tenga dominio', async () => {
+    const c = cuenta(tienda);
+    const p = createProject('Tiendas en preparación', `tiendas-preparacion-${n}`, null, c.ws);
+    const visible = createService(p.id, 'visible', `visible-${n}`, 'image', { image: 'x', domains: ['visible.cliente.test'] } as never);
+    const sinDominio = createService(p.id, 'preparacion', `preparacion-${n}`, 'image', { image: 'x' } as never);
+    setEnv(visible.id, { WORDPRESS_DB_HOST: 'base' });
+    setEnv(sinDominio.id, { WORDPRESS_DB_HOST: 'base' });
+    expect((await resumen(c)).store).toMatchObject({ managed: true, url: null, changes: { included: 5 } });
+  });
+
   it('enlaza con «Mi tienda» en la dirección de su tienda', async () => {
     const c = cuenta(tienda);
     const p = createProject('Tienda', `tienda-prj-${n}`, null, c.ws);
     createService(p.id, 'web', `web-${n}`, 'image', { image: 'x', domains: ['www.otra.test'] } as never);
     const s = createService(p.id, 'tienda', `tienda-${n}`, 'image', { image: 'x', domains: ['tienda.cliente.test'] } as never);
     setEnv(s.id, { WORDPRESS_DB_HOST: 'base' });
+    const ajena = cuenta(tienda);
+    const pAjeno = createProject('Tienda ajena', `tienda-ajena-${n}`, null, ajena.ws);
+    const sAjeno = createService(pAjeno.id, 'tienda', `tienda-ajena-${n}`, 'image', { image: 'x', domains: ['tienda.ajena.test'] } as never);
+    setEnv(sAjeno.id, { WORDPRESS_DB_HOST: 'base' });
     expect((await resumen(c)).store.url).toBe('https://tienda.cliente.test/wp-admin/admin.php?page=mi-tienda&ver=productos');
   });
 });
