@@ -25,7 +25,7 @@ import { hashApiToken } from './auth';
 import { claveIp } from './claveip';
 import { PortalKeyRow, getActivePortalKeyByHash, getUser, getWorkspace, touchPortalKey } from './db';
 import { Evidencia, evidenciaDeLaWeb } from './evidencia';
-import { rateLimit } from './ratelimit';
+import { dentroDelLimite, rateLimit } from './ratelimit';
 import { UserRow, WorkspaceRow } from './types';
 import { randomToken } from './util';
 
@@ -56,11 +56,26 @@ export function portalError(reply: FastifyReply, status: number, code: string, e
 }
 
 /**
- * Límite holgado por clave (600 peticiones por minuto): no está para frenar a
- * la web, sino para acotar un bucle suyo antes de que cargue el servidor.
+ * Límites de la API del portal, por minuto. Toda la web usa una sola clave, así
+ * que un tope bajo por clave lo comparten todos los clientes: con 600, una sola
+ * persona que abriera unas 85 páginas seguidas (cada una hace hasta siete
+ * peticiones) dejaba el Área de clientes sin respuesta para los demás. Por eso
+ * el tope que se nota va por persona, con la IP que envía la web, y el de la
+ * clave queda muy por encima: solo acota un bucle de la propia web. Se mira
+ * antes el de la persona, para que lo que se le rechaza no gaste el de todos.
  */
+export const PETICIONES_POR_PERSONA = 600;
+export const PETICIONES_POR_CLAVE = 6000;
+
+const limitePorPersona = rateLimit({
+  max: PETICIONES_POR_PERSONA,
+  windowMs: 60_000,
+  key: (req) => `pp:${req.portalKey?.id ?? ''}:${claveIp(portalClient(req).ip)}`,
+  code: 'rate_limited',
+});
+
 const limitePorClave = rateLimit({
-  max: 600,
+  max: PETICIONES_POR_CLAVE,
   windowMs: 60_000,
   key: (req) => `pk:${req.portalKey?.id ?? claveIp(req.ip)}`,
   code: 'rate_limited',
@@ -83,6 +98,8 @@ export async function portalAuth(req: FastifyRequest, reply: FastifyReply): Prom
   }
   req.portalKey = key;
   if (!key.last_used_at || Date.now() - key.last_used_at > TOUCH_INTERVAL_MS) touchPortalKey(key.id);
+  // Lo que la web pide para sí (el catálogo, su estado) no lleva la IP de nadie.
+  if (portalClient(req).ip && !(await dentroDelLimite(req, reply, limitePorPersona))) return;
   await limitePorClave(req, reply);
 }
 
