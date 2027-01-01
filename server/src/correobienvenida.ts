@@ -17,6 +17,8 @@ export const DIAS_PRIMEROS_PASOS = 7;
 export interface DatosPrimerosPasos {
   /** Con web publicada, o solo correo profesional. */
   conWeb: boolean;
+  /** Con tienda online. */
+  conTienda?: boolean;
   dominio: string;
   /** Buzones que todavía no se han configurado: al menos uno. */
   buzonesPendientes: string[];
@@ -26,8 +28,9 @@ export interface DatosPrimerosPasos {
 
 export function correoPrimerosPasos(d: DatosPrimerosPasos) {
   const varios = d.buzonesPendientes.length > 1;
-  const titulo = `Primeros pasos con ${d.conWeb ? 'tu web y tu correo' : 'tu correo'}`;
-  const activo = d.conWeb ? 'Tu web y tu correo llevan una semana activos' : 'Tu correo lleva una semana activo';
+  const servicio = d.conTienda ? 'tu tienda y tu correo' : d.conWeb ? 'tu web y tu correo' : 'tu correo';
+  const titulo = `Primeros pasos con ${servicio}`;
+  const activo = d.conTienda ? 'Tu tienda y tu correo llevan una semana activos' : d.conWeb ? 'Tu web y tu correo llevan una semana activos' : 'Tu correo lleva una semana activo';
   return {
     subject: titulo,
     label: 'Bienvenida',
@@ -36,13 +39,15 @@ export function correoPrimerosPasos(d: DatosPrimerosPasos) {
     paragraphs: [
       `${activo}. Estos son los primeros pasos.`,
       `**Configurar ${varios ? 'los buzones' : 'el buzón'}**\nAccede al Área de clientes, abre «Correo» y crea ${varios ? 'un enlace de configuración para cada buzón' : 'el enlace de configuración'}. Abre ${varios ? 'cada enlace' : 'ese enlace'} en el móvil o en el ordenador en el que quieras utilizar el correo y sigue los pasos.`,
-      d.conWeb
+      d.conTienda
+        ? '**Utilizar la tienda**\nLos productos, los envíos y los cobros se gestionan en «Mi tienda», con el correo y la contraseña que creaste. Si tienes una duda, responde a este correo o escribe desde «Ayuda», en el Área de clientes.'
+        : d.conWeb
         ? '**Solicitar un cambio**\nResponde a este correo o escribe desde «Ayuda», en el Área de clientes. Indica la página, el texto actual y el texto nuevo. Si el cambio tiene un coste adicional, te confirmaremos el importe antes de empezar.'
         : '**Solicitar un cambio**\nResponde a este correo o escribe desde «Ayuda», en el Área de clientes. Indica el buzón y el cambio que necesitas. Si tiene un coste adicional, te confirmaremos el importe antes de empezar.',
       d.areaUrl ? 'La guía de primeros pasos está en el Área de clientes, con más detalle sobre tu correo, los cambios y las facturas.' : '',
     ],
     details: [
-      d.conWeb ? { label: 'Web', value: d.dominio } : { label: 'Dominio', value: d.dominio },
+      d.conTienda ? { label: 'Tienda', value: d.dominio } : d.conWeb ? { label: 'Web', value: d.dominio } : { label: 'Dominio', value: d.dominio },
       { label: varios ? 'Buzones sin configurar' : 'Buzón sin configurar', value: d.buzonesPendientes.join(', ') },
     ],
     action: d.areaUrl ? { label: 'Ver la guía', url: `${d.areaUrl}/clientes/primeros-pasos` } : undefined,

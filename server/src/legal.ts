@@ -427,7 +427,7 @@ function conDominioGestionado(workspaceId: string): boolean {
     `SELECT 1 WHERE EXISTS (SELECT 1 FROM registros_dominio WHERE workspace_id = ? AND estado <> 'fallido')
         OR EXISTS (SELECT 1 FROM workspace_subscriptions s JOIN catalog_products p ON p.id = s.product_id
                     WHERE s.workspace_id = ? AND s.status <> 'cancelled' AND json_extract(p.provision, '$.kind') = 'domain')
-        OR EXISTS (SELECT 1 FROM provision_jobs WHERE workspace_id = ? AND kind IN ('web', 'domain') AND status IN ('pending', 'failed'))`,
+        OR EXISTS (SELECT 1 FROM provision_jobs WHERE workspace_id = ? AND kind IN ('web', 'tienda', 'domain') AND status IN ('pending', 'failed'))`,
     workspaceId,
     workspaceId,
     workspaceId,

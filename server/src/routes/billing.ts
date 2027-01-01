@@ -829,8 +829,9 @@ export async function sendInvoiceEmail(factura: InvoiceRow, opts: EnvioFactura =
  */
 function altaConDatos(inv: InvoiceRow): 'web' | 'tienda' | null {
   const q = negocioGet<{ content: string }>("SELECT v.content FROM quotes q JOIN quote_versions v ON v.quote_id = q.id AND v.version = q.version WHERE q.status = 'accepted' AND q.deposit_invoice_id = ? LIMIT 1", inv.id);
-  const lineas = safeParse<{ lines?: { label: string; period: string; unitCents: number }[] }>(q?.content, {}).lines ?? [];
-  const altas = lineas.filter((l) => l.period === 'once' && l.unitCents > 0).map((l) => l.label);
+  const lineas = safeParse<{ lines?: { label: string; period: string; unitCents: number; provision?: unknown }[] }>(q?.content, {}).lines ?? [];
+  // La tienda que se monta automáticamente pide lo que necesita en su propio correo.
+  const altas = lineas.filter((l) => l.period === 'once' && l.unitCents > 0 && parseProvision(l.provision).kind !== 'tienda').map((l) => l.label);
   const hay = (nombres: readonly string[]) => altas.some((l) => nombres.some((n) => l.startsWith(n)));
   return hay(WEBS_CON_DATOS) ? 'web' : hay([ALTA_TIENDA]) ? 'tienda' : null;
 }

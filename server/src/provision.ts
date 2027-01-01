@@ -65,6 +65,8 @@ export type Provision =
   // con su dominio y un buzón. `domain`: el dominio lo compra Nubimio (o un sobrecoste). Con
   // `extension`, el precio pagado es el de esa terminación y solo se ofrecen nombres con ella.
   | { kind: 'web' }
+  // Tienda online con dominio y buzones, montada desde la plantilla (`altatienda.ts`).
+  | { kind: 'tienda' }
   | { kind: 'domain'; extension?: ExtensionDominio }
   // Buzones contratados (la cantidad de la línea): sin web en el presupuesto, el
   // alta es de «Solo correo» en el dominio que ya tiene el cliente.
@@ -104,6 +106,7 @@ export const provisionSchema = z
     z.object({ kind: z.literal('mail'), mailPlanId: z.string().trim().min(1).max(60).nullable().optional() }).strict(),
     z.object({ kind: z.literal('ai'), budgetCentsMonth: z.number().int().min(0).max(10_000_000).nullable().optional() }).strict(),
     z.object({ kind: z.literal('web') }).strict(),
+    z.object({ kind: z.literal('tienda') }).strict(),
     z.object({ kind: z.literal('domain'), extension: z.enum(EXTENSIONES_DOMINIO).optional() }).strict(),
     z.object({ kind: z.literal('mailboxes') }).strict(),
   ])
@@ -202,6 +205,7 @@ const KIND_LABEL: Record<ProvisionKind, string> = {
   mail: 'Correo profesional',
   ai: 'Inteligencia artificial',
   web: 'Web con dominio y buzón',
+  tienda: 'Tienda online con dominio y buzones',
   domain: 'Dominio nuevo',
   mailboxes: 'Buzones de correo',
 };
@@ -228,6 +232,8 @@ export function describeProvision(p: Provision, qty: number): { label: string; d
     }
     case 'web':
       return { label, detail: 'Publica la maqueta del presupuesto como web del cliente en su dominio y crea su buzón (alta automática).' };
+    case 'tienda':
+      return { label, detail: 'Monta la tienda en el dominio del cliente, crea sus buzones y le envía el acceso (alta automática).' };
     case 'domain':
       return { label, detail: `Nubimio compra el dominio${p.extension ? ` .${p.extension}` : ''} que elija el cliente entre los propuestos, a su nombre.` };
     case 'mailboxes':
@@ -308,11 +314,11 @@ const MAIL_BACKOFF_MS = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000, 6 * 3_600
 /** Cada cuánto pasa la tarea periódica (`scheduler.ts`): una espera más corta necesita su propio aviso. */
 const CICLO_MS = 10 * 60_000;
 /** Orden de ejecución: el plan antes que los recursos (que se suman a la cuota del plan). */
-const KIND_ORDER: Record<string, number> = { hosting_plan: 0, resources: 1, ai: 2, mail: 3, web: 4, domain: 5, mailboxes: 6 };
+const KIND_ORDER: Record<string, number> = { hosting_plan: 0, resources: 1, ai: 2, mail: 3, web: 4, tienda: 4, domain: 5, mailboxes: 6 };
 
 const LOCAL_KINDS = new Set(['hosting_plan', 'resources', 'ai']);
 /** Los que pone en marcha el alta automática (`altaweb.ts`). */
-export const KINDS_DEL_ALTA = new Set(['web', 'domain', 'mailboxes']);
+export const KINDS_DEL_ALTA = new Set(['web', 'tienda', 'domain', 'mailboxes']);
 
 function payloadOf(job: ProvisionJobRow): JobPayload {
   const raw = safeParse<Partial<JobPayload>>(job.payload, {});
@@ -631,7 +637,7 @@ async function runMailJob(jobId: string, now: number): Promise<void> {
 }
 
 /**
- * Trabajos del alta automática (`web`, `domain` y `mailboxes`). Solo dejan en marcha el alta
+ * Trabajos del alta automática (`web`, `tienda`, `domain` y `mailboxes`). Solo dejan en marcha el alta
  * (`altaweb.ts`), que sigue sola durante días (dominio, DNS, web y buzón) con su
  * propio estado y su tarea periódica: el trabajo no espera a que acabe. Se
  * importa en diferido porque `altaweb.ts` usa `quotes.ts`, que importa este
@@ -647,8 +653,8 @@ async function runAltaJob(jobId: string, now: number): Promise<void> {
     if (!job.quote_id) throw new ProvisionFailure('El trabajo no tiene presupuesto.', false);
     const alta = await import('./altaweb');
     const r =
-      pl.provision.kind === 'web'
-        ? await alta.iniciarAltaDesdePresupuesto(job.quote_id, job.workspace_id)
+      pl.provision.kind === 'web' || pl.provision.kind === 'tienda'
+        ? await alta.iniciarAltaDesdePresupuesto(job.quote_id, job.workspace_id, pl.provision.kind)
         : pl.provision.kind === 'mailboxes'
           ? await alta.alCobrarBuzones(job.quote_id, job.workspace_id, Math.max(1, Math.trunc(pl.qty)))
           : await alta.alCobrarDominio(job.quote_id, job.workspace_id);
@@ -679,6 +685,7 @@ const CONTRATO_DE: Partial<Record<string, readonly DocumentoLegalId[]>> = {
   mail: ['encargo'],
   mailboxes: ['encargo'],
   web: ['encargo', 'dominios'],
+  tienda: ['encargo', 'dominios'],
   domain: ['encargo', 'dominios'],
 };
 const ESPERA_CONTRATO_MS = 15 * 60_000;

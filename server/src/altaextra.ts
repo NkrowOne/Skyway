@@ -88,7 +88,7 @@ export function avisarExtraTardio(quoteId: string): boolean {
   if (!q?.workspace_id) return false;
   if (negocioGet("SELECT 1 FROM altas_web WHERE quote_id = ? AND estado <> 'cancelada'", quoteId)) return false;
   // Va en el presupuesto de un alta que todavía no ha empezado.
-  if (negocioGet("SELECT 1 FROM provision_jobs WHERE quote_id = ? AND kind IN ('web', 'mailboxes') AND status = 'pending'", quoteId)) return false;
+  if (negocioGet("SELECT 1 FROM provision_jobs WHERE quote_id = ? AND kind IN ('web', 'tienda', 'mailboxes') AND status = 'pending'", quoteId)) return false;
   const a = negocioGet<{ id: string }>('SELECT id FROM altas_web WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 1', q.workspace_id);
   fireWorkspaceAlert({
     severity: 'critical',
