@@ -249,7 +249,7 @@ describe('no renovación individual: alcance de la intención', () => {
     expect(registrador.renovados).toHaveLength(0);
     updateRequest(r.id,{status:'archived'});
     expect(dadaDeBaja(c.subId,c.vence)).toBe(true);
-    expect(()=>deleteRequest(r.id)).toThrow(/conservarse/);
+    expect(()=>deleteRequest(r.id)).toThrow(/Conserva la solicitud de no renovación/);
     // Renovación registrada por otro medio durante la espera: no se aprueba
     // con la vista antigua y el cargo anterior sigue en revisión.
     negocioRun('UPDATE registros_dominio SET expira_at = ? WHERE id = ?',aniversario(c.expira,1),id);

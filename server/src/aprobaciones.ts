@@ -161,7 +161,7 @@ export function crearAprobacion(
     type: 'por_aprobar',
     title: `Por aprobar: ${d.nombre}`,
     message: panel ? `Revísalo y decide en ${panel}/approvals?id=${id}` : 'Revísalo y decide en Skyway → «Por aprobar».',
-    explanation: `No se hace nada hasta que lo apruebes. Si no lo haces en ${HORAS_CADUCIDAD} horas, se descarta.`,
+    explanation: `La acción no se ejecutará sin tu aprobación. Si no la apruebas en ${HORAS_CADUCIDAD} horas, se descartará.`,
     dedupeKey: claveAviso(id),
   });
   return vista(fila(id));

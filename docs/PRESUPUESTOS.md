@@ -437,6 +437,8 @@ precios, retiradas, promociones u ofertas. Un cambio es una línea del mensaje. 
 cada uno de más es el del producto de pago único a la venta con el servicio «Gestión de
 tienda»; sin él no se admiten de más.
 
+**Criterio comercial de nuevas contrataciones (Eduardo, 27-12-2026):** cada tienda tiene su propio límite mensual, no una bolsa por cuenta. La tienda independiente incluye 5 cambios, el módulo de tienda ninguno y «Gestión de tienda» eleva el límite de esa tienda a 30 (no suma 5 + 30). Los cupos no se acumulan ni se transfieren entre tiendas. No se modifican los contratos existentes. La aplicación por tienda requiere la vinculación persistente entre la tienda, sus cuotas y proyecto; el cálculo actual por cuenta no acredita todavía esa separación.
+
 - **Al enviarla.** Si supera los que quedan, la web manda `store: { extra, extraCents }` con lo
   que el cliente ha aceptado. Si no coincide con lo que cuenta Skyway, `409 store_extra`
   (con `extra` y `changes`) y no se registra; sin precio en el catálogo, `409 store_no_price`.

@@ -146,14 +146,7 @@ export async function requestRoutes(app: FastifyInstance): Promise<void> {
         title: (r.subject || 'Presupuesto').slice(0, 160),
         intro: settings.defaultIntro,
         terms: settings.defaultTerms,
-        notesInternal: [
-          `Solicitud del ${new Date(r.createdAt).toISOString().slice(0, 10)}:\n${r.message}`,
-          incluido,
-          omitidos.length ? `Productos solicitados que ya no se ofrecen: ${omitidos.join(', ')}.` : '',
-        ]
-          .filter(Boolean)
-          .join('\n\n')
-          .slice(0, 4000),
+        notesInternal: notasDesdeSolicitud(r, incluido, omitidos),
         lines,
       },
       u ? `admin:${u.email}` : 'admin',
@@ -166,18 +159,33 @@ export async function requestRoutes(app: FastifyInstance): Promise<void> {
   });
 }
 
+/** Prioriza la nota de gestión, que no debe quedar oculta por un mensaje largo del cliente. */
+function notasDesdeSolicitud(r: RequestRow, incluido: string, omitidos: string[]): string {
+  const fecha = new Date(r.createdAt).toISOString().slice(0, 10);
+  const productos = omitidos.length ? `Productos solicitados que ya no se ofrecen: ${omitidos.join(', ')}.` : '';
+  const maximo = 4000;
+  if (!incluido) return [`Solicitud del ${fecha}:\n${r.message}`, productos].filter(Boolean).join('\n\n').slice(0, maximo);
+  const inicio = `${incluido}\n\nSolicitud original ${r.numero || r.id} del ${fecha}:\n`;
+  const texto = [r.message, productos].filter(Boolean).join('\n\n');
+  if (inicio.length + texto.length <= maximo) return inicio + texto;
+  const aviso = '\n\n[Texto abreviado. Consulta la solicitud original para ver el mensaje completo.]';
+  return inicio + texto.slice(0, maximo - inicio.length - aviso.length).trimEnd() + aviso;
+}
+
 /**
  * Un cambio que se cobra: el tramo mínimo de la hora de cambios. Al aceptarlo, el cliente
  * lo paga con tarjeta o por transferencia. Si está incluido en su contrato, no lleva línea.
  */
 function lineasDeCambio(r: RequestRow): { lines: QuoteLineInput[]; incluido: string } {
-  if (r.meta.tienda === META_TIENDA) return { lines: [], incluido: 'Cambios de su tienda, incluidos en su contrato. No se presupuesta.' };
+  if (r.meta.tienda === META_TIENDA) return { lines: [], incluido: 'Revisa en la ficha de la solicitud los cambios incluidos, los adicionales aceptados y el estado del cargo. Los posibles cargos adicionales siguen el circuito de la solicitud; no añadas los mismos conceptos a este presupuesto.' };
   const hora = tarifaHoraCambios();
   const t = r.kind === 'change' && r.workspaceId ? tarifaCambios(r.workspaceId) : null;
   if (!t || !hora) return { lines: [], incluido: '' };
   if (t.included) {
-    const motivo = t.included === 'minutes' ? `le quedan ${t.minutesLeft} minutos de cambios este mes` : 'su web está en construcción y lleva una ronda de ajustes';
-    return { lines: [], incluido: `Incluido en su contrato: ${motivo}. Solo se presupuesta el exceso.` };
+    const motivo = t.included === 'minutes'
+      ? `Saldo de minutos incluidos disponible en la cuenta al preparar este borrador: ${t.minutesLeft} ${t.minutesLeft === 1 ? 'minuto' : 'minutos'} este mes. Revisa el alcance y presupuesta cualquier exceso antes de empezar el trabajo.`
+      : 'Consta un encargo pendiente de entrega en la cuenta. Revisa si esta solicitud corresponde a una ronda de ajustes incluida. Presupuesta cualquier exceso antes de empezar el trabajo.';
+    return { lines: [], incluido: motivo };
   }
   const currency = accountCurrency(getWorkspace(r.workspaceId!));
   if (!quotableProduct(hora) || t.currency !== currency) return { lines: [], incluido: '' };

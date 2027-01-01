@@ -84,7 +84,7 @@ async function pasada(ahora: number): Promise<void> {
       paragraphs: [
         saludoCorreo(''),
         'Gracias por escribirnos. Hemos recibido tu solicitud y te responderemos en menos de 24 horas.',
-        'Si quieres añadir algún dato, responde a este correo.',
+        'Si necesitas ampliar la información de tu solicitud, responde a este correo.',
       ],
       footnote:
         'Recibes este correo porque se ha enviado una solicitud de presupuesto con esta dirección en nubimio.com. Si no la has enviado tú, responde a este mensaje y eliminamos los datos. Consulta la política de privacidad.',

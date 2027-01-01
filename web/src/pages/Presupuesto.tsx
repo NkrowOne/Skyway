@@ -207,7 +207,7 @@ export default function PresupuestoPage() {
   if (s === 'draft' && nuncaEnviado) {
     paso = {
       tono: 'info',
-      texto: quote.email ? 'Borrador listo. Revísalo y envíalo al cliente.' : 'Borrador. Añade el correo electrónico del cliente para poder enviarlo.',
+      texto: quote.email ? 'Borrador preparado. Revísalo antes de enviarlo al cliente.' : 'Borrador. Añade el correo electrónico del cliente para poder enviarlo.',
       accion: quote.email ? (
         <Button onClick={() => setEnviando(true)}>
           <Send size={14} /> Enviar al cliente
@@ -224,8 +224,8 @@ export default function PresupuestoPage() {
       tono: 'info',
       texto: (
         <>
-          Esperando respuesta del cliente.{' '}
-          {quote.viewedAt ? `Visto ${timeAgo(quote.viewedAt)}.` : 'Todavía sin abrir.'}
+          Pendiente de respuesta del cliente.{' '}
+          {quote.viewedAt ? `Visto ${timeAgo(quote.viewedAt)}.` : 'Pendiente de consulta.'}
           {dias != null && dias >= 0 && ` Caduca ${dias === 0 ? 'hoy' : dias === 1 ? 'mañana' : `en ${dias} días`}.`}
         </>
       ),
@@ -238,7 +238,7 @@ export default function PresupuestoPage() {
   } else if (s === 'changes_requested') {
     paso = {
       tono: 'warn',
-      texto: 'El cliente ha solicitado cambios. Edita el presupuesto y reenvíalo: el cliente verá la versión nueva en el mismo enlace.',
+      texto: 'El cliente ha solicitado cambios. Edita el presupuesto y reenvíalo. La nueva versión estará disponible en el mismo enlace.',
       accion: (
         <Button onClick={() => navigate(`/quotes/${quote.id}/edit`)}>
           <Pencil size={14} /> Editar
@@ -252,7 +252,7 @@ export default function PresupuestoPage() {
         ? {
             tono: 'ok',
             texto: `Aceptado. Pendiente de cobrar ${dinero(quote.totals.dueOnAccept.totalCents, quote.currency)}.${
-              quote.awaitingPayment ? ' Los servicios y las cuotas empiezan al registrar el cobro.' : ''
+              quote.awaitingPayment ? ' Los servicios y las cuotas comienzan al registrar el cobro.' : ''
             }`,
             accion: (
               <Button onClick={() => setCobrando(true)}>
@@ -260,11 +260,11 @@ export default function PresupuestoPage() {
               </Button>
             ),
           }
-        : { tono: 'ok', texto: 'Aceptado. No hay pago único que cobrar al aceptar.' };
+        : { tono: 'ok', texto: 'Aceptado. No requiere un pago único al aceptar.' };
   } else if (s === 'rejected') {
-    paso = { tono: 'neutral', texto: 'El cliente ha rechazado el presupuesto. Puedes editarlo y enviarlo de nuevo con otra validez.' };
+    paso = { tono: 'neutral', texto: 'El cliente ha rechazado el presupuesto. Puedes editarlo y reenviarlo con una nueva fecha de validez.' };
   } else if (s === 'expired') {
-    paso = { tono: 'warn', texto: 'Ha caducado sin respuesta. Puedes reenviarlo con una validez nueva.' };
+    paso = { tono: 'warn', texto: 'Ha caducado sin respuesta. Puedes reenviarlo con una nueva fecha de validez.' };
   } else if (s === 'cancelled') {
     paso = { tono: 'neutral', texto: 'Cancelado. El enlace ya no muestra el presupuesto al cliente.' };
   }
@@ -486,7 +486,7 @@ export default function PresupuestoPage() {
             <dl className="grid gap-3">
               <Dato label="Válido hasta">{quote.validUntil != null ? fecha(quote.validUntil) : 'Sin fecha'}</Dato>
               <Dato label="Enviado">{quote.sentAt ? fechaHora(quote.sentAt) : 'Todavía no'}</Dato>
-              <Dato label="Visto por el cliente">{quote.viewedAt ? fechaHora(quote.viewedAt) : 'Todavía no'}</Dato>
+              <Dato label="Consultado por el cliente">{quote.viewedAt ? fechaHora(quote.viewedAt) : 'Todavía no'}</Dato>
               <Dato label="Se cobra al aceptar">{`${numero(quote.depositPct)} % del pago único`}</Dato>
               <Dato label="Inicio de cuotas y servicios">{inicioServicios(quote.recurringStart).label}</Dato>
             </dl>
@@ -562,7 +562,7 @@ export default function PresupuestoPage() {
               {resultadoEnvio.emailError
                 ? `No se ha enviado el correo: ${resultadoEnvio.emailError}`
                 : 'No se ha enviado ningún correo.'}{' '}
-              Copia el enlace y envíaselo al cliente por otra vía.
+              Copia el enlace y compártelo con el cliente por otro medio.
             </p>
             {resultadoEnvio.url ? (
               <div className="flex items-center gap-1 rounded-lg border border-line bg-surface2/60 pl-3">
@@ -571,9 +571,9 @@ export default function PresupuestoPage() {
               </div>
             ) : (
               <p className="text-xs text-warn">
-                No hay enlace público porque falta la URL pública del Área de clientes.{' '}
+                Configura la dirección pública del Área de clientes para obtener el enlace.{' '}
                 <Link to="/client-area#portal" className="underline">
-                  Configurarla
+                  Configurar dirección
                 </Link>
               </p>
             )}

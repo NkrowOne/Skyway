@@ -56,7 +56,7 @@ export function Resumen({
     <div className={cx('flex flex-col gap-4', fijo && 'min-h-0 flex-1')}>
       <div className={cx('flex flex-col gap-4', fijo && '-mx-1 min-h-0 overflow-y-auto px-1')}>
       {lineas.length === 0 ? (
-        <p className="text-xs leading-5 text-subtle">Todavía no hay productos seleccionados. Los que añadas aparecerán aquí con su importe.</p>
+        <p className="text-xs leading-5 text-subtle">Añade productos para consultar el resumen y sus importes.</p>
       ) : (
         <ul className="flex flex-col gap-1.5">
           {lineas.map((l, i) => {
@@ -122,14 +122,14 @@ export function Resumen({
         </Button>
         {!canSendMail && (
           <p className="text-micro leading-4 text-subtle">
-            No hay correo saliente configurado: el presupuesto se marca como enviado y tienes que copiar el enlace y enviarlo.{' '}
+            El correo saliente no está configurado. El presupuesto quedará marcado como enviado; copia el enlace y compártelo con el cliente.{' '}
             <Link to="/settings#correo" className="text-acc-soft hover:underline">
-              Configurarlo en Ajustes
+              Configurar correo en Ajustes
             </Link>
           </p>
         )}
         <Button variant="secondary" onClick={() => onSalir('activate')} loading={pendiente === 'activate'} disabled={!!pendiente && pendiente !== 'activate'}>
-          <Rocket size={14} /> Activar ya
+          <Rocket size={14} /> Activar ahora
         </Button>
         <Button variant="ghost" onClick={() => onSalir('draft')} loading={pendiente === 'draft'} disabled={!!pendiente && pendiente !== 'draft'}>
           <FileText size={14} /> Guardar borrador

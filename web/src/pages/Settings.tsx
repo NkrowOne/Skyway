@@ -642,7 +642,7 @@ export default function SettingsPage() {
           icon={<KeyRound size={15} />}
           iconClass="text-acc-soft"
           title="Clave de los agentes"
-          description="Acceso de los agentes de IA que operan la plataforma. No abre bases de datos, archivos, variables, documentos ni mensajes, y de un cliente solo muestra códigos, estados, fechas e importes."
+          description="Permite a los agentes de IA operar la plataforma. Sin acceso a bases de datos, archivos, variables, documentos ni mensajes. De cada cliente solo muestra códigos, estados, fechas e importes."
         >
           <ClavesAgentes />
         </SettingsSection>

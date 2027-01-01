@@ -189,21 +189,36 @@ describe('minutos de la cuenta', () => {
     expect(resumenMinutos(ws.id, [actual, hace2])[1]).toMatchObject({ tramosCobrados: 0, tramosPorCobrar: 0 });
   });
 
-  it('lo incluido en el contrato no lleva precio a su presupuesto: minutos del mes o web en construcción', async () => {
+  it('nota interna: saldo de la cuenta y encargo pendiente no afirman cobertura del cambio', async () => {
     const conMinutos = cuenta();
     contratar(conMinutos.id);
-    expect(tarifaCambios(conMinutos.id)).toMatchObject({ included: 'minutes', minutesLeft: 30, billing: 'invoice' });
+    expect((await anotar(conMinutos.id, 29)).status).toBe(201);
+    expect(tarifaCambios(conMinutos.id)).toMatchObject({ included: 'minutes', minutesLeft: 1, billing: 'invoice' });
     const enObra = cuenta();
-    const q = createQuote({ workspaceId: enObra.id, customerName: 'Taller', email: 'ana@taller.test', title: 'Web', lines: [{ label: 'Web', qty: 1, unitCents: 90_000 }] }, 'admin', null);
-    negocioRun("INSERT INTO encargos_web (id, quote_id, titulo, tipo, etapa, created_at, updated_at) VALUES ('enc_obra', ?, 'Web', 'web', 'construccion', 1, 1)", q.id);
+    const q = createQuote({ workspaceId: enObra.id, customerName: 'Taller', email: 'ana@taller.test', title: 'Aplicación', lines: [{ label: 'Aplicación', qty: 1, unitCents: 90_000 }] }, 'admin', null);
+    // Fixture deliberadamente de otro tipo: el indicador actual solo conoce el encargo de cuenta, no esta web ni su cobertura.
+    negocioRun("INSERT INTO encargos_web (id, quote_id, titulo, tipo, etapa, created_at, updated_at) VALUES ('enc_obra', ?, 'Aplicación', 'aplicacion', 'construccion', 1, 1)", q.id);
     expect(tarifaCambios(enObra.id)).toMatchObject({ included: 'build', minutesLeft: 0 });
-    for (const ws of [conMinutos, enObra]) {
+    const notas: string[] = [];
+    const esperadas: string[] = [];
+    for (const [ws, nota] of [
+      [conMinutos, 'Saldo de minutos incluidos disponible en la cuenta al preparar este borrador: 1 minuto este mes. Revisa el alcance y presupuesta cualquier exceso antes de empezar el trabajo.'],
+      [enObra, 'Consta un encargo pendiente de entrega en la cuenta. Revisa si esta solicitud corresponde a una ronda de ajustes incluida. Presupuesta cualquier exceso antes de empezar el trabajo.'],
+    ] as const) {
       createUser(`${ws.id}@taller.test`, hashPassword('contraseña-larga'), 'owner', ws.id);
-      const id = createRequest({ kind: 'change', source: 'portal', name: 'Ana', email: 'ana@taller.test', message: 'Cambia el horario.', workspaceId: ws.id }).id;
-      const { json } = await call('POST', `/api/requests/${id}/quote`, {});
-      expect(json.quote.lines).toEqual([]);
-      expect(json.quote.notesInternal).toContain('Incluido en su contrato');
+      const id = createRequest({ kind: 'change', source: 'portal', name: 'Ana', email: 'ana@taller.test', message: 'Cambia el horario de otra web.', workspaceId: ws.id }).id;
+      const antes = resumenMinutos(ws.id, [mesDe(Date.now())]);
+      const { status, json } = await call('POST', `/api/requests/${id}/quote`, {});
+      expect(status).toBe(201);
+      expect(json.quote).toMatchObject({ status: 'draft', lines: [] });
+      notas.push(json.quote.notesInternal.split('\n\n')[0]!);
+      esperadas.push(nota);
+      expect(resumenMinutos(ws.id, [mesDe(Date.now())])).toEqual(antes);
+      expect(listPendingCharges(ws.id, 'pending')).toHaveLength(0);
+      const repetida = await call('POST', `/api/requests/${id}/quote`, {});
+      expect(repetida.json).toMatchObject({ created: false, quote: { id: json.quote.id, status: 'draft', lines: [] } });
     }
+    expect(notas).toEqual(esperadas);
     negocioRun("UPDATE encargos_web SET etapa = 'entregado' WHERE id = 'enc_obra'");
     expect(tarifaCambios(enObra.id)!.included).toBeNull();
     negocioRun('UPDATE workspaces SET billing_exempt = 1 WHERE id = ?', enObra.id);

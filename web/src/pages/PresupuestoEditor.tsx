@@ -898,7 +898,7 @@ function Editor({
 
           <section className="card p-5">
             <h2 className="text-base font-semibold">Nota interna</h2>
-            <p className="mb-3 mt-0.5 text-xs text-subtle">Solo la ve la administración. No aparece en el presupuesto ni en el PDF.</p>
+            <p className="mb-3 mt-0.5 text-xs text-subtle">Información de uso interno. No figura en el presupuesto ni en el PDF.</p>
             <label className="block">
               <span className="sr-only">Nota interna</span>
               <textarea className="input min-h-16" value={b.notesInternal} onChange={(e) => set({ notesInternal: e.target.value })} />

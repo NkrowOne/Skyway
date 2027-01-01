@@ -3,19 +3,32 @@ import { QUOTE_STATUS_LABEL, QUOTE_STATUS_TONE, QuoteStatus, QuoteSummary, diasH
 import { cx, timeAgo } from '../../utils';
 import { StatusBadge } from '../ui';
 
-/** Importes de un presupuesto: único, al mes y al año, solo los que tiene. */
-export function Importes({ q, className }: { q: Pick<QuoteSummary, 'onceTotalCents' | 'monthlyTotalCents' | 'yearlyTotalCents' | 'currency'>; className?: string }) {
-  const partes: { k: string; v: string; s: string }[] = [];
+type ImportesResumen = Pick<QuoteSummary, 'onceTotalCents' | 'monthlyTotalCents' | 'monthlyFirstYearCents' | 'monthlyFromSecondYear' | 'yearlyTotalCents' | 'yearlyFromSecondYear' | 'currency'>;
+
+/** Una renovación sustituye a la cuota del primer año. Mostrar ambas como sumandos infla el importe. */
+export function Importes({ q, className }: { q: ImportesResumen; className?: string }) {
+  const partes: { k: string; v: string; s: string; periodo?: string }[] = [];
+  const desdeSegundo = 'desde el 2.º';
   if (q.onceTotalCents > 0 || (q.monthlyTotalCents === 0 && q.yearlyTotalCents === 0)) partes.push({ k: 'u', v: dinero(q.onceTotalCents, q.currency), s: '' });
-  if (q.monthlyTotalCents > 0) partes.push({ k: 'm', v: dinero(q.monthlyTotalCents, q.currency), s: '/mes' });
-  if (q.yearlyTotalCents > 0) partes.push({ k: 'a', v: dinero(q.yearlyTotalCents, q.currency), s: '/año' });
+  if (q.monthlyFirstYearCents != null && q.monthlyFirstYearCents > 0) {
+    partes.push({ k: 'm1', v: dinero(q.monthlyFirstYearCents, q.currency), s: '/mes', periodo: 'el 1.er año' });
+  }
+  if (q.monthlyTotalCents > 0) {
+    const aplazada = q.monthlyFromSecondYear || q.monthlyFirstYearCents != null;
+    partes.push({ k: 'm', v: dinero(q.monthlyTotalCents, q.currency), s: '/mes', periodo: aplazada ? desdeSegundo : undefined });
+  }
+  if (q.yearlyTotalCents > 0) {
+    partes.push({ k: 'a', v: dinero(q.yearlyTotalCents, q.currency), s: '/año', periodo: q.yearlyFromSecondYear ? desdeSegundo : undefined });
+  }
   return (
     <span className={cx('flex flex-col items-end tnum', className)}>
       {partes.map((p, i) => (
         <span key={p.k} className={cx('whitespace-nowrap', i === 0 ? 'text-sm font-semibold text-txt' : 'text-xs text-sub')}>
-          {i > 0 && '+ '}
+          {i > 0 && !p.periodo && '+ '}
           {p.v}
           {p.s && <span className="text-subtle">{p.s}</span>}
+          {/* En la misma línea que su importe: debajo, no se sabía de cuál era. */}
+          {p.periodo && <span className="text-xs font-normal text-subtle"> {p.periodo}</span>}
         </span>
       ))}
     </span>

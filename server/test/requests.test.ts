@@ -118,11 +118,21 @@ describe('API de solicitudes', () => {
     expect(r.json.created).toBe(true);
     expect(r.json.quote.status).toBe('draft');
     expect(r.json.quote.email).toBe(base.email);
+    expect(r.json.quote.notesInternal).toBe(`Solicitud del ${new Date(getRequest(id)!.createdAt).toISOString().slice(0, 10)}:\n${base.message}`);
     const quoteId = r.json.quote.id;
     r = await call('POST', `/api/requests/${id}/quote`);
     expect(r.status).toBe(200);
     expect(r.json.created).toBe(false);
     expect(r.json.quote.id).toBe(quoteId);
+  });
+
+  it('sin nota de gestión, conserva orden y texto de solicitud y productos omitidos', async () => {
+    const { id } = createRequest({ ...base, meta: { items: [JSON.stringify({ productId: 'prd_no_disponible', name: 'Producto anterior', qty: 1 })] } });
+    const solicitud = getRequest(id)!;
+    const q = await call('POST', `/api/requests/${id}/quote`);
+    expect(q.status).toBe(201);
+    expect(q.json.quote).toMatchObject({ requestId: id, status: 'draft', lines: [] });
+    expect(q.json.quote.notesInternal).toBe(`Solicitud del ${new Date(solicitud.createdAt).toISOString().slice(0, 10)}:\n${solicitud.message}\n\nProductos solicitados que ya no se ofrecen: Producto anterior.`);
   });
 
   it('responde 404 con código estable y exige administrador', async () => {
