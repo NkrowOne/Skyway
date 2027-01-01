@@ -145,6 +145,21 @@ describe('identidad persistente de la cuota de dominio', () => {
     expect(cuotaDelDominio(c.ws.id, d)?.id).toBe(otro);
   });
 
+  it('con su cuota cancelada y el dominio vigente, la cuota nueva lo paga y se puede vincular', () => {
+    const c = conDominio('Recontrata', 60);
+    const id = 'dom_' + c.dominio;
+    expect(vincularCuotaDominio(c.ws.id, id, c.subId)).toBe(true);
+    negocioRun("UPDATE workspace_subscriptions SET status = 'cancelled' WHERE id = ?", c.subId);
+    const nueva = cuota(c.ws.id, c.p.id, 1200, c.vence);
+    // Se empareja antes de vincular, y la baja individual sigue pidiendo un vínculo activo.
+    expect(cuotaDelDominio(c.ws.id, c.dominio)?.id).toBe(nueva);
+    expect(cuotaParaCierreRegistral(c.ws.id, id)?.id).toBe(nueva);
+    expect(cuotaVinculadaAlDominio(c.ws.id, id)).toBeNull();
+    expect(vincularCuotaDominio(c.ws.id, id, nueva)).toBe(true);
+    expect(cuotaVinculadaAlDominio(c.ws.id, id)?.id).toBe(nueva);
+    expect(negocioGet('SELECT cuota_id FROM registros_dominio WHERE id = ?', id)).toEqual({ cuota_id: nueva });
+  });
+
   it('cantidad múltiple o extensión incompatible no se vinculan ni desplazan otras cuotas', () => {
     const c = conDominio('VinculoInvalido', 120);
     const id = 'dom_' + c.dominio;

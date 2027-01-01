@@ -87,6 +87,13 @@ const resumenDominio = (d: DominioComprado): DominioComprado => ({ dominio: d.do
 const compatible = (d: DominioComprado, c: CuotaDominio): boolean =>
   c.status !== 'cancelled' && c.qty === 1 && (c.extension === null || c.extension === terminacion(d.dominio));
 
+/**
+ * Sin vínculo, o vinculado a una cuota que se canceló. Un dominio que sigue vigente
+ * tiene que poder pasar a la cuota nueva: atado a la cancelada, no se facturaba y caducaba.
+ */
+const sinVinculoVigente = (cuotaId: string | null): boolean =>
+  cuotaId === null || !!negocioGet("SELECT 1 FROM workspace_subscriptions WHERE id = ? AND status = 'cancelled'", cuotaId);
+
 /** Dominios de la cuenta, sin los que se dieron por caducados ni los que se han ido a otro proveedor. */
 function dominiosComprados(workspaceId: string): RegistroVinculable[] {
   return negocioAll<RegistroVinculable>(
@@ -100,17 +107,19 @@ function dominiosComprados(workspaceId: string): RegistroVinculable[] {
 
 /**
  * Guarda una asociación que el flujo de alta/traslado acaba de acreditar.
- * No modifica una asociación distinta ni recupera automáticamente las históricas.
+ * No modifica una asociación distinta, salvo la de una cuota cancelada, ni
+ * recupera automáticamente las históricas.
  */
 export function vincularCuotaDominio(workspaceId: string, registroId: string, subId: string): boolean {
   return transaction(() => {
     const d = dominiosComprados(workspaceId).find((x) => x.id === registroId);
     const c = cuotasDeDominio(workspaceId).find((x) => x.id === subId);
     if (!d || !c || !compatible(d, c)) return false;
-    if (d.cuota_id !== null) return d.cuota_id === subId;
+    if (d.cuota_id === subId) return true;
+    if (!sinVinculoVigente(d.cuota_id)) return false;
     return !!negocioGet(`UPDATE registros_dominio SET cuota_id = ?
-      WHERE id = ? AND workspace_id = ? AND estado = 'hecho' AND trasladado_at IS NULL AND cuota_id IS NULL
-        AND NOT EXISTS (SELECT 1 FROM registros_dominio WHERE cuota_id = ?) RETURNING id`, subId, registroId, workspaceId, subId);
+      WHERE id = ? AND workspace_id = ? AND estado = 'hecho' AND trasladado_at IS NULL AND cuota_id IS ?
+        AND NOT EXISTS (SELECT 1 FROM registros_dominio WHERE cuota_id = ?) RETURNING id`, subId, registroId, workspaceId, d.cuota_id, subId);
   });
 }
 
@@ -140,13 +149,13 @@ export function cuotaParaCierreRegistral(workspaceId: string, registroId: string
   const d = dominiosComprados(workspaceId).find((r) => r.id === registroId);
   if (!d) return null;
   const cuotas = cuotasDeDominio(workspaceId);
-  if (d.cuota_id !== null) {
+  if (!sinVinculoVigente(d.cuota_id)) {
     return cuotas.find((c) => c.id === d.cuota_id && compatible(d, c)) ?? null;
   }
-  const sinVinculo = negocioAll<{ dominio: string }>(
-    "SELECT dominio FROM registros_dominio WHERE workspace_id = ? AND estado = 'hecho' AND cuota_id IS NULL AND cuota_terminada IS NULL",
+  const sinVinculo = negocioAll<{ dominio: string; cuota_id: string | null }>(
+    "SELECT dominio, cuota_id FROM registros_dominio WHERE workspace_id = ? AND estado = 'hecho' AND cuota_terminada IS NULL",
     workspaceId,
-  );
+  ).filter((r) => sinVinculoVigente(r.cuota_id));
   const reservadas = cuotasReservadas(workspaceId);
   const candidatas = cuotas.filter((c) => !reservadas.has(c.id) && c.status !== 'cancelled'
     && (c.extension === null || c.extension === terminacion(d.dominio)));
@@ -176,8 +185,9 @@ export function vincularCuotaDominioAlta(workspaceId: string, altaId: string, do
 
 /**
  * Primero los vínculos acreditados. Solo los registros y cuotas sin vínculo
- * conservan la deducción histórica por terminación y orden. Un vínculo inválido
- * o a un dominio que se fue jamás se convierte en otro por deducción.
+ * conservan la deducción histórica por terminación y orden; un dominio cuya cuota
+ * se canceló cuenta como sin vínculo. Un vínculo incompatible o a un dominio que
+ * se fue jamás se convierte en otro por deducción.
  */
 export function dominiosPorCuota(workspaceId: string): Map<string, DominioComprado> {
   const out = new Map<string, DominioComprado>();
@@ -191,7 +201,7 @@ export function dominiosPorCuota(workspaceId: string): Map<string, DominioCompra
     if (c && compatible(d, c)) out.set(c.id, resumenDominio(d));
   }
   const sinVinculo = cuotas.filter((c) => !reservadas.has(c.id));
-  const sinRegistro = dominios.filter((d) => d.cuota_id === null);
+  const sinRegistro = dominios.filter((d) => sinVinculoVigente(d.cuota_id));
   for (const ext of new Set(sinVinculo.map((c) => c.extension))) {
     const suyas = sinVinculo.filter((c) => c.extension === ext);
     // Una cuota para cualquier terminación solo se empareja si no hay otras con las que confundirla.

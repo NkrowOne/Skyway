@@ -223,7 +223,7 @@ type EstadoActualizacion = 'sin_orden' | 'succeeded' | 'failed';
 async function estadoActualizacionCf(cred: CfCredenciales, dominio: string): Promise<EstadoActualizacion> {
   const { status, sobre } = await llamar<Record<string, any>>(cred, 'GET', `${rutaRegistro(cred, dominio)}/update-status`);
   // La API documenta una respuesta 4xx con el error «No workflow found for …» cuando no hay orden.
-  if ((status === 404 || status === 400) && sobre.success === false && sobre.errors?.some((e) => e.code === 10000 && e.message?.toLowerCase() === `no workflow found for ${dominio.toLowerCase()}`)) return 'sin_orden';
+  if (status >= 400 && status < 500 && ![401, 403, 429].includes(status) && sobre.success === false && sobre.errors?.some((e) => e.code === 10000 && e.message?.toLowerCase() === `no workflow found for ${dominio.toLowerCase()}`)) return 'sin_orden';
   if (status === 429) throw new CfRegistrarError('Cloudflare ha limitado temporalmente las consultas.', 'red', status);
   if (status !== 200 || sobre.success !== true) throw new CfRegistrarError('Cloudflare no ha confirmado el estado de la actualización.', 'red', status);
   return comprobarActualizacion(sobre.result, dominio, status);

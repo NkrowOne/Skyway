@@ -976,6 +976,60 @@ describe('renovación del dominio solo tras cobrar', () => {
     expect(cfRegistro.modos.get('nube-pendiente.com')).toBe(true);
   });
 
+  const estadoDe = (dominio: string) => negocioGet<{ estado: string }>('SELECT estado FROM renovaciones_dominio WHERE dominio = ?', dominio)?.estado;
+
+  it('Cloudflare cobrada y fallida: no apaga la renovación que una persona enciende en el registrador', async () => {
+    const ahora = Date.now(), expira = ahora + 40 * DAY;
+    const { factura } = dominioConCuota('encendida.com', 'cloudflare', expira);
+    await renovacionesDominioTick(ahora);
+    updateInvoice(factura.id, { status: 'paid', paid_at: ahora });
+    cfRegistro.rechaza = true;
+    await renovacionesDominioTick(ahora + 1);
+    cfRegistro.rechaza = false;
+    expect(estadoDe('encendida.com')).toBe('fallida');
+    cfRegistro.modos.set('encendida.com', true);
+    cfRegistro.ordenes.length = 0;
+    await renovacionesDominioTick(ahora + DAY);
+    await renovacionesDominioTick(ahora + 2 * DAY);
+    expect(cfRegistro.modos.get('encendida.com')).toBe(true);
+    expect(cfRegistro.ordenes).toEqual([]);
+  });
+
+  it('Dondominio cobrada y en curso: no vuelve a poner en manual lo cambiado en su panel', async () => {
+    const expira = Date.UTC(2027, 1, 10);
+    const { factura } = dominioConCuota('encurso.es', 'dondominio', expira);
+    await renovacionesDominioTick(expira - 40 * DAY);
+    updateInvoice(factura.id, { status: 'paid', paid_at: Date.now() });
+    dd.pendiente.add('encurso.es');
+    await renovacionesDominioTick(expira - 20 * DAY);
+    expect(estadoDe('encurso.es')).toBe('en_curso');
+    dd.modos.set('encurso.es', 'autorenew');
+    dd.ordenes.length = 0;
+    await renovacionesDominioTick(expira - 19 * DAY);
+    await renovacionesDominioTick(expira - 18 * DAY);
+    expect(dd.modos.get('encurso.es')).toBe('autorenew');
+    expect(dd.ordenes.filter((o) => o.params.updateType === 'renewalMode')).toEqual([]);
+    dd.pendiente.delete('encurso.es');
+  });
+
+  it('Dondominio cobrada sin lectura válida: ni apaga su ajuste ni renueva, y avisa a 7 días', async () => {
+    const expira = Date.UTC(2027, 1, 10);
+    const { ws, factura } = dominioConCuota('sinlectura.es', 'dondominio', expira);
+    await renovacionesDominioTick(expira - 40 * DAY);
+    updateInvoice(factura.id, { status: 'paid', paid_at: Date.now() });
+    dd.modos.set('sinlectura.es', 'autorenew');
+    dd.ordenes.length = 0;
+    const deSieteDias = () => listWorkspaceAlerts(ws.id).filter((a) => a.title.includes('a punto de caducar'));
+    await renovacionesDominioTick(expira - 10 * DAY);
+    expect(deSieteDias()).toHaveLength(0);
+    await renovacionesDominioTick(expira - 6 * DAY);
+    await renovacionesDominioTick(expira - 5 * DAY);
+    expect(deSieteDias()).toHaveLength(1);
+    expect(dd.modos.get('sinlectura.es')).toBe('autorenew');
+    expect(dd.ordenes.filter((o) => o.params.updateType === 'renewalMode')).toEqual([]);
+    expect(renovaciones('sinlectura.es')).toHaveLength(0);
+  });
+
   it('una reactivación externa sin cobro se detecta y desactiva sin renovar', async () => {
     const ahora = Date.now(), expira = ahora + 40 * DAY;
     dominioConCuota('externa.com', 'cloudflare', expira);

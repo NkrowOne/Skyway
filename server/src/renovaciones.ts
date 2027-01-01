@@ -1202,14 +1202,17 @@ async function renovarDominio(d: FilaDominio, nowMs: number): Promise<void> {
 
   // 2. No invertir una orden Cloudflare aún pendiente mientras conserva su cobro.
   //     Si dejó de contar como pagada, volver a desactivar sin suponer que la orden anterior terminó.
+  const pagada = d.workspace_id ? facturaDeRenovacion(d.workspace_id, d.dominio, expira) : null;
   const ordenCfEnCurso = d.registrador === 'cloudflare' && ['activando', 'desactivando'].includes(d.renovacion_auto ?? '');
-  const cobradaCf = d.registrador === 'cloudflare' && d.workspace_id
-    && (previo?.estado === 'automatica' || ordenCfEnCurso)
-    ? facturaDeRenovacion(d.workspace_id, d.dominio, expira) : null;
+  const cobradaCf = d.registrador === 'cloudflare' && (previo?.estado === 'automatica' || ordenCfEnCurso) ? pagada : null;
   const activarPendiente = d.registrador === 'cloudflare' && d.renovacion_auto === 'activando' && !!cobradaCf;
+  // Cobrada y ya intentada: los avisos piden renovarlo en el panel del proveedor, y apagar
+  // aquí su ajuste desharía lo que una persona haya hecho allí.
+  const enManosDeAlguien = !!pagada && (previo?.estado === 'fallida' || previo?.estado === 'en_curso' || previo?.estado === 'caducado');
   // Un ajuste externo puede revertir lo que Skyway confirmó meses antes. Leer una vez
   // al día durante los 45 días anteriores, sin dar por buena una lectura incompleta.
-  if (!cobradaCf && d.renovacion_auto === 'desactivada' && nowMs >= expira - AVISO_SIN_SERVICIOS_DIAS * DAY && nowMs < expira
+  // Con la renovación cobrada no se lee: encendida, la renueva el registrador.
+  if (!pagada && d.renovacion_auto === 'desactivada' && nowMs >= expira - AVISO_SIN_SERVICIOS_DIAS * DAY && nowMs < expira
       && nowMs - (modosPreguntados.get(d.id) ?? 0) >= DAY) {
     modosPreguntados.set(d.id, nowMs);
     try {
@@ -1220,7 +1223,7 @@ async function renovarDominio(d: FilaDominio, nowMs: number): Promise<void> {
       d.renovacion_auto = 'pendiente';
     }
   }
-  if ((!cobradaCf || previo?.estado !== 'automatica' || d.renovacion_auto === 'desactivando') && !activarPendiente && d.renovacion_auto !== 'desactivada') {
+  if (!enManosDeAlguien && (!cobradaCf || previo?.estado !== 'automatica' || d.renovacion_auto === 'desactivando') && !activarPendiente && d.renovacion_auto !== 'desactivada') {
     try {
       await desactivarRenovacionAutomatica(d.dominio);
       d.renovacion_auto = 'desactivada';
@@ -1429,6 +1432,14 @@ async function renovarDominio(d: FilaDominio, nowMs: number): Promise<void> {
         'La renovación está cobrada, pero falta una lectura válida del registrador. No se ordenará sin confirmarla.',
         'Comprueba el dominio, el plazo y la renovación manual en el panel del proveedor.',
       ], undefined, clave);
+    }
+    // Sin lectura no se abre periodo y `ultimoAviso` no llega: el de los 7 días sale de aquí.
+    const ultimo = `dominio-ultimo-aviso:${d.dominio}:${expira}`;
+    if (nowMs >= expira - ULTIMO_AVISO_DIAS * DAY && nowMs <= expira + graciaMs(d) && !yaAvisado(ultimo)) {
+      await avisarAdministracion(d, expira, 'Dominio a punto de caducar sin renovar', [
+        'La renovación del dominio está cobrada y sigue sin poder comprobarse en el registrador. Al caducar dejarán de funcionar la web y el correo del cliente.',
+        'Compruébalo hoy en el panel del registrador y renuévalo allí si es necesario.',
+      ], undefined, ultimo);
     }
     return;
   }
