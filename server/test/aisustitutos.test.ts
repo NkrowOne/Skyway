@@ -4,6 +4,7 @@ import type { BrandMail } from '../src/brandmail';
 
 const correos: BrandMail[] = [];
 let correoFalla = false;
+let encoladoFalla = false;
 vi.mock('../src/brandmail', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/brandmail')>()),
   canSendMail: () => true,
@@ -15,7 +16,11 @@ vi.mock('../src/brandmail', async (importOriginal) => ({
 }));
 vi.mock('../src/deploy/deployer', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/deploy/deployer')>()),
-  triggerDeploy: (serviceId: string, trigger: string, opts: { imageTag?: string }) => createDeployment(serviceId, trigger, opts.imageTag),
+  triggerDeploy: (serviceId: string, trigger: string, opts: { imageTag?: string }) => {
+    const d = createDeployment(serviceId, trigger, opts.imageTag);
+    if (encoladoFalla) throw new Error('No se pudo completar la reserva');
+    return d;
+  },
 }));
 vi.mock('../src/notify', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/notify')>()), dispatchToChannelsDetailed: vi.fn(async () => []) }));
 
@@ -83,6 +88,7 @@ afterAll(async () => {
 beforeEach(async () => {
   correos.length = 0;
   correoFalla = false;
+  encoladoFalla = false;
   llamadas = [];
   responder = (_u, b) => (b ? chat(b.model) : json({}));
   vi.stubGlobal('fetch', async (url: string | URL, init?: RequestInit) => {
@@ -397,6 +403,71 @@ describe('los servicios que nombran el modelo', () => {
     expect(getEnv(parado.id).OPENAI_MODEL).toBe('gpt-6-luna');
     expect(latestDeployment(parado.id)!.trigger).toBe('manual');
     expect(abiertas()).toHaveLength(1);
+  });
+
+  it.each(['variable', 'parada', 'despliegue', 'desactivado'] as const)('no pisa el cambio %s durante la consulta de imagen', async (cambio) => {
+    const s = servicio(proyecto().id, 'Concurrencia', { OPENAI_MODEL: 'gpt-4.1' });
+    const base = latestDeployment(s.id)!.id;
+    let manual: string | null = null;
+    await pasada(hoy, [retirado()]);
+    await serviciosSustitutosTick(madrugada, async () => {
+      if (cambio === 'variable') {
+        setEnv(s.id, { OPENAI_MODEL: 'gpt-6.2-sol' });
+        negocioRun('UPDATE services SET config_rev = config_rev + 1 WHERE id = ?', s.id);
+      } else if (cambio === 'parada') {
+        negocioRun('UPDATE services SET stopped_at = 1 WHERE id = ?', s.id);
+      } else if (cambio === 'despliegue') {
+        manual = createDeployment(s.id, 'manual').id;
+      } else setSustitucionAutomatica(false);
+      return true;
+    });
+    expect(getEnv(s.id).OPENAI_MODEL).toBe(cambio === 'variable' ? 'gpt-6.2-sol' : 'gpt-4.1');
+    expect(latestDeployment(s.id)!.id).toBe(manual ?? base);
+    expect(sustituciones()['gpt-4.1'].servicios).toHaveLength(0);
+  });
+
+  it('al fallar una variable heredada, vuelve a heredar en vez de dejar una variable local', async () => {
+    const p = proyecto();
+    setProjectVars(p.id, { OPENAI_MODEL: 'gpt-4.1' });
+    const s = servicio(p.id, 'Heredada');
+    await pasada(hoy, [retirado()]);
+    await serviciosSustitutosTick(madrugada, existe);
+    expect(getEnv(s.id).OPENAI_MODEL).toBe('gpt-6-luna');
+    const dep = latestDeployment(s.id)!;
+    updateDeployment(dep.id, { status: 'failed' });
+    await serviciosSustitutosTick(madrugada, existe);
+    expect(Object.hasOwn(getEnv(s.id), 'OPENAI_MODEL')).toBe(false);
+    expect(getProjectVars(p.id).OPENAI_MODEL).toBe('gpt-4.1');
+    expect(servicesWithPendingChanges([getService(s.id)!]).size).toBe(0);
+  });
+
+  it('si falla la reserva, no deja la variable cambiada ni un despliegue huérfano', async () => {
+    const s = servicio(proyecto().id, 'Reserva', { OPENAI_MODEL: 'gpt-4.1' });
+    const base = latestDeployment(s.id)!.id;
+    const rev = getService(s.id)!.config_rev;
+    await pasada(hoy, [retirado()]);
+    encoladoFalla = true;
+    await expect(serviciosSustitutosTick(madrugada, existe)).rejects.toThrow('No se pudo completar la reserva');
+    expect(getEnv(s.id).OPENAI_MODEL).toBe('gpt-4.1');
+    expect(getService(s.id)!.config_rev).toBe(rev);
+    expect(latestDeployment(s.id)!.id).toBe(base);
+    expect(sustituciones()['gpt-4.1'].servicios).toHaveLength(0);
+    encoladoFalla = false;
+    await serviciosSustitutosTick(madrugada, existe);
+    expect(getEnv(s.id).OPENAI_MODEL).toBe('gpt-6-luna');
+    expect(latestDeployment(s.id)!.trigger).toBe('modelo-ia');
+  });
+
+  it('restaura el valor propio literal si el sustituto cambia otra vez durante el despliegue', async () => {
+    const s = servicio(proyecto().id, 'Cambio de alias', { OPENAI_MODEL: ' gpt-4.1 ' });
+    await pasada(hoy, [retirado()]);
+    await serviciosSustitutosTick(madrugada, existe);
+    const dep = latestDeployment(s.id)!;
+    guardarSustitucion({ ...sustituciones()['gpt-4.1'], sustituto: 'gpt-6.2-sol' });
+    updateDeployment(dep.id, { status: 'failed' });
+    await serviciosSustitutosTick(madrugada, existe);
+    expect(getEnv(s.id).OPENAI_MODEL).toBe(' gpt-4.1 ');
+    expect(sustituciones()['gpt-4.1'].servicios[0].estado).toBe('fallido');
   });
 
   it('despliega siempre la imagen en marcha, también en una web subida; un servicio de imagen no se toca', async () => {
