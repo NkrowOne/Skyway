@@ -8,6 +8,7 @@
 import type { BrandMail } from '../../src/brandmail';
 import { correoPrimerosPasos } from '../../src/correobienvenida';
 import { respuestaDeMarca } from '../../src/respuestamarca';
+import { pasosParaAceptar } from '../../src/trasladoentrada';
 
 type Antes = {
   heading: string;
@@ -46,6 +47,31 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
     },
   },
   {
+    id: 'traslado-comprobando',
+    titulo: 'Traslado de un .es solicitado (cliente)',
+    msg: {
+      kind: 'domain_transfer_waiting',
+      subject: 'Estamos comprobando el código de clinica-ejemplo.es',
+      label: 'Dominio',
+      preheader: 'Puede tardar varias horas. No es necesaria ninguna acción por tu parte.',
+      heading: 'Hemos solicitado el traslado',
+      paragraphs: [
+        'Hola, Laura Martín:',
+        'Estamos comprobando el código de clinica-ejemplo.es. **Puede tardar varias horas y no es necesaria ninguna acción por tu parte.** Tu web y tu correo siguen funcionando igual.',
+        'Cuando se acepte el código, Dominios.es te enviará un correo para que confirmes el traslado. También te escribiremos con los pasos.',
+        'Por el traslado no se paga nada. La cuota anual empieza en la fecha de caducidad y su factura se emite 30 días antes. Si el traslado no se completa, no se cobra.',
+        'El dominio se renueva cada año. Puedes darte de baja antes de cada renovación, sin coste, desde «Servicios → Gestionar contrato y servicios», en tu Área de clientes.',
+        'Al solicitarlo has aceptado las condiciones de dominios, versión 1.2: https://nubimio.com/condiciones-dominios',
+      ],
+      details: [
+        { label: 'Dominio', value: 'clinica-ejemplo.es' },
+        { label: 'Cuota anual', value: '12,00 € + IVA' },
+        { label: 'Desde', value: '25 de diciembre de 2027' },
+      ],
+      action: { label: 'Ver el estado del traslado', url: 'https://nubimio.com/clientes/dominios/traer?dominio=clinica-ejemplo.es&paso=aceptar' },
+    },
+  },
+  {
     id: 'traslado-aceptar',
     titulo: 'Aceptar el traslado de un .es (cliente)',
     msg: {
@@ -59,20 +85,11 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
         'Dominios.es ha aceptado el código de clinica-ejemplo.es. **Solo falta que aceptes el traslado.**',
         'Si no lo aceptas en plazo, el traslado se cancela y el dominio permanece en IONOS.',
         'En el correo de Dominios.es aparece «SCIP»: es el registrador con el que Nubimio gestiona los dominios .es.',
-        'Por el traslado no se paga nada. La cuota anual empieza en la fecha de caducidad y su factura se emite 30 días antes. Si el traslado no se completa, no se cobra.',
-        'El dominio se renueva cada año. Puedes darte de baja antes de cada renovación, sin coste, desde «Servicios → Gestionar contrato y servicios», en tu Área de clientes.',
-        'Al solicitarlo has aceptado las condiciones de dominios, versión 1.2: https://nubimio.com/condiciones-dominios',
       ],
-      pasos: [
-        'Abre el correo de **plandedominios@red.es**. Llega a la dirección de contacto que tienes en IONOS.',
-        'Pulsa «Acepte».',
-        'En la página que se abre, deja marcado «Sí» y pulsa «Acepto».',
-      ],
+      pasos: pasosParaAceptar('IONOS'),
       details: [
         { label: 'Fecha límite', value: '5 de enero de 2027' },
         { label: 'Dominio', value: 'clinica-ejemplo.es' },
-        { label: 'Cuota anual', value: '12,00 € + IVA' },
-        { label: 'Desde', value: '25 de diciembre de 2027' },
       ],
       action: { label: 'Ver el estado del traslado', url: 'https://nubimio.com/clientes/dominios/traer?dominio=clinica-ejemplo.es&paso=aceptar' },
     },

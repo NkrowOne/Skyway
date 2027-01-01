@@ -81,7 +81,7 @@ import { cycleAnchor, lastCutoff } from '../ciclo';
 import { conservarMarcas } from '../lineaseditadas';
 import { anotarPrecioFacturado, precioDeHoy, precioDeRenovacion } from '../cuotavigente';
 import { Permiso, QuienPermite, apuntarPermiso, enlaceSinGuardar, guardadaAlPagar, nombreTarjeta, pagadaPorDomiciliacion, tarjetaActiva, sesionCompletada, tarjetaDeSesionPedida, textoDelPermiso } from '../tarjetaguardada';
-import { ETIQUETA_PREMIO, descuentoAplicable, esRenovacionConPremio, premioPendiente, premiosValidos } from '../recomendaciones';
+import { huecoParaSaldo, lineasDeSaldo, premiosValidos, saldos } from '../recomendaciones';
 import {
   StripeCheckoutSession,
   StripeError,
@@ -120,7 +120,7 @@ const VAT_REGIMES: [VatRegime, ...VatRegime[]] = [
   'no_sujeto',
 ];
 
-const ERROR_PREMIO = 'El descuento por recomendación no existe, no es de esta cuenta o ya está en otra factura o en un presupuesto.';
+const ERROR_PREMIO = 'El descuento por invitación no existe, no es de esta cuenta o supera el saldo que le queda.';
 
 const lineSchema = z.object({
   label: z.string().trim().min(1).max(120),
@@ -137,8 +137,9 @@ const lineSchema = z.object({
   chargeId: z.string().trim().max(60).optional(),
   // Anualidad que cobra la línea: es la constancia de que ya está facturada.
   annualFee: z.object({ subscriptionId: z.string().trim().max(60), dueAt: z.number().int(), domain: z.boolean().optional() }).optional(),
-  // Premio de una recomendación que descuenta la línea: es la constancia de que ya está utilizado.
+  // Premio de una invitación que descuenta la línea: es la constancia de cuánto se ha gastado.
   recomendacionId: z.string().trim().max(60).optional(),
+  invitacionId: z.string().trim().max(60).optional(),
 });
 
 /** Acota a entero seguro: por encima de 2^53 se perdería precisión al almacenar. */
@@ -345,6 +346,7 @@ export function computeTotals(
     ...(l.annualPlan ? { annualPlan: true } : {}),
     ...(l.noAceptada ? { noAceptada: true } : {}),
     ...(l.recomendacionId ? { recomendacionId: l.recomendacionId } : {}),
+    ...(l.invitacionId ? { invitacionId: l.invitacionId } : {}),
   }));
   /** Tipo que se REPERCUTE: cero en los regímenes exentos, el de la línea si no. */
   const tipoEfectivo = (l: InvoiceLine): number => (zeroVat ? 0 : l.taxRate ?? 0);
@@ -1129,29 +1131,51 @@ function currentCycle(ws: WorkspaceRow, now = new Date()): { start: number; end:
 }
 
 /**
+ * Días civiles servidos, en el mismo calendario local que usan los cortes del
+ * ciclo. Un día entero vale uno, aunque el cambio de hora lo haga de 23 o 25 h.
+ * La parte de un día es la fracción de su duración real, también en la hora
+ * repetida de otoño. El factor conserva su tolerancia y redondeo previos.
+ * No modifica la zona ni las fechas de los cortes o del ancla guardada.
+ */
+function diasCiviles(desde: number, hasta: number): number {
+  if (hasta <= desde) return 0;
+  const situar = (ms: number) => {
+    const d = new Date(ms);
+    const y = d.getFullYear(), m = d.getMonth(), dia = d.getDate();
+    const inicio = new Date(y, m, dia).getTime();
+    const siguiente = new Date(y, m, dia + 1).getTime();
+    return { dia: Date.UTC(y, m, dia) / 86_400_000, fraccion: (ms - inicio) / (siguiente - inicio) };
+  };
+  const a = situar(desde), b = situar(hasta);
+  return b.dia - a.dia + (b.fraccion - a.fraccion);
+}
+
+/**
  * Duración del periodo mensual COMPLETO que cierra en `end`, anclado al día de
  * facturación. Es el denominador del prorrateo: una cuota mensual cubre un mes
  * entero, así que hay que escalarla contra el mes, nunca contra un ciclo ya
  * recortado (si no, un alta a mitad de mes pagaría la cuota completa por medio mes).
  */
-function nominalPeriodMs(end: number, billingDay: number): number {
+function nominalPeriodDays(end: number, billingDay: number): number {
   const e = new Date(end);
   const inicio = new Date(e.getFullYear(), e.getMonth() - 1, billingDay).getTime();
-  return Math.max(1, end - inicio);
+  return Math.max(1 / 86_400_000, diasCiviles(inicio, end));
 }
 
 /**
  * Fracción de MES realmente servida dentro del ciclo, para prorratear por días.
  * Devuelve 1 (sin prorrateo) cuando se cubre el mes entero, y 0 si no se sirvió nada.
  */
-function prorationFactor(from: number, to: number, cycle: { start: number; end: number }, nominalMs: number, pausas: { desde: number; hasta: number }[] = []): number {
+function prorationFactor(from: number, to: number, cycle: { start: number; end: number }, nominalDays: number, pausas: { desde: number; hasta: number }[] = []): number {
   const desde = Math.max(from, cycle.start);
   const hasta = Math.min(to, cycle.end);
-  const enPausa = pausas.reduce((ms, p) => ms + Math.max(0, Math.min(p.hasta, hasta) - Math.max(p.desde, desde)), 0);
-  if (hasta - desde <= enPausa) return 0;
-  const f = (hasta - desde - enPausa) / nominalMs;
+  const dias = diasCiviles(desde, hasta);
+  const enPausa = pausas.reduce((total, p) => total + diasCiviles(Math.max(p.desde, desde), Math.min(p.hasta, hasta)), 0);
+  if (dias <= enPausa) return 0;
+  const f = (dias - enPausa) / nominalDays;
   // Tolerancia SOLO hacia arriba y solo cerca de 1: un mes completo no debe
-  // marcarse como «prorrateado» por unos milisegundos. Ojo con capar a 1 sin más:
+  // marcarse como «prorrateado» dentro de esa tolerancia (0,05 % del mes).
+  // Ojo con capar a 1 sin más:
   // un periodo que abarca varios meses (ancla atrasada) daría factor 2,9 y se
   // cobraría un solo mes. Eso ya no puede ocurrir porque los periodos se facturan
   // de uno en uno (`pendingPeriods`), pero el factor tampoco se recorta aquí.
@@ -1159,9 +1183,9 @@ function prorationFactor(from: number, to: number, cycle: { start: number; end: 
 }
 
 /** Sufijo de la línea prorrateada, con los días servidos, para que el cliente lo entienda. */
-function prorationLabel(factor: number, nominalMs: number): string {
-  const total = Math.max(1, Math.round(nominalMs / 86_400_000));
-  const dias = Math.max(1, Math.round((nominalMs * factor) / 86_400_000));
+function prorationLabel(factor: number, nominalDays: number): string {
+  const total = Math.max(1, Math.round(nominalDays));
+  const dias = Math.max(1, Math.round(nominalDays * factor));
   return ` · prorrateado ${dias}/${total} días`;
 }
 
@@ -1633,7 +1657,7 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
   const discountPct = ws.discount_pct ?? plan?.discount_pct ?? 0;
   const rawLines: LineDraft[] = [];
   // Denominador del prorrateo: el mes completo que cierra este ciclo.
-  const nominalMs = nominalPeriodMs(cycle.end, ws.billing_day);
+  const nominalDays = nominalPeriodDays(cycle.end, ws.billing_day);
   // El plan se factura por TRAMOS: cada intervalo del ciclo con su plan y su
   // precio. Cambiar de plan a mitad de mes cobra los días de cada uno, no el mes
   // entero al que quede vigente.
@@ -1674,7 +1698,7 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
       anualidadesCobradas.add(seg.planId);
       factor = 1;
     } else {
-      factor = prorationFactor(seg.from, seg.to, cycle, nominalMs);
+      factor = prorationFactor(seg.from, seg.to, cycle, nominalDays);
     }
     if (factor <= 0) continue;
     const importe = Math.round(seg.priceCents * factor);
@@ -1683,7 +1707,7 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
     if (importe === 0 && seg.priceCents > 0) continue;
     if (!planesFacturados.includes(seg.name)) planesFacturados.push(seg.name);
     rawLines.push({
-      label: `Plan ${seg.name} (${anual ? 'anual' : 'mensual'})${factor < 1 ? prorationLabel(factor, nominalMs) : ''}`.slice(0, 120),
+      label: `Plan ${seg.name} (${anual ? 'anual' : 'mensual'})${factor < 1 ? prorationLabel(factor, nominalDays) : ''}`.slice(0, 120),
       kind: 'plan',
       qty: 1,
       unitCents: importe,
@@ -1698,10 +1722,7 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
   // mismo consumo dos veces. Tarifa la suscripción más antigua, que es también la
   // que usa el guardarraíl de presupuesto del gateway (`meterUnitPrice`).
   const meteredDone = new Set<string>();
-  // Descuento por recomendación sin utilizar: se gasta en la primera renovación
-  // que lleve este borrador. Entre leerlo y guardar la factura no hay ninguna
-  // espera, y un borrador ya cuenta como utilizado: dos no pueden gastar el mismo.
-  let premio = premioPendiente(ws.id);
+  const preciosAnuales: { subId: string; unitCents: number }[] = [];
   // Incluye las bajas y pausas ocurridas DENTRO del ciclo: el servicio se prestó
   // hasta ese momento y se cobra prorrateado.
   for (const sub of listBillableSubscriptions(ws.id, cycle.start)) {
@@ -1740,7 +1761,7 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
       // servidos entre el alta (o el inicio del ciclo) y la baja (o su cierre).
       const anual = sub.interval === 'yearly';
       const vence = anual ? anualidadDelCiclo(sub, product.name, cycle) : null;
-      const factor = anual ? (vence !== null ? 1 : 0) : prorationFactor(sub.started_at, hasta, cycle, nominalMs, pausas);
+      const factor = anual ? (vence !== null ? 1 : 0) : prorationFactor(sub.started_at, hasta, cycle, nominalDays, pausas);
       if (factor <= 0) continue;
       // Una subida que no se avisó a tiempo no se cobra este año (`cuotavigente.ts`).
       const mes = roundCents(sub.qty * unitPrice);
@@ -1749,11 +1770,11 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
       const precio = retenido ? renovacion.unitCents : unitPrice;
       const conDescuento = !negotiated && !retenido;
       if (renovacion) {
-        anotarPrecioFacturado(sub.id, renovacion.unitCents);
+        preciosAnuales.push({ subId: sub.id, unitCents: renovacion.unitCents });
         if (retenido) avisarSubidaRetenida(ws.id, product.name);
       }
       rawLines.push({
-        label: `${product.name} (${anual ? 'anual' : 'mensual'})${factor < 1 ? prorationLabel(factor, nominalMs) : ''}`.slice(0, 120),
+        label: `${product.name} (${anual ? 'anual' : 'mensual'})${factor < 1 ? prorationLabel(factor, nominalDays) : ''}`.slice(0, 120),
         kind: 'subscription',
         qty: sub.qty,
         unitCents: Math.round(precio * factor),
@@ -1763,14 +1784,6 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
         ...(anual ? {} : { monthlyFee: { key: `sub:${sub.id}`, cents: mes - (negotiated ? 0 : cuota(mes, Math.min(100, discountPct))) } }),
         discountable: conDescuento,
       });
-      // Sobre lo que queda tras el descuento de la cuenta, que se resta más abajo.
-      const importe = roundCents(sub.qty * precio);
-      const neto = !conDescuento ? importe : importe - cuota(importe, Math.min(100, discountPct));
-      const descuento = vence !== null && esRenovacionConPremio(sub, vence) ? descuentoAplicable(premio, neto) : 0;
-      if (premio && descuento > 0) {
-        rawLines.push({ label: ETIQUETA_PREMIO, kind: 'discount', qty: 1, unitCents: -descuento, taxRate: rate, irpfRate: irpf, recomendacionId: premio.id });
-        premio = null;
-      }
     }
   }
   // IA cobrada por modelo (`cost_plus`): una línea por modelo y moneda con la
@@ -1795,7 +1808,7 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
   }
   const charges = listPendingCharges(ws.id, 'pending');
   for (const c of charges) {
-    rawLines.push({ label: c.label, kind: c.kind === 'product' ? 'product' : 'custom', qty: c.qty, unitCents: c.unit_cents, taxRate: c.tax_rate, irpfRate: c.irpf_rate || 0, chargeId: c.id, discountable: true, ...(c.aceptado || c.unit_cents <= 0 ? {} : { noAceptada: true }) });
+    rawLines.push({ label: c.label, kind: c.kind === 'product' ? 'product' : 'custom', qty: c.qty, unitCents: c.unit_cents, taxRate: c.tax_rate, irpfRate: c.irpf_rate || 0, chargeId: c.id, discountable: c.precio_final !== 1, ...(c.aceptado || c.unit_cents <= 0 ? {} : { noAceptada: true }) });
   }
   if (otherCurrencies.size > 0) {
     throw new BillingError(
@@ -1809,12 +1822,24 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
   // aplica a toda la factura (consumo y cargos incluidos), no solo a la cuota.
   applyAccountDiscount(rawLines, discountPct, profile.defaultIrpfRate);
 
+  // Saldo de invitaciones: sobre las cuotas y las renovaciones, nunca el dominio ni el consumo. Entre
+  // leerlo y guardar la factura no hay ninguna espera, y un borrador ya lo gasta: dos no usan lo mismo.
+  const cuotas = rawLines
+    .filter((l) => (l.kind === 'subscription' || l.kind === 'plan') && !l.annualFee?.domain && l.unitCents > 0)
+    .map((l) => {
+      const bruto = roundCents(l.qty * l.unitCents);
+      const neto = l.discountable && discountPct > 0 ? bruto - cuota(bruto, Math.min(100, discountPct)) : bruto;
+      return { cents: neto, taxRate: l.taxRate ?? 0, irpfRate: l.irpfRate ?? profile.defaultIrpfRate };
+    });
+  const total = rawLines.reduce((s, l) => s + roundCents(l.qty * l.unitCents), 0);
+  rawLines.push(...lineasDeSaldo(saldos(ws.id), huecoParaSaldo(cuotas, total)));
+
   // Nada que facturar este ciclo (sin plan, sin suscripciones con consumo, sin
   // cargos): no se crea un borrador vacío que se acumularía mes a mes.
   if (rawLines.length === 0) return null;
 
   const totals = computeTotals(rawLines, { defaultTaxRate: profile.vatRate, irpfRate: profile.defaultIrpfRate, regime: 'general' });
-  // Factura y marcado de cargos, atómicos: no pueden divergir ante un fallo.
+  // Factura, precios anuales y marcado de cargos, atómicos: no pueden divergir ante un fallo.
   return transaction(() => {
     const inv = createInvoice({
       workspace_id: ws.id,
@@ -1838,6 +1863,7 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
       plan_name: planesFacturados.length > 0 ? planesFacturados.join(' → ').slice(0, 120) : plan?.name ?? null,
       origin: 'cycle',
     });
+    for (const p of preciosAnuales) anotarPrecioFacturado(p.subId, p.unitCents);
     if (charges.length > 0) markChargesInvoiced(charges.map((c) => c.id), inv.id);
     // El ancla solo avanza con periodos CERRADOS. Una previsión del periodo en
     // curso no debe consumir el ciclo: si lo hiciera, el consumo desde la
@@ -2641,7 +2667,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
     if (noFacturar) {
       const detalle = `${nombreFactura(inv)} · ${diaMadrid(inv.period_start)} a ${diaMadrid(inv.period_end)} · base ${enMoneda(base, inv.currency)} · ${MOTIVOS_SIN_FACTURAR[motivo!]}`;
       audit(req, 'billing_period_skipped', { type: 'workspace', id: inv.workspace_id, detail: detalle });
-      avisarSinSesion(req, nombreFactura(inv), `periodo: se facturaba → no se factura (${MOTIVOS_SIN_FACTURAR[motivo!]})`);
+      avisarSinSesion(req, nombreFactura(inv), `periodo ${diaMadrid(inv.period_start)} a ${diaMadrid(inv.period_end)}: se facturaba → no se factura (${MOTIVOS_SIN_FACTURAR[motivo!]})`);
     }
     const partes = rebajaDeFactura(inv, null);
     if (noFacturar) partes.push(`periodo sin facturar (${MOTIVOS_SIN_FACTURAR[motivo!]})`);
@@ -2746,6 +2772,8 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
       unitCents: -importeDeLinea(l),
       taxRate: l.taxRate,
       irpfRate: l.irpfRate,
+      // Anular un descuento devuelve ese saldo a la cuenta.
+      ...(l.recomendacionId ? { recomendacionId: l.recomendacionId } : {}),
     }));
     const regime = original.vat_regime as VatRegime;
     const calculados = computeTotals([...reversal, ...body.lines], { defaultTaxRate: original.tax_rate, irpfRate: original.irpf_rate, regime });

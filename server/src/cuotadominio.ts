@@ -14,7 +14,7 @@
  */
 import { getBillingProfile } from './company';
 import { aniversario, mismaAnualidad, primeraRenovacion } from './cuotaanual';
-import { createInvoice, getPlan, getWorkspace, negocioAll, negocioGet } from './db';
+import { createInvoice, getPlan, getWorkspace, negocioAll, negocioGet, transaction } from './db';
 import { parseProvision } from './provision';
 import { anotarPrecioFacturado, precioDeHoy, precioDeRenovacion } from './cuotavigente';
 import { LineDraft, applyAccountDiscount, avisarSubidaRetenida, computeTotals, legalMention } from './routes/billing';
@@ -190,14 +190,23 @@ function yaTuvoFactura(facturas: LineaConCuota[][], subId: string, dueAt: number
 }
 
 /**
+ * El año que el registrador renovó al trasladar el dominio, porque le quedaban 30 días o menos: su
+ * vencimiento es la caducidad que tenía, y no paga la siguiente (`anualidadDeCaducidad`). Legal
+ * (26-12-2026): es la cuota de ese año, ya aceptada, y su factura sale al terminar el traslado.
+ */
+const anioDelTraslado = (c: Pick<CuotaDominio, 'id' | 'started_at'>): number | null =>
+  negocioGet('SELECT 1 FROM traslados_entrada WHERE anio_sub_id = ?', c.id) ? aniversario(c.started_at, -1) : null;
+
+/**
  * Borrador con las cuotas de dominio de la cuenta que se renuevan en los
- * próximos 30 días y aún no tienen factura; null si no hay ninguna. Una factura
+ * próximos 30 días, o que se renovaron al trasladarlo, y aún no tienen factura; null si no hay ninguna. Una factura
  * por moneda: lo que quede en otra sale en el ciclo siguiente.
  */
 export function borradorRenovacionDominio(ws: WorkspaceRow, cuotas: CuotaDominio[], nowMs: number): InvoiceRow | null {
   const dominios = dominiosPorCuota(ws.id);
   const facturas = negocioAll<{ lines: string }>('SELECT lines FROM workspace_invoices WHERE workspace_id = ?', ws.id).map(lineasDe);
   const lineas: LineDraft[] = [];
+  const preciosAnuales: { subId: string; unitCents: number }[] = [];
   let moneda = '';
   const descuento = ws.discount_pct ?? (ws.plan_id ? getPlan(ws.plan_id)?.discount_pct : 0) ?? 0;
   for (const c of cuotas) {
@@ -206,6 +215,22 @@ export function borradorRenovacionDominio(ws: WorkspaceRow, cuotas: CuotaDominio
     const vigente = c.status === 'active' || (c.status === 'paused' && c.paused_by === 'dunning');
     if (!vigente || estaIncluida(c)) continue;
     const d = dominios.get(c.id);
+    const incluido = anioDelTraslado(c);
+    if (incluido !== null && !yaTuvoFactura(facturas, c.id, incluido)) {
+      moneda ||= c.currency.toUpperCase();
+      if (c.currency.toUpperCase() !== moneda) continue;
+      lineas.push({
+        label: `${c.producto}${d ? `: ${d.dominio}` : ''} (año incluido en el traslado)`.slice(0, 120),
+        kind: 'subscription',
+        qty: c.qty,
+        unitCents: c.unit_cents ?? c.price_cents,
+        taxRate: c.tax_exempt ? 0 : c.tax_rate,
+        irpfRate: c.irpf_rate || 0,
+        annualFee: { subscriptionId: c.id, dueAt: incluido, domain: true },
+        discountable: c.unit_cents === null,
+      });
+      continue;
+    }
     const caduca = d?.expira_at && d.expira_at > nowMs ? d.expira_at : null;
     const vence = caduca ? anualidadDeCaducidad(c, d!.dominio, caduca) : proximaRenovacionDominio(c, nowMs);
     if (vence === null || terminaAntesDeCaducar(ws.id, caduca ?? vence)) continue;
@@ -216,7 +241,7 @@ export function borradorRenovacionDominio(ws: WorkspaceRow, cuotas: CuotaDominio
     if (c.currency.toUpperCase() !== moneda) continue;
     // Una subida que no se avisó 30 días antes de esta factura no se cobra este año.
     const r = precioDeRenovacion(c, precioDeHoy(c, c.price_cents, descuento), vence, limite - FACTURA_DOMINIO_DIAS * DAY);
-    anotarPrecioFacturado(c.id, r.unitCents);
+    preciosAnuales.push({ subId: c.id, unitCents: r.unitCents });
     if (r.retenido) avisarSubidaRetenida(ws.id, c.producto);
     lineas.push({
       label: `${c.producto}${d ? `: ${d.dominio}` : ''} (anual)`.slice(0, 120),
@@ -235,25 +260,30 @@ export function borradorRenovacionDominio(ws: WorkspaceRow, cuotas: CuotaDominio
   const t = computeTotals(lineas, { defaultTaxRate: profile.vatRate, irpfRate: profile.defaultIrpfRate, regime: 'general' });
   // Sin periodo propio y nunca en el ancla de la cuenta: el ciclo mensual lo daría por facturado.
   const inicio = nowMs === ws.last_billed_period_end ? nowMs + 1 : nowMs;
-  return createInvoice({
-    workspace_id: ws.id,
-    period_start: inicio,
-    period_end: inicio,
-    // Se cobra por adelantado: cuenta el día en que se emite, no el del borrador.
-    operation_date: null,
-    status: 'draft',
-    currency: moneda,
-    subtotal_cents: t.subtotal,
-    tax_cents: t.tax,
-    tax_rate: profile.vatRate,
-    tax_breakdown: JSON.stringify(t.taxBreakdown),
-    vat_regime: 'general',
-    legal_mentions: legalMention('general'),
-    irpf_rate: t.irpfRate,
-    irpf_cents: t.irpf,
-    total_cents: t.total,
-    lines: JSON.stringify(t.lines),
-    plan_name: null,
+  // La cuota vigente solo cambia si se guarda su factura; ambas escrituras son atómicas.
+  return transaction(() => {
+    const inv = createInvoice({
+      workspace_id: ws.id,
+      period_start: inicio,
+      period_end: inicio,
+      // Se cobra por adelantado: cuenta el día en que se emite, no el del borrador.
+      operation_date: null,
+      status: 'draft',
+      currency: moneda,
+      subtotal_cents: t.subtotal,
+      tax_cents: t.tax,
+      tax_rate: profile.vatRate,
+      tax_breakdown: JSON.stringify(t.taxBreakdown),
+      vat_regime: 'general',
+      legal_mentions: legalMention('general'),
+      irpf_rate: t.irpfRate,
+      irpf_cents: t.irpf,
+      total_cents: t.total,
+      lines: JSON.stringify(t.lines),
+      plan_name: null,
+    });
+    for (const p of preciosAnuales) anotarPrecioFacturado(p.subId, p.unitCents);
+    return inv;
   });
 }
 

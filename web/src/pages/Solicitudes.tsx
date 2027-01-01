@@ -127,7 +127,7 @@ export default function SolicitudesPage() {
   const detalleVisible = !!seleccion;
 
   return (
-    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-8 sm:py-8">
       <PageHeader title="Solicitudes" className="mb-6" />
 
       <div className={cx('grid grid-cols-[minmax(0,1fr)] gap-5', seleccion && ancho && 'lg:grid-cols-[minmax(0,25rem)_minmax(0,1fr)]')}>
@@ -358,7 +358,7 @@ function Detalle({ id, fila, onVolver, mostrarVolver }: { id: string; fila: Requ
           <div className="min-w-0">
             <dt className="text-xs text-subtle">Correo electrónico</dt>
             <dd className="mt-0.5 break-all text-sm">
-              {r.email}
+              {r.email || '—'}
             </dd>
           </div>
           <div className="min-w-0">
@@ -484,7 +484,7 @@ function CambiosDeTienda({ t, onCorregir, guardando }: { t: CambiosTienda; onCor
   const valido = /^\d+$/.test(valor) && n <= 500;
   return (
     <div>
-      <p className="eyebrow mb-1.5 text-subtle">Gestión de tienda</p>
+      <p className="eyebrow mb-1.5 text-subtle">Cambios de la tienda</p>
       <dl className="divide-y divide-line rounded-lg border border-line text-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 px-3 py-2">
           <dt>Cambios de esta solicitud</dt>

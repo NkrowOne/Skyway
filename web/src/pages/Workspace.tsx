@@ -22,6 +22,7 @@ import {
   Play,
   Plus,
   Receipt,
+  Eye,
   Rocket,
   Send,
   TrendingDown,
@@ -1591,7 +1592,7 @@ function InvoiceEditor({ invoice, workspaceId, onClose, onSaved }: { invoice: In
     // incluidas donde no las había.
     invoice.lines.map((l) => ({
       uid: lineUid(), label: l.label, kind: l.kind ?? 'custom', qty: l.qty, unit: l.unitCents / 100,
-      taxRate: l.taxRate ?? invoice.tax_rate, irpfRate: l.irpfRate ?? 0, chargeId: l.chargeId, annualFee: l.annualFee, recomendacionId: l.recomendacionId,
+      taxRate: l.taxRate ?? invoice.tax_rate, irpfRate: l.irpfRate ?? 0, chargeId: l.chargeId, annualFee: l.annualFee, recomendacionId: l.recomendacionId, invitacionId: l.invitacionId,
     })),
   );
   const base = lines.reduce((s, l) => s + Math.round(l.qty * l.unit * 100), 0);
@@ -1604,9 +1605,9 @@ function InvoiceEditor({ invoice, workspaceId, onClose, onSaved }: { invoice: In
           .filter((l) => l.label.trim())
           // `chargeId` viaja de vuelta: es lo que dice al servidor qué cargos
           // puntuales siguen en la factura y cuáles vuelven a estar pendientes.
-          // `annualFee` y `recomendacionId`, igual: sin ellos la anualidad se
+          // `annualFee`, `recomendacionId` e `invitacionId`, igual: sin ellos la anualidad se
           // cobraría otra vez y el descuento volvería a estar pendiente.
-          .map((l) => ({ label: l.label.trim(), kind: l.kind, qty: l.qty, unitCents: Math.round(l.unit * 100), taxRate: l.taxRate, irpfRate: l.irpfRate, chargeId: l.chargeId, annualFee: l.annualFee, recomendacionId: l.recomendacionId })),
+          .map((l) => ({ label: l.label.trim(), kind: l.kind, qty: l.qty, unitCents: Math.round(l.unit * 100), taxRate: l.taxRate, irpfRate: l.irpfRate, chargeId: l.chargeId, annualFee: l.annualFee, recomendacionId: l.recomendacionId, invitacionId: l.invitacionId })),
       };
       return isNew ? api.post(`/workspaces/${workspaceId}/invoices`, payload) : api.patch(`/invoices/${invoice.id}`, payload);
     },
@@ -1642,7 +1643,7 @@ function InvoiceEditor({ invoice, workspaceId, onClose, onSaved }: { invoice: In
           </div>
         ))}
         </div>
-        <button onClick={() => setLines((ls) => [...ls, { uid: lineUid(), label: '', kind: 'custom', qty: 1, unit: 0, taxRate: invoice.tax_rate, irpfRate: 0, annualFee: undefined, chargeId: undefined, recomendacionId: undefined }])} className="mt-1 self-start text-xs font-semibold text-acc-soft hover:underline">
+        <button onClick={() => setLines((ls) => [...ls, { uid: lineUid(), label: '', kind: 'custom', qty: 1, unit: 0, taxRate: invoice.tax_rate, irpfRate: 0, annualFee: undefined, chargeId: undefined, recomendacionId: undefined, invitacionId: undefined }])} className="mt-1 self-start text-xs font-semibold text-acc-soft hover:underline">
           + Añadir línea
         </button>
         {/* La suma de las líneas es la BASE IMPONIBLE, no el total: rotularla
@@ -2403,7 +2404,7 @@ export default function WorkspacePage() {
   const tab = tabs.some((t) => t.key === pedida) ? pedida : 'resumen';
 
   return (
-    <div className="mx-auto max-w-[56.25rem] px-4 py-7 sm:px-6 sm:py-9">
+    <div className="mx-auto max-w-[56.25rem] px-4 py-7 sm:px-8 sm:py-8">
       {isAdmin && (
         <Link to="/workspaces" className="mb-4 inline-flex items-center gap-1.5 text-xs text-subtle hover:text-txt max-sm:-mt-2 max-sm:mb-2 max-sm:py-2">
           <ArrowLeft size={13} /> Cuentas y clientes
@@ -2424,6 +2425,9 @@ export default function WorkspacePage() {
           <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" onClick={() => navigate(`/launch?workspace=${encodeURIComponent(ws.id)}`)}>
               <Rocket size={13} /> Ampliar servicios
+            </Button>
+            <Button size="sm" variant="secondary" onClick={() => navigate(`/workspaces/${encodeURIComponent(ws.id)}/vista`)}>
+              <Eye size={13} /> Ver como el cliente
             </Button>
             {suspended && (
               <Button size="sm" variant="secondary" onClick={() => setStatus.mutate('active')} loading={setStatus.isPending}>

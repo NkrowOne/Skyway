@@ -68,7 +68,7 @@ function SectionHeader({ icon, title, description }: { icon: React.ReactNode; ti
 
 function SecuritySkeleton() {
   return (
-    <div aria-busy className="mx-auto flex max-w-[55rem] flex-col gap-5 px-4 py-7 sm:px-6 sm:py-10">
+    <div aria-busy className="mx-auto flex max-w-[55rem] flex-col gap-5 px-4 py-7 sm:px-8 sm:py-8">
       <div>
         <Skeleton className="h-7 w-64" />
         <Skeleton className="mt-2.5 h-4 w-96 max-w-full" />
@@ -166,7 +166,7 @@ export default function SecurityPage() {
   }
 
   return (
-    <div className="mx-auto flex max-w-[55rem] flex-col gap-5 px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto flex max-w-[55rem] flex-col gap-5 px-4 py-7 sm:px-8 sm:py-8">
       <div className="mb-2">
         <h1 className="text-2xl font-semibold">Panel de seguridad</h1>
         <p className="mt-1.5 text-sm text-sub">Revisión continua de la configuración de todos los proyectos</p>

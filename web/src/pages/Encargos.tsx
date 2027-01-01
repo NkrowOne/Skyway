@@ -27,7 +27,7 @@ export default function EncargosPage() {
   const [creando, setCreando] = useState(false);
   const ajustes = params.get('ver') === 'ajustes';
   return (
-    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-8 sm:py-8">
       <PageHeader
         title="Webs a medida"
         actions={

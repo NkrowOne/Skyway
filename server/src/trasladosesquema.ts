@@ -22,7 +22,8 @@ export function crearEsquemaTraslados(db: Database.Database): void {
       cuota_cents INTEGER NOT NULL,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
-      -- Y las del código de traslado, que pone db.ts: codigo_estado, codigo_at, registrador_estado, avisado y caduca_ms.
+      -- Y las del código de traslado, que pone db.ts: codigo_estado, codigo_at, registrador_estado, avisado, aviso_intento_at, aceptado_at y caduca_ms.
+      -- Y via: 'cloudflare' en un .com que se traslada automáticamente después de pagarlo. NULL en los demás.
     );
     CREATE INDEX IF NOT EXISTS idx_traslados_entrada_ws ON traslados_entrada(workspace_id);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_traslados_en_curso ON traslados_entrada(dominio) WHERE estado = 'en_curso';
@@ -40,6 +41,35 @@ export function crearEsquemaTraslados(db: Database.Database): void {
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL,
       PRIMARY KEY (workspace_id, dominio)
+    );
+
+    -- El DNS de un .com antes de trasladarlo: Cloudflare solo admite uno cuya zona ya está activa. Hasta que termina.
+    CREATE TABLE IF NOT EXISTS traslados_dns (
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      dominio TEXT NOT NULL,
+      -- La zona es de un alta de la misma cuenta: la cuida el alta, no el traslado.
+      alta_id TEXT,
+      -- Se ha empezado a crear y no se sabe si llegó a existir (corte de red).
+      zona_pedida INTEGER NOT NULL DEFAULT 0,
+      zona_id TEXT,
+      -- JSON: los dos servidores que tiene que poner el cliente, los registros copiados y cuándo.
+      servidores TEXT,
+      -- El dominio ya usa los servidores DNS de Nubimio.
+      activa_at INTEGER,
+      -- activo: publicado en el registro. quitando: retirado, y todavía en la memoria de los demás servidores.
+      dnssec TEXT,
+      -- Desde cuándo no consta en el registro: los demás servidores DNS lo recuerdan hasta un día.
+      dnssec_fuera_at INTEGER,
+      -- Por qué no se puede preparar automáticamente (solo para la administración): lo hace una persona.
+      motivo TEXT,
+      -- El último aviso que se le ha enviado: listo, plazo.
+      avisado TEXT,
+      avisado_at INTEGER,
+      created_at INTEGER NOT NULL,
+      -- La última vez que lo miró el cliente.
+      updated_at INTEGER NOT NULL,
+      UNIQUE (workspace_id, dominio)
     );
   `);
 }

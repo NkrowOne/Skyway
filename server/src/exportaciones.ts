@@ -48,8 +48,13 @@ import { MAX_BYTES_ARCHIVO, leerArchivo, listarSitio } from './sitios';
 import { itemParaPortal, workspaceTimeline, TIMELINE_MAX_LIMIT } from './timeline';
 import { GitConfig, ImageConfig, ProjectRow, ServiceRow, WorkspaceRow } from './types';
 import { esWebDeRepositorio, esWebSubida } from './webestatica';
+import { ParteDeCuenta, mensajesDeParte, partesDeCuenta } from './whatsapptramos';
+import { usuarioDe } from './whatsappidentidad';
+import { leerForma, textosDeForma, type Forma } from './whatsappforma';
 import { ArchivoParaZip, escribirZip } from './zip';
 import { id as newId, safeParse } from './util';
+import { WhatsappError } from './whatsapp';
+import { archivosDeCuenta } from './whatsapparchivos';
 
 const DAY_MS = 86_400_000;
 /** Días que el ZIP está disponible (Legal, 21-12-2026: valen porque se puede volver a pedir). */
@@ -297,6 +302,12 @@ export function mensajeSinCodigos(texto: string): string {
   return /^\s*(?:\d\s*){6}$/.test(texto) || /^\s*pin\b[\s:]*[\d\s]{4,}$/i.test(texto) ? CODIGO_OMITIDO : texto;
 }
 
+/** Los botones, la lista o las tarjetas que acompañaban al mensaje, si los tenía. */
+function partesDeMensaje(guardada: string | null): { forma?: Forma } {
+  const forma = leerForma(guardada);
+  return forma ? { forma: textosDeForma(forma, mensajeSinCodigos) } : {};
+}
+
 /**
  * Una copia nueva de una base, leída a memoria. El fichero temporal se borra
  * siempre, también si es demasiado grande o falla la lectura, y antes de
@@ -433,22 +444,29 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
     'SELECT wa_id, method, verified_at FROM whatsapp_numbers WHERE workspace_id = ? ORDER BY created_at',
     ws.id,
   );
-  const conversaciones = negocioAll<{ id: string; wa_id: string; nombre_perfil: string | null; created_at: number }>(
-    'SELECT id, wa_id, nombre_perfil, created_at FROM whatsapp_conversations WHERE workspace_id = ? ORDER BY created_at',
-    ws.id,
-  ).map((c) => ({
-    numero: c.wa_id,
-    nombrePerfil: c.nombre_perfil,
-    inicio: c.created_at,
-    mensajes: negocioAll<{ direccion: string; autor: string; tipo: string; texto: string; fecha: number }>(
-      'SELECT direccion, autor, tipo, texto, created_at AS fecha FROM whatsapp_messages WHERE conversation_id = ? ORDER BY created_at',
-      c.id,
-    ).map((m) => ({ ...m, texto: mensajeSinCodigos(m.texto) })),
+  const recibidos = archivosDeCuenta(ws.id);
+  const archivos = new Map(recibidos.map((a) => [a.mensajeId, a.nombre]));
+  // También lo que habló desde un número que ha dejado de tener, y nada de lo que se habló con ese número antes o después.
+  const conversaciones = partesDeCuenta(ws.id).map((p) => ({
+    numero: p.waId,
+    nombrePerfil: p.nombrePerfil,
+    inicio: p.inicio,
+    ...(p.hasta ? { hasta: p.hasta } : {}),
+    mensajes: mensajesDeParte(p).map(({ id, forma, ...m }) => ({ ...m, texto: mensajeSinCodigos(m.texto), ...partesDeMensaje(forma), ...(archivos.has(id) ? { archivo: `whatsapp/${archivos.get(id)}` } : {}) })),
+    ...deLaBandeja(p, ws.id),
   }));
   yield json('whatsapp.json', {
-    numeros: numeros.map((n) => ({ numero: n.wa_id, verificadoPor: n.method, verificado: n.verified_at })),
+    numeros: numeros.map((n) => ({ numero: n.wa_id, verificadoPor: n.method, verificado: n.verified_at, usuario: usuarioDe(n.wa_id) })),
     conversaciones,
   });
+  for (const a of recibidos) {
+    try {
+      yield { nombre: `whatsapp/${a.nombre}`, contenido: await a.leer() };
+    } catch (err) {
+      if (!(err instanceof WhatsappError)) throw err;
+      notas.push(`No se ha podido incluir «${a.nombre}», de WhatsApp. Se entrega por separado.`);
+    }
+  }
 
   // Servicios: nombre, clase, estado y dominios. Nunca su configuración.
   yield json('servicios.json', serviciosDeProyectos(listWorkspaceProjects(ws.id)));
@@ -558,7 +576,7 @@ function leeme(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): string[] 
     '- recomendaciones.json: el código para recomendar y los descuentos obtenidos.',
     '- solicitudes.json: las solicitudes enviadas.',
     '- actividad.json: la actividad de la cuenta, como en el Área de clientes.',
-    '- whatsapp.json: los números vinculados y las conversaciones por WhatsApp.',
+    '- whatsapp.json y whatsapp/: los números vinculados, las conversaciones por WhatsApp y las imágenes y los audios enviados que todavía se guardan.',
     '- servicios.json: proyectos, servicios y dominios.',
     '- web/: los ficheros de cada web,o el repositorio de origen.',
     '- bases/: una copia de cada base de datos, hecha al preparar este archivo.',
@@ -706,4 +724,22 @@ export async function exportacionesTick(ahora = Date.now()): Promise<void> {
       e.id,
     );
   }
+}
+
+/** Lo que el equipo ha anotado en esa parte de una conversación de WhatsApp: también son datos de esa persona. */
+function deLaBandeja(p: ParteDeCuenta, workspaceId: string) {
+  // Se vacían cuando el número deja la cuenta: solo las hay de la que lo tiene hoy.
+  const b = p.hasta === null ? negocioGet<{ etiquetas: string; tema: string | null; resumen: string | null }>('SELECT etiquetas, tema, resumen FROM whatsapp_bandeja WHERE conversation_id = ?', p.conversacionId) : undefined;
+  return {
+    etiquetas: safeParse<string[]>(b?.etiquetas, []),
+    tema: b?.tema ?? null,
+    resumen: b?.resumen ?? null,
+    notas: negocioAll<{ texto: string; fecha: number }>(
+      'SELECT texto, created_at AS fecha FROM whatsapp_notas WHERE conversation_id = ? AND workspace_id = ? AND created_at >= ? AND created_at < ? ORDER BY created_at',
+      p.conversacionId,
+      workspaceId,
+      p.desde,
+      p.hasta ?? Number.MAX_SAFE_INTEGER,
+    ),
+  };
 }

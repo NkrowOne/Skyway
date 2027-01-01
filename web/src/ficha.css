@@ -10,7 +10,7 @@
   min-width: 0;
   border: 1px solid var(--color-ficha);
   border-radius: var(--radio-ficha);
-  background: var(--color-bg);
+  background: var(--color-surface);
 }
 .celda > .celda__rotulo {
   min-height: 0;
@@ -53,7 +53,7 @@
   overflow: hidden;
   border: 1px solid var(--color-ficha);
   border-radius: var(--radio-ficha);
-  background: var(--color-bg);
+  background: var(--color-surface);
 }
 :is(.grid, .flex-col):has(> .celda + .celda):not(:has(> :not(.celda))) > .celda {
   border: 0;

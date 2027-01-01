@@ -361,15 +361,17 @@ export const ACCIONES: Readonly<Record<string, Accion>> = {
     },
   ),
 
-  recomendaciones: accion('cambiar el programa de recomendaciones', recomendacionesSchema, (d) => {
+  recomendaciones: accion('cambiar el programa de invitaciones', recomendacionesSchema, (d) => {
     const antes = ajustesRecomendaciones();
     const ahora = { ...antes, ...d };
     const nombres = (ids: string[]): string => ids.map((p) => getProduct(p)?.name ?? p).join(', ') || 'Ninguno';
+    const importesPorProducto = (a: typeof antes): string =>
+      a.productosWeb.map((p) => `${getProduct(p)?.name ?? p}: ${eur(a.premios[p] ?? a.descuentoCents)}`).join('; ') || 'Nada';
     const lista = (a: typeof antes): [string, string][] => [
       ['Programa', a.activo ? 'Activo' : 'Desactivado'],
-      ['Descuento', `${eur(a.descuentoCents)}, sin IVA`],
+      ['Gana quien invita', importesPorProducto(a)],
+      ['Descuento del invitado', a.invitadoCents > 0 ? `${eur(a.invitadoCents)}, sin IVA` : 'Ninguno'],
       ['Productos que cuentan', nombres(a.productosWeb)],
-      ['Renovación con descuento', a.productoRenovacion ? nombres([a.productoRenovacion]) : 'Ninguna'],
       ['Versión de las condiciones', a.condiciones || 'Ninguna'],
     ];
     const previos = lista(antes);
@@ -377,11 +379,11 @@ export const ACCIONES: Readonly<Record<string, Accion>> = {
     if (!cambios.length) throw no(409, 'no_changes', 'El programa ya está así.');
     return {
       ficha: {
-        titulo: 'Cambiar el programa de recomendaciones',
-        efecto: ahora.activo ? 'Los clientes que recomienden Nubimio tendrán un descuento en su renovación.' : 'El programa queda desactivado y no admite códigos nuevos.',
-        afecta: 'Los clientes actuales y los negocios que recomienden.',
-        coste: ahora.activo ? `${eur(ahora.descuentoCents)} menos de ingreso por cada recomendación que contrate.` : 'Sin coste.',
-        deshacer: 'Sí, pero los descuentos ya concedidos se respetan.',
+        titulo: 'Cambiar el programa de invitaciones',
+        efecto: ahora.activo ? 'Quien invite tendrá saldo de descuento, y el negocio invitado, uno en su primer pago.' : 'El programa queda desactivado y no admite códigos nuevos.',
+        afecta: 'Los clientes actuales y los negocios que inviten.',
+        coste: ahora.activo ? `Hasta ${eur(Math.max(ahora.descuentoCents, ...Object.values(ahora.premios)) + ahora.invitadoCents)} menos de ingreso, sin IVA, por cada invitación que contrate.` : 'Sin coste.',
+        deshacer: 'Sí, pero lo ya ganado se respeta.',
         datos: cambios,
       },
       peticion: { method: 'PUT', url: '/api/recomendaciones/ajustes', body: d },

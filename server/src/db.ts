@@ -1000,6 +1000,34 @@ export function initDb(): void {
       last_used_at INTEGER
     );
   `);
+  // Archivos de la web para el cliente (`archivosweb.ts`): el acceso del equipo de Nubimio
+  // (caduca), quién aceptó el aviso de riesgo y cuándo cambió el cliente su web por última vez.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS site_access_equipo (
+      service_id TEXT PRIMARY KEY REFERENCES services(id) ON DELETE CASCADE,
+      username TEXT NOT NULL UNIQUE,
+      secret_hash TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      created_by TEXT,
+      last_used_at INTEGER,
+      expires_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS site_access_aceptaciones (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      workspace_id TEXT NOT NULL,
+      service_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      email TEXT NOT NULL,
+      version TEXT NOT NULL,
+      texto TEXT NOT NULL,
+      ip TEXT,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS site_cambios_cliente (
+      service_id TEXT PRIMARY KEY REFERENCES services(id) ON DELETE CASCADE,
+      at INTEGER NOT NULL
+    );
+  `);
 
   // --- Área de clientes (portal) ---
   // Claves `skp_` con las que la web pública habla con la API del portal; de
@@ -1287,6 +1315,15 @@ export function initDb(): void {
   if (ensureColumn('traslados_entrada', 'avisado', 'TEXT')) db.exec("UPDATE traslados_entrada SET avisado = 'aceptar' WHERE estado = 'en_curso' AND quote_id IS NULL");
   ensureColumn('traslados_entrada', 'caduca_ms', 'INTEGER');
   ensureColumn('traslados_entrada', 'historial_hasta', 'TEXT');
+  ensureColumn('traslados_entrada', 'coste_cents', 'INTEGER NOT NULL DEFAULT 0');
+  // La cuota a la que se le factura el año que el registrador renovó al trasladarlo (`cuotadominio.ts`).
+  ensureColumn('traslados_entrada', 'anio_sub_id', 'TEXT');
+  ensureColumn('traslados_entrada', 'aviso_intento_at', 'INTEGER');
+  ensureColumn('traslados_entrada', 'via', 'TEXT');
+  // Hasta ahora lo llevaban el correo de espera y el de aceptar el traslado: a quien no recibió ninguno, le falta.
+  if (ensureColumn('traslados_entrada', 'aceptado_at', 'INTEGER')) {
+    db.exec("UPDATE traslados_entrada SET aceptado_at = updated_at WHERE quote_id IS NULL AND (estado <> 'en_curso' OR avisado IN ('espera', 'aceptar'))");
+  }
   // Formularios del panel de Nubimio ya enviados (`enviosgestion.ts`).
   crearEsquemaEnviosGestion(db);
   // Avisos a la administración cuyo correo aún no ha salido (`avisosporenviar.ts`).
@@ -1300,6 +1337,7 @@ export function initDb(): void {
   ensureRenovacionesSchema();
   // WhatsApp de Nubimio: código de cliente, números, conversaciones, acciones y cola de salida (bloque propio al final).
   ensureWhatsappSchema();
+  ensureWhatsappBandejaSchema();
 
   // Documentos aceptados al contratar: contrato de encargo y condiciones de dominios (bloque propio al final).
   ensureAceptacionesLegalesSchema();
@@ -1317,9 +1355,12 @@ export function initDb(): void {
   ensureColumn('tarjetas_guardadas', 'tipo', "TEXT NOT NULL DEFAULT 'card'");
   ensureColumn('tarjetas_guardadas', 'cuota', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('tarjetas_guardadas', 'cuota_precios', 'TEXT');
+  ensureColumn('avisos_renovacion', 'baja_at', 'INTEGER');
+  ensureColumn('avisos_renovacion', 'recordado_at', 'INTEGER');
   ensureColumn('tarjetas_guardadas', 'banco', 'TEXT');
   ensureColumn('tarjetas_guardadas', 'mandato', 'TEXT');
   ensureColumn('pending_charges', 'aceptado', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('pending_charges', 'precio_final', 'INTEGER NOT NULL DEFAULT 0');
   crearEsquemaAvisosBuzon(db);
   crearEsquemaPlazos(db);
   // Conversaciones del asistente con IA (esquema en `asistenteesquema.ts`).
@@ -1759,7 +1800,11 @@ export function createUser(
 /** Cambia el workspace al que pertenece un usuario (owner/member). null en admins. */
 export function updateUserWorkspace(userId: string, workspaceId: string | null): void {
   exigirCuentaViva(workspaceId);
-  stmt('UPDATE users SET workspace_id = ? WHERE id = ?').run(workspaceId, userId);
+  transaction(() => {
+    const antes = stmt('SELECT workspace_id FROM users WHERE id = ?').get(userId) as { workspace_id: string | null } | undefined;
+    if (antes && antes.workspace_id !== workspaceId) retirarAccesosWebDe(userId, true);
+    stmt('UPDATE users SET workspace_id = ? WHERE id = ?').run(workspaceId, userId);
+  });
 }
 
 /**
@@ -1798,7 +1843,10 @@ export function updateUserRole(userId: string, role: UserRole): void {
 }
 
 export function deleteUser(userId: string): void {
-  stmt('DELETE FROM users WHERE id = ?').run(userId);
+  transaction(() => {
+    retirarAccesosWebDe(userId, true);
+    stmt('DELETE FROM users WHERE id = ?').run(userId);
+  });
 }
 
 /** La revocación dura lo mismo que la sesión; no se guarda su credencial. */
@@ -1940,10 +1988,14 @@ export function getUser(userId: string): UserRow | undefined {
   return stmt('SELECT * FROM users WHERE id = ?').get(userId) as UserRow | undefined;
 }
 
-/** Actualiza las credenciales de una persona y su ciclo de acceso en una transacción. */
-export function updateUserPassword(userId: string, passwordHash: string): void {
+/**
+ * Actualiza las credenciales de una persona y su ciclo de acceso en una
+ * transacción. Con `primera` (quien estrena su contraseña) no se corta nada más.
+ */
+export function updateUserPassword(userId: string, passwordHash: string, opciones: { primera?: boolean } = {}): void {
   transaction(() => {
     stmt('UPDATE users SET password_hash = ?, session_epoch = session_epoch + 1 WHERE id = ?').run(passwordHash, userId);
+    if (!opciones.primera) retirarAccesosWebDe(userId);
     const t = now();
     // Mantiene las filas a efectos de auditoría y de los topes de emisión existentes.
     stmt('UPDATE portal_login_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL').run(t, userId);
@@ -2009,6 +2061,9 @@ export function countWorkspaceProjects(workspaceId: string): number {
 export function setProjectWorkspace(projectId: string, workspaceId: string | null, clientName: string | null): void {
   exigirCuentaViva(workspaceId);
   db.transaction(() => {
+    const antes = stmt('SELECT workspace_id FROM projects WHERE id = ?').get(projectId) as { workspace_id: string | null } | undefined;
+    // La web pasa a otra cuenta: las contraseñas que tenía la anterior dejan de servir.
+    if (antes?.workspace_id && antes.workspace_id !== workspaceId) retirarAccesosWeb({ projectId });
     stmt('UPDATE projects SET workspace_id = ?, client = ? WHERE id = ?').run(workspaceId, clientName, projectId);
     if (!workspaceId) return;
     // El alta normal crea el proyecto SIN cuenta, despliega los servicios y asigna
@@ -2410,9 +2465,13 @@ export function bumpConfigRev(serviceIds: readonly string[]): void {
   })();
 }
 
-/** Las variables compartidas llegan a todos los servicios del proyecto. */
-export function bumpProjectConfigRev(projectId: string): void {
-  stmt('UPDATE services SET config_rev = config_rev + 1 WHERE project_id = ?').run(projectId);
+/**
+ * Las variables compartidas llegan a todos los servicios del proyecto. La IA del
+ * proyecto no llega a las bases de datos (`sinBases`): marcarlas como «sin
+ * desplegar» sería un cambio que no existe.
+ */
+export function bumpProjectConfigRev(projectId: string, opciones: { sinBases?: boolean } = {}): void {
+  stmt(`UPDATE services SET config_rev = config_rev + 1 WHERE project_id = ?${opciones.sinBases ? " AND type <> 'database'" : ''}`).run(projectId);
 }
 
 /**
@@ -3073,6 +3132,33 @@ export function saveSiteAccess(row: Omit<SiteAccessRow, 'created_at' | 'last_use
 
 export function deleteSiteAccess(serviceId: string): boolean {
   return stmt('DELETE FROM site_access WHERE service_id = ?').run(serviceId).changes > 0;
+}
+
+/**
+ * Corta las contraseñas de las webs (la del cliente y la del equipo) de una
+ * cuenta o de un proyecto. Cuando cambia quién puede entrar, una contraseña
+ * antigua no puede seguir sirviendo. Con `creadoPor`, solo las de esa persona.
+ */
+export function retirarAccesosWeb(donde: { workspaceId: string } | { projectId: string }, creadoPor?: string): void {
+  const webs =
+    'workspaceId' in donde
+      ? 'SELECT s.id FROM services s JOIN projects p ON p.id = s.project_id WHERE p.workspace_id = ?'
+      : 'SELECT id FROM services WHERE project_id = ?';
+  const id = 'workspaceId' in donde ? donde.workspaceId : donde.projectId;
+  for (const tabla of ['site_access', 'site_access_equipo']) {
+    if (creadoPor === undefined) stmt(`DELETE FROM ${tabla} WHERE service_id IN (${webs})`).run(id);
+    else stmt(`DELETE FROM ${tabla} WHERE service_id IN (${webs}) AND created_by = ?`).run(id, creadoPor);
+  }
+}
+
+/**
+ * Lo que una persona deja de poder usar al irse o al cambiar su contraseña. Un
+ * propietario conoce (o pudo compartir) las de toda la cuenta; un miembro, las que creó.
+ */
+function retirarAccesosWebDe(userId: string, todas = false): void {
+  const u = stmt('SELECT email, role, workspace_id FROM users WHERE id = ?').get(userId) as Pick<UserRow, 'email' | 'role' | 'workspace_id'> | undefined;
+  if (!u?.workspace_id || u.role === 'admin') return;
+  retirarAccesosWeb({ workspaceId: u.workspace_id }, todas || u.role === 'owner' ? undefined : u.email);
 }
 
 export function touchSiteAccess(serviceId: string): void {
@@ -4072,6 +4158,9 @@ export function insertAlert(alert: {
 /** ¿Se ha avisado ya de esto, aunque la alerta esté resuelta? Para las tareas periódicas: `dedupe_key` solo evita la alerta, no el correo. */
 export const yaAvisado = (clave: string): boolean => !!stmt('SELECT 1 FROM alerts WHERE dedupe_key = ? LIMIT 1').get(clave);
 
+/** Cuándo salió la última alerta de esa clave, siga abierta o no; 0 si nunca. */
+export const ultimaAlertaAt = (clave: string): number => (stmt('SELECT MAX(ts) AS at FROM alerts WHERE dedupe_key = ?').get(clave) as { at: number | null }).at ?? 0;
+
 /** ¿Sigue abierta la alerta de esa clave? Para lo que se comprueba cada poco y puede volver: un correo por incidencia. */
 export const alertaAbierta = (clave: string): boolean => !!stmt('SELECT 1 FROM alerts WHERE dedupe_key = ? AND resolved_at IS NULL LIMIT 1').get(clave);
 
@@ -4160,23 +4249,37 @@ export function getAlert(alertId: string): AlertRow | undefined {
   return stmt('SELECT * FROM alerts WHERE id = ?').get(alertId) as AlertRow | undefined;
 }
 
+/** Lo que ya se ha cerrado no cuenta: la campana avisa de lo que queda. */
 export function countUnreadAlerts(projectIds?: string[]): number {
+  const sinLeer = 'SELECT COUNT(*) AS c FROM alerts WHERE read_at IS NULL AND resolved_at IS NULL';
   if (projectIds) {
     if (projectIds.length === 0) return 0;
-    const sql = `SELECT COUNT(*) AS c FROM alerts WHERE read_at IS NULL AND project_id IN (${projectIds.map(() => '?').join(',')})`;
-    return (stmt(sql).get(...projectIds) as any).c;
+    return (stmt(`${sinLeer} AND project_id IN (${projectIds.map(() => '?').join(',')})`).get(...projectIds) as any).c;
   }
-  return (stmt('SELECT COUNT(*) AS c FROM alerts WHERE read_at IS NULL').get() as any).c;
+  return (stmt(sinLeer).get() as any).c;
 }
 
-export function markAlertsRead(projectIds?: string[]): void {
-  if (projectIds) {
-    if (projectIds.length === 0) return;
-    const sql = `UPDATE alerts SET read_at = ? WHERE read_at IS NULL AND project_id IN (${projectIds.map(() => '?').join(',')})`;
-    stmt(sql).run(now(), ...projectIds);
-    return;
-  }
-  stmt('UPDATE alerts SET read_at = ? WHERE read_at IS NULL').run(now());
+/** `salvo`: tipos que se quedan sin leer (un token no da por leído lo que la persona debe ver). */
+export function markAlertsRead(projectIds?: string[], salvo: readonly string[] = []): void {
+  if (projectIds && projectIds.length === 0) return;
+  const enLista = (valores: readonly string[]) => valores.map(() => '?').join(',');
+  const sql =
+    'UPDATE alerts SET read_at = ? WHERE read_at IS NULL' +
+    (projectIds ? ` AND project_id IN (${enLista(projectIds)})` : '') +
+    (salvo.length ? ` AND type NOT IN (${enLista(salvo)})` : '');
+  stmt(sql).run(now(), ...(projectIds ?? []), ...salvo);
+}
+
+/**
+ * El mismo aviso otra vez, sin otro distinto con ese título entre medias: no es
+ * una noticia nueva, así que sube el que hay y vuelve a contar como no leído.
+ */
+export function subirAvisoRepetido(type: string, title: string, message: string): boolean {
+  const ultimo = stmt('SELECT id, message FROM alerts WHERE type = ? AND title = ? AND resolved_at IS NULL ORDER BY ts DESC, rowid DESC LIMIT 1')
+    .get(type, title) as Pick<AlertRow, 'id' | 'message'> | undefined;
+  if (ultimo?.message !== message) return false;
+  stmt('UPDATE alerts SET ts = ?, read_at = NULL WHERE id = ?').run(now(), ultimo.id);
+  return true;
 }
 
 /** La cierra una persona. Cuando desaparece la causa se cierra por su clave o por su servicio. */
@@ -4537,8 +4640,29 @@ export function updateWorkspace(workspaceId: string, fields: Record<string, unkn
   }
 }
 
+/** El número deja su cuenta: lo que el equipo anotó sobre ella no pasa a la siguiente. Las notas se conservan con su cuenta. */
+export function vaciarBandejaWhatsapp(de: { waId: string } | { workspaceId: string }): void {
+  const [columna, valor] = 'waId' in de ? ['wa_id', de.waId] : ['workspace_id', de.workspaceId];
+  stmt(
+    `UPDATE whatsapp_bandeja SET etiquetas = '[]', tema = NULL, resumen = NULL, resumen_at = NULL, mantener_abierta = 0
+      WHERE conversation_id IN (SELECT id FROM whatsapp_conversations WHERE ${columna} = ?)`,
+  ).run(valor);
+}
+
 export function deleteWorkspace(workspaceId: string): void {
+  // Lo hablado por WhatsApp es de quien ha sido cliente: no lo lee quien escriba después desde ese número.
+  // Y su parte queda marcada como suya: la cuenta siguiente de ese número no la recibe en su copia.
+  stmt(
+    `INSERT INTO whatsapp_tramos (id, conversation_id, workspace_id, desde, hasta)
+     SELECT 'wtr_' || lower(hex(randomblob(8))), c.id, c.workspace_id,
+            COALESCE((SELECT MAX(hasta) FROM whatsapp_tramos t WHERE t.conversation_id = c.id), 0),
+            MAX(?, COALESCE((SELECT MAX(created_at) + 1 FROM whatsapp_messages m WHERE m.conversation_id = c.id), 0))
+       FROM whatsapp_conversations c WHERE c.workspace_id = ?`,
+  ).run(now(), workspaceId);
+  stmt('UPDATE whatsapp_conversations SET historial_desde = ? WHERE workspace_id = ?').run(now(), workspaceId);
+  vaciarBandejaWhatsapp({ workspaceId });
   // Los proyectos quedan sin asignar (no se borran): SET NULL manual + limpia el reflejo.
+  retirarAccesosWeb({ workspaceId });
   stmt('UPDATE projects SET workspace_id = NULL, client = NULL WHERE workspace_id = ?').run(workspaceId);
   // Los sub-usuarios del workspace se quedan huérfanos: se borran en cascada lógica desde la ruta.
   stmt('DELETE FROM workspaces WHERE id = ?').run(workspaceId);
@@ -5333,10 +5457,10 @@ export function getPendingCharge(chargeId: string): PendingChargeRow | undefined
 }
 
 export function createPendingCharge(row: Omit<PendingChargeRow, 'id' | 'created_at' | 'status' | 'invoice_id'>): PendingChargeRow {
-  const full: PendingChargeRow = { ...row, aceptado: row.aceptado ?? 0, id: id('chg'), status: 'pending', invoice_id: null, created_at: now() };
+  const full: PendingChargeRow = { ...row, precio_final: row.precio_final === 1 ? 1 : 0, aceptado: row.aceptado ?? 0, id: id('chg'), status: 'pending', invoice_id: null, created_at: now() };
   stmt(
-    `INSERT INTO pending_charges (id, workspace_id, product_id, label, kind, qty, unit_cents, tax_rate, irpf_rate, status, aceptado, invoice_id, created_at)
-     VALUES (@id, @workspace_id, @product_id, @label, @kind, @qty, @unit_cents, @tax_rate, @irpf_rate, @status, @aceptado, @invoice_id, @created_at)`,
+    `INSERT INTO pending_charges (id, workspace_id, product_id, label, kind, qty, unit_cents, tax_rate, irpf_rate, status, aceptado, precio_final, invoice_id, created_at)
+     VALUES (@id, @workspace_id, @product_id, @label, @kind, @qty, @unit_cents, @tax_rate, @irpf_rate, @status, @aceptado, @precio_final, @invoice_id, @created_at)`,
   ).run(full);
   return full;
 }
@@ -7184,6 +7308,8 @@ function ensureStripeCuadreSchema(): void {
     CREATE INDEX IF NOT EXISTS idx_stripe_cobros_paid ON stripe_cobros(paid_at);
     CREATE INDEX IF NOT EXISTS idx_stripe_cobros_payout ON stripe_cobros(payout_id);
   `);
+  // El dinero ha vuelto al cliente, o su banco lo reclama, y la factura sigue como pagada: lo dicen los avisos de Stripe.
+  ensureColumn('stripe_cobros', 'retirado', "TEXT CHECK (retirado IN ('devolucion', 'reclamacion', 'perdida'))");
 }
 
 export interface StripeCobroRow {
@@ -7202,6 +7328,8 @@ export interface StripeCobroRow {
   payout_id: string | null;
   payout_arrival_at: number | null;
   payout_status: string | null;
+  /** `reclamacion`: abierta y sin resolver. Ganada, vuelve a null. */
+  retirado: 'devolucion' | 'reclamacion' | 'perdida' | null;
   intentos: number;
   ultimo_error: string | null;
   paid_at: number;
@@ -7300,7 +7428,10 @@ export function getWorkspaceByClientCode(codigo: string): WorkspaceRow | undefin
  *   (`wa_id` único): la cuenta de cada petición del bot sale de aquí.
  * - `whatsapp_verifications`: código de 6 cifras enviado al correo (solo su hash).
  * - `whatsapp_intentos` y `whatsapp_bloqueos`: topes por número, cuenta y global.
- * - `whatsapp_conversations` / `whatsapp_messages`: la bandeja (se purgan a los 12 meses).
+ * - `whatsapp_conversations` / `whatsapp_messages`: la bandeja (se purgan a los 12 meses;
+ *   la de quien nunca ha sido cliente ni es un negocio con propuesta, a los 30 días).
+ * - `whatsapp_tramos`: qué parte de una conversación es de una cuenta que ya no tiene
+ *   ese número, para entregársela o suprimirla (`whatsapptramos.ts`).
  * - `whatsapp_acciones`: lo que el bot propone y la persona confirma con un botón.
  * - `whatsapp_salida`: cola de mensajes que Skyway quiere enviar; el bot la vacía.
  * - `whatsapp_avisos`: qué aviso a Eduardo ya se dio (uno hasta que cambie algo).
@@ -7308,6 +7439,8 @@ export function getWorkspaceByClientCode(codigo: string): WorkspaceRow | undefin
  * - `whatsapp_pruebas`: `wamid` de las pruebas firmadas de Meta ya usadas, por
  *   ámbito (`whatsappprueba.ts`): cada una vale una vez. Se purgan a los 20 min.
  * - `whatsapp_ia_usos`: respuestas con IA por día de Madrid y número (topes).
+ * - `whatsapp_usuarios`: qué teléfono es de cada identificador de usuario de Meta. Donde no se
+ *   conoce, el `wa_id` de las demás tablas es ese identificador (`whatsappidentidad.ts`).
  */
 let codigoClienteListo = false;
 
@@ -7428,6 +7561,13 @@ function ensureWhatsappSchema(): void {
       n INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY (dia, wa_id)
     );
+    -- Quién es cada identificador de usuario de WhatsApp (whatsappidentidad.ts). Sin wa_id: no se conoce su teléfono.
+    CREATE TABLE IF NOT EXISTS whatsapp_usuarios (
+      user_id TEXT PRIMARY KEY,
+      wa_id TEXT UNIQUE,
+      username TEXT,
+      updated_at INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS whatsapp_keys (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
@@ -7444,9 +7584,114 @@ function ensureWhatsappSchema(): void {
   // reescribir filas ni ampliar el CHECK histórico de estado de la cola.
   ensureColumn('whatsapp_salida', 'envio_id', 'TEXT');
   ensureColumn('whatsapp_salida', 'numero_id_envio', 'TEXT');
+  // La nota que WhatsApp enseña en letra pequeña, debajo del mensaje.
+  ensureColumn('whatsapp_salida', 'pie', 'TEXT');
+  // El mensaje de la administración que la originó: recibe un ✅ cuando sale.
+  ensureColumn('whatsapp_salida', 'acuse_wamid', 'TEXT');
+  // Conversación sin cuenta que lleva siempre una persona (1), o que ha vuelto al bot (0); null, sin decidir.
+  ensureColumn('whatsapp_conversations', 'persona_fija', 'INTEGER');
+  // El negocio de captación que escribe, si se reconoce su teléfono.
+  ensureColumn('whatsapp_conversations', 'negocio_slug', 'TEXT');
+  // Lo que ha pedido el cliente y no puede depender de cuántos mensajes lleguen después.
+  ensureColumn('whatsapp_conversations', 'baja_at', 'INTEGER');
+  ensureColumn('whatsapp_conversations', 'prioritaria_at', 'INTEGER');
+  // Desde cuándo se puede leer la conversación sin cuenta: lo anterior nombra a la cuenta que tuvo el número.
+  ensureColumn('whatsapp_conversations', 'historial_desde', 'INTEGER');
+  // Volvió al asistente sin que nadie respondiera (1): sigue pendiente para una persona.
+  ensureColumn('whatsapp_conversations', 'sin_atender', 'INTEGER');
+  // Los botones, la lista o las tarjetas del mensaje, en JSON (`whatsappforma.ts`); null, solo texto.
+  ensureColumn('whatsapp_messages', 'forma', 'TEXT');
+  crearTramosWhatsapp();
   // Todas las cuentas que ya existían reciben su código (idempotente: solo las que no lo tienen).
   const sinCodigo = stmt('SELECT id FROM workspaces WHERE client_code IS NULL').all() as { id: string }[];
   for (const w of sinCodigo) asignarCodigoCliente(w.id);
+}
+
+/**
+ * Lo que la bandeja añade a cada conversación (`whatsappbandeja.ts`). Las notas
+ * llevan la cuenta que tenía el número; lo demás se vacía cuando la deja.
+ */
+function ensureWhatsappBandejaSchema(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS whatsapp_bandeja (
+      conversation_id TEXT PRIMARY KEY REFERENCES whatsapp_conversations(id) ON DELETE CASCADE,
+      leida_at INTEGER NOT NULL DEFAULT 0,
+      atendida_at INTEGER NOT NULL DEFAULT 0,
+      mantener_abierta INTEGER NOT NULL DEFAULT 0,
+      recordatorio_at INTEGER,
+      cerrada_at INTEGER,
+      cerrada_por TEXT CHECK (cerrada_por IN ('persona', 'automatico')),
+      etiquetas TEXT NOT NULL DEFAULT '[]',
+      tema TEXT,
+      resumen TEXT,
+      resumen_at INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS whatsapp_notas (
+      id TEXT PRIMARY KEY,
+      conversation_id TEXT NOT NULL REFERENCES whatsapp_conversations(id) ON DELETE CASCADE,
+      workspace_id TEXT,
+      texto TEXT NOT NULL,
+      autor TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    -- Lo que envía el cliente (whatsapparchivos.ts). El contenido va cifrado en DATA_DIR/whatsapp.
+    CREATE TABLE IF NOT EXISTS whatsapp_archivos (
+      id TEXT PRIMARY KEY,
+      message_id TEXT NOT NULL UNIQUE REFERENCES whatsapp_messages(id) ON DELETE CASCADE,
+      conversation_id TEXT NOT NULL REFERENCES whatsapp_conversations(id) ON DELETE CASCADE,
+      wa_id TEXT NOT NULL,
+      clase TEXT NOT NULL CHECK (clase IN ('imagen', 'sticker', 'audio', 'video', 'documento')),
+      media_id TEXT NOT NULL,
+      nombre TEXT,
+      estado TEXT NOT NULL CHECK (estado IN ('pendiente', 'guardado', 'solo_nombre', 'no_disponible', 'eliminado')),
+      motivo TEXT,
+      tipo TEXT,
+      bytes INTEGER NOT NULL DEFAULT 0,
+      sha256 TEXT,
+      intentos INTEGER NOT NULL DEFAULT 0,
+      siguiente_at INTEGER NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_whatsapp_archivos_conv ON whatsapp_archivos(conversation_id);
+    CREATE INDEX IF NOT EXISTS idx_whatsapp_archivos_numero ON whatsapp_archivos(wa_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_whatsapp_archivos_estado ON whatsapp_archivos(estado, siguiente_at);
+    CREATE INDEX IF NOT EXISTS idx_whatsapp_notas_conv ON whatsapp_notas(conversation_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_whatsapp_salida_conv ON whatsapp_salida(conversation_id, created_at);
+  `);
+}
+
+/**
+ * Los tramos de una conversación que fueron de una cuenta que ya no tiene el
+ * número (`whatsapptramos.ts`). Al crear la tabla se apuntan los de quien dejó una
+ * antes: la cuenta sale de su última acción o de su último código utilizado.
+ */
+function crearTramosWhatsapp(): void {
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'whatsapp_tramos'").get()) return;
+  db.exec(`
+    CREATE TABLE whatsapp_tramos (
+      id TEXT PRIMARY KEY,
+      conversation_id TEXT NOT NULL REFERENCES whatsapp_conversations(id) ON DELETE CASCADE,
+      -- Sin clave ajena: la marca sigue aunque se elimine la cuenta, o lo suyo pasaría a la siguiente.
+      workspace_id TEXT NOT NULL,
+      desde INTEGER NOT NULL,
+      hasta INTEGER NOT NULL
+    );
+    CREATE INDEX idx_whatsapp_tramos_conv ON whatsapp_tramos(conversation_id, hasta);
+    CREATE INDEX idx_whatsapp_tramos_ws ON whatsapp_tramos(workspace_id);
+    INSERT INTO whatsapp_tramos (id, conversation_id, workspace_id, desde, hasta)
+    SELECT 'wtr_' || lower(hex(randomblob(8))), c.id, u.workspace_id, 0, COALESCE(c.historial_desde, MAX(u.at, COALESCE(c.last_message_at, 0)) + 1)
+      FROM whatsapp_conversations c
+      JOIN (
+        SELECT wa_id, workspace_id, MAX(at) AS at FROM (
+          SELECT wa_id, workspace_id, COALESCE(used_at, created_at) AS at FROM whatsapp_acciones
+          UNION ALL SELECT wa_id, workspace_id, used_at FROM whatsapp_verifications WHERE used_at IS NOT NULL
+        ) GROUP BY wa_id
+      ) u ON u.wa_id = c.wa_id
+     WHERE c.workspace_id IS NULL AND NOT EXISTS (SELECT 1 FROM whatsapp_numbers n WHERE n.wa_id = c.wa_id);
+    UPDATE whatsapp_conversations
+       SET historial_desde = (SELECT t.hasta FROM whatsapp_tramos t WHERE t.conversation_id = whatsapp_conversations.id)
+     WHERE historial_desde IS NULL AND id IN (SELECT conversation_id FROM whatsapp_tramos);
+  `);
 }
 
 export interface WhatsappKeyRow {

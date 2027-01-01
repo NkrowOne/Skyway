@@ -32,6 +32,8 @@ const POR_TIPO: Record<string, string> = {
   ai_lifecycle_source: '/accounting?tab=ia#gateway',
   resumen_diario: '/settings#correo',
   whatsapp_envio_incierto: '/whatsapp',
+  whatsapp_avisos_en_espera: '/whatsapp',
+  whatsapp_peticion: '/whatsapp',
   aviso_sin_correo: '/settings#correo',
   captacion_buzon_sin_leer: '/client-area#buzones',
   captacion_automaticos: '/client-area#buzones',
@@ -72,6 +74,7 @@ const POR_TIPO: Record<string, string> = {
   // Las supresiones de datos.
   sistema: '/client-area#certificados',
   solicitud_imagenes: '/requests',
+  whatsapp_archivos: '/whatsapp',
   scheduler_task: '/monitor',
   system_backup_failed: '/settings#copias-panel',
   traefik_parado: '/monitor',

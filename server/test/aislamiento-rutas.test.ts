@@ -148,12 +148,12 @@ const SEGMENTOS: Record<string, string> = {
   charges: 'pending_charges', connectors: 'github_connectors', installations: 'github_installations', requests: 'requests',
   subscriptions: 'workspace_subscriptions', tokens: 'api_tokens', users: 'users', members: 'users', team: 'users', keys: 'workspace_api_keys',
   numeros: 'whatsapp_numbers', gastos: 'gastos', 'altas-web': 'altas_web', contenidos: 'alta_contenidos', deployments: 'deployments',
-  alerts: 'alerts', jobs: 'provision_jobs', conversaciones: 'whatsapp_conversations', exportaciones: 'exportaciones',
+  alerts: 'alerts', jobs: 'provision_jobs', conversaciones: 'whatsapp_conversations', bandeja: 'whatsapp_conversations', notas: 'whatsapp_notas', archivos: 'whatsapp_archivos', exportaciones: 'exportaciones',
   'domain-migrations': 'domain_migrations', products: 'catalog_products', oportunidades: 'captacion_oportunidades',
   preparados: 'correos_preparados', acciones: 'whatsapp_acciones', salida: 'whatsapp_salida', asistentes: 'projects', visits: 'services', reviews: 'services', solicitudes: 'requests', 'google-reviews': 'services', dominios: 'registros_dominio',
   github: 'services', analytics: 'services', webs: 'services', servicios: 'services', despliegues: 'deployments', catalogo: 'catalog_products',
-  minutos: 'minutos_trabajo', cuentas: 'workspaces', correos: 'correos_preparados',
-  'claves-alojamiento': 'alojamiento_keys', log: 'mail_log',
+  minutos: 'minutos_trabajo', cuentas: 'workspaces', vista: 'workspaces', correos: 'correos_preparados',
+  'claves-alojamiento': 'alojamiento_keys', log: 'mail_log', accesos: 'services',
   mailboxes: '@m', aliases: '@a', domains: '@d', invites: '@i', 'api-keys': '@k', 'app-passwords': '@w',
 };
 /** No nombran nada de un cliente, o su enlace secreto no se conoce (los prueba cada módulo). */

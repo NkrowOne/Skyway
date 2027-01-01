@@ -35,12 +35,16 @@ import {
   buscarZonaCf,
   caducidadCf,
   cambiarDnssecCf,
+  CfEstadoTraslado,
   comprobarCf,
+  comprobarTrasladoCf,
   dnssecCf,
   dominioEnCuentaCf,
   estadoRegistroCf,
+  estadoTrasladoCf,
   registrarCf,
   renovacionAutomaticaCf,
+  trasladarCf,
 } from './registradores/cloudflare';
 import {
   DdCredenciales,
@@ -766,7 +770,7 @@ export async function registrarDominio(i: {
       avisarAdminWhatsapp({
         clave: `dondominio:compra:${dominio}`,
         urgente: true,
-        texto: `No se ha podido comprar ${dominio}: el saldo de Dondominio (${euros(saldo)}) no llega al precio (${euros(precio)}). Recargue el saldo; la compra se reintentará automáticamente.`,
+        texto: `⚠️ *Compra detenida por falta de saldo*\n\n*Dominio:* ${dominio}\n*Precio:* ${euros(precio)}\n*Saldo de Dondominio:* ${euros(saldo)}\n\nRecarga el saldo: la compra se intenta de nuevo automáticamente.`,
       });
       fallar(`Saldo insuficiente en Dondominio para comprar ${dominio}.`, 'saldo', true);
     }
@@ -877,6 +881,42 @@ export async function trasladarADondominio(i: { dominio: string; codigo: string;
   }
 }
 
+const dominioCom = (dominio: string): string => {
+  const d = limpiar(dominio);
+  if (extensionDe(d) !== 'com' || !DOMINIO_RE.test(d)) throw new RegistradorError('Solo se trasladan así los dominios .com.', 'no_disponible', false);
+  return d;
+};
+
+/** ¿Admite Cloudflare el traslado de este .com? Solo lee. Sin el código dice lo demás que lo impide; `costeCents`, en euros. */
+export async function comprobarTrasladoACloudflare(dominio: string, codigo?: string): Promise<{ trasladable: boolean; motivos: string[]; costeCents: number | null }> {
+  try {
+    const { precioUsdCents, ...r } = await comprobarTrasladoCf(cfConfigurado(), dominioCom(dominio), codigo);
+    return { ...r, costeCents: precioUsdCents === null ? null : usdAEur(precioUsdCents) };
+  } catch (e) {
+    throw errorDeProveedor(e);
+  }
+}
+
+/** Solicita a Cloudflare el traslado de un .com, a nombre del cliente. No se repite: sin respuesta lanza `en_curso`. */
+export async function trasladarACloudflare(i: { dominio: string; codigo: string; titular: Titular }): Promise<void> {
+  const d = dominioCom(i.dominio);
+  try {
+    await trasladarCf(cfConfigurado(), d, i.codigo, aContactoCf(i.titular));
+  } catch (e) {
+    if (e instanceof CfRegistrarError && e.tipo === 'red') throw new RegistradorError('No se sabe si el traslado se ha solicitado.', 'en_curso', false);
+    throw errorDeProveedor(e);
+  }
+}
+
+/** En qué punto está el traslado de un .com en Cloudflare. null: no tiene ninguno. */
+export async function trasladoEnCloudflare(dominio: string): Promise<{ estado: CfEstadoTraslado; detalle: string } | null> {
+  try {
+    return await estadoTrasladoCf(cfConfigurado(), dominioCom(dominio));
+  } catch (e) {
+    throw errorDeProveedor(e);
+  }
+}
+
 /** Otro código para un traslado que Dondominio ya tiene. Sin respuesta, `en_curso`: puede haberle llegado. */
 export async function cambiarCodigoEnDondominio(dominio: string, codigo: string): Promise<{ costeCents: number | null; estado: string }> {
   try {
@@ -897,20 +937,33 @@ export async function cambiarCodigoEnDondominio(dominio: string, codigo: string)
  * El texto de Dondominio puede repetir el código o una dirección de correo: solo pasan palabras corrientes,
  * fechas, horas, números cortos y el propio dominio.
  */
-const PALABRA = /^(?:\p{L}?\p{Ll}+(?:[-/]\p{Ll}+)*|.{1,3}|\d{1,4}|\d{4}-\d{2}-\d{2}|\d{2}:\d{2}(?::\d{2})?|[Aa]uth[Cc]ode|[Dd]on[Dd]ominio|MrDomain|[Dd]ominios\.es|[Rr]ed\.es)$/u;
-export const sinDatosReservados = (texto: string, dominio: string): string =>
-  texto.replace(/<[^>]*>/g, ' ').split(/\s+/).filter(Boolean)
+const PALABRA = /^(?:\p{L}?\p{Ll}+(?:[-/]\p{Ll}+)*|\p{Ll}+n't|.{1,3}|\d{1,4}|\d{4}-\d{2}-\d{2}|\d{2}:\d{2}(?::\d{2})?|[Aa]uth[Cc]ode|[Dd]on[Dd]ominio|MrDomain|[Dd]ominios\.es|[Rr]ed\.es)$/u;
+/** Lo que puede ir detrás de «código» sin serlo: con cualquier otra palabra larga se tapa, por si es uno de solo letras. */
+const TRAS_CODIGO = /^(?:.{1,4}|(?:in)?correcto|(?:in)?válido|aceptado|caducado|comunicado|enviado|erróneo|expirado|introducido|pendiente|recibido|rechazado|solicitado|traslado|transferencia|invalid|expired|rejected|accepted|pending)$/iu;
+export function sinDatosReservados(texto: string, dominio: string): string {
+  const sinCitas = texto.replace(/<[^>]*>/g, ' ').replace(/"[^"]*"|«[^»]*»|“[^”]*”|(?<!\p{L})'[^']*'/gu, (c) => (c.slice(1, -1).trim().toLowerCase() === dominio ? c : '···'));
+  let trasCodigo = false;
+  return sinCitas.split(/\s+/).filter(Boolean)
     .map((t) => {
       const [, antes, dentro, despues] = /^([("'«¿¡[]*)(.*?)([)"'».,:;?!\]]*)$/u.exec(t)!;
-      return dentro === '' || dentro.toLowerCase() === dominio || PALABRA.test(dentro) ? t : `${antes}···${despues}`;
+      const tapar = trasCodigo ? !TRAS_CODIGO.test(dentro) : !PALABRA.test(dentro);
+      trasCodigo = /^(?:auth[- ]?code|c[oó]digo|code)$/iu.test(dentro);
+      return dentro === '' || dentro.toLowerCase() === dominio || !tapar ? t : `${antes}···${despues}`;
     })
     .join(' ');
+}
 
-/** Lo que Dondominio ha anotado de un dominio después de `desde` (AAAA-MM-DD hh:mm:ss, su hora), sin datos reservados. */
-export async function historialEnDondominio(dominio: string, desde: string | null, tope: number): Promise<{ cuando: string; texto: string }[]> {
+/** «AuthCode is invalid or hasn't been specified», lo que anotó de nbmio.es el 26-12-2026 al rechazar su código. */
+const CODIGO_RECHAZADO = /\bauth[- ]?code (?:is |was )?(?:invalid|incorrect|not valid)\b|\binvalid auth[- ]?code\b/i;
+
+/**
+ * Lo que Dondominio ha anotado de un dominio después de `desde` (AAAA-MM-DD hh:mm:ss, hora de Madrid), sin datos
+ * reservados. `rechazaCodigo`: esa línea dice que el código no vale; su API solo da «pendiente de authcode».
+ */
+export async function historialEnDondominio(dominio: string, desde: string | null, tope: number): Promise<{ cuando: string; texto: string; rechazaCodigo: boolean }[]> {
   const d = limpiar(dominio);
   const lineas = await historialDd(ddConfigurado(), d).catch((e) => Promise.reject(errorDeProveedor(e)));
-  return lineas.filter((l) => desde === null || l.cuando > desde).slice(-tope).map((l) => ({ cuando: l.cuando, texto: sinDatosReservados(l.texto, d).slice(0, 300) }));
+  return lineas.filter((l) => desde === null || l.cuando > desde).slice(-tope).map((l) => ({ cuando: l.cuando, texto: sinDatosReservados(l.texto, d).slice(0, 300), rechazaCodigo: CODIGO_RECHAZADO.test(l.texto) }));
 }
 
 /** Dónde se gestiona el dominio en el panel del registrador (para la administración). */
@@ -1279,7 +1332,7 @@ export async function saldoDondominio(opts: { antesDeComprarCents?: number } = {
     avisarAdminWhatsapp({
       clave: AVISO_SALDO,
       urgente: opts.antesDeComprarCents !== undefined,
-      texto: `El saldo de Dondominio es de ${euros(saldo)}, por debajo del aviso de ${euros(umbral)}. Recárguelo para que las compras de dominios no se detengan.`,
+      texto: `⚠️ *Saldo bajo en Dondominio*\n\n*Saldo:* ${euros(saldo)}\n*Aviso fijado en:* ${euros(umbral)}\n\nRecárgalo para que las compras de dominios no se detengan.`,
     });
   } else {
     resolveAlertsByDedupe(AVISO_SALDO);

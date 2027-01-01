@@ -10,7 +10,7 @@ Objetivo: que todo texto visible por el usuario suene como el software profesion
 - Acciones de botones y menús en **infinitivo**: «Importar», «Guardar cambios», «Volver a desplegar», «Ver registro», «Consultar». Diálogos con «Aceptar» / «Cancelar».
 - Frases completas, con punto final en descripciones y mensajes; sin punto en etiquetas y botones.
 - Sin primera persona en el sistema: nunca «He revisado…», «te aviso», «no encuentro». En su lugar: «Se ha revisado el servicio…», «No se ha encontrado…».
-- Sin humor, sin exclamaciones, sin emojis, sin preguntas retóricas, sin muletillas («ojo», «vaya», «de verdad», «a secas», «sin más», «y ya», «de golpe», «a pelo», «a ojo», «total», «pues»).
+- Sin humor, sin exclamaciones, sin emojis (salvo en WhatsApp: uno por mensaje como mucho, ver `docs/FUNCIONALIDAD.md` §6.13), sin preguntas retóricas, sin muletillas («ojo», «vaya», «de verdad», «a secas», «sin más», «y ya», «de golpe», «a pelo», «a ojo», «total», «pues»).
 - Sin metáforas ni coloquialismos: «delata» → «indica», «huele a» → «parece», «pista» → «detalle», «revienta» → «falla», «se traga» → «bloquea», «tirar abajo» → «detener», «clavado» → «bloqueado», «se queda colgado» → «no responde», «pisar» → «sobrescribir», «machacar» → «sobrescribir», «cablear» → «conectar», «chocar» → «entrar en conflicto», «la web de detrás» → «la página».
 - Sin diminutivos ni intensificadores («un poquito», «muy muy», «súper»).
 - Puntos suspensivos solo en acciones en curso («Cargando…», «Importando…»).

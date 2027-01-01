@@ -15,6 +15,7 @@ import { z } from 'zod';
 import { audit } from '../audit';
 import { currentUser, requireAdmin } from '../auth';
 import { rebotesTick } from '../captacionrebotes';
+import { firmaEnvio } from '../captacionbajas';
 import { comprobarEnvio, darPermiso, estadoEnvio, guardarServidorNuevo, proveedorDeCorreo } from '../enviocomercial';
 import { CAUSAS_MANUALES, EnvioComercialError, detenerEnvio, envioDetenido, reanudarEnvio } from '../enviocomercialparadas';
 import { SERVIDORES } from '../enviocomercialtopes';
@@ -61,7 +62,7 @@ export async function envioComercialRoutes(app: FastifyInstance): Promise<void> 
         await comprobarEnvio(rebotesTick);
         const r = darPermiso(b.data.slug, b.data.servidor, proveedor);
         anotarCaptacion(req, 'envio_comercial_permiso', { type: 'captacion_oportunidad', id: b.data.slug, detail: b.data.servidor });
-        return { ok: true, ...r };
+        return { ok: true, ...r, firma: firmaEnvio(b.data.slug) };
       } catch (err) {
         return fallo(reply, err);
       }
@@ -92,7 +93,8 @@ export async function envioComercialRoutes(app: FastifyInstance): Promise<void> 
     admin.post('/api/captacion-admin/envio/reanudar', { preHandler: requirePersona }, async (req, reply) => {
       const b = z
         .object({
-          paradas: z.array(z.string().max(40)).min(1).max(100),
+          // Se reanudan todas las vistas a la vez: con un tope bajo, una racha de avisos dejaría el envío detenido sin salida.
+          paradas: z.array(z.string().max(40)).min(1).max(5000),
           nota: z.string().trim().min(10, 'Describe la solución aplicada, con al menos 10 caracteres.').max(MAX_NOTA),
           conformes: z.array(z.enum(['legal', 'ciberseguridad'])).max(2).default([]),
         })

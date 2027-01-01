@@ -1,9 +1,9 @@
 import { cx } from '../utils';
 
 /*
- * Firma de Nubimio en sus paneles: la palabra «nubimio_» y, al lado, el nombre
- * del producto en texto («nubimio_ Skyway»). Skyway es un producto de Nubimio y
- * se tiene que ver a la primera.
+ * Firma de Nubimio: la palabra «nubimio_» y, al lado, el nombre del producto en
+ * texto. La llevan las páginas que ve un cliente. El panel lleva la marca de
+ * Skyway (al final de este fichero), para que no se confunda con el de Nubimio.
  *
  * El logotipo va en línea (sin petición aparte y pintado con currentColor, así
  * sirve igual sobre la noche que sobre papel). El guion es el cursor: el cian
@@ -91,5 +91,57 @@ export function AvatarNubimio({ size = 28, className, etiqueta }: { size?: numbe
       />
       <rect x="275.6" y="317.6" width="119" height="32.1" fill="#0bb5d8" />
     </svg>
+  );
+}
+
+/** El azul de Skyway: el mismo `--c-bg` de `[data-tema='skyway']` (index.css), el favicon y el icono de la aplicación. */
+export const AZUL_SKYWAY = '#2c4272';
+
+/** La «s» y el guion, con las medidas del logotipo «n_» de Nubimio (Eduardo, 26-12-2026), en una caja de 512. */
+const LETRA_S =
+  'M177.2 315.5Q162.7 315.5 150.2 311.2Q137.7 306.8 128.3 298.6Q118.8 290.4 113.6 278.6L146.3 263.7Q150.8 271 158.8 276.3Q166.7 281.7 177 281.7Q187.2 281.7 192.9 278.6Q198.6 275.6 198.6 269.8Q198.6 264.1 194.1 261.4Q189.5 258.6 181.6 256.6L167.8 253Q146.4 247.4 134.1 235.1Q121.8 222.9 121.8 206.9Q121.8 184.1 136.5 171.6Q151.2 159.1 178.4 159.1Q192.4 159.1 204.4 163.3Q216.3 167.4 224.9 174.8Q233.5 182.3 236.8 192.1L205.2 206.6Q203 200.3 194.8 196.5Q186.7 192.7 178.2 192.7Q169.7 192.7 165.1 196.3Q160.5 199.9 160.5 206.3Q160.5 210.3 164.9 213.1Q169.3 215.8 177.4 217.7L196.4 222.4Q211.1 226 220 233.8Q228.9 241.7 233 251.3Q237.1 261 237.1 270.3Q237.1 283.7 229.2 294Q221.4 304.3 207.9 309.9Q194.4 315.5 177.2 315.5Z';
+
+function LetraYGuion() {
+  return (
+    <>
+      <path fill="#fff" d={LETRA_S} />
+      <rect x="261.6" y="316" width="136.8" height="36.9" fill="#0bb5d8" />
+    </>
+  );
+}
+
+/**
+ * Logotipo de Skyway. Con recuadro azul, donde el fondo es claro (el acceso). `suelto`:
+ * solo la letra y el guion, para el menú, que ya es azul; ahí `size` es el alto del dibujo.
+ * El favicon es otro dibujo, más grueso, para que se lea a 16 px.
+ */
+export function IconoSkyway({ size = 32, suelto, className }: { size?: number; suelto?: boolean; className?: string }) {
+  if (suelto) {
+    return (
+      <svg viewBox="113 156 286 198" width={Math.round((size * 286) / 198)} height={size} className={cx('shrink-0', className)} aria-hidden>
+        <LetraYGuion />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 512 512" width={size} height={size} className={cx('shrink-0', className)} aria-hidden>
+      <rect width="512" height="512" rx="128" fill={AZUL_SKYWAY} />
+      <LetraYGuion />
+    </svg>
+  );
+}
+
+/** Icono, nombre del producto en grande y, debajo, de quién es: en el menú, con el logotipo de Nubimio (Eduardo, 27-12-2026). */
+export function MarcaSkyway({ enMenu, grande, className }: { enMenu?: boolean; grande?: boolean; className?: string }) {
+  return (
+    <span role="img" aria-label="Skyway, de Nubimio" translate="no" className={cx('inline-flex shrink-0 items-center whitespace-nowrap leading-none', grande ? 'gap-3.5' : 'gap-3', className)}>
+      {enMenu ? <IconoSkyway size={24} suelto /> : <IconoSkyway size={grande ? 56 : 36} />}
+      <span aria-hidden className="flex flex-col">
+        <span className={cx('font-bold tracking-tight text-txt', grande ? 'text-[1.75rem] leading-8' : 'text-[1.1875rem] leading-[1.375rem]')}>Skyway</span>
+        <span className={cx('font-medium text-subtle', grande ? 'text-sm' : enMenu ? 'text-micro' : 'text-xs')}>
+          de {enMenu ? <Marca producto="" alto={9} className="text-sub" /> : 'Nubimio'}
+        </span>
+      </span>
+    </span>
   );
 }

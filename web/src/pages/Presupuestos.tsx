@@ -53,7 +53,7 @@ export default function PresupuestosPage() {
   const quotes = useMemo(() => ordenarPor(lista.data?.quotes ?? [], orden), [lista.data, orden]);
 
   return (
-    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-8 sm:py-8">
       <PageHeader
         title="Presupuestos"
         actions={

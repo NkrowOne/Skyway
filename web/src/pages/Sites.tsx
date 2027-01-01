@@ -20,6 +20,7 @@ import {
 } from '../utils';
 
 // El alta de una web estática (con el selector de repositorios de GitHub) solo se descarga al abrirla.
+const AccesosAbiertos = lazy(() => import('../components/web-estatica/AccesosAbiertos'));
 const NuevaWebEstatica = lazy(() => import('../components/web-estatica/NuevaWebEstatica'));
 
 /**
@@ -98,7 +99,7 @@ const SiteCard = memo(function SiteCard({
       </div>
 
       <div className="mt-3 flex min-h-[1.625rem] flex-wrap items-center gap-1.5">
-        {site.domains.length === 0 && site.hostPort === null && (
+        {site.domains.length === 0 && site.hostPort === null && site.extraPorts.length === 0 && (
           <span className="text-xs text-subtle">Sin dominio. Puedes añadirlo en los ajustes del servicio</span>
         )}
         {site.domains.map((d) => (
@@ -127,6 +128,15 @@ const SiteCard = memo(function SiteCard({
             <ExternalLink size={10} className="shrink-0 opacity-60" />
           </a>
         )}
+        {site.extraPorts.map((p) => (
+          <span
+            key={`${p.hostPort}/${p.protocol}`}
+            className="inline-flex items-center rounded-md border border-line bg-surface px-1.5 py-0.5 font-mono text-xs text-sub"
+            title="Puerto público adicional"
+          >
+            :{p.hostPort}/{p.protocol}
+          </span>
+        ))}
       </div>
 
       <div className="mt-auto flex items-center justify-between gap-2 pt-3">
@@ -258,7 +268,7 @@ export default function SitesPage() {
   const online = all.filter((s) => s.state === 'running').length;
 
   return (
-    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-6 sm:py-9">
+    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-8 sm:py-8">
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="flex items-center gap-2.5 text-2xl font-semibold leading-[1.875rem]">
@@ -363,6 +373,10 @@ export default function SitesPage() {
           />
         ))}
       </div>
+
+      <Suspense fallback={null}>
+        <AccesosAbiertos />
+      </Suspense>
 
       <Modal
         open={nuevaWeb}

@@ -63,7 +63,7 @@ export function FiltroUnico<T extends string>({
         .map((o) => (
           <Chip key={o.key || 'todo'} active={valor === o.key} onClick={() => onChange(o.key)}>
             {o.label}
-            {o.cuenta !== undefined && <span className="tnum text-subtle">{o.cuenta}</span>}
+            {o.cuenta !== undefined && <span className="tnum font-medium text-subtle">{o.cuenta}</span>}
           </Chip>
         ))}
     </FilaFiltros>
@@ -120,12 +120,12 @@ function Desplegable({
     // El recorte evita que el texto del desplegable, invisible en el móvil, ensanche la página en Safari.
     <label className={cx('relative inline-flex shrink-0 items-center rounded-lg max-sm:overflow-hidden max-sm:focus-within:outline max-sm:focus-within:outline-2 max-sm:focus-within:outline-cursor', className)}>
       <span className="sr-only">{etiqueta}</span>
-      <span aria-hidden className="pointer-events-none flex h-10 items-center gap-1.5 rounded-lg border border-line bg-surface2 px-3 text-sm font-medium text-txt sm:hidden">
+      <span aria-hidden className="pointer-events-none flex h-10 items-center gap-1.5 rounded-lg border border-line2 bg-surface px-3 text-sm font-medium text-txt sm:hidden">
         <span className="shrink-0">{icono}</span>
         {!soloIcono && <span className="max-w-[6.5rem] truncate">{boton}</span>}
       </span>
       <select
-        className="input max-sm:absolute max-sm:inset-0 max-sm:h-full max-sm:cursor-pointer max-sm:opacity-0"
+        className="input sm:max-w-[13rem] max-sm:absolute max-sm:inset-0 max-sm:h-full max-sm:cursor-pointer max-sm:opacity-0"
         value={valor}
         onChange={(e) => onChange(e.target.value)}
       >
@@ -175,6 +175,7 @@ export function SelectorFiltro({
   valor,
   opciones,
   onChange,
+  className,
 }: {
   /** El dato por el que se filtra («Tipo»): el botón del móvil cuando no hay nada elegido. */
   nombre: string;
@@ -183,9 +184,11 @@ export function SelectorFiltro({
   valor: string;
   opciones: readonly { valor: string; texto: string }[];
   onChange: (valor: string) => void;
+  className?: string;
 }) {
   return (
     <Desplegable
+      className={className}
       etiqueta={`Filtrar por ${nombre.toLowerCase()}`}
       boton={opciones.find((o) => o.valor === valor)?.texto ?? nombre}
       icono={<ListFilter size={14} />}
@@ -201,7 +204,7 @@ export function SelectorFiltro({
  * es una rejilla. Las columnas de las que no se ordena van como texto.
  */
 export function CabeceraLista({ rejilla, children }: { rejilla: string; children: React.ReactNode }) {
-  return <div className={cx('hidden border-b border-line px-4 py-2 eyebrow text-subtle lg:grid', rejilla)}>{children}</div>;
+  return <div className={cx('hidden border-b border-line bg-surface2/50 px-4 py-2 eyebrow text-subtle lg:grid lg:gap-x-4', rejilla)}>{children}</div>;
 }
 
 /** Título de columna que ordena la lista. La flecha solo sale en la columna que manda. */

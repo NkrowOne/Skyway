@@ -59,7 +59,7 @@ export default function LanzarPage() {
 
   if (opciones.isError) {
     return (
-      <div className="mx-auto max-w-[75rem] px-4 py-7 sm:px-6 sm:py-10">
+      <div className="mx-auto max-w-[75rem] px-4 py-7 sm:px-8 sm:py-8">
         <PageHeader eyebrow="Cuentas y clientes" title="Lanzar cliente" className="mb-6" />
         <div className="card">
           <ErrorState title="No se han podido cargar el catálogo y las opciones" error={opciones.error} onRetry={() => opciones.refetch()} retrying={opciones.isFetching} />
@@ -69,7 +69,7 @@ export default function LanzarPage() {
   }
   if (!opciones.data || perfil.isLoading) {
     return (
-      <div className="mx-auto max-w-[75rem] px-4 py-7 sm:px-6 sm:py-10" aria-busy>
+      <div className="mx-auto max-w-[75rem] px-4 py-7 sm:px-8 sm:py-8" aria-busy>
         <Skeleton className="h-8 w-56" />
         <div className="mt-6 grid gap-5 lg:grid-cols-[minmax(0,1fr)_22.5rem]">
           <div className="flex flex-col gap-5">

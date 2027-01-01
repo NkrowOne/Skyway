@@ -77,6 +77,7 @@ async function call(method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, head
 // ---------- el buzón ----------
 
 interface CorreoFalso {
+  nombre?: string;
   id: string;
   buzon: string;
   de: string;
@@ -118,7 +119,7 @@ async function jmapFalso(url: string, init?: RequestInit): Promise<Response> {
       .filter((c) => c.buzon === usuario && pedidos.includes(c.id))
       .map((c) => ({
         id: c.id,
-        from: [{ email: c.de }],
+        from: [{ email: c.de, name: c.nombre }],
         to: (c.para ?? []).map((email) => ({ email })),
         subject: c.asunto,
         receivedAt: new Date(c.at).toISOString(),
@@ -298,7 +299,7 @@ describe('presupuesto de una oportunidad', () => {
     // Un .es no se paga hasta que caduque; un .com, al trasladarlo, con el precio del catálogo.
     const es = await pedir('traslado-es', 'es');
     expect(es.dominio).toMatchObject({ label: 'Traslado del dominio .es', description: '12 € + IVA al año, a partir de la fecha de caducidad actual del dominio.', unitCents: 0, period: 'once' });
-    expect(es.q.notes_internal).toContain('30 días o menos');
+    expect(es.q.notes_internal).toContain('45 días o menos');
     const c = await pedir('traslado-com', 'com');
     expect(c.dominio).toMatchObject({ label: 'Traslado del dominio .com, con un año de renovación', unitCents: com.price_cents, period: 'once' });
     for (const { q, dominio } of [es, c]) {
@@ -604,6 +605,21 @@ describe('respuestas que no encajan solas', () => {
     expect((await pendientes()).some((x) => x.slug === 'ausente')).toBe(false);
     expect(getCaptacionOportunidad('ausente')!.respondio_at).toBeNull();
   });
+
+  it('un falso banco que pide confirmar datos va a «Spam», sin plazo; una petición de verdad sigue pendiente', async () => {
+    const texto = 'Confirme sus datos o su cuenta quedará restringida. Puede ejercer sus derechos de protección de datos.';
+    const malo = llega({ de: 'lauren@web.sendat.test', nombre: 'CaixaBank', buzon: SOPORTE, asunto: 'Aviso de seguridad', texto, refs: [] });
+    const bueno = llega({ de: 'ana@otra.test', nombre: 'Ana Santander', buzon: SOPORTE, asunto: 'Mis datos', texto: 'Quiero que borréis mis datos personales.', refs: [] });
+    await respuestasCaptacionTick();
+    const fila = (id: string) => negocioAll<Json>('SELECT categoria, atendida_at, ia_motivo, tipo, uso FROM captacion_respuestas WHERE jmap_id = ?', id)[0];
+    const [falso, real] = [fila(malo), fila(bueno)];
+    expect(falso).toMatchObject({ categoria: 'spam', ia_motivo: null });
+    expect(falso.atendida_at).not.toBeNull();
+    expect(real).toMatchObject({ atendida_at: null, ia_motivo: 'datos' });
+    // Fuera, para que no cuenten en el cierre de las propuestas, que se prueba después.
+    jmap.correos = jmap.correos.filter((c) => c.id !== malo && c.id !== bueno);
+    negocioRun('DELETE FROM captacion_respuestas WHERE jmap_id IN (?, ?)', malo, bueno);
+  });
 });
 
 describe('correos automáticos', () => {
@@ -693,6 +709,39 @@ describe('correos automáticos', () => {
     expect(fila(id)).toMatchObject({ tipo: 'automatica', ia_motivo: null, atendida_at: expect.any(Number), enviada_at: null });
     expect(listAlerts({ openOnly: true }).find((a) => a.dedupe_key === 'captacion:automaticos:captacion')?.title).toBe('1 correo automático apartado de Respuestas');
     expect(mw.calls.filter((p) => p.path === '/v1/send')).toHaveLength(antes);
+  });
+});
+
+describe('correos nuestros', () => {
+  it('de cualquier dirección de nuestro dominio, comprobada, no queda pendiente; sin comprobar o reenviado con datos, sí', async () => {
+    const texto = 'Quiero que borréis mis datos personales.';
+    const nuestro = llega({ de: 'eduardo@web.nubimio.test', buzon: SOPORTE, asunto: 'Prueba', texto, refs: [] });
+    const falso = llega({ de: 'eduardo@nubimio.test', buzon: SOPORTE, asunto: 'Mis datos', texto, refs: [], dmarc: false });
+    const reenviado = llega({ de: 'otra@nubimio.test', buzon: SOPORTE, asunto: 'Para ti', texto: `---------- Forwarded message ---------\n${texto}`, refs: [] });
+    const parecido = llega({ de: 'ana@falsonubimio.test', buzon: SOPORTE, asunto: 'Mis datos', texto, refs: [] });
+    const formulario = llega({ de: 'avisos@nubimio.test', buzon: SOPORTE, asunto: 'Solicitud desde la web', texto, refs: [], cabeceras: { replyTo: [{ email: 'ana@particular.example' }] as unknown as string } });
+    await respuestasCaptacionTick();
+    const fila = (id: string) => negocioAll<Json>('SELECT atendida_at, ia_motivo FROM captacion_respuestas WHERE jmap_id = ?', id)[0];
+    expect(fila(nuestro).atendida_at).not.toBeNull();
+    expect(fila(nuestro).ia_motivo).toBeNull();
+    for (const [n, id] of Object.entries({ falso, reenviado, parecido, formulario })) expect(fila(id), n).toMatchObject({ atendida_at: null, ia_motivo: 'datos' });
+
+    // La pasada única quita la marca a lo nuestro que ya estaba cerrado.
+    negocioRun("UPDATE captacion_respuestas SET atendida_at = 1, ia_motivo = 'datos' WHERE jmap_id = ?", nuestro);
+    setSetting('captacion.correos_de_casa2.soporte', '');
+    await respuestasCaptacionTick();
+    expect(fila(nuestro).ia_motivo).toBeNull();
+    const ids = [nuestro, falso, reenviado, parecido, formulario];
+    jmap.correos = jmap.correos.filter((c) => !ids.includes(c.id));
+    negocioRun('DELETE FROM captacion_respuestas WHERE jmap_id IN (?, ?, ?, ?, ?)', ...ids);
+  });
+
+  it('uno enviado desde una dirección nuestra no queda pendiente, no abre plazo y no pasa por la IA', async () => {
+    llega({ de: SOPORTE, buzon: SOPORTE, asunto: 'Prueba', texto: 'Quiero que borréis mis datos personales.' });
+    await respuestasCaptacionTick();
+    const f = negocioAll<Json>('SELECT tipo, atendida_at, ia_motivo FROM captacion_respuestas ORDER BY rowid DESC LIMIT 1')[0];
+    expect(f).toMatchObject({ tipo: 'automatica', ia_motivo: null });
+    expect(f.atendida_at).not.toBeNull();
   });
 });
 

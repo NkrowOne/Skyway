@@ -2,6 +2,12 @@ import { NOMBRES_CORREO_ALTA, NOMBRES_CORREO_BUZON, NOMBRES_RENOVACION, NOMBRES_
 import type { QuoteSettings } from './quotes';
 
 /**
+ * Un .es que caduca en este plazo se paga antes de trasladarlo (Eduardo, 26-12-2026). Dondominio cobra y renueva
+ * si quedan 30 días o menos, y el traslado puede tardar 10. Lo dicen la pregunta al cliente, el cobro y las condiciones.
+ */
+export const MARGEN_TRASLADO_DIAS = 45;
+
+/**
  * Condiciones por defecto de los presupuestos sin web, redactadas por Legal
  * (22-12-2026). Sustituyen enteras a las generales, que hablan de la web. Las de
  * «Solo correo» describen los dos planes, y el presupuesto dice cuál se contrata:
@@ -41,7 +47,7 @@ const CON_DOMINIO: Readonly<Record<string, string>> = {
 const CON_TRASLADO: Readonly<Record<string, string>> = {
   ...CON_DOMINIO,
   '2': `2. Correo profesional. El plan que contrata es el que figura en este presupuesto. Plan Básico: alta del servicio, por 49 € + IVA en un único pago, y buzones de 2 GB, por 15 € + IVA cada uno al año; admite un dominio y hasta 5 buzones. Plan Negocio: alta del servicio, por 79 € + IVA en un único pago, y buzones de 5 GB, por 25 € + IVA cada uno al año; admite hasta 3 dominios y 15 buzones. Los buzones se pagan también el primer año. Cada dominio que usted traslada a Nubimio cuesta 12 € + IVA al año si es .es o 20 € + IVA al año si es .com, desde la primera renovación que haga Nubimio. Ese precio se aplica a los dominios que cuestan a Nubimio hasta 15 € + IVA al año. Si el suyo cuesta más, la diferencia se suma cada año, y verá el importe exacto antes de pagar. No incluye una página web. El traslado de los mensajes de su correo actual solo se incluye si figura en este presupuesto.`,
-  '4': `4. Su dominio. El dominio ya es suyo y seguirá siéndolo. Usted lo traslada a Nubimio con el código de transferencia que le da su proveedor actual. El primer pago corresponde a la primera renovación que haga Nubimio: en los .es, en la fecha de caducidad que ya tenga el dominio, o al trasladarlo si caduca en 30 días o menos; en los .com, al trasladarlo, porque el traslado añade un año. Antes del traslado le confirmaremos el importe y la fecha. Hasta que el traslado termine, la renovación sigue a cargo de su proveedor actual. Nubimio lo configura para el correo. Puede solicitar en cualquier momento su código para llevarlo a otro proveedor. Se aplican las condiciones de dominios publicadas en nubimio.com/condiciones-dominios.`,
+  '4': `4. Su dominio. El dominio ya es suyo y seguirá siéndolo. Usted lo traslada a Nubimio con el código de transferencia que le da su proveedor actual. El primer pago corresponde a la primera renovación que haga Nubimio: en los .es, en la fecha de caducidad que ya tenga el dominio, o al trasladarlo si caduca en ${MARGEN_TRASLADO_DIAS} días o menos; en los .com, al trasladarlo, porque el traslado añade un año. Antes del traslado le confirmaremos el importe y la fecha. Hasta que el traslado termine, la renovación sigue a cargo de su proveedor actual. Nubimio lo configura para el correo. Puede solicitar en cualquier momento su código para llevarlo a otro proveedor. Se aplican las condiciones de dominios publicadas en nubimio.com/condiciones-dominios.`,
 };
 
 const conPuntos = (cambios: Readonly<Record<string, string>>): string =>
@@ -74,7 +80,7 @@ export const CONDICIONES_DOMINIO = `1. Precio. El dominio cuesta 12 € + IVA al
 /** El traslado a Nubimio de un dominio que el cliente ya tiene, sin nada más. */
 export const CONDICIONES_TRASLADO = `1. Precio. El dominio cuesta 12 € + IVA al año si es .es o 20 € + IVA al año si es .com. Ese precio se aplica a los dominios que cuestan a Nubimio hasta 15 € + IVA al año. Si el suyo cuesta más, la diferencia se suma cada año, y verá el importe exacto antes de aceptar. El presupuesto es válido durante el plazo indicado en él.
 
-2. Primer pago. Corresponde a la primera renovación que haga Nubimio. En los .es, se paga en la fecha de caducidad que ya tenga el dominio, y el traslado no tiene coste. Si caduca en 30 días o menos, se paga antes del traslado, que incluye un año de renovación. En los .com se paga antes del traslado, que añade un año a la fecha de caducidad. Este presupuesto indica el importe y la fecha que corresponden a su dominio.
+2. Primer pago. Corresponde a la primera renovación que haga Nubimio. En los .es, se paga en la fecha de caducidad que ya tenga el dominio, y el traslado no tiene coste. Si caduca en ${MARGEN_TRASLADO_DIAS} días o menos, se paga antes del traslado, con un año de renovación incluido. En los .com se paga antes del traslado, que añade un año a la fecha de caducidad. Este presupuesto indica el importe y la fecha que corresponden a su dominio.
 
 3. Forma de pago. Puede pagar con tarjeta o por transferencia bancaria, con el enlace de pago que recibirá. Cuando el pago es anterior al traslado, el plazo es de 7 días desde la aceptación. Si no se recibe en 30 días, el pedido se cancela sin ningún coste para usted.
 
@@ -93,6 +99,12 @@ export const CONDICIONES_TRASLADO = `1. Precio. El dominio cuesta 12 € + IVA a
 10. Destinatarios. Esta propuesta se dirige a empresas y profesionales. Al aceptarla, usted declara que contrata para su actividad empresarial o profesional.
 
 11. Contacto y facturas. Para cualquier consulta puede escribirnos a hola@nubimio.com. Usted acepta recibir las facturas en formato electrónico, por correo y en su Área de clientes.`;
+
+/** Los ajustes guardados antes conservan el límite anterior: se leen con el vigente, y así lo dicen también los presupuestos nuevos. */
+export const conMargenVigente = (texto: string): string =>
+  texto
+    .replace('o al trasladarlo si caduca en 30 días o menos', `o al trasladarlo si caduca en ${MARGEN_TRASLADO_DIAS} días o menos`)
+    .replace('Si caduca en 30 días o menos, se paga antes del traslado, que incluye un año de renovación.', `Si caduca en ${MARGEN_TRASLADO_DIAS} días o menos, se paga antes del traslado, con un año de renovación incluido.`);
 
 /** Un importe como lo escriben las condiciones: «12 €» o «12,50 €». */
 export function comoEnElTexto(cents: number): string {

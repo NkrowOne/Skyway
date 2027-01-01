@@ -30,8 +30,8 @@ describe('tipoCorreo', () => {
   });
   it('cada tipo que envía el servidor tiene su texto en español', () => {
     // Los `kind` de `sendBrandMail` y `deliverMail`: ninguno debe caer en el texto de respaldo.
-    // `change` es el tipo de una solicitud del cliente, no el de un correo.
-    const tipos = tiposEnviados().filter((k) => k !== 'change');
+    // `change` y `support` son tipos de una solicitud del cliente, no de un correo.
+    const tipos = tiposEnviados().filter((k) => k !== 'change' && k !== 'support');
     expect(tipos).toContain('legal_sign');
     expect(tipos.filter((k) => tipoCorreo(k) === respaldo(k))).toEqual([]);
   });

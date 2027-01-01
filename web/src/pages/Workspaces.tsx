@@ -131,7 +131,7 @@ export default function WorkspacesPage() {
   }
 
   return (
-    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-8 sm:py-8">
       <PageHeader
         title="Cuentas y clientes"
         className="mb-6"

@@ -478,7 +478,7 @@ function Resultado({ r, datos, onClose }: { r: OnboardResponse; datos: Datos; on
         <Link
           to={`/workspaces/${r.workspace.id}`}
           onClick={onClose}
-          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-acc px-4 text-sm font-semibold text-bg hover:bg-white"
+          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-acc px-4 text-sm font-semibold text-bg hover:bg-acc-encima"
         >
           <Building2 size={14} /> Ir a la cuenta
         </Link>

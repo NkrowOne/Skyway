@@ -59,17 +59,23 @@ export function usaServidores(actuales: string[], nuestros: string[]): boolean {
   return actuales.length > 0 && actuales.every((n) => deAqui.includes(n));
 }
 
-/** ¿Tiene DNSSEC en el registro? Con él puesto, al cambiar los servidores DNS el dominio dejaría de responder. */
-export async function tieneDnssec(dominio: string): Promise<boolean> {
+/** `cd`: sin validar la firma, para que conteste también cuando está mal puesta. */
+async function hayRegistroDnssec(dominio: string, tipo: 'DS' | 'DNSKEY'): Promise<boolean> {
   try {
-    const r = await fetch(`https://cloudflare-dns.com/dns-query?${new URLSearchParams({ name: dominio, type: 'DS' })}`, { headers: { Accept: 'application/dns-json' }, signal: AbortSignal.timeout(10_000) });
+    const r = await fetch(`https://cloudflare-dns.com/dns-query?${new URLSearchParams({ name: dominio, type: tipo, ...(tipo === 'DNSKEY' ? { cd: '1' } : {}) })}`, { headers: { Accept: 'application/dns-json' }, signal: AbortSignal.timeout(10_000) });
     const c = (await r.json()) as { Status?: unknown; Answer?: { type?: unknown }[] };
     if (!r.ok || (c.Status !== 0 && c.Status !== 3)) throw new Error('sin respuesta');
-    return (c.Answer ?? []).some((x) => x.type === 43);
+    return (c.Answer ?? []).some((x) => x.type === (tipo === 'DS' ? 43 : 48));
   } catch {
     throw new DnsPropioError('No se ha podido comprobar si el dominio tiene DNSSEC.');
   }
 }
+
+/** ¿Tiene DNSSEC en el registro? Con él puesto, al cambiar los servidores DNS el dominio dejaría de responder. */
+export const tieneDnssec = (dominio: string): Promise<boolean> => hayRegistroDnssec(dominio, 'DS');
+
+/** ¿Sus servidores DNS siguen firmando? Quien recuerde el DNSSEC recién retirado solo acepta respuestas firmadas. */
+export const sigueFirmado = (dominio: string): Promise<boolean> => hayRegistroDnssec(dominio, 'DNSKEY');
 
 export interface RegistroCopiado {
   tipo: 'A' | 'AAAA' | 'CNAME' | 'MX' | 'TXT' | 'SRV';
@@ -89,12 +95,17 @@ const NOMBRES = [
   ...['default', 'dkim', 'mail', 'email', 'google', 'selector1', 'selector2', 's1', 's2', 'k1', 'k2', 'k3', 'x', 'key1', 'key2', 'mandrill', 'mxvault', 'zoho', 'zmail', 'resend', 'brevo1', 'brevo2', 'sib', 'mlsend', 'mailjet', 'sm', 'protonmail', 'protonmail2', 'protonmail3', 's1-ionos', 's2-ionos', 's42582890', 'arsys', 'strato-dkim-0002', 'strato-dkim-0003', 'ovhmo-selector-1', 'hostingermail1', 'hostingermail2', 'hostingermail3', 'hostingermail-a', 'hostingermail-b', 'hostingermail-c', 'fm1', 'fm2', 'fm3'].map((s) => `${s}._domainkey`),
 ];
 const SERVICIOS = ['_autodiscover._tcp', '_sip._tls', '_sipfederationtls._tcp', '_imap._tcp', '_imaps._tcp', '_submission._tcp', '_submissions._tcp', '_pop3._tcp', '_pop3s._tcp', '_caldavs._tcp', '_carddavs._tcp'];
+/** El nombre de un registro SRV. `_smtp._tls` es un TXT y está entre los nombres. */
+const ES_SERVICIO = /^_[a-z0-9-]+\._(?:tcp|udp|tls)$/;
 
 const VACIO = new Set(['ENODATA', 'ENOTFOUND']);
 const A_LA_VEZ = 12;
 
-/** Copia de los registros del dominio, preguntando a sus propios servidores DNS. Lanza si alguno no contesta. */
-export async function leerRegistros(dominio: string): Promise<RegistroCopiado[]> {
+/**
+ * Copia de los registros del dominio, preguntando a sus propios servidores DNS. Lanza si alguno no contesta. `otros`: nombres que
+ * ha añadido el cliente, sin el dominio.
+ */
+export async function leerRegistros(dominio: string, otros: string[] = []): Promise<RegistroCopiado[]> {
   const r = new dns.promises.Resolver({ timeout: 4000, tries: 3 });
   try {
     r.setServers(await servidoresDelDominio(dominio));
@@ -127,7 +138,9 @@ export async function leerRegistros(dominio: string): Promise<RegistroCopiado[]>
   // Un comodín contesta por cualquier nombre: se copia como tal, y no un registro por cada uno que se pregunta.
   const comodin = await deNombre(`nubimio-${randomBytes(6).toString('hex')}.${dominio}`);
   const igualQueComodin = (xs: RegistroCopiado[]) => comodin.length > 0 && huella(xs) === huella(comodin);
-  const tareas = [() => deNombre(dominio), ...NOMBRES.map((n) => () => deNombre(`${n}.${dominio}`)), ...SERVICIOS.map((s) => () => deServicio(s))];
+  const nombres = [...new Set([...NOMBRES, ...otros.filter((n) => !ES_SERVICIO.test(n))])];
+  const servicios = [...new Set([...SERVICIOS, ...otros.filter((n) => ES_SERVICIO.test(n))])];
+  const tareas = [() => deNombre(dominio), ...nombres.map((n) => () => deNombre(`${n}.${dominio}`)), ...servicios.map((s) => () => deServicio(s))];
   const out: RegistroCopiado[] = comodin.map((x) => ({ ...x, nombre: `*.${dominio}` }));
   for (let i = 0; i < tareas.length; i += A_LA_VEZ) {
     for (const xs of await Promise.all(tareas.slice(i, i + A_LA_VEZ).map((t) => t()))) if (!igualQueComodin(xs)) out.push(...xs);

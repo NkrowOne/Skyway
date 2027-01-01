@@ -16,7 +16,7 @@
  *   esperar y sin deshacer nada si fallan.
  */
 import { fireAlert } from './alerts';
-import { CONDICIONES_CORREO_CON_DOMINIO, CONDICIONES_CORREO_CON_TRASLADO, CONDICIONES_DOMINIO, CONDICIONES_SOLO_CORREO, CONDICIONES_TRASLADO } from './condicionescorreo';
+import { CONDICIONES_CORREO_CON_DOMINIO, CONDICIONES_CORREO_CON_TRASLADO, CONDICIONES_DOMINIO, CONDICIONES_SOLO_CORREO, CONDICIONES_TRASLADO, conMargenVigente } from './condicionescorreo';
 import { baseAnualCobrable, cuotaMensual, tieneCuotaMensual } from './cuotascobrables';
 import { Permiso, anotarPreciosAutorizados, casilla, enlaceSinGuardar, permisoAceptado, permisoTarjeta, permisosCuota, quitadaDesde, tarjetaActiva } from './tarjetaguardada';
 import { clausulaDeCobro, conClausulasDeRenovacion } from './condicionesrenovacion';
@@ -76,7 +76,10 @@ import { NOMBRES_RENOVACION, NOMBRES_WEB, PRODUCTO_WEB_RENOVACION } from './nomb
 import { getBillingAutomation } from './billingsettings';
 import { alCobrarFactura, alEmitirFactura, presupuestoCobrado } from './pagos';
 import { pendienteDeFactura } from './saldofacturas';
-import { ETIQUETA_PREMIO, copiarRecomendacion, descuentoAplicable, desvincularRecomendacion, premioAnulado, premioPendiente, premioVigente, vincularDesdeSolicitud } from './recomendaciones';
+import {
+  ETIQUETA_BIENVENIDA, MINIMO_TRAS_DESCUENTO_CENTS, ajustesRecomendaciones, bienvenidaDe, copiarRecomendacion, desvincularRecomendacion, huecoParaSaldo, lineasDeSaldo, mismoTitular, premioAnulado, premioVigente,
+  nif, premiosVigentes, programaActivo, recomendacionDePresupuesto, saldos, vincularDesdeSolicitud, vincularRecomendacion, yaEraCliente,
+} from './recomendaciones';
 import { skywayPublicUrl } from './sso';
 import { planNoCabe, suscribirExcesoDelPlan } from './tope';
 import { Provision, condicionDelPlan, describeProvision, enqueueProvisionJobsTx, parseProvision, provisionAfterCommit, provisioningLines, runProvisionJobs } from './provision';
@@ -148,8 +151,10 @@ export interface QuoteLine {
    * cobrándose en el ciclo, como se aceptaron.
    */
   firstYearOnAccept?: true;
-  /** Descuento por recomendación que resta la línea. La añade `conDescuentoRecomendacion`, nunca quien edita. */
+  /** Premio de una invitación que gasta la línea. La añade `conDescuentoRecomendacion`, nunca quien edita. */
   recomendacionId?: string;
+  /** Descuento de bienvenida de una invitación: va entero en el primer pago. Tampoco lo añade quien edita. */
+  invitacionId?: string;
 }
 
 /** Línea tal como llega de la API (sin `id` o con él; `taxRate` y `period` opcionales). */
@@ -440,6 +445,12 @@ export interface PortalQuote {
   /** Aceptado y a la espera del cobro para iniciar las cuotas y los servicios. */
   awaitingPayment: boolean;
   rejectReason: string | null;
+  /**
+   * Invitaciones: `admite`, se puede escribir un código ahora; `ofertaCents`, el
+   * descuento de bienvenida que daría; `descuentoCents`, lo que este presupuesto
+   * ya descuenta por invitaciones. Sin IVA.
+   */
+  invitacion: { admite: boolean; ofertaCents: number; descuentoCents: number };
 }
 
 export interface PortalQuoteSummary {
@@ -535,9 +546,9 @@ export function getQuoteSettings(): QuoteSettings {
     defaultTerms: conClausulas(typeof raw.defaultTerms === 'string' ? raw.defaultTerms.slice(0, 8000) : ''),
     mailOnlyTerms: conClausulas(condiciones(raw.mailOnlyTerms, DEFAULT_QUOTE_SETTINGS.mailOnlyTerms)),
     mailDomainTerms: conClausulas(condiciones(raw.mailDomainTerms, DEFAULT_QUOTE_SETTINGS.mailDomainTerms)),
-    mailTransferTerms: conClausulas(condiciones(raw.mailTransferTerms, DEFAULT_QUOTE_SETTINGS.mailTransferTerms)),
+    mailTransferTerms: conClausulas(conMargenVigente(condiciones(raw.mailTransferTerms, DEFAULT_QUOTE_SETTINGS.mailTransferTerms))),
     domainTerms: conClausulas(condiciones(raw.domainTerms, DEFAULT_QUOTE_SETTINGS.domainTerms)),
-    transferTerms: conClausulas(condiciones(raw.transferTerms, DEFAULT_QUOTE_SETTINGS.transferTerms)),
+    transferTerms: conClausulas(conMargenVigente(condiciones(raw.transferTerms, DEFAULT_QUOTE_SETTINGS.transferTerms))),
     onAccept: raw.onAccept === 'issue' || raw.onAccept === 'none' ? raw.onAccept : 'draft',
     reminderDays: int(raw.reminderDays, 0, 60, DEFAULT_QUOTE_SETTINGS.reminderDays),
     defaultStart: RECURRING_STARTS.includes(raw.defaultStart as RecurringStart) ? (raw.defaultStart as RecurringStart) : DEFAULT_QUOTE_SETTINGS.defaultStart,
@@ -724,12 +735,13 @@ function onceInvoiceLines(lines: QuoteLine[], discountPct: number): LineDraft[] 
     .filter((l) => l.period === 'once')
     .map((l) => ({
       label: invoiceLabel(l.label),
-      kind: l.recomendacionId ? 'discount' : l.productId ? 'product' : 'custom',
+      kind: l.recomendacionId || l.invitacionId ? 'discount' : l.productId ? 'product' : 'custom',
       qty: l.qty,
       unitCents: l.unitCents,
       taxRate: l.taxRate,
       irpfRate: l.irpfRate ?? 0,
       ...(l.recomendacionId ? { recomendacionId: l.recomendacionId } : {}),
+      ...(l.invitacionId ? { invitacionId: l.invitacionId } : {}),
       discountable: true,
     }));
   applyAccountDiscount(raw, discountPct, getBillingProfile().defaultIrpfRate);
@@ -785,9 +797,21 @@ function firstYearInvoiceLines(lines: QuoteLine[], discountPct: number): LineDra
   }));
 }
 
+/**
+ * El pago al aceptar del pago único. El descuento de invitación va entero aquí, no
+ * a partes: es del primer pago. Si no cabe en el anticipo, se reparte como el resto.
+ */
+function primerPago(onceLines: LineDraft[], depositPct: number, number: string): LineDraft[] {
+  const bienvenida = onceLines.filter((l) => l.invitacionId);
+  if (depositPct >= 100 || !(depositPct > 0) || bienvenida.length === 0) return depositInvoiceLines(onceLines, depositPct, number);
+  const anticipo = depositInvoiceLines(onceLines.filter((l) => !l.invitacionId), depositPct, number);
+  const suma = [...anticipo, ...bienvenida].reduce((s, l) => s + roundCents(l.qty * l.unitCents), 0);
+  return suma >= MINIMO_TRAS_DESCUENTO_CENTS ? [...anticipo, ...bienvenida] : depositInvoiceLines(onceLines, depositPct, number);
+}
+
 /** Todo lo que se factura al aceptar: el pago único (o su anticipo) y las primeras anualidades. */
 function acceptInvoiceLines(lines: QuoteLine[], discountPct: number, depositPct: number, number: string): LineDraft[] {
-  return [...depositInvoiceLines(onceInvoiceLines(lines, discountPct), depositPct, number), ...firstYearInvoiceLines(lines, discountPct)];
+  return [...primerPago(onceInvoiceLines(lines, discountPct), depositPct, number), ...firstYearInvoiceLines(lines, discountPct)];
 }
 
 function recurringDraftLines(lines: QuoteLine[], period: 'monthly' | 'yearly', discountPct: number): LineDraft[] {
@@ -888,35 +912,48 @@ export function quoteContent(q: QuoteRow): QuoteContent {
 }
 
 /**
- * El contenido con el descuento por recomendación de la cuenta, si tiene uno sin
- * utilizar. Resta del pago único, sin contar dominios, y solo si lo supera; con
- * varios tipos de IVA o de IRPF, del grupo de mayor importe. Se calcula al ver y
- * al enviar: el editor no lo recibe como una línea más, y el cliente lo lee en la
+ * El contenido con los descuentos de invitación que le tocan: el de bienvenida, si
+ * llegó invitado, y el saldo que haya acumulado la cuenta. Restan del pago único,
+ * sin contar dominios, y del grupo de IVA e IRPF de mayor importe. Se calculan al
+ * ver y al enviar: el editor no los recibe como líneas, y el cliente los lee en la
  * versión enviada antes de aceptar.
  */
-function conDescuentoRecomendacion(q: Pick<QuoteRow, 'id' | 'workspace_id'>, c: QuoteContent): QuoteContent {
-  const premio = q.workspace_id ? premioPendiente(q.workspace_id, q.id) : null;
-  if (!premio) return c;
-  const grupos = new Map<string, { taxRate: number; irpfRate: number; base: number }>();
+function conDescuentoRecomendacion(q: QuoteRow, c: QuoteContent): QuoteContent {
+  const elegibles: { cents: number; taxRate: number; irpfRate: number }[] = [];
   for (const l of c.lines) {
     if (l.period !== 'once' || parseProvision(l.provision).kind === 'domain') continue;
-    const irpfRate = l.irpfRate ?? 0;
-    const g = grupos.get(`${l.taxRate}|${irpfRate}`) ?? { taxRate: l.taxRate, irpfRate, base: 0 };
-    g.base += lineAmount(l);
-    grupos.set(`${l.taxRate}|${irpfRate}`, g);
+    elegibles.push({ cents: discountedUnit(lineAmount(l), c.discountPct), taxRate: l.taxRate, irpfRate: l.irpfRate ?? 0 });
   }
-  const g = [...grupos.values()].sort((a, b) => b.base - a.base)[0];
-  const descuento = g ? descuentoAplicable(premio, discountedUnit(g.base, c.discountPct)) : 0;
-  if (!g || !descuento) return c;
-  const linea: QuoteLine = { id: 'descuento-recomendacion', label: ETIQUETA_PREMIO, qty: 1, unitCents: -descuento, taxRate: g.taxRate, irpfRate: g.irpfRate, period: 'once', productId: null, recomendacionId: premio.id };
-  return { ...c, lines: [...c.lines, linea] };
+  const total = elegibles.reduce((s, l) => s + l.cents, 0);
+  const lineas: QuoteLine[] = [];
+  const nueva = (id: string, label: string, unitCents: number, taxRate: number, irpfRate: number, marca: Pick<QuoteLine, 'recomendacionId' | 'invitacionId'>): void => {
+    lineas.push({ id, label, qty: 1, unitCents, taxRate, irpfRate, period: 'once', productId: null, ...marca });
+  };
+
+  const bienvenida = bienvenidaDe(q, c.lines);
+  const suHueco = huecoParaSaldo(elegibles, total);
+  const usa = bienvenida && suHueco ? Math.min(bienvenida.cents, suHueco.cents) : 0;
+  if (bienvenida && suHueco && usa > 0) {
+    nueva('descuento-invitacion', ETIQUETA_BIENVENIDA, -usa, suHueco.taxRate, suHueco.irpfRate, { invitacionId: bienvenida.id });
+    elegibles.push({ cents: -usa, taxRate: suHueco.taxRate, irpfRate: suHueco.irpfRate });
+  }
+
+  if (q.workspace_id) {
+    for (const [i, l] of lineasDeSaldo(saldos(q.workspace_id, q.id), huecoParaSaldo(elegibles, total - usa)).entries()) {
+      nueva(`descuento-recomendacion${i ? `-${i + 1}` : ''}`, l.label, l.unitCents, l.taxRate, l.irpfRate, { recomendacionId: l.recomendacionId });
+    }
+  }
+  return lineas.length ? { ...c, lines: [...c.lines, ...lineas] } : c;
 }
+
+const sinDescuentos = (c: QuoteContent): QuoteContent => ({ ...c, lines: c.lines.filter((l) => !l.recomendacionId && !l.invitacionId) });
+const descuentoDeInvitacion = (lines: readonly QuoteLine[]): number => Math.abs(lines.filter((l) => l.recomendacionId || l.invitacionId).reduce((s, l) => s + lineAmount(l), 0));
 
 /** El contenido vivo con el descuento que le toca: el que se enviaría ahora o, cerrado, el que llevó. */
 export function contenidoConDescuento(q: QuoteRow): QuoteContent {
   const c = quoteContent(q);
   if (q.status === 'draft' || q.status === 'sent' || q.status === 'changes_requested') return conDescuentoRecomendacion(q, c);
-  return { ...c, lines: [...c.lines, ...acceptedContent(q).lines.filter((l) => l.recomendacionId)] };
+  return { ...c, lines: [...c.lines, ...acceptedContent(q).lines.filter((l) => l.recomendacionId || l.invitacionId)] };
 }
 
 /** JSON canónico (claves ordenadas): la huella no puede depender del orden de inserción. */
@@ -1080,7 +1117,7 @@ export function quoteAdminView(q: QuoteRow) {
     planId: q.plan_id,
     totals: computeQuoteTotals(conDescuento.lines, c.discountPct, c.depositPct, q.number),
     // Aparte de `lines`, que son las que se editan y vuelven. Ya está restado en `totals`.
-    descuentoRecomendacionCents: Math.abs(conDescuento.lines.find((l) => l.recomendacionId)?.unitCents ?? 0),
+    descuentoRecomendacionCents: descuentoDeInvitacion(conDescuento.lines),
     acceptance: acc ? { name: acc.name, taxId: acc.taxId, ip: acc.ip, ua: acc.ua ?? '', via: acc.via, version: acc.version, hash: acc.hash, at: acc.at, offersNotice: acc.offersNotice ?? null } : null,
     rejectReason: q.reject_reason,
     depositInvoiceId: q.deposit_invoice_id,
@@ -1325,6 +1362,77 @@ export function documentosDelPresupuesto(lineas: readonly QuoteLine[]): Document
 }
 
 /** Lo que ve el cliente: SIEMPRE la última versión enviada (o la aceptada, si ya lo está). */
+const abierto = (q: QuoteRow): boolean => (q.status === 'sent' || q.status === 'changes_requested') && !isExpired(q);
+
+/** ¿Puede este presupuesto recibir ahora un código de invitación? El negocio tiene que ser nuevo y llevar una web. */
+function admiteCodigo(q: QuoteRow, c: QuoteContent): boolean {
+  const a = ajustesRecomendaciones();
+  if (!abierto(q) || !programaActivo(a) || a.invitadoCents <= 0 || recomendacionDePresupuesto(q.id) || yaEraCliente(q)) return false;
+  const tabla = premiosVigentes(a);
+  return c.lines.some((l) => !!l.productId && (tabla[l.productId] ?? 0) > 0);
+}
+
+function invitacionDe(q: QuoteRow, c: QuoteContent): PortalQuote['invitacion'] {
+  const admite = admiteCodigo(q, c);
+  return { admite, ofertaCents: admite ? ajustesRecomendaciones().invitadoCents : 0, descuentoCents: descuentoDeInvitacion(c.lines) };
+}
+
+/** Deja como versión nueva lo ya enviado con los descuentos que le tocan ahora. Sin correo: lo está viendo. */
+function versionarDescuentos(q: QuoteRow, actor: string, motivo: string): void {
+  const antes = sentContent(q);
+  const c = conDescuentoRecomendacion(q, sinDescuentos(antes));
+  const hash = contentHash(c);
+  if (hash === contentHash(antes)) return;
+  const version = q.version + 1;
+  const now = Date.now();
+  negocioRun('INSERT INTO quote_versions (quote_id, version, content, hash, sent_at) VALUES (?, ?, ?, ?, ?)', q.id, version, JSON.stringify(c), hash, now);
+  negocioRun('UPDATE quotes SET version = ?, updated_at = ? WHERE id = ?', version, now, q.id);
+  addEvent(q.id, 'invitacion', actor, motivo, version);
+}
+
+/**
+ * El cliente escribe en el presupuesto el código de quien le invitó, antes de
+ * aceptar y pagar. Devuelve si el descuento ha quedado aplicado; no dice por qué no.
+ */
+export function indicarCodigoInvitacion(q: QuoteRow, codigo: unknown, actor: QuoteActor): boolean {
+  return transaction(() => {
+    const actual = getQuote(q.id);
+    if (!actual || !abierto(actual) || actual.version === 0 || !admiteCodigo(actual, sentContent(actual))) return false;
+    if (!vincularRecomendacion(actual.id, codigo)) return false;
+    if (!bienvenidaDe(actual, sentContent(actual).lines)) {
+      desvincularRecomendacion(actual.id);
+      return false;
+    }
+    versionarDescuentos(actual, actorLabel(actor), 'Código de invitación aplicado');
+    return true;
+  });
+}
+
+/** ¿Ha aceptado ya este NIF otro presupuesto con el descuento de bienvenida? Se da una sola vez, aún sin cobrar. */
+function bienvenidaYaAceptada(q: QuoteRow, taxId: string): boolean {
+  const suyo = nif(taxId);
+  return suyo !== '' && negocioAll<QuoteRow>("SELECT q.* FROM quotes q JOIN recomendaciones r ON r.quote_id = q.id WHERE q.id <> ? AND q.status = 'accepted'", q.id)
+    .some((o) => nif(acceptanceOf(o)?.taxId) === suyo && acceptedContent(o).lines.some((l) => l.invitacionId));
+}
+
+/**
+ * Al aceptar se conoce el NIF: si resulta ser de quien invita, de quien ya era
+ * cliente o de quien ya tiene ese descuento en otro presupuesto, se quita y se
+ * pide revisar la versión nueva.
+ */
+function retirarBienvenidaSiNoToca(q: QuoteRow, versionVista: number | undefined, taxId: string): void {
+  const fuera = transaction(() => {
+    const actual = getQuote(q.id);
+    if (!actual || !abierto(actual) || actual.version !== versionVista || !sentContent(actual).lines.some((l) => l.invitacionId)) return false;
+    const r = recomendacionDePresupuesto(actual.id);
+    if (!r || (!mismoTitular(actual, r.workspace_id, taxId) && !yaEraCliente(actual, taxId) && !bienvenidaYaAceptada(actual, taxId))) return false;
+    desvincularRecomendacion(actual.id);
+    versionarDescuentos(actual, 'sistema', 'Descuento de invitación retirado: el negocio no es nuevo');
+    return true;
+  });
+  if (fuera) throw new QuoteError(409, 'quote_changed', 'El descuento de invitación es solo para negocios nuevos. Revisa la versión actualizada antes de aceptar.');
+}
+
 export function portalQuoteView(q: QuoteRow): PortalQuote {
   const c = q.status === 'accepted' ? acceptedContent(q) : sentContent(q);
   const acc = acceptanceOf(q);
@@ -1343,7 +1451,7 @@ export function portalQuoteView(q: QuoteRow): PortalQuote {
     issuer: issuerOf(),
     // La condición de consumo va también dentro de la descripción: quien pinta
     // el presupuesto sin conocer `condition` la enseña igual.
-    lines: linesWithAmounts(c.lines).map(({ productId: _p, provision: _v, condition: _c, recomendacionId: _r, ...l }) => ({ ...l, description: conCondicion({ description: l.description, condition: _c }) })),
+    lines: linesWithAmounts(c.lines).map(({ productId: _p, provision: _v, condition: _c, recomendacionId: _r, invitacionId: _i, ...l }) => ({ ...l, description: conCondicion({ description: l.description, condition: _c }) })),
     discountPct: c.discountPct,
     depositPct: c.depositPct,
     recurringStart: c.recurringStart,
@@ -1358,6 +1466,7 @@ export function portalQuoteView(q: QuoteRow): PortalQuote {
     payment: paymentInstructions(q),
     awaitingPayment: awaitsPayment(q),
     rejectReason: q.reject_reason,
+    invitacion: invitacionDe(q, c),
   };
 }
 
@@ -1846,7 +1955,7 @@ export async function enviarPresupuestoPendiente(quoteId: string): Promise<void>
 }
 
 /**
- * El cliente recibió antes una versión con el descuento por recomendación y la de
+ * El cliente recibió antes una versión con el descuento por invitación y la de
  * ahora no lo lleva porque se anuló: el correo le dice el motivo. Texto de Legal,
  * que no nombra al otro negocio (`docs/RECOMENDACIONES.md`).
  */
@@ -1856,7 +1965,7 @@ export function avisoDescuentoAnulado(q: QuoteRow): string | null {
   const anulado = anteriores.some((v) =>
     (safeParse<Partial<QuoteContent>>(v.content, {}).lines ?? []).some((l) => l.recomendacionId && premioAnulado(l.recomendacionId)),
   );
-  return anulado ? 'El descuento por recomendación ya no está disponible, porque la contratación recomendada se ha anulado.' : null;
+  return anulado ? 'El descuento por invitación ya no está disponible, porque la contratación invitada se ha anulado.' : null;
 }
 
 /** El mismo presupuesto, otra vez a su correo (lo pide el cliente por WhatsApp). No cambia su estado ni su versión. */
@@ -2280,6 +2389,7 @@ export function acceptQuote(q: QuoteRow, input: QuoteAcceptInput, actor: QuoteAc
       throw err;
     }
   }
+  retirarBienvenidaSiNoToca(q, input.version, datos.taxId);
   const settings = getQuoteSettings();
   const who = actorLabel(actor);
   let ownerCreatedId: string | null = null;
@@ -2303,8 +2413,8 @@ export function acceptQuote(q: QuoteRow, input: QuoteAcceptInput, actor: QuoteAc
     if (!v) throw new QuoteError(409, 'quote_changed', 'No se encuentra la versión enviada del presupuesto.');
     const c = safeParse<QuoteContent>(v.content, quoteContent(actual));
     assertSendable(actual, c);
-    if (c.lines.some((l) => l.recomendacionId && !premioVigente(l.recomendacionId, actual.workspace_id, actual.id))) {
-      throw new QuoteError(409, 'quote_changed', 'El descuento por recomendación de este presupuesto ya no está disponible. Recibirás una versión nueva para aceptarla.');
+    if (c.lines.some((l) => l.recomendacionId && !premioVigente(l.recomendacionId, actual.workspace_id, actual.id, -lineAmount(l)))) {
+      throw new QuoteError(409, 'quote_changed', 'El descuento por invitación de este presupuesto ya no está disponible. Recibirás una versión nueva para aceptarla.');
     }
     const now = Date.now();
 
@@ -2724,7 +2834,7 @@ export function createBalanceInvoice(q: QuoteRow, actor: string): { quote: Quote
     }
     const c = acceptedContent(actual);
     if (c.depositPct >= 100) throw new QuoteError(409, 'quote_no_balance', 'El pago único se factura íntegramente al aceptar: no hay resto que facturar.');
-    const onceLines = onceInvoiceLines(c.lines, c.discountPct);
+    let onceLines = onceInvoiceLines(c.lines, c.discountPct);
     if (onceLines.length === 0) throw new QuoteError(409, 'quote_no_balance', 'El presupuesto no tiene pago único.');
     const deposito = actual.deposit_invoice_id ? getInvoice(actual.deposit_invoice_id) : undefined;
     const depositoVivo = deposito && deposito.status !== 'void' ? deposito : undefined;
@@ -2734,8 +2844,11 @@ export function createBalanceInvoice(q: QuoteRow, actor: string): { quote: Quote
     if (depositoVivo && depositoVivo.currency.toUpperCase() !== c.currency.toUpperCase()) {
       throw new QuoteError(409, 'quote_currency_mismatch', 'La factura del anticipo está en otra moneda; revisa la conciliación antes de facturar el resto.');
     }
+    // El descuento de invitación que ya fue en el anticipo ni se repite ni se suma de vuelta.
+    const delAnticipo = depositoVivo ? safeParse<InvoiceLine[]>(depositoVivo.lines, []) : [];
+    if (delAnticipo.some((l) => l.invitacionId)) onceLines = onceLines.filter((l) => !l.invitacionId);
     const restar: LineDraft[] = depositoVivo
-      ? (safeParse<InvoiceLine[]>(depositoVivo.lines, [])).map((l) => ({
+      ? delAnticipo.filter((l) => !l.invitacionId).map((l) => ({
           label: invoiceLabel(`Anticipo facturado${depositoVivo.number ? ` en ${depositoVivo.number}` : ''}`),
           kind: 'custom',
           qty: 1,

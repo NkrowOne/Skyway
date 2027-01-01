@@ -342,8 +342,10 @@ describe('elementos de la bandeja', () => {
     expect(el(b, `solicitud:${ampliacion.id}`)).toMatchObject({ tipo: 'ampliacion', gravedad: 'atencion', cuenta: { id: ws.id, nombre: 'Cuenta A' } });
     expect(b.totales.atencion).toBe(2);
 
-    // Dos días sin contestar: urgente.
-    negocioRun('UPDATE requests SET created_at = ? WHERE id = ?', Date.now() - 49 * HORA, nueva.id);
+    // Doce horas sin contestar: urgente, con tiempo para cumplir las 24 que promete la web.
+    negocioRun('UPDATE requests SET created_at = ? WHERE id = ?', Date.now() - 11 * HORA, nueva.id);
+    expect(el(await bandeja(), `solicitud:${nueva.id}`).gravedad).toBe('atencion');
+    negocioRun('UPDATE requests SET created_at = ? WHERE id = ?', Date.now() - 13 * HORA, nueva.id);
     b = await bandeja();
     expect(el(b, `solicitud:${nueva.id}`).gravedad).toBe('urgente');
     expect(b.pendientes[0].id).toBe(`solicitud:${nueva.id}`);

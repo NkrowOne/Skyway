@@ -86,6 +86,8 @@ const DNS_INDEPENDIENTE = /\.(ns\.cloudflare\.com|awsdns-\d+\.\w+(\.\w+)?|azure-
 const DIA = 86_400_000;
 /** Un .com no se traslada en los 60 días siguientes a su registro o a su último traslado. */
 const REPOSO_COM_DIAS = 60;
+/** Lo que tiene la empresa para anular la renovación que hace el registro al caducar un .com: trasladarlo antes la anula. */
+const GRACIA_RENOVACION_DIAS = 45;
 
 export interface DatosDominio {
   empresa: EmpresaDominio | null;
@@ -100,6 +102,21 @@ export interface DatosDominio {
   desdeMs: number | null;
   /** El DNS no lo da la empresa del dominio: la web y el correo siguen igual tras el traslado. */
   dnsAparte: boolean;
+  /** Solo de un .com, que es de lo que informa el registro. */
+  com?: DatosCom;
+}
+
+export interface DatosCom {
+  /** Tiene DNSSEC publicado: con él no se pueden cambiar sus servidores DNS ni trasladarlo. */
+  dnssec: boolean;
+  /** El último cambio en el registro: retirar DNSSEC es uno, y el registro no dice cuál ha sido. */
+  cambiadoMs: number | null;
+  /** Ha caducado y está en rescate o por eliminar, aunque el registro ya muestre otra fecha. */
+  caducado: boolean;
+  /** Lo impide el registro o su empresa actual (retenido, suspendido o ya en otro traslado): no lo resuelve desbloquearlo. */
+  retenido: boolean;
+  /** Se acaba de renovar al caducar: hasta esta fecha, trasladarlo perdería ese año. */
+  renovadoHastaMs: number | null;
 }
 
 /** El registro dice que ese dominio no existe. */
@@ -128,7 +145,18 @@ const rdapSchema = z.object({
   events: z.array(z.object({ eventAction: z.string(), eventDate: z.string() })).max(50).optional(),
   status: z.array(z.string()).max(50).optional(),
   nameservers: z.array(z.object({ ldhName: z.string().optional() })).max(50).optional(),
+  secureDNS: z.object({ delegationSigned: z.boolean().optional() }).optional(),
 });
+
+/** Estados del registro (RFC 8056). */
+const RESCATE = ['redemption period', 'pending delete', 'pending restore'];
+const RETENIDO = ['server transfer prohibited', 'pending transfer', 'client hold', 'server hold'];
+
+/** El registro ya muestra la caducidad con el año sumado. */
+function unAnioAntes(ms: number): number {
+  const d = new Date(ms);
+  return d.setUTCFullYear(d.getUTCFullYear() - 1);
+}
 
 /** Lo que dice el registro de un .com, ya leído. */
 export function leerRdap(cuerpo: unknown, ahora = Date.now()): DatosDominio {
@@ -142,13 +170,21 @@ export function leerRdap(cuerpo: unknown, ahora = Date.now()): DatosDominio {
   const marcas = Object.hasOwn(POR_REGISTRADOR, numero) ? POR_REGISTRADOR[numero] : [];
   const porDns = empresaPorServidores(ns, false).filter((id) => marcas.includes(id));
   const estados = (d.status ?? []).map((s) => s.toLowerCase());
+  const caducaMs = evento('expiration');
   const desdeMs = Math.max(evento('registration') ?? 0, evento('transfer') ?? 0) + REPOSO_COM_DIAS * DIA;
   return {
     ...eleccion(porDns.length > 0 ? porDns : marcas, marcas.length > 0),
-    caducaMs: evento('expiration'),
+    caducaMs,
     bloqueado: estados.includes('client transfer prohibited'),
     desdeMs: desdeMs > ahora ? desdeMs : null,
     dnsAparte: conDnsAparte(ns),
+    com: {
+      dnssec: d.secureDNS?.delegationSigned === true,
+      cambiadoMs: evento('last changed'),
+      caducado: estados.some((e) => RESCATE.includes(e)),
+      retenido: estados.some((e) => RETENIDO.includes(e)),
+      renovadoHastaMs: estados.includes('auto renew period') && caducaMs !== null ? unAnioAntes(caducaMs) + GRACIA_RENOVACION_DIAS * DIA : null,
+    },
   };
 }
 

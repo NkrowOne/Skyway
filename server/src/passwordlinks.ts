@@ -200,7 +200,7 @@ export function redeemPasswordLink(
     const user = getUser(row.user_id);
     // Un usuario ascendido a administrador después de enviarle el enlace no entra por aquí.
     if (!user || user.role === 'admin') return null;
-    updateUserPassword(user.id, passwordHash);
+    updateUserPassword(user.id, passwordHash, { primera: row.purpose === 'invite' });
     const revocadas = revocarCredencialesDeUsuario(user.id);
     return { user, purpose: row.purpose, revocadas };
   });

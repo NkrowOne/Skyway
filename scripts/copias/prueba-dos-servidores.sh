@@ -175,6 +175,7 @@ servidor_vacio() {
   docker save "$MUDANZA_IMAGEN_SKYWAY" "$IMG_PG" "$IMG_NODE" "$IMG_HTTP" "$IMG_WEB" "$IMG_COPIAS" "$IMG_RESTIC" "$IMG_TRAEFIK" ${IMAGENES[@]+"${IMAGENES[@]}"} | en "$s" docker load -q >/dev/null || return 1
   en "$s" docker tag "$MUDANZA_IMAGEN_SKYWAY" skyway-skyway
   en "$s" docker tag "$MUDANZA_IMAGEN_SKYWAY" skyway-medidor
+  en "$s" docker tag "$MUDANZA_IMAGEN_SKYWAY" skyway-sftp
   en "$s" tee /root/ca.crt < "$TMP/cf/ca.crt" >/dev/null
   # El extractor de Mailway comprueba el certificado con las autoridades de su imagen.
   # Sin la de prueba, cada instalación esperaría 150 s que con uno de verdad no espera.
@@ -204,6 +205,9 @@ services:
   medidor:
     build: !reset null
     image: skyway-medidor
+  sftp:
+    build: !reset null
+    image: skyway-sftp
   traefik:
     dns: ["$IP_CF"]
 YAML

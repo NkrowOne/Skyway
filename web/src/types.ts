@@ -475,8 +475,10 @@ export interface InvoiceLine {
   chargeId?: string;
   /** Anualidad que cobra la línea (suscripción y vencimiento): constancia de que ya está facturada. */
   annualFee?: { subscriptionId: string; dueAt: number; domain?: boolean };
-  /** Premio de una recomendación que descuenta la línea: constancia de que ya está utilizado. */
+  /** Premio de una invitación que gasta la línea: constancia de lo utilizado. */
   recomendacionId?: string;
+  /** Descuento de bienvenida de una invitación. */
+  invitacionId?: string;
 }
 
 export interface TaxBreakdownEntry {
@@ -953,6 +955,16 @@ export interface SiteState {
   limits: { siteBytes: number; fileBytes: number; zipBytes: number; files: number };
   /** Credenciales propias de la web, si las tiene (la contraseña no se puede consultar). */
   access: { username: string; createdAt: number; lastUsedAt: number | null } | null;
+  /** Dónde conecta FileZilla, la clave temporal del equipo y el último cambio del cliente. */
+  sftp: { servidor: string; puerto: number; huella: string | null };
+  /** Archivos que no se pueden cambiar (textos legales). */
+  protected: string[];
+  /** Aviso de riesgo que acepta un cliente antes de crear su contraseña. */
+  notice: { accepted: boolean; text: string; box: string } | null;
+  /** Por qué ahora un cliente no puede cambiar nada. */
+  blocked: string | null;
+  teamAccess: { username: string; expiresAt: number; lastUsedAt: number | null } | null;
+  clientChangedAt: number | null;
   endpoints: { dav: string; deploy: string };
 }
 
@@ -977,6 +989,8 @@ export interface GitConfig {
   /** Dominios cuya pareja con o sin www se ha descartado expresamente (`dominiosSinPareja` del servidor). */
   dominiosSinPareja?: string[];
   hostPort?: number | null;
+  /** Puertos públicos adicionales, TCP o UDP. */
+  extraPorts?: PuertoExtra[];
   cpus?: number | null;
   memoryMb?: number | null;
   /** Límites que puso Skyway al aplicar el tope de la cuenta. */
@@ -1100,6 +1114,15 @@ export interface AskResponse {
   matches: FaqEntry[];
   issues: HelpIssue[];
   links: HelpLink[];
+}
+
+/** Puerto público adicional al principal (`hostPort`, siempre TCP). */
+export interface PuertoExtra {
+  protocol: 'tcp' | 'udp';
+  /** Puerto en el que escucha el servicio. */
+  port: number;
+  /** Puerto del servidor. */
+  hostPort: number;
 }
 
 export interface DatabaseConfig {
@@ -1259,6 +1282,8 @@ export interface Alert {
   reintentable?: boolean;
   /** Pantalla del panel donde se arregla; null si es algo del servidor. */
   enlace?: string | null;
+  /** Si se resuelve en el panel de Nubimio, su dirección allí. */
+  enNubimio?: string | null;
   /** El tipo en palabras; null en uno sin nombre. */
   nombre?: string | null;
 }
@@ -1536,6 +1561,7 @@ export interface WebsiteEntry {
   client: string | null;
   domains: string[];
   hostPort: number | null;
+  extraPorts: PuertoExtra[];
   state: ContainerState;
   startedAt: string | null;
   stoppedAt?: number | null;

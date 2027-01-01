@@ -3521,6 +3521,11 @@ async function primerosPasos(now: number): Promise<void> {
       if (!cliente || cliente.suspended) continue;
       const suyos = new Set(buzonesCreados(a).map((b) => b.id));
       const pendientes = (await listClientMailboxes(cliente.id)).filter((b) => suyos.has(b.id) && b.status === 'active' && !b.configuredAt).map((b) => b.email);
+      // Con todo configurado no queda nada que contarle: el correo de la publicación ya dice cómo pedir un cambio.
+      if (pendientes.length === 0) {
+        actualizar(a.id, { primeros_pasos: 'omitido' });
+        continue;
+      }
       const correo = correoPrimerosPasos({ conWeb: a.tipo === 'web', conTienda: a.tipo === 'tienda', dominio: a.dominio, buzonesPendientes: pendientes, areaUrl: portalPublicUrl() });
       if (await enviar(a, correo, 'primeros-pasos')) actualizar(a.id, { primeros_pasos: 'enviado' });
     } catch {

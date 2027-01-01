@@ -8,6 +8,7 @@ import { instalarAutocentrado } from './autocentrar';
 import ErrorBoundary from './components/ErrorBoundary';
 import { ToastProvider } from './components/ui';
 import { leerSesionInicial } from './sesioninicial';
+import { aplicarTemaGuardado } from './tema';
 // Figtree Variable, la letra de Nubimio, servida por la propia app (OFL 1.1).
 import '@fontsource-variable/figtree';
 import './medidas.css';
@@ -16,8 +17,12 @@ import './index.css';
 // Estilos del panel sencillo «Skyway Web» (/web). Van en la misma hoja que el
 // resto: todo cuelga de `.mw`, así que no tocan al panel.
 import './hosting/hosting.css';
+// El gestor de archivos, con el resto de estilos: un solo fichero CSS.
+import './components/archivos/gestor.css';
+import './components/archivos/tema.css';
 
 instalarAutocentrado();
+aplicarTemaGuardado();
 
 const queryClient = new QueryClient({
   defaultOptions: {

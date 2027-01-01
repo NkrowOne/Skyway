@@ -354,6 +354,19 @@ describe('llevarse el dominio', () => {
   });
 });
 
+describe('cuándo caducan sus dominios', () => {
+  it('la fecha del registrador, solo en su cuenta, y sin ella no se dice ninguna', async () => {
+    const caduca = Date.UTC(2027, 4, 1);
+    negocioRun("UPDATE registros_dominio SET expira_at = ? WHERE id = 'dom_a'", caduca);
+    const lista = (await pedir('GET', A('/dominios'), comoA())).json.dominios as { id: string; caduca?: number }[];
+    expect(lista.find((d) => d.id === 'dom_a')?.caduca).toBe(caduca);
+    negocioRun("UPDATE registros_dominio SET expira_at = NULL WHERE id = 'dom_a'");
+    const otra = (await pedir('GET', A('/dominios'), comoA())).json.dominios as { id: string }[];
+    expect(otra.find((d) => d.id === 'dom_a')).not.toHaveProperty('caduca');
+    expect(otra.some((d) => d.id === 'dom_b')).toBe(false);
+  });
+});
+
 describe('sus registros DNS', () => {
   const dns = (id = 'dom_a') => A(`/dominios/${id}/dns`);
   const crear = (b: object, id?: string) => pedir('POST', dns(id), comoA(), b);

@@ -98,12 +98,13 @@ import {
   graciaParada,
   llamadoPorOtros,
 } from './estrategia';
-import { effectiveDbVersion, getTemplate, volumePathFor } from '../templates';
+import { comandoDeBase, effectiveDbVersion, getTemplate, volumePathFor } from '../templates';
 import { reconcileOnDeploy } from '../integrations';
 import { adviseEnv, detectNeeds } from '../needs';
 import { availableReferences, resolveServiceEnv, systemVars } from '../variables';
 import { applyProjectAiEnv } from '../projectai';
-import { DatabaseConfig, DeploymentRow, GitConfig, ImageConfig, ProjectRow, ServiceRow } from '../types';
+import { DatabaseConfig, DeploymentRow, GitConfig, ImageConfig, ProjectRow, PuertoExtra, ServiceRow } from '../types';
+import { describirPuertos } from '../puertospublicos';
 import { now } from '../util';
 import { carpetaContenido, huellaSitio } from '../sitios';
 import { esWebSubida, huellaOpciones } from '../webestatica';
@@ -1642,6 +1643,7 @@ async function deployContainer(
   let entrypoint: string[] | null = null;
   let volumes: { name: string; containerPath: string }[] = [];
   let hostPort: number | null = null;
+  let extraPorts: PuertoExtra[] = [];
   let cpus: number | null = null;
   let memoryMb: number | null = null;
 
@@ -1649,7 +1651,7 @@ async function deployContainer(
     const cfg = service.config as DatabaseConfig;
     const template = getTemplate(cfg.template)!;
     internalPort = template.port;
-    cmd = template.cmd || null;
+    cmd = comandoDeBase(template, cfg.memoryMb ?? null);
     // La misma versión efectiva decide imagen y ruta de montaje: si divergieran,
     // un Postgres <18 escribiría los datos en un subdirectorio del volumen y ese
     // layout rompería cualquier cambio de versión posterior.
@@ -1666,6 +1668,7 @@ async function deployContainer(
     internalPort = cfg.port ?? null;
     domains = cfg.domains || [];
     hostPort = cfg.hostPort ?? null;
+    extraPorts = cfg.extraPorts ?? [];
     cpus = cfg.cpus ?? null;
     memoryMb = cfg.memoryMb ?? null;
     volumes = cfg.volumes || [];
@@ -1683,6 +1686,7 @@ async function deployContainer(
     internalPort = await resolveGitPort(service, cfg, image, log);
     domains = cfg.domains || [];
     hostPort = cfg.hostPort ?? null;
+    extraPorts = cfg.extraPorts ?? [];
     cpus = cfg.cpus ?? null;
     memoryMb = cfg.memoryMb ?? null;
     volumes = cfg.volumes || [];
@@ -1803,6 +1807,7 @@ async function deployContainer(
     domains,
     ...(redBorde ? { redBorde } : {}),
     hostPort,
+    extraPorts,
     cpus,
     memoryMb,
     cmd,
@@ -1886,7 +1891,7 @@ async function deployContainer(
   }
 
   const replicas = configuredReplicas(service);
-  if (replicas > 1 && (volumes.length > 0 || hostPort)) {
+  if (replicas > 1 && (volumes.length > 0 || hostPort || extraPorts.length > 0)) {
     throw new Error(
       'Las réplicas requieren un servicio sin volúmenes y sin puerto público: varias copias no pueden compartir el mismo volumen de escritura ni el mismo puerto del host. Elimina esas opciones o vuelve a 1 réplica.',
     );
@@ -2150,6 +2155,7 @@ async function deployContainer(
   if (hostPort && internalPort) {
     log(`Puerto publicado: ${hostPort} → ${internalPort}`);
   }
+  if (extraPorts.length > 0) log(`Puertos adicionales publicados: ${describirPuertos(extraPorts)}`);
 }
 
 /**

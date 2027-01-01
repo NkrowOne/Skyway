@@ -101,13 +101,14 @@ mensaje>` en `400 validation`). Importes en céntimos; fechas en milisegundos.
 | `GET /api/portal/ping` | `{ ok, brand, features: { login, sso, mail, ai, selfService: { ai, mail, team } } }` |
 | `GET /api/portal/tarifa` | Precios del catálogo que enseña la web → `{ items: [{ slug, name, priceCents, currency, interval }] }`: productos activos a precio fijo, sin IVA. `slug` no cambia al renombrar el producto; `interval`, `one_off`, `monthly` o `yearly`. El catálogo es el único sitio donde se cambia un precio |
 | `GET /api/portal/emisor` | `{ titular, nif, domicilio }` del perfil de facturación, para el aviso legal, la privacidad y los contratos de la web. Lista cerrada; vacíos si faltan. Si cambian con los documentos legales ya configurados, aviso `legal_emisor` |
-| `POST /api/portal/requests` | Solicitud (idempotente por `externalId`) → `{ id, created, numero, imagenes? }`. `numero` («SOL-7K4Q») es el que ve el cliente. `imagenes.permiso`, solo si la solicitud es de una web o es un cambio con cuenta. `meta.canal` solo se admite con el valor `Nubi` y una cuenta |
+| `POST /api/portal/requests` | Solicitud (idempotente por `externalId`) → `{ id, created, numero, imagenes? }`. `numero` («SOL-7K4Q») es el que ve el cliente. `imagenes.permiso`, solo si la solicitud es de una web o es un cambio con cuenta. `meta.canal` solo se admite con el valor `Nubi` y una cuenta. `email` va vacío solo en una solicitud de llamada de la web: `kind: other`, sin cuenta y con un `phone` al que se pueda llamar |
 | `POST /api/portal/requests/imagenes` | `{ permiso, datos }` → `201 { total }`: logotipo o fotografía de esa solicitud ([PRESUPUESTOS.md](PRESUPUESTOS.md), «Vista previa e imágenes») |
 | `POST /api/portal/access/request` | `{ email, next? }` → `202 { ok: true }`. `next`, el nombre de la sección a la que se quería entrar (`primeros-pasos`), viaja en el enlace como `&ir=`; si no es un nombre, se ignora |
 | `POST /api/portal/access/verify` | `{ token }` → `{ user: { id, email, role }, workspace: { id, name }, epoch }` o `401 invalid_token`. `epoch` se devuelve después en `X-Portal-Epoch` |
 | `GET /api/portal/quotes/by-token/:token` | `{ quote }` (marca «visto») |
 | `GET /api/portal/quotes/by-token/:token/pdf` | PDF |
 | `POST /api/portal/quotes/by-token/:token/accept` | `QuoteAcceptInput` (con `acceptLegal: true` y `legalVersions: { uso, encargo, dominios }`, las versiones de `quote.legalDocuments` que ha visto el cliente (`uso` solo si la web ya lo publica; sin `dominios` en un presupuesto solo de correo), y `legalHashes: { uso, encargo, dominios }`, cada uno con `{ texto, partes }`, obligatorio si la web publica sus huellas; y `legalText`, opcional, el texto de la casilla tal como se enseña: sin él, el contrato no se genera al aceptar; opcional, `offersNotice`, la versión de la nota sobre recomendaciones que se ha mostrado, ver [PRESUPUESTOS.md](PRESUPUESTOS.md)) → `{ quote, account: { created, accessEmailSent } }`; `409 legal_not_configured` sin versiones en el panel, `409 legal_changed` si se publicó otra (ver «Contrato de encargo») |
+| `POST /api/portal/quotes/by-token/:token/codigo` | `{ codigo }` → `{ quote, aplicado }`: el código de quien invitó, antes de aceptar («Invitaciones») |
 | `POST /api/portal/quotes/by-token/:token/reject` | `{ reason?, version? }` → `{ quote }`. Con `version`, 409 `quote_changed` si ya no es la vigente |
 | `POST /api/portal/quotes/by-token/:token/comment` | `{ message }` (10-2000) → `{ quote }` |
 | `POST /api/portal/quotes/by-token/:token/transfer-notice` | `{ ok: true, transferNotifiedAt }` |
@@ -117,7 +118,7 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 
 | Método y ruta | Qué hace |
 |---|---|
-| `GET /api/portal/accounts/:ws/overview` | `PortalOverview`. `changes` es lo que cuesta un cambio, sin IVA: `{ blockMinutes, blockCents, currency, minutesLeft, included, billing, card }`, o `null` si el catálogo no tiene la hora de cambios o la cuenta no se factura. `included` dice por qué no se cobra: `minutes` (le quedan minutos este mes), `build` (su web a medida está en construcción y lleva una ronda de ajustes) o `null`. `billing`: `invoice` si recibe una factura cada mes (va en la siguiente) y `once` si es un pago único; `card`, si Stripe puede cobrarle. `store` es `null` si no tiene tienda o `{ managed, url, changes, offer }`: si tiene en vigor «Gestión de tienda» (la cuota cuyo servicio, `service_group`, se llama así), la dirección de «Mi tienda» (`null` si no tiene dominio), los cambios de este mes (`{ included, used, left, extraCents, currency }`; `null` sin la gestión o en una cuenta que no se factura) y, si no la tiene, lo que cuesta (`{ priceCents, currency }`, sin IVA; `null` si no está a la venta). Ver [PRESUPUESTOS.md](PRESUPUESTOS.md), «Cambios de una tienda». `offers.receive` dice si recibe recomendaciones de otros servicios por correo. `account.contractEnd` es `null` o `{ at, ended, downloadUntil, mailClosedAt? }`: fin del contrato, con fecha (`ended: false`) o ya cumplido (`null` si terminó antes de existir el corte y sus servicios siguen en marcha). Cumplido, la web y el correo están retirados y crear buzones, alias o claves de IA responde `409 contract_ended`; `mailClosedAt` dice desde cuándo sus buzones rechazan el correo (`null`, lo siguen recibiendo) |
+| `GET /api/portal/accounts/:ws/overview` | `PortalOverview`. `changes` es lo que cuesta un cambio, sin IVA: `{ blockMinutes, blockCents, currency, minutesLeft, included, billing, card }`, o `null` si el catálogo no tiene la hora de cambios o la cuenta no se factura. `included` dice por qué no se cobra: `minutes` (le quedan minutos este mes), `build` (su web a medida está en construcción y lleva una ronda de ajustes) o `null`. `billing`: `invoice` si recibe una factura cada mes (va en la siguiente) y `once` si es un pago único; `card`, si Stripe puede cobrarle. `store` es `null` si no tiene tienda o `{ managed, gestion, url, changes, offer }`: `managed` dice si puede enviar cambios (cuota de la tienda online o de «Gestión de tienda» en vigor) y `gestion`, si tiene la segunda (la cuota cuyo servicio, `service_group`, se llama así), la dirección de «Mi tienda» (`null` si no tiene dominio), los cambios de este mes (`{ included, used, left, extraCents, currency }`; `null` sin cambios incluidos o en una cuenta que no se factura) y, si no tiene la gestión, lo que cuesta (`{ priceCents, currency }`, sin IVA; `null` si no está a la venta). Ver [PRESUPUESTOS.md](PRESUPUESTOS.md), «Cambios de una tienda». `offers.receive` dice si recibe recomendaciones de otros servicios por correo. `account.contractEnd` es `null` o `{ at, ended, downloadUntil, mailClosedAt? }`: fin del contrato, con fecha (`ended: false`) o ya cumplido (`null` si terminó antes de existir el corte y sus servicios siguen en marcha). Cumplido, la web y el correo están retirados y crear buzones, alias o claves de IA responde `409 contract_ended`; `mailClosedAt` dice desde cuándo sus buzones rechazan el correo (`null`, lo siguen recibiendo) |
 | `GET /api/portal/accounts/:ws/mail` | Correo de la cuenta (Mailway con plazo de 6 s y caché de 15 s; ver «Correo») |
 | `PATCH /api/portal/accounts/:ws/profile` | `{ billingEmail?, taxId?, address?, country?, contactName?, contactPhone? }` → `{ account }` |
 | `GET /api/portal/accounts/:ws/movil` | → `{ movil: { disponible, valido, verificado, pendiente } }` del móvil de contacto |
@@ -131,7 +132,7 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 | `PUT /api/portal/accounts/:ws/offers` | `{ receive }` → `{ offers: { receive } }`: el cliente activa o desactiva las recomendaciones por correo (desactivadas de partida). Queda la fecha en la cuenta y, en la auditoría, quién y desde qué IP |
 | `GET /api/portal/accounts/:ws/quotes/:id` | `{ quote }` |
 | `GET /api/portal/accounts/:ws/quotes/:id/pdf` | PDF |
-| `POST /api/portal/accounts/:ws/quotes/:id/accept` · `reject` · `comment` · `transfer-notice` · `stripe-link` | Igual que por enlace |
+| `POST /api/portal/accounts/:ws/quotes/:id/accept` · `codigo` · `reject` · `comment` · `transfer-notice` · `stripe-link` | Igual que por enlace |
 | `GET /api/portal/accounts/:ws/legal` | `{ documentos: [{ documento, titulo, version, url, aceptada: { version, at } \| null, pendiente, aplica }] }`; con el contrato terminado, `pendiente` es siempre falso; `aplica` es falso en las condiciones de dominios si Nubimio no registra ni renueva ninguno de la cuenta (también en `overview.legal`) |
 | `POST /api/portal/accounts/:ws/legal/accept` | `{ name, accept: true, versions, hashes }` (`versions`, solo de los documentos que acepta: `uso`, `encargo`, `dominios` o varios; `hashes`, como `legalHashes`). Con el contrato terminado, 409 `contract_ended`: un documento suelto no reanuda el contrato. Con el contrato enviado a firmar, `encargo` da 409 `contract_pending_signature` → `{ documentos }`; pone en marcha lo que esperaba al contrato |
 | `GET /api/portal/accounts/:ws/documentos` | `{ documentos: [{ id, referencia, tipo, tipoTitulo, titulo, version, estado, creado, enviado, firmado }] }`; nunca los borradores |
@@ -145,15 +146,16 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 | `GET /api/portal/documentos/by-token/:token/original` | el PDF por firmar, como adjunto |
 | `POST /api/portal/documentos/by-token/:token/codigo` | envía el código a la dirección del enlace → `{ correo, expiraEn }` |
 | `POST /api/portal/documentos/by-token/:token/firmar` | `{ nombre, nif, calidad, codigo, sha256, acepto: true }` → `{ documento }` |
-| `GET /api/portal/accounts/:ws/dominios` | Dominios registrados con Nubimio → `{ dominios: [{ id, dominio, externo?, dnssec: { activado, estado } }] }`. `externo: true`: el suyo, contratado en otra empresa y con el DNS aquí; sin código de traslado ni DNSSEC. `estado`: `activo`, `activando` (uno o dos días), `desactivando`, `desactivado` o `no_disponible` (su DNS no está en la zona de Nubimio) |
+| `GET /api/portal/accounts/:ws/dominios` | Dominios registrados con Nubimio → `{ dominios: [{ id, dominio, externo?, caduca?, dnssec: { activado, estado } }] }`. `caduca`: la fecha del registrador, si se conoce. `externo: true`: el suyo, contratado en otra empresa y con el DNS aquí; sin código de traslado ni DNSSEC. `estado`: `activo`, `activando` (uno o dos días), `desactivando`, `desactivado` o `no_disponible` (su DNS no está en la zona de Nubimio) |
 | `PUT /api/portal/accounts/:ws/dominios/:id/dnssec` | `{ activado }` → `{ dominio }`: guarda la elección del cliente; el cambio empieza en el minuto siguiente. `404 domain_not_found` si no es de la cuenta |
 | `POST /api/portal/accounts/:ws/dominios/:id/codigo-traslado` | `{ confirmar }` (el nombre del dominio) → `{ estado: 'enviado', correo }` (tapado) o `{ estado: 'en_preparacion' }` si hay que obtenerlo a mano. Ver «El control del cliente» |
 | `GET /api/portal/accounts/:ws/dominios/:id/dns` | `{ dominio, gestion, disponible, registros: [{ id, tipo, nombre, valor, prioridad, propio }] }`. `disponible: false` si su DNS no está en una zona de Nubimio |
 | `POST /api/portal/accounts/:ws/dominios/:id/dns` · `DELETE …/dns/:registro` | `{ tipo, nombre, valor, prioridad? }` → `{ registro }`; se elimina solo lo que añadió el cliente (`propio`) |
-| `GET /api/portal/accounts/:ws/traslados` | `{ gestion, automatico, moneda, margenDias, extensiones: [{ extension, cuotaCents }], traslados: [{ id, dominio, estado, presupuesto, desde, empresa, codigo, lento, hasta }], preparados }`. `estado`: `por_aceptar`, `por_pagar`, `en_curso`, `hecho`, `fallido` o `cancelado`. `preparados`: los que ha empezado y no ha solicitado |
-| `POST /api/portal/accounts/:ws/traslados/preparar` · `DELETE …` | `{ dominio, empresa? }` → `{ preparado: { dominio, empresa, opciones, segura, caduca, bloqueado, dnsAparte, modo, faltan, desde } }` · `{ dominio }` → `{ ok }`. Ver «Traer un dominio» |
-| `POST /api/portal/accounts/:ws/traslados/codigo` | `{ dominio, codigo }` → `{ traslado }`. Otro código para un traslado con `codigo: 'no_valido'`. Diez al día por cuenta. Exige lo mismo que solicitarlo: cuenta activa, sin deuda y lejos de la caducidad. Errores: `404 transfer_not_found`, `409 transfer_code_sent`, `transfer_rejected`, `transfer_not_available`, `transfer_expired`, `502 transfer_unavailable` |
-| `POST /api/portal/accounts/:ws/traslados` | `{ dominio, caduca?: 'AAAA-MM-DD', codigo?, cuotaCents, titular: true }` → `201 { traslado }`. `caduca`, obligatoria en un .es. Cinco al día por cuenta. Ver «Traer un dominio» |
+| `GET /api/portal/accounts/:ws/traslados` | `{ gestion, automatico, moneda, margenDias, extensiones: [{ extension, cuotaCents }], traslados: [{ id, dominio, estado, presupuesto, desde, empresa, codigo, lento, hasta, com }], preparados }`. `estado`: `por_aceptar`, `por_pagar`, `en_curso`, `hecho`, `fallido` o `cancelado`. `preparados`: los que ha empezado y no ha solicitado |
+| `POST /api/portal/accounts/:ws/traslados/preparar` · `DELETE …` | `{ dominio, empresa? }` → `{ preparado: { dominio, empresa, opciones, segura, caduca, bloqueado, dnsAparte, modo, faltan, desde, com } }` · `{ dominio }` → `{ ok }`. `com`: solo en un .com que se puede trasladar automáticamente. Ver «Traer un dominio» |
+| `POST /api/portal/accounts/:ws/traslados/servidores` | `{ dominio, nombre?, revisada?: true }` → `{ preparado }`. En un .com con `com`: crea su zona, copia sus registros y dice si ya usa los servidores DNS de Nubimio. `nombre`: uno que falta en la copia, para buscarlo y añadirlo. `revisada`: la da por completa. Se puede repetir (30 por hora). Errores: `409 transfer_too_many`, `400 transfer_dns_name`, `409 transfer_dns_name_empty`, `transfer_dns_limit`, `transfer_dns_closed`, `502 transfer_dns_failed`, `transfer_unavailable`. Ver «Traer un .com» |
+| `POST /api/portal/accounts/:ws/traslados/codigo` | `{ dominio, codigo }` → `{ traslado }`. Otro código para un traslado con `codigo: 'no_valido'`. Diez al día por cuenta. Exige lo mismo que solicitarlo: cuenta activa, sin deuda y lejos de la caducidad. Errores: `404 transfer_not_found`, `409 transfer_code_sent`, `transfer_code_same` (es el mismo que no se ha aceptado; si se repite, se envía), `transfer_rejected`, `transfer_not_available`, `transfer_expired`, `502 transfer_unavailable` |
+| `POST /api/portal/accounts/:ws/traslados` | `{ dominio, caducaPronto?, codigo?, cuotaCents, titular: true, guiado? }` → `201 { traslado }`. `guiado: true`: un .com ya preparado, sin el código (ver «Traer un .com»). `caducaPronto`, obligatoria en un .es: si caduca en `margenDias` días (`400 transfer_expiry` sin ella). Se admite aún `caduca` (AAAA-MM-DD), de una web anterior. Cinco al día por cuenta. Ver «Traer un dominio» |
 | `GET /api/portal/accounts/:ws/servicios` | `{ gestion, servicios: [{ id, nombre, proyecto, clase, estado, desde, dominios, ultimaPublicacion, gestionable }] }`, con el estado real del momento |
 | `POST /api/portal/accounts/:ws/servicios/:id/reiniciar` · `GET …/registro` | `{ ok }` · `{ lineas: [{ at, texto }], hayMas }` |
 | `GET`, `POST /api/portal/accounts/:ws/claves-alojamiento` · `POST …/:id/renovar` · `DELETE …/:id` | Claves `skl_`: `{ nombre, reiniciar, dias }` → `{ secreto, clave }`; el secreto, solo en esa respuesta |
@@ -286,16 +288,25 @@ Su alojamiento, sus dominios y sus claves de alojamiento (`routes/portalcontrol.
     registrar, caducado o demasiado reciente se rechaza aquí. Queda guardado 60 días en
     `traslados_preparados`, sin el código, y sale en `preparados` del `GET` hasta que se solicita;
     `DELETE …/preparar` lo quita. Límite: 30 comprobaciones por hora.
-  - *Solicitar*. Un .es que no caduca en 41 días, con el contrato aceptado y con el DNS fuera de la
+  - *Solicitar*. Al cliente no se le pide la fecha de caducidad (Eduardo, 26-12-2026): en un .es responde si
+    caduca en los próximos 45 días (`MARGEN_TRASLADO_DIAS`, el mismo número que dicen las condiciones) y en
+    un .com lo dice el registro. Un .es que no caduca en ese plazo, con el contrato aceptado y con el DNS fuera de la
     empresa del dominio se pide a Dondominio con el código del cliente, a su nombre y con los
     servidores DNS que ya tiene; al llegar (se comprueba cada 30 minutos) entra en su cuenta con la
-    cuota que aceptó, desde su caducidad. El resto (todos los .com, un .es que caduca pronto, sin
-    contrato o con el DNS en su empresa) va con un presupuesto que se envía al momento y, pagado, el
-    traslado lo hace una persona: Cloudflare no lo permite por su API, y el DNS de la empresa puede
-    dejar de contestar cuando el dominio se va, así que antes hay que copiar sus registros.
+    cuota que aceptó, desde su caducidad. Un .com preparado va
+    con presupuesto y después automáticamente (ver «Traer un .com»). El resto (un .es que caduca pronto, sin
+    contrato o con el DNS en su empresa, y un .com que no se puede preparar) va con un presupuesto que se envía
+    al momento y, pagado, el traslado lo hace una persona: el DNS de la empresa puede dejar de contestar cuando
+    el dominio se va, así que antes hay que copiar sus registros.
+  - *Si respondió «No» sin ser así*, no tiene que hacer nada más. Con 30 días o menos, Dondominio lo renueva
+    al trasladarlo y lo cobra (`coste_cents`): al llegar, la factura de ese año sale en la siguiente pasada
+    (`anio_sub_id`, `borradorRenovacionDominio`) y se le dice en el correo (Legal, 26-12-2026: nunca en la del mes, que
+    podría salir pasado el plazo). Con 31 a 45, llega sin renovar: se añade igual y su factura
+    sale ese día. Si le quedan menos de 10 días, o llega sin renovar uno que se solicitó con menos de 31, lo mira una persona.
+    Quien pagó el año con el presupuesto y llega sin renovar no se puede añadir hasta renovarlo (`sin_renovar`).
   - El interruptor «Traslado automático de dominios .es» nace apagado: sin él, todo va con
     presupuesto. Con él apagado, se puede autorizar un dominio concreto para una cuenta concreta
-    (`PUT` y `DELETE /api/portal-admin/transfer-domains`, nunca con la clave de gestión): vale una vez,
+    (`PUT` y `DELETE /api/portal-admin/transfer-domains`; autorizar, solo con la sesión de una persona): vale una vez,
     se gasta en el mismo paso en que se anota el traslado y vuelve solo si el registrador lo rechaza.
     A las demás cuentas se les contesta como con cualquier otro dominio. El código de traslado nunca se guarda en disco, se registra ni se devuelve.
   - Un dominio que ya está en las cuentas de Nubimio no se le da a quien lo pida: *preparar*
@@ -309,21 +320,85 @@ Su alojamiento, sus dominios y sus claves de alojamiento (`routes/portalcontrol.
     de entregarlo, se le pide otro. Si Dondominio no lo recoge por algo de nuestra cuenta (acceso, saldo
     o mantenimiento), no cuenta como rechazo y se avisa a la administración.
   - *El código* (sin presupuesto). Dondominio admite la solicitud sin decir si el código vale. Se le
-    pregunta al momento, cada dos minutos mientras no contesta (dos horas y media) y después cada media
-    hora. En el `GET`, `codigo` es `comprobando`; `comunicado` (`set-auth`: el registro lo tiene);
-    `aceptado` (`queued`: el registro ya tramita el traslado) o `no_valido` (`pending-auth` diez minutos
-    después de enviarlo). `lento`: más de dos horas sin saberse. `hasta`: el último día para aceptar el
+    pregunta al momento, cada dos minutos mientras no contesta (seis horas y media) y después cada media
+    hora. Que tarde horas es lo normal: el de nbmio.es (26-12-2026) valía y estuvo cuatro horas en
+    `pending-auth`; lo rechazó con la solicitud y lo aprobó 1 h 43 min después del último envío. En el `GET`, `codigo` es `comprobando`; `comunicado` (`set-auth`: el registro lo tiene);
+    `aceptado` (`queued`: el registro ya tramita el traslado) o `no_valido` (`pending-auth` un día
+    después de enviarlo, o antes si su historial anota «AuthCode is invalid» después de entregarlo). `lento`: más de seis horas sin saberse. `hasta`: el último día para aceptar el
     correo de Dominios.es, diez días después de enviar el código. Cada estado de Dondominio queda en la
     actividad con su palabra (`domain_transfer_status`), igual que lo que contesta al entregarle un código
     (`domain_transfer_code_sent`) y las líneas nuevas de su historial (`domain/gethistory`), sin el código, correos
     ni cifras largas (`sinDatosReservados`). Solo lo ve la administración.
-  - Con `comunicado` o `aceptado` sale el correo para aceptar el traslado: primero, qué hacer con el de
-    Dominios.es (quién lo envía, a qué dirección llega y la fecha límite) y, debajo, la cuota, desde
-    cuándo se cobra, cómo darse de baja y las condiciones aceptadas (Legal). A las dos horas sin
-    respuesta sale igualmente, sin decir que el código vale, y se avisa a la administración. Con
+  - Si al solicitarlo no se sabe del código, sale un correo que dice que tarda horas y que no hay que hacer nada
+    (`domain_transfer_waiting`). El primero que sale lleva la cuota, desde cuándo se cobra, cómo darse de baja
+    y las condiciones aceptadas, con la versión que aceptó (Legal); los demás no lo repiten.
+  - *Que esa confirmación llegue* (Legal, 26-12-2026: la LSSI, art. 28.1, da 24 horas). `aceptado_at` se anota cuando ha
+    salido el correo que la lleva, no al intentarlo, y lo mismo `avisado` con cada aviso. Si no sale, se repite cada hora
+    o va en el siguiente que salga, sea cual sea. A las dos horas sale aunque el registrador no conteste. Si a las 12
+    no ha salido, o la cuenta no tiene una dirección a la que escribirle, se avisa a la administración con el texto y la
+    hora límite para enviarlo a mano; si después sale, el aviso se cierra. Un traslado cancelado antes ya no la
+    necesita: el correo que lo dice añade que no se ha cobrado nada.
+  - Con `comunicado` o `aceptado` sale el correo para aceptar el traslado: quién lo envía, a qué dirección
+    llega, la fecha límite y los pasos. Red.es exige iniciar sesión en su panel con el identificador que
+    aparece en su correo y volver después al correo para pulsar «Acepte» de nuevo (correo de nbmio.es,
+    26-12-2026). Lo hace el cliente: Nubimio no puede aceptarlo por él. A las seis horas sin respuesta se avisa a la administración. Con
     `no_valido`, otro correo le lleva a escribir uno nuevo (`POST …/traslados/codigo`), que va al mismo
-    traslado: ni otra solicitud, ni otro presupuesto, ni otro cobro. Si Dondominio lo da por cancelado,
+    traslado: ni otra solicitud, ni otro presupuesto, ni otro cobro. Ese correo explica que Dominios.es
+    envía el código de un .es a la dirección de contacto del dominio (guía de traslados de Red.es, 2024). El último
+    código enviado se compara con una huella que solo está en memoria. Si Dondominio lo
+    tiene guardado no se puede saber: con el traslado pendiente, `domain/getauthcode` responde error 300 (26-12-2026). Si Dondominio lo da por cancelado,
     se le dice ese día y puede volver a solicitarlo.
+- **Traer un .com** (`trasladodns.ts` antes de cobrar y `trasladocom.ts` después; Eduardo, 27-12-2026). Cloudflare
+  admite traslados de entrada por su API desde el 30-9-2026 (beta), y solo de un dominio que ya use los servidores
+  DNS de su zona. Nadie paga un traslado que no se puede hacer: todo lo que se puede saber se comprueba antes.
+  - *Lo que dice el registro* (`exigirTrasladable`, al escribir el dominio y otra vez al solicitarlo y con el código):
+    más de 60 días desde su registro o último traslado (`transfer_recent`, con `desde`), sin caducar ni en rescate
+    (`transfer_expired`), a más de 15 días de caducar (`transfer_expiring`), sin retener (`transfer_not_allowed`) y
+    fuera de los 45 días siguientes a renovarse al caducar, en los que perdería ese año (`transfer_renewed`, con
+    `desde`). El cambio de titular reciente no lo publica el registro: lo dice Cloudflare antes de cobrar.
+  - *El DNS* (`POST …/traslados/servidores`). `com` es `{ dnssec, dnssecHasta, nameServers, copiados, revisada, cambio }`.
+    Con DNSSEC (`activo`, o `quitando` hasta un día después de que salga del registro, `dnssecHasta`) no se le dan los
+    servidores: quien aún lo recuerde dejaría de ver su dominio al cambiarlos. Tampoco se envía nada a Cloudflare antes
+    de ese día. Si lo retiró antes de escribir aquí el dominio, se nota en que el registro ha cambiado hace menos de un día
+    y sus servidores siguen firmando: el día se cuenta desde ese cambio. Sin él, se crea la zona, se copian sus registros y salen los dos `nameServers` y lo `copiados`.
+  - *La copia de sus registros*. El DNS de otra empresa no se puede leer entero, solo preguntar por nombres conocidos.
+    Por eso la web enseña lo `copiados` antes que los servidores y el cliente la confirma (`revisada`); si le falta
+    alguno, escribe su nombre (`nombre`), se busca y se añade, y los repasos lo siguen preguntando (20 como máximo).
+    Mientras se traslada, no puede eliminar un registro que después no podría volver a crear (`dns_reserved`).
+    `cambio`: `pendiente`, `visto` (ya los ha cambiado y Cloudflare lo comprueba) o `activo`. Hasta que los cambia, la
+    copia se repasa cada día. Si lo deja a medias se le escribe cuando ya puede continuar (y, si esperaba a DNSSEC, cuando
+    ya puede cambiar los servidores); sin cambiarlos en 30 días, la
+    zona se retira con un aviso una semana antes. Una zona que alguien usa nunca se elimina. Si la cuenta tiene un alta
+    con ese dominio, comparten zona. Con el DNS aquí, sus registros se administran en «Dominios» (`externo: true`).
+  - *Cuándo lo hace una persona*. `com` es `null` y queda el presupuesto de siempre, sin decir por qué: su empresa no deja
+    cambiar los servidores DNS (Wix, Shopify), el DNS está en otra cuenta de Cloudflare, el dominio consta en otra
+    cuenta de Nubimio, Cloudflare rechaza la zona o el traslado cuesta más que el máximo por dominio (`topeDominioCents`).
+  - *Solicitarlo* (`guiado: true`). Exige el DNS activo (`transfer_dns_pending`), sin DNSSEC (`transfer_dnssec`),
+    desbloqueado (`transfer_locked`) y los datos del titular. Cloudflare confirma sin el código que lo admite y cuánto
+    cuesta; solo entonces sale el presupuesto. Una web que no envía `guiado` sigue con la persona.
+  - *El pago* (`estadoDelCobro`, `cobroretirado.ts`). Se mira antes de cada envío del código, también del segundo, y
+    otra vez justo antes de solicitarlo. Anulado o devuelto entero, el traslado queda `cancelado` y puede solicitar otro;
+    sin cobrar, `por_pagar`; devuelto en parte, o devuelto o reclamado en Stripe, lo decide una persona (`revision`), igual que con el borrador de la factura eliminado después de pagarla a mano.
+    Si Nubimio gana la reclamación, continúa.
+  - *Cerrarlo* (`GET /api/portal-admin/transfers` y `POST …/transfers/close`, solo con la sesión de una persona; en
+    Ajustes → Área de clientes, «Traslados de dominios .com»). Le retira la autorización y su zona, si el dominio no la
+    usa. Con Cloudflare tramitándolo, `409 transfer_in_progress`: llegaría igual.
+  - *Un dominio en dos cuentas*. Nadie demuestra que es suyo hasta que usa los servidores DNS de su zona, y Cloudflare da
+    los mismos a las dos cuentas de Nubimio: quitárselo automáticamente a la primera dejaría que otra le administrara el
+    DNS. Por eso lo ve una persona, que cierra el que no sea. La marca se quita cuando la otra cuenta lo deja, un
+    presupuesto caducado o rechazado no cuenta y una zona que nadie usa se retira a los 30 días.
+  - *El código* (`POST …/traslados/codigo`), con el presupuesto pagado (`transfer_unpaid`) y autorizado
+    (`transfer_review`). Cloudflare lo comprueba al momento: si no vale (`transfer_code_invalid`) no se solicita nada y
+    puede corregirlo. Una solicitud sin respuesta no se repite: se pregunta por ella, y si a los diez minutos no consta
+    se le solicita el código otra vez. Nunca se guarda, se registra ni se devuelve, tampoco lo que Cloudflare repite de él.
+  - *El seguimiento*. `traslado.com` es `{ paso, rechazado }`: `presupuesto`, `revision` (pagado, por autorizar), `codigo`,
+    `solicitado` o `aceptar` (tiene que confirmarlo en un correo de Cloudflare). `rechazado`: `codigo` o `traslado`; escribe
+    otro sin pagar de nuevo. Se pregunta en cada pasada, y al terminar entra en su cuenta con la cuota desde su nueva
+    caducidad. A los 15 días sin terminar, o si no se puede añadir en un día, se avisa a la administración.
+  - *Autorizarlo*. «Traslado automático de dominios .com» nace apagado: mientras lo esté, cada dominio lo autoriza una
+    persona, como en un .es. Activarlo, y autorizar un dominio, exige la sesión del navegador: ni un token ni la clave
+    de gestión, que sí pueden desactivarlo. Se avisa a la administración al solicitarlo el cliente y otra vez al pagarlo, y queda en
+    «Pendientes». En cualquier punto lo puede terminar una persona: al añadirlo desde la ficha del cliente, se da por hecho.
 - **Llevarse el dominio** (`codigotraslado.ts`). El código se envía por correo a su
   titular y nunca va en la respuesta. No lo retienen una deuda, el fin del contrato ni el
   interruptor. Antes retira DNSSEC. Si el registrador no lo da por su API (los .com de
@@ -891,18 +966,28 @@ contrato. Al eliminar la cuenta se anota el fin en `contratos_fin` y se borran 5
 años después. Si no hay fin anotado y la cuenta ya no existe, los 5 años cuentan
 desde su última aceptación.
 
-### Recomendaciones
+### Invitaciones
 
-Desde la 0.64. `features.recomendaciones` de `GET /api/portal/ping` es `null` si el
-programa no se ha activado nunca. Desde la primera activación es
-`{ activo, condiciones, desde, descuentoCents }`: con `activo: false` la web deja de
+Desde la 0.64; saldo acumulado y descuento del invitado, desde #608.
+`features.recomendaciones` de `GET /api/portal/ping` es `null` si el programa no se ha
+activado nunca. Desde la primera activación es `{ activo, condiciones, desde,
+descuentoCents, invitadoCents, premios: [{ servicio, cents }] }`, sin IVA y con
+`descuentoCents` como el mayor de los premios. Con `activo: false` la web deja de
 admitir códigos, pero mantiene las condiciones y las frases de privacidad.
 
-`GET /api/portal/accounts/:ws/recomendaciones` → `{ disponible, codigo,
-condiciones, desde, descuentoCents, pendiente: { obtenidoEn, descuentoCents } | null,
-utilizados: [{ obtenidoEn }] }`. `disponible` es `false` si la cuenta no puede
-recomendar; `pendiente` puede venir igualmente, porque un descuento concedido se
-conserva. Nunca lleva el nombre, el correo ni el presupuesto del recomendado.
+`GET /api/portal/accounts/:ws/recomendaciones` → `{ disponible, codigo, condiciones,
+desde, descuentoCents, invitadoCents, premios, saldoCents, gastadoCents, visitas,
+enCurso, conseguidas, historial: [{ obtenidoEn, descuentoCents, gastadoCents }],
+pendiente, utilizados }`. `disponible` es `false` si la cuenta no puede invitar; el
+saldo puede venir igualmente, porque lo concedido se conserva. `pendiente` y
+`utilizados` son para una web anterior. Nunca lleva el nombre, el correo ni el
+presupuesto del invitado.
+
+`POST /api/portal/quotes/by-token/:token/codigo` y el de la cuenta, `{ codigo }` →
+`{ quote, aplicado }`. La `quote` de cualquier lectura lleva `invitacion: { admite,
+ofertaCents, descuentoCents }`: `admite`, se puede escribir un código ahora.
+`POST /api/portal/recomendaciones/visita`, `{ codigo }` → `{ ok: true }`, una visita a
+`/recomendado/<código>`: la web descarta antes los robots y las vistas previas.
 Reglas en [RECOMENDACIONES.md](RECOMENDACIONES.md).
 
 ## 3. Administración (sesión o token `sky_` de administrador)
@@ -1078,6 +1163,10 @@ el pie, el nombre es el logotipo, transparente y en un tono medio que se lee en 
 dos imágenes y Mailway admite cinco adjuntos por mensaje: con cuatro propios, el pie lleva el nombre en
 texto.
 
+Un paso (`pasos`) puede llevar su dibujo y su enlace. Los de «Acepta el correo de Dominios.es» son los de la
+pantalla del traslado de la web, sin el dominio de nadie: `dibujostraslado.ts` lo genera
+`scripts/dibujos-traslado-correo.mjs` del repositorio de Nubimio. Si cambia un paso, cambia en los dos sitios.
+
 `letrascorreo.ts` y `dibujoscorreo.ts` son ficheros generados (`scripts/letras-correo.ts` y
 `scripts/dibujos-correo.ts`): se cambia el generador, no el fichero. Los tres son idénticos en Mailway
 (`server/src/core/`): si cambia uno, se copia en el otro repositorio en el mismo cambio.
@@ -1098,3 +1187,53 @@ El remitente es un número, obligatorio para activarla; los envíos se borran a 
 Verificar el móvil no abre ni recupera nada (un SMS se puede desviar duplicando la SIM) y
 no retiene el código de traslado de un dominio. Antes de activarla tiene que estar publicada la
 privacidad que nombra a LabsMobile como encargado (Nubimio #531).
+
+## Archivos de la web (panel y SFTP)
+
+Solo webs estáticas subidas a Skyway (las que monta el alta). Las webs de un repositorio y las tiendas no: su código
+sale del repositorio o de la imagen, y un cambio a mano se perdería.
+
+| Método y ruta (`/api/portal/accounts/:ws/webs/:id/…`) | Qué hace |
+|---|---|
+| `GET arbol` | Todas las carpetas y archivos, textos protegidos, aviso de riesgo, copias, acceso, SFTP (con la huella del servidor) y límites. Con `?entradas=0`, sin la lista |
+| `GET archivo?path=` · `GET zip?path=…&path=…&base=` | Descarga de un archivo, o de varios y carpetas en un ZIP |
+| `POST aceptar` `{acepto:true}` | Aceptación del aviso (quién, cuándo, versión, texto e IP) |
+| `PUT archivo?path=` · `POST lote?carpeta=` | Sube un archivo, o varios en un ZIP de hasta 30 MB que se extrae en la carpeta |
+| `POST carpeta` `{path}` · `mover` · `copiar` `{items:[{from,to}], sobrescribir?}` · `eliminar` `{paths}` | Cambios (hasta 500 elementos) |
+| `POST restaurar` `{copia}` | Vuelve a una copia (5 por hora y web) |
+| `POST acceso` · `DELETE acceso` | Contraseña de SFTP (se enseña una vez) y revocarla |
+
+- **Apagado de fábrica**: se activa en Ajustes → Área de clientes («Archivos de sus webs»). Apagado, tampoco entra la
+  contraseña del cliente por SFTP; la clave del equipo sí.
+- Sin aceptar el aviso no se cambia nada ni se crea contraseña (`409 risk_not_accepted`). El texto es de Legal.
+- Todo lo que cambia un cliente (Área, panel, WebDAV, SFTP y publicación por ZIP) pasa por la misma comprobación
+  (`escribirComoCliente`): cuenta suspendida, cortada por impago o contrato terminado, no se cambia nada.
+- Las webs en una dirección de Nubimio (el dominio de la web pública o un subdominio) no se abren al cliente: un archivo
+  suyo se serviría bajo nuestro nombre.
+- Antes de cambiar se guarda una copia: las 6 últimas y una por día de 6 días anteriores, hasta 1 GiB por web. Si en el
+  disco no queda reserva, no se cambia nada. Volver a una copia conserva los textos legales actuales.
+- **Topes, por todas las vías** (`sitios.ts`): los cambios de una web van de uno en uno; lo que está llegando cuenta
+  para el tope de espacio junto con lo ya guardado; nada se escribe si el disco del servidor baja de su reserva (1 GiB).
+  20.000 entre archivos y carpetas y 20 niveles de carpetas, comprobado antes de extraer un ZIP. Dos ZIP a la vez por
+  web (`429`). Dos descargas en ZIP a la vez por cuenta (`429`); se envían a trozos y se cortan si quien descarga deja de
+  leer durante 60 s. `413 site_full` es «no cabe».
+- En las webs del alta, el aviso legal y privacidad y las cookies no los cambia el cliente, por ninguna vía.
+- La contraseña se elimina al cambiar la contraseña de quien la creó, al quitarle de la cuenta o al pasar el proyecto a
+  otra cuenta; crearla o cambiarla avisa por correo. Un token no la crea. Cuando exista el código de seguridad de las
+  cuentas (#576), esta ruta lo pedirá.
+- `servicios` marca con `archivos: true` las webs que admiten esta pantalla.
+
+En las dos interfaces, el gestor es el mismo (`web/src/components/archivos/gestor.ts`, copiado en Nubimio en
+`src/scripts/gestor-archivos/`): árbol, lista, ruta, selección múltiple, mover, copiar, renombrar, subir carpetas
+arrastrando, editor de texto y vista de imágenes. Un cambio en uno se copia al otro.
+
+### SFTP
+
+El servicio `sftp` del `docker-compose.yml` (puerto `SFTP_PORT`, 2222) traduce SFTP al WebDAV del panel
+(`server/src/sftp.ts`): sin Docker, sin `/data`, sin secretos, sin root y en una red aparte; el panel solo le
+responde en `/dav`. Solo sirve archivos: ni consola ni túneles, sin compresión, con un canal por conexión, topes de
+conexiones, de memoria y de temporales por web, y corte de quien no se identifica. El puerto tiene que estar abierto en el cortafuegos del proveedor.
+
+La administración ve y corta todos los accesos en «Sitios web» (`GET /api/sitios/accesos`,
+`DELETE /api/sitios/accesos/:id?tipo=`, también en `RUTAS_GESTION`) y crea la clave del equipo, que caduca a los 30 días,
+en la pestaña de la web (solo con la sesión del navegador).

@@ -70,6 +70,7 @@ import { AJUSTES_GITHUB_APP } from './github/app';
 import { esCuentaDeCliente, finDeContrato } from './legal';
 import { mailwayProject, publicBaseConflict, readMailwayConfig } from './mailway';
 import { applyProjectAiEnv } from './projectai';
+import { puertoEnConflicto } from './puertospublicos';
 import { skywayPublicUrl } from './sso';
 import type { GitConfig, ImageConfig, ProjectRow, ServiceConfig, ServiceRow, WorkspaceRow } from './types';
 import { now } from './util';
@@ -372,15 +373,6 @@ export interface ProyectoImportado {
   avisos: string[];
 }
 
-/** Puerto del servidor que ya publica otro servicio de aquí: dos no pueden abrir el mismo. */
-function puertoOcupado(puerto: unknown, serviceId: string): string | null {
-  if (typeof puerto !== 'number') return null;
-  const otro = negocioAll<{ id: string; name: string; config: string }>('SELECT id, name, config FROM services').find(
-    (s) => s.id !== serviceId && (JSON.parse(s.config) as { hostPort?: number | null }).hostPort === puerto,
-  );
-  return otro?.name ?? null;
-}
-
 /** La configuración tal como vale aquí. */
 function configDeAqui(s: PaqueteProyecto['servicios'][number]): ServiceConfig {
   const cfg = { ...s.config } as Record<string, unknown>;
@@ -406,8 +398,9 @@ function comprobarServicio(projectId: string, s: PaqueteProyecto['servicios'][nu
     isAdmin: true,
   });
   if (conflicto) throw new ErrorTraslado(conflicto);
-  const ocupado = puertoOcupado((s.config as { hostPort?: unknown }).hostPort, s.id);
-  if (ocupado) throw new ErrorTraslado(`El puerto ${(s.config as { hostPort: number }).hostPort} de «${s.nombre}» ya lo utiliza aquí «${ocupado}». Cámbialo en uno de los dos.`);
+  // Dos servicios no pueden abrir el mismo puerto del servidor.
+  const ocupado = puertoEnConflicto(s.config, s.id);
+  if (ocupado) throw new ErrorTraslado(`El puerto ${ocupado.puerto} de «${s.nombre}» ya lo utiliza aquí «${ocupado.servicio}». Cámbialo en uno de los dos.`);
 }
 
 function importarServicio(projectId: string, s: PaqueteProyecto['servicios'][number]): ServicioImportado {

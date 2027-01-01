@@ -165,6 +165,10 @@ identificador nuevo se apunta en `SEGMENTOS`.
 - **Registros de los contenedores** (`tools/recortar-registros.ts`): lo vencido
   se sobrescribe, el fichero nunca encoge (Docker se quedaría bloqueado). Si lo
   tocas, pasa `bash scripts/registros/prueba-real.sh` (la CI, `registros.yml`).
+- **Puertos públicos adicionales** (`puertospublicos.ts`, [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §5,
+  «Puertos adicionales»): solo un administrador y solo por IPv4. La lista de UDP que no se admite evita que el
+  servidor sirva para atacar a terceros: no retires ninguno. Quien lea `hostPort` para saber qué puertos abre un
+  servicio lee también `extraPorts`. Si lo tocas, pasa `node scripts/prueba-real-puertos.mjs`.
 - **Órdenes del servidor** (`ordenes.ts`, `scripts/ordenes/ordenes.sh`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §9.2): el panel nunca ejecuta
   nada en el host, deja una petición. La lista de órdenes está en los dos
@@ -206,6 +210,15 @@ identificador nuevo se apunta en `SEGMENTOS`.
   notas internas: el consumo de IA sale a precio de venta (`portalai.ts`) y los
   avisos internos se filtran con `esAvisoInterno`. Los saltos al panel
   (`sso.ts`) son de un solo uso y nunca para un administrador.
+- **Archivos de la web para el cliente** (`archivosweb.ts`, `routes/portalarchivos.ts`, `sftp.ts`,
+  [docs/AREA-CLIENTES.md](docs/AREA-CLIENTES.md), «Archivos de la web»): nada se cambia sin el aviso aceptado ni sin
+  copia previa, y toda vía del cliente pasa por `escribirComoCliente` (una nueva, también). `sftp.ts` da a Internet: no
+  importa nada de Skyway, no le des Docker, `/data` ni secretos, y todo pasa por el WebDAV, donde están las
+  comprobaciones. El gestor (`web/src/components/archivos/gestor.ts` y su CSS) se copia igual en Nubimio: un cambio,
+  en los dos; nombres solo con `textContent`.
+- **Ver como el cliente** (`vistacliente.ts`, [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.9.6):
+  solo `GET`, solo un administrador con la sesión del navegador, y nunca en nombre del cliente. Cada dato se copia
+  campo a campo; correo, mensajes, documentos, enlaces y claves no salen. Ampliarlo pasa por Ciberseguridad y Legal.
 - **Control del cliente** (`routes/portalcontrol.ts`, `alojamientocliente.ts`,
   `dnscliente.ts`, `codigotraslado.ts`, [docs/AREA-CLIENTES.md](docs/AREA-CLIENTES.md),
   «El control del cliente»): la clave `skl_` que crea un cliente solo abre
@@ -307,11 +320,21 @@ identificador nuevo se apunta en `SEGMENTOS`.
 - **WhatsApp** (`whatsappauth.ts`, `whatsapp.ts`, `routes/whatsapp.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.13): la clave `skw_` del
   bot solo abre `RUTAS_WHATSAPP`. Ningún cuerpo del bot lleva el id de la
-  cuenta: sale del `waId` verificado. Toda acción con dinero o buzón se guarda
+  cuenta: sale del `waId` verificado, que puede ser un identificador sin teléfono
+  (`whatsappidentidad.ts`). Toda acción con dinero o buzón se guarda
   en el servidor con un id de un solo uso (10 min) y comprueba la pertenencia
   antes de llamar a Mailway. Lo que se ofrece para contratar está en
-  `whatsappservicios.ts`, siempre con el precio del catálogo. Si tocas la lista, actualiza
-  `server/test/whatsapp.test.ts`.
+  `whatsappservicios.ts`, siempre con el precio del catálogo. A un negocio que contesta a
+  una propuesta le atiende una persona y el bot no le escribe (`whatsappnegocios.ts`): ante
+  la duda, una persona. Lo que se solicita por ahí (`whatsappgestiones.ts`) no ejecuta nada y se
+  avisa al correo de la cuenta. Si tocas la lista, actualiza `server/test/whatsapp.test.ts`.
+- **Bandeja de WhatsApp** (`whatsappbandeja.ts`, `routes/whatsappbandeja.ts`,
+  [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.13): solo con la sesión de una persona;
+  nunca la abras a un token, a `RUTAS_GESTION` ni a `RUTAS_AGENTES`. A quién no se le envía el
+  recordatorio, su texto y los de `PLANTILLAS_MENSAJE` son de Legal. Pasadas 24 horas solo sale una
+  plantilla que Meta tenga hoy como de servicio (`plantillaUtil`): su texto va cerrado, y uno nuevo es otro nombre.
+  Los archivos que llegan (`whatsapparchivos.ts`) se admiten por su contenido, caducan a los 30 días y
+  nunca van a la IA: un formato, un servidor de Meta o un tope nuevo pasa por Ciberseguridad.
 - **Contrato de encargo** (`legal.ts`, `routes/legal.ts`,
   [docs/AREA-CLIENTES.md](docs/AREA-CLIENTES.md), «Contrato de encargo»):
   ningún alta sin el contrato de encargo y las condiciones de dominios

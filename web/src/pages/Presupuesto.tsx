@@ -163,7 +163,7 @@ export default function PresupuestoPage() {
 
   if (q.isLoading) {
     return (
-      <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-6 sm:py-10" aria-busy>
+      <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-8 sm:py-8" aria-busy>
         <Skeleton className="h-8 w-72" />
         <Skeleton className="mt-6 h-28 w-full" />
         <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,1fr)_21.25rem]">
@@ -175,7 +175,7 @@ export default function PresupuestoPage() {
   }
   if (q.isError || !q.data || !quote) {
     return (
-      <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-6 sm:py-10">
+      <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-8 sm:py-8">
         <Link to="/quotes" className="mb-4 inline-flex items-center gap-1.5 text-xs text-subtle hover:text-txt">
           <ArrowLeft size={13} /> Presupuestos
         </Link>
@@ -275,7 +275,7 @@ export default function PresupuestoPage() {
   const titular = p?.accountHolder?.trim() || p?.companyName || '';
 
   return (
-    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-8 sm:py-8">
       <Link to="/quotes" className="mb-4 inline-flex items-center gap-1.5 text-xs text-subtle hover:text-txt max-sm:py-2">
         <ArrowLeft size={13} /> Presupuestos
       </Link>
@@ -436,7 +436,7 @@ export default function PresupuestoPage() {
             <div className="border-t border-line px-4 py-4 sm:ml-auto sm:max-w-sm">
               {quote.discountPct > 0 && <p className="mb-2 text-xs text-sub">Descuento del {numero(quote.discountPct)} % aplicado a todas las líneas.</p>}
               {!!quote.descuentoRecomendacionCents && (
-                <p className="mb-2 text-xs text-sub">Descuento por recomendación: −{dinero(quote.descuentoRecomendacionCents, quote.currency)}, ya restado.</p>
+                <p className="mb-2 text-xs text-sub">Descuentos de invitación: −{dinero(quote.descuentoRecomendacionCents, quote.currency)}, ya restado.</p>
               )}
               <TotalesPresupuesto totals={quote.totals} currency={quote.currency} depositPct={quote.depositPct} />
             </div>

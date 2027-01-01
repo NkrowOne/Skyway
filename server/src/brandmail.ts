@@ -43,8 +43,8 @@ export interface PortalSettings {
    */
   selfService: PortalSelfService;
   /**
-   * Dominios .es cuyo traslado se pide a Dondominio aunque `selfService.transfers` esté apagado, cada uno solo
-   * para su cuenta: si no, otra sabría que está en la lista o gastaría la autorización. Vale una vez. No se
+   * Dominios cuyo traslado se solicita al registrador aunque `selfService.transfers` (.es) o `transfersCom` estén
+   * apagados, cada uno solo para su cuenta: si no, otra sabría que está en la lista o gastaría la autorización. Vale una vez. No se
    * cambian con el resto de ajustes, sino de uno en uno (`autorizarTraslado`): una pantalla abierta desde antes
    * devolvería a la lista uno ya usado.
    */
@@ -62,9 +62,13 @@ export interface PortalSelfService {
   mail: boolean;
   team: boolean;
   hosting: boolean;
+  /** Ver y cambiar los archivos de sus webs, también con un programa SFTP. Apagado de fábrica. */
+  files: boolean;
   domains: boolean;
   /** Pedir a Dondominio el traslado de un .es sin presupuesto. Apagado: el traslado va con presupuesto. */
   transfers: boolean;
+  /** Trasladar a Cloudflare un .com pagado en cuanto el cliente escribe su código. Apagado: antes lo autoriza una persona. */
+  transfersCom: boolean;
 }
 
 /** Cambio parcial de los ajustes; el autoservicio también se cambia por partes. */
@@ -79,14 +83,14 @@ const DEFAULT_PORTAL: PortalSettings = {
   activity: '',
   loginEnabled: true,
   ssoEnabled: true,
-  selfService: { ai: true, mail: true, team: true, hosting: true, domains: true, transfers: false },
+  selfService: { ai: true, mail: true, team: true, hosting: true, files: false, domains: true, transfers: false, transfersCom: false },
   transferDomains: [],
 };
 
-export const DOMINIO_ES_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.es$/;
+export const DOMINIO_TRASLADABLE_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.(?:es|com)$/;
 /** Lo que no dice de qué cuenta es (la lista de #567 solo guardaba el dominio) no autoriza a nadie. */
 const leerTrasladosAutorizados = (raw: unknown): TrasladoAutorizado[] =>
-  (Array.isArray(raw) ? raw : []).flatMap((t) => (typeof t?.dominio === 'string' && DOMINIO_ES_RE.test(t.dominio) && typeof t.cuenta === 'string' && t.cuenta ? [{ dominio: t.dominio, cuenta: t.cuenta }] : []));
+  (Array.isArray(raw) ? raw : []).flatMap((t) => (typeof t?.dominio === 'string' && DOMINIO_TRASLADABLE_RE.test(t.dominio) && typeof t.cuenta === 'string' && t.cuenta ? [{ dominio: t.dominio, cuenta: t.cuenta }] : []));
 
 function leerAutoservicio(raw: unknown): PortalSelfService {
   const v = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof PortalSelfService, unknown>>;
@@ -96,8 +100,10 @@ function leerAutoservicio(raw: unknown): PortalSelfService {
     mail: typeof v.mail === 'boolean' ? v.mail : def.mail,
     team: typeof v.team === 'boolean' ? v.team : def.team,
     hosting: typeof v.hosting === 'boolean' ? v.hosting : def.hosting,
+    files: typeof v.files === 'boolean' ? v.files : def.files,
     domains: typeof v.domains === 'boolean' ? v.domains : def.domains,
     transfers: typeof v.transfers === 'boolean' ? v.transfers : def.transfers,
+    transfersCom: typeof v.transfersCom === 'boolean' ? v.transfersCom : def.transfersCom,
   };
 }
 
@@ -235,6 +241,13 @@ export function canSendMail(): boolean {
   return mailReady();
 }
 
+/** Un paso con su dibujo (opaco y decorativo: lo que hay que hacer está en el texto) y, si se hace en otra web, su enlace. */
+export interface PasoCorreo {
+  texto: string;
+  dibujo?: { imagen: ImagenCorreo; ancho: number; alto: number };
+  enlace?: { label: string; url: string };
+}
+
 export interface BrandMail {
   to: string;
   subject: string;
@@ -259,9 +272,10 @@ export interface BrandMail {
   details?: { label: string; value: string }[];
   /**
    * Lo que tiene que hacer la persona, en orden, cuando se hace fuera de nuestra web (aceptar el correo de otra
-   * empresa): numerado y antes del botón. Admite `**negrita**`.
+   * empresa): numerado y antes del botón. Admite `**negrita**`. Con cuatro dibujos, el pie lleva el nombre en
+   * texto: con la cabecera son las cinco imágenes que admite Mailway.
    */
-  pasos?: string[];
+  pasos?: (string | PasoCorreo)[];
   footnote?: string;
   /** Tipo de correo («Presupuesto», «Factura»…): va en la cabecera y elige su dibujo (`dibujoDeTipo`). */
   label?: string;
@@ -626,7 +640,12 @@ export function renderBrandMail(
   const eligiendo = opciones.some((c) => c.boton);
   const copiaEsto = 'Si el botón no funciona, copia esta dirección en el navegador:';
   const nota = msg.footnote ?? '';
-  const pasos = (msg.pasos ?? []).slice(0, 9).filter((p) => p.trim().length > 0);
+  const pasos = (msg.pasos ?? [])
+    .slice(0, 9)
+    .map((p) => (typeof p === 'string' ? { texto: p } : p))
+    .filter((p) => p.texto.trim().length > 0)
+    .map((p: PasoCorreo) => ({ texto: p.texto, dibujo: p.dibujo, url: p.enlace ? safeLink(p.enlace.url) : null, etiqueta: unaLinea(p.enlace?.label ?? '', 80) }));
+  const dibujos = pasos.flatMap((p) => (p.dibujo ? [p.dibujo.imagen] : []));
   // Firma el equipo, nunca una persona (decisión del presidente, 22-12-2026). Una sola vez, aquí.
   const firma = !msg.internal && !msg.sinFirma && marca ? ['Un saludo,', `El equipo de ${marca}`] : [];
   const logo = ctx.logo ? medidasLogo(ctx.logo) : null;
@@ -634,11 +653,12 @@ export function renderBrandMail(
   const logoPie = msg.internal || ajustes.logoEnPie === false ? null : (piezas?.logoPie ?? null);
   const pie = (conLogo: boolean) =>
     msg.internal ? { html: escapeHtml(PIE_INTERNO), text: [PIE_INTERNO] } : pieCliente({ ...ctx, brand: marca }, conLogo ? logoPie : null);
-  const imagenes = piezas
+  const deMarca = piezas
     ? piezas.imagenes.filter((i) => i.cid !== CID_LOGO_PIE || logoPie)
     : ctx.logo
       ? [{ cid: CID_LOGO, filename: 'logo.png', content: ctx.logo }]
       : [];
+  const imagenes = [...deMarca, ...dibujos];
 
   // El botón va detrás de la frase que lo explica, no al final: es lo que se busca al abrir el correo.
   // Un saludo («Hola, Laura:») o una frase que anuncia lo que sigue («…estas solicitudes:», con su lista) no se separan de ello.
@@ -698,14 +718,20 @@ export function renderBrandMail(
   };
 
   /** El número, del color del botón: es el que ningún modo oscuro cambia. */
-  const listaDePasos = () =>
+  const listaDePasos = (conImagenes: boolean) =>
     `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:${destacados.length > 0 ? 24 : 8}px 0 ${conAccion ? 0 : 24}px;">${pasos
       .map((p, i) => {
-        const hueco = i === pasos.length - 1 ? 0 : 16;
+        const dibujo = conImagenes ? p.dibujo : undefined;
+        const hueco = i === pasos.length - 1 ? 0 : dibujo ? 26 : 16;
         return (
           `<tr><td width="28" style="width:28px;padding:0 14px ${hueco}px 0;vertical-align:top;"><table role="presentation" cellspacing="0" cellpadding="0"><tr>` +
           `<td align="center" width="28" height="28" bgcolor="${BOTON}" style="width:28px;height:28px;background:${BOTON};border-radius:999px;font-size:15px;line-height:28px;font-weight:700;color:#ffffff;">${i + 1}</td></tr></table></td>` +
-          `<td class="txt" style="padding:2px 0 ${hueco}px;font-size:16px;line-height:1.5;color:${TINTA};vertical-align:top;word-break:break-word;">${parrafoHtml(p)}</td></tr>`
+          `<td class="txt" style="padding:2px 0 ${hueco}px;font-size:16px;line-height:1.5;color:${TINTA};vertical-align:top;word-break:break-word;">${parrafoHtml(p.texto)}` +
+          (p.url ? `<br><a href="${escapeHtml(p.url)}" class="val" style="color:${TINTA};font-weight:600;">${escapeHtml(p.etiqueta)}</a>` : '') +
+          (dibujo
+            ? `<img src="cid:${dibujo.imagen.cid}" width="${dibujo.ancho}" height="${dibujo.alto}" alt="" style="display:block;width:100%;max-width:${dibujo.ancho}px;height:auto;margin-top:12px;border:0;border-radius:12px;">`
+            : '') +
+          '</td></tr>'
         );
       })
       .join('')}</table>`;
@@ -726,12 +752,12 @@ export function renderBrandMail(
   };
 
   const nota14 = (html: string) => `<p class="sub" style="margin:18px 0 0;font-size:14px;line-height:1.55;color:${GRIS};word-break:break-word;">${html}</p>`;
-  const cuerpo = [
+  const cuerpo = (conImagenes: boolean) => [
     '<tr><td class="pad" style="padding:38px 40px 40px;">',
     msg.respuesta ? '' : `<h1 style="margin:0 0 16px;font-size:30px;line-height:1.2;font-weight:700;letter-spacing:-.02em;color:${TINTA};word-break:break-word;">${tituloHtml(heading)}</h1>`,
     ...entrada.flatMap((p) => (msg.respuesta ? conBotonDePresupuesto(p) : [P(p)])),
     destacados.length > 0 ? panelDestacados() : '',
-    pasos.length > 0 ? listaDePasos() : '',
+    pasos.length > 0 ? listaDePasos(conImagenes) : '',
     eligiendo ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:8px 0 20px;">${opciones.map(ficha).join('')}</table>` : '',
     !eligiendo && opciones.length > 0 ? `<div style="margin:26px 0 ${enlace ? '0' : '28px'};">${opciones.map((c) => boton(c.url, c.label, 'secundario')).join('')}</div>` : '',
     enlace && !eligiendo ? boton(enlace, etiqueta, 'principal') : '',
@@ -773,7 +799,7 @@ export function renderBrandMail(
       `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" class="exterior" style="background:${POZO};"><tr><td align="center" class="exterior-td" style="padding:32px 12px;font-family:${FUENTE};">`,
       `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" class="caja" style="max-width:${ANCHO_CAJA}px;background:#ffffff;border-radius:20px;overflow:hidden;">`,
       cabecera(conLogo),
-      cuerpo,
+      cuerpo(conLogo),
       '</table>',
       pieHtml(conLogo),
       '</td></tr></table></body></html>',
@@ -784,7 +810,7 @@ export function renderBrandMail(
   if (pasos.length > 0) {
     entrada.forEach(enTexto);
     for (const d of destacados) lineas.push(`${d.label}: ${sinMarcas(d.value)}`, '');
-    pasos.forEach((p, i) => lineas.push(`${i + 1}. ${sinMarcas(p)}`));
+    pasos.forEach((p, i) => lineas.push(`${i + 1}. ${sinMarcas(p.texto)}`, ...(p.url ? [`   ${p.etiqueta}: ${p.url}`] : [])));
     lineas.push('');
     despues.forEach(enTexto);
   } else parrafos.forEach(enTexto);
@@ -834,8 +860,9 @@ export function montarBrandMail(msg: BrandMail): MensajeDeMarca {
     ...(conLinea === msg ? {} : { whatsapp: '' }),
     ...(msg.pieBreve ? { activity: '', address: '' } : {}),
   };
-  // Con las dos imágenes de la marca caben tres adjuntos propios: con más, el pie lleva el nombre en texto.
-  const { html, htmlSinLogo, text, imagenes } = renderBrandMail(conLinea, ctx, { logoEnPie: (msg.attachments ?? []).length + 2 <= MAX_ADJUNTOS_MAILWAY });
+  // Con las dos imágenes de la marca caben tres más, entre adjuntos y dibujos de los pasos: con cuatro, el pie lleva el nombre en texto.
+  const propios = (msg.attachments ?? []).length + (msg.pasos ?? []).filter((p) => typeof p !== 'string' && p.dibujo).length;
+  const { html, htmlSinLogo, text, imagenes } = renderBrandMail(conLinea, ctx, { logoEnPie: propios + 2 <= MAX_ADJUNTOS_MAILWAY });
   return {
     asunto: unaLinea(msg.subject, 200) || unaLinea(msg.heading, 200),
     html: ctx.logo ? html : htmlSinLogo,

@@ -22,6 +22,8 @@ services:
     logging: *registros
     environment:
       DATA_DIR: /data
+      # El puerto que se indica para FileZilla: el mismo que publica «sftp».
+      SFTP_PORT: ${SFTP_PORT:-2222}
       # Dominio del panel (UN nombre: va tal cual en la regla Host() de abajo).
       # Ningún servicio puede asignárselo y el puente de Traefik de Mailway nunca
       # acepta una ruta para él (ver /api/traefik/mailway).
@@ -48,6 +50,7 @@ services:
       - medicion:/medicion
     networks:
       - skyway-edge
+      - skyway-sftp
     ports:
       - "127.0.0.1:4000:4000" # UI solo accesible en local (tunel SSH); acceso publico por dominio via Traefik
     labels:
@@ -100,12 +103,47 @@ services:
     cpus: 0.5
     pids_limit: 64
 
+  # Acceso SFTP (FileZilla) a los archivos de las webs estáticas (server/src/sftp.ts).
+  # La misma imagen con otro arranque y aparte del panel a propósito: el puerto es
+  # público. Sin docker.sock, sin /data y sin secretos: solo habla con el WebDAV del
+  # panel con el usuario y la contraseña que teclea cada persona.
+  sftp:
+    build: .
+    container_name: skyway-sftp
+    restart: unless-stopped
+    logging: *registros
+    command: ["node", "--max-old-space-size=192", "server/dist/sftp.js"]
+    # Sin privilegios: da a Internet y solo escribe su clave y /tmp.
+    user: node
+    environment:
+      SFTP_PORT: "2222"
+      SFTP_PANEL_URL: http://skyway:4000
+      SFTP_KEY_DIR: /claves
+    ports:
+      - "0.0.0.0:${SFTP_PORT:-2222}:2222"
+    volumes:
+      # La identidad del servidor SFTP: si cambia, FileZilla avisa a quien ya se conectó.
+      - sftp-claves:/claves
+    networks:
+      - skyway-sftp
+    read_only: true
+    tmpfs:
+      - /data:size=1m
+      # Lo que se está transfiriendo, en memoria y solo mientras dura.
+      - /tmp:size=256m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    cpus: 0.5
+    pids_limit: 64
+
   traefik:
     # Versión exacta: los parches llegan como PR de Dependabot que han pasado la
     # CI, y `skyway update` los aplica (y vuelve atrás si algo falla). Con una
     # etiqueta flotante como «v3.7», `docker compose up` seguiría usando la
     # imagen que ya tuviera el servidor: solo descarga las que faltan.
-    image: traefik:v3.7.22
+    image: traefik:v3.7.23
     container_name: skyway-traefik
     # «always» y no «unless-stopped»: es la entrada de todas las webs y tiene que
     # volver al reiniciar el servidor aunque Docker lo tenga por parado a mano.
@@ -272,12 +310,17 @@ networks:
   # Solo Traefik y CrowdSec: ningún otro contenedor alcanza la API de CrowdSec.
   skyway-escudo:
     name: skyway-escudo
+  # Solo el panel y la pasarela SFTP: ningún contenedor de cliente la alcanza.
+  skyway-sftp:
+    name: skyway-sftp
 
 volumes:
   skyway-data:
   traefik-letsencrypt:
   # La clave entre Traefik y CrowdSec. No se copia: sin ella, se genera otra.
   escudo-clave:
+  # La clave del servidor SFTP. No se copia: sin ella, se genera otra.
+  sftp-claves:
   # Permisos, totales y recorridos de la analítica completa.
   medicion:
   # En memoria: el registro de accesos nunca toca el disco. Skyway lo cuenta y lo

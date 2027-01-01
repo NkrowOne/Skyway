@@ -147,7 +147,7 @@ export function estrategiaDespliegue(
 ): EstrategiaServicio {
   if (service.type === 'database') return { estrategia: 'recreate', motivo: 'base_de_datos', automatica: false };
   const cfg = configDeApp(service);
-  if ((cfg.volumes?.length ?? 0) > 0 || !!cfg.hostPort) {
+  if ((cfg.volumes?.length ?? 0) > 0 || !!cfg.hostPort || (cfg.extraPorts?.length ?? 0) > 0) {
     return { estrategia: 'recreate', motivo: 'estado', automatica: false };
   }
   if (esEstrategia(cfg.deployStrategy)) return { estrategia: cfg.deployStrategy, motivo: 'elegida', automatica: false };

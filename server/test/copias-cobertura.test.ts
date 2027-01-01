@@ -11,6 +11,7 @@
  * sintaxis correcta (la prueba completa, con Docker, es scripts/copias/prueba-real.sh).
  */
 import { spawnSync } from 'node:child_process';
+import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -39,6 +40,7 @@ const CUBIERTOS: Record<string, string[]> = {
 const NO_SE_COPIAN: Record<string, string> = {
   'registro-visitas': 'el registro de accesos de las webs: en memoria y borrado cada minuto',
   'escudo-clave': 'la clave entre Traefik y CrowdSec: si falta, escudo/arranque-traefik.sh genera otra',
+  'sftp-claves': 'la identidad del servidor SFTP: si falta, sftp.ts genera otra',
 };
 
 /** Claves de primer nivel de «volumes:» en el compose (sin dependencias de YAML). */
@@ -140,5 +142,76 @@ reponer_ajustes_compose "$1" "$2"`;
     const r = reponer(fs.readFileSync(path.join(RAIZ, 'docker-compose.ipv6.yml'), 'utf8'));
     expect(r.ficheros).toEqual(['docker-compose.override.yml.de-la-copia']);
     expect(r.salida).toContain('sudo skyway ipv6 on');
+  });
+});
+
+
+describe('restauración de prueba: la cabecera SQLite no acredita integridad', () => {
+  const funcion = fs.readFileSync(COPIAS, 'utf8').match(/^prueba_restauracion\(\) \{\n[\s\S]*?^\}$/m)![0];
+
+  /** Ejecuta la misma función del host, con Restic, contenedor, manifiesto y
+   * notificación sustituidos. El caso sano abre una base SQLite real de prueba. */
+  function probar(modo: 'correcta' | 'sin-imagen' | 'sin-motor' | 'corrupta') {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'copias-prueba-restauracion-'));
+    try {
+      const fichero = path.join(dir, 'ficticia.db');
+      if (modo === 'corrupta') {
+        // La cabecera pasa la primera comprobación, pero SQLite no puede abrirla.
+        fs.writeFileSync(fichero, Buffer.concat([Buffer.from('SQLite format 3\0'), Buffer.alloc(512, 0x78)]));
+      } else {
+        const db = new Database(fichero);
+        db.exec("CREATE TABLE ejemplo (valor TEXT); INSERT INTO ejemplo VALUES ('prueba')");
+        db.close();
+      }
+      fs.writeFileSync(path.join(dir, 'manifiesto.json'), JSON.stringify({ skyway: { volumenes: { datos: 'datos-prueba' } } }));
+      fs.writeFileSync(path.join(dir, 'prueba-volcados.sh'), 'comprobar_volcados_copia() { echo " Volcados comprobados."; }\n');
+      const guion = `set -euo pipefail
+TRABAJO="$1"; ESTADO_DIR="$1"; DIR_COPIAS="$1"; MANIFIESTO="$1/manifiesto.json"
+INSTANTANEAS='[{"id":"20261228-010000","alcance":"todo","resultado":"correcta"}]'
+JQ_EJECUCIONES='.'
+IMAGEN_SKYWAY='imagen-prueba'
+[[ "$MODO" != sin-imagen ]] || IMAGEN_SKYWAY=''
+cargar_manifiesto() { :; }
+instantanea_de() { echo copia-prueba; }
+restic_() { cp "$TRABAJO/ficticia.db" "$TRABAJO/prueba/skyway.db"; }
+docker() {
+  printf 'llamado\n' > "$TRABAJO/docker"
+  [[ "$MODO" != sin-motor ]] || return 125
+  "$NODE_TEST" -e 'const D=require("better-sqlite3");const db=new D(process.argv[1],{readonly:true});console.log(db.pragma("integrity_check",{simple:true}));db.close()' "$TRABAJO/prueba/skyway.db"
+}
+comprobar_claves_copia() { :; }
+info() { :; }; ok() { :; }; fallo() { :; }
+notificar() { printf '%s\n' "$1" > "$TRABAJO/notificado"; }
+ahora_iso() { echo "2026-12-28T01:00:00Z"; }
+estado_set() { local filtro="$1"; shift; jq -n "$@" "$filtro" > "$ESTADO_DIR/estado.json"; }
+${funcion}
+prueba_restauracion`;
+      const r = spawnSync('bash', ['-c', guion, 'bash', dir], {
+        encoding: 'utf8',
+        cwd: path.resolve(__dirname, '..'),
+        env: { PATH: process.env.PATH, NODE_TEST: process.execPath, MODO: modo },
+      });
+      const estado = JSON.parse(fs.readFileSync(path.join(dir, 'estado.json'), 'utf8')).ultimaPruebaRestauracion;
+      expect(fs.existsSync(path.join(dir, 'prueba'))).toBe(false);
+      expect(fs.existsSync(path.join(dir, 'ultima-prueba-restauracion'))).toBe(true);
+      expect(fs.existsSync(path.join(dir, 'docker'))).toBe(modo !== 'sin-imagen');
+      return { codigo: r.status, resultado: estado.resultado, detalle: estado.detalle, notificado: fs.existsSync(path.join(dir, 'notificado')) };
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it('solo una comprobación de integridad positiva registra una prueba correcta', () => {
+    const r = probar('correcta');
+    expect(r).toMatchObject({ codigo: 0, resultado: 'correcta', notificado: false });
+    expect(r.detalle).toContain('integridad: ok');
+    expect(r.detalle).toContain('Volcados comprobados.');
+  });
+
+  it.each(['sin-imagen', 'sin-motor', 'corrupta'] as const)('sin integridad verificada (%s) conserva el fallo y avisa', (modo) => {
+    const r = probar(modo);
+    expect(r).toMatchObject({ codigo: 1, resultado: 'fallida', notificado: true });
+    expect(r.detalle).toContain('integridad');
+    expect(r.detalle).not.toContain('se abre bien');
   });
 });

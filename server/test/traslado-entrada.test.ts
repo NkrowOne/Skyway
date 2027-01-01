@@ -6,24 +6,49 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const falso = vi.hoisted(() => ({ correos: [] as any[], avisos: [] as any[], ns: null as string[] | null }));
+const falso = vi.hoisted(() => ({
+  correos: [] as any[],
+  avisos: [] as any[],
+  ns: null as string[] | null,
+  /** El correo no sale, o la cuenta no tiene dónde recibirlo. */
+  sinCorreo: false,
+  sinDireccion: false,
+  /** Lo que ocurre, una vez, mientras sale un correo. */
+  alEnviar: null as (() => Promise<unknown>) | null,
+}));
+vi.mock('../src/direccionaviso', async (o) => {
+  const real = await o<typeof import('../src/direccionaviso')>();
+  return { ...real, direccionDeAviso: async (ws: any) => (falso.sinDireccion ? { correo: null, buzonPropio: true } : real.direccionDeAviso(ws)) };
+});
 vi.mock('../src/dnspropio', async (o) => ({ ...(await o<object>()), leerServidores: async () => falso.ns }));
 vi.mock('../src/brandmail', async (o) => ({
   ...(await o<object>()),
   canSendMail: () => true,
-  sendBrandMail: async (m: any) => (falso.correos.push(m), { ok: true }),
+  sendBrandMail: async (m: any) => {
+    const entretanto = falso.alEnviar;
+    falso.alEnviar = null;
+    await entretanto?.();
+    if (falso.sinCorreo) return { ok: false, error: 'no sale' };
+    falso.correos.push(m);
+    return { ok: true };
+  },
   notifyAdmin: async (n: any) => (falso.avisos.push(n), true),
 }));
 
 import { fireWorkspaceAlert } from '../src/alerts';
 import { buildApp } from '../src/app';
+import { renovacionDominioTick } from '../src/billingauto';
+import { setBillingAutomation } from '../src/billingsettings';
 import { getPortalSettings, savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
-import { closeDb, createProduct, createUser, createWorkspaceRow, initDb, listAudit, listSubscriptions, negocioAll, negocioGet, negocioRun, setSetting, updateProduct, updateWorkspace } from '../src/db';
+import { closeDb, createProduct, createProject, createService, createUser, createWorkspaceRow, initDb, listAudit, listProducts, listSubscriptions, negocioAll, negocioGet, negocioRun, setSetting, updateProduct, updateWorkspace } from '../src/db';
 import { aceptacionesDe, getDocumentosLegales, guardarDocumentoLegal, registrarAceptacionesLegales } from '../src/legal';
-import { getQuote } from '../src/quotes';
-import { guardarAjustesRegistrador } from '../src/registrador';
-import { renovacionesDominioTick } from '../src/renovaciones';
+import { lineaTraslado } from '../src/captacioncircuito';
+import { createQuote, getQuote, getQuoteSettings } from '../src/quotes';
+import { customerFromWorkspace } from '../src/routes/launch';
+import { guardarAjustesRegistrador, sinDatosReservados } from '../src/registrador';
+import { facturaDeRenovacion, renovacionesDominioTick } from '../src/renovaciones';
+import { esFacturaSoloDeDominio } from '../src/cuotadominio';
 import { iniciarTrasladosEntrada, trasladosEntradaTick } from '../src/trasladoentrada';
 import type { UserRow, WorkspaceRow } from '../src/types';
 import { hashPassword } from '../src/util';
@@ -142,7 +167,7 @@ afterAll(async () => {
 });
 beforeEach(() => {
   Object.assign(dd, { ordenes: [], trasladable: true, coste: '0.00', fallo: '', rdap: rdap(), antes: () => undefined, enCamino: new Set(), estado: '', otroCodigo: '', trasEntrega: '', historial: [], alMirar: null });
-  falso.ns = CF;
+  Object.assign(falso, { ns: CF, sinCorreo: false, sinDireccion: false, alEnviar: null });
   negocioRun('DELETE FROM traslados_preparados');
   dd.enCuenta.clear();
   negocioRun('DELETE FROM traslados_entrada');
@@ -166,9 +191,13 @@ describe('.es automático', () => {
 
     await trasladosEntradaTick(Date.now(), true);
     expect(filas('panaderia.es')[0].estado).toBe('en_curso');
+    // Su web se acaba de mirar: al llegar el dominio se mira otra vez, sin esperar seis horas.
+    const web = createService(createProject('Web', 'web-panaderia', null, c.ws.id).id, 'Web', 'web', 'image', { image: 'nginx:1.27.0', port: 80, domains: ['panaderia.es'] });
+    negocioRun('INSERT INTO domain_watch (host, service_id, created_at, checked_at) VALUES (?, ?, ?, ?)', 'panaderia.es', web.id, Date.now(), Date.now());
     dd.enCuenta.set('panaderia.es', { status: 'active', tsExpir: fecha(200) });
     await trasladosEntradaTick(Date.now(), true);
     expect(filas('panaderia.es')[0].estado).toBe('hecho');
+    expect(negocioGet("SELECT checked_at FROM domain_watch WHERE host = 'panaderia.es'")).toEqual({ checked_at: null });
     expect(listSubscriptions(c.ws.id)).toMatchObject([{ unit_cents: 1200, interval: 'yearly', started_at: Date.parse(fecha(200)) }]);
     expect(falso.correos.map((m) => m.kind)).toEqual(['domain_transfer_requested', 'domain_transferred_in']);
     expect(JSON.stringify(falso.correos[1])).toMatch(/12,00/);
@@ -202,10 +231,14 @@ describe('.es automático', () => {
     const hasta = new Date(Date.UTC(anio, mes - 1, dia + 10)).toLocaleDateString('es-ES', { timeZone: 'UTC', dateStyle: 'long' });
     expect(m.details[0]).toEqual({ label: 'Fecha límite', value: hasta });
     expect(m.subject).toBe('Falta un paso: acepta el traslado de aceptar.es');
-    expect(m.pasos[0]).toMatch(/plandedominios@red\.es.*contacto que tienes en IONOS/);
+    expect(m.pasos[0].texto).toMatch(/plandedominios@red\.es.*contacto que tienes en IONOS/);
+    // Red.es exige iniciar sesión y volver después al correo (26-12-2026): sin el segundo «Acepte» no se acepta.
+    expect(m.pasos.at(-1).texto).toMatch(/Vuelve al correo y pulsa «Acepte» de nuevo/);
+    expect(m.pasos[1].enlace.url).toMatch(/^https:\/\/www\.nic\.es\//);
+    expect(m.pasos.every((p: any) => p.dibujo)).toBe(true);
     falso.correos.length = 0;
     await pedir(c, 'sin-empresa.es');
-    expect(falso.correos[0].pasos[0]).toContain('contacto que tienes en tu proveedor actual');
+    expect(falso.correos[0].pasos[0].texto).toContain('contacto que tienes en tu proveedor actual');
   });
 
   it('el correo del titular nunca es del dominio que se trae: si se suspende, no leería el mensaje', async () => {
@@ -325,7 +358,10 @@ describe('qué ha sido del código', () => {
     const c = cuenta();
     dd.estado = 'init';
     expect((await pedir(c, 'espera.es')).json.traslado.codigo).toBe('comprobando');
-    expect(tipos()).toEqual([]);
+    // Al momento: que tarde es normal, y lo que ha aceptado. El de los pasos no lo repite.
+    expect(tipos()).toEqual(['domain_transfer_waiting']);
+    const [espera] = falso.correos;
+    for (const dato of ['Puede tardar varias horas', 'espera.es', '12,00', 'darte de baja', 'https://nubimio.test/dominios', 'no se cobra']) expect(JSON.stringify(espera)).toContain(dato);
     // Muy por delante de las pasadas que fuerzan otras pruebas.
     const ahora = Date.now() + 60 * DAY;
     negocioRun("UPDATE traslados_entrada SET codigo_at = ? WHERE dominio = 'espera.es'", ahora);
@@ -337,7 +373,8 @@ describe('qué ha sido del código', () => {
     dd.estado = 'set-auth';
     await trasladosEntradaTick(ahora + 34 * MIN);
     expect((await suyo(c)).codigo).toBe('comunicado');
-    expect(tipos()).toEqual(['domain_transfer_requested']);
+    expect(tipos()).toEqual(['domain_transfer_waiting', 'domain_transfer_requested']);
+    expect(JSON.stringify(falso.correos[1])).not.toMatch(/12,00|darte de baja/);
     const estados = listAudit({ limit: 100 }).filter((a) => a.action === 'domain_transfer_status' && a.detail?.startsWith('espera.es')).map((a) => a.detail);
     expect(estados.sort()).toEqual(['espera.es: init', 'espera.es: set-auth']);
     // Ya se sabe: hasta la siguiente pasada completa no se pregunta más.
@@ -346,22 +383,41 @@ describe('qué ha sido del código', () => {
     expect(dd.ordenes).toHaveLength(antes);
   });
 
-  it('sin respuesta en dos horas: lo ve el cliente, se avisa una vez y recibe sus condiciones', async () => {
+  it('sin respuesta en seis horas: lo ve el cliente y se avisa una vez; al saberse, recibe los pasos', async () => {
     const c = cuenta();
     dd.estado = '';
     await pedir(c, 'lento.es');
-    await trasladosEntradaTick(Date.now() + 100 * MIN, true);
-    expect([tipos(), falso.avisos]).toEqual([[], []]);
-    await trasladosEntradaTick(Date.now() + 130 * MIN, true);
+    await trasladosEntradaTick(Date.now() + 5 * 60 * MIN, true);
+    expect([tipos(), falso.avisos]).toEqual([['domain_transfer_waiting'], []]);
+    await trasladosEntradaTick(Date.now() + 6.1 * 60 * MIN, true);
     expect(falso.avisos).toMatchObject([{ subject: 'Código de traslado sin respuesta: lento.es', workspaceId: c.ws.id }]);
-    expect(tipos()).toEqual(['domain_transfer_requested']);
-    expect(falso.correos[0].paragraphs[1]).toMatch(/Cuando recibas el correo de Dominios\.es/);
-    negocioRun("UPDATE traslados_entrada SET codigo_at = codigo_at - ? WHERE dominio = 'lento.es'", 130 * MIN);
+    negocioRun("UPDATE traslados_entrada SET codigo_at = codigo_at - ? WHERE dominio = 'lento.es'", 6.1 * 60 * MIN);
     expect(await suyo(c)).toMatchObject({ codigo: 'comprobando', lento: true });
-    // Al saberse después, no se repite.
     dd.estado = 'queued';
-    await trasladosEntradaTick(Date.now() + 170 * MIN, true);
-    expect(tipos()).toHaveLength(1);
+    await trasladosEntradaTick(Date.now() + 7 * 60 * MIN, true);
+    await trasladosEntradaTick(Date.now() + 8 * 60 * MIN, true);
+    expect(tipos()).toEqual(['domain_transfer_waiting', 'domain_transfer_requested']);
+  });
+
+  it('el caso de nbmio.es: rechazado con la solicitud, entregado otra vez y horas pendiente; el código valía', async () => {
+    const c = cuenta();
+    dd.estado = 'init';
+    await pedir(c, 'nbmio.es');
+    const nota = (ms: number, message: string) => ({ ts: new Date(ms).toLocaleString('sv-SE', { timeZone: 'Europe/Madrid' }), title: 'Transfer process', message });
+    // A los siete minutos lo rechaza: se entrega aparte y no se le dice al cliente.
+    dd.estado = 'pending-auth';
+    dd.historial = [nota(Date.now() + 7 * MIN, "Transfer not initiated. AuthCode is invalid or hasn't been specified.")];
+    for (const min of [8, 20, 60, 130, 23 * 60]) {
+      await trasladosEntradaTick(Date.now() + min * MIN, true);
+      expect((await suyo(c)).codigo).toBe('comprobando');
+    }
+    expect(entregas('nbmio.es')).toHaveLength(1);
+    expect(tipos()).toEqual(['domain_transfer_waiting']);
+    dd.historial.unshift(nota(Date.now() + 23.2 * 60 * MIN, 'Transfer approved. Pending Registrar'));
+    dd.estado = 'queued';
+    await trasladosEntradaTick(Date.now() + 23.5 * 60 * MIN, true);
+    expect(await suyo(c)).toMatchObject({ codigo: 'aceptado' });
+    expect(tipos()).toEqual(['domain_transfer_waiting', 'domain_transfer_requested']);
   });
 
   const entregas = (dominio: string) => dd.ordenes.filter((o) => o.orden === 'domain/transferrestart' && o.params.domain === dominio);
@@ -391,7 +447,7 @@ describe('qué ha sido del código', () => {
     const copiado = () => listAudit({ limit: 100 }).filter((a) => a.detail?.startsWith('anotado.es (historial')).map((a) => a.detail).sort();
     const primeras = [
       'anotado.es (historial, 2026-12-26 20:40:00): Transferencia: Solicitada por ··· el ···',
-      'anotado.es (historial, 2026-12-26 20:41:00): Transferencia: El AuthCode "···" de anotado.es no es correcto.',
+      'anotado.es (historial, 2026-12-26 20:41:00): Transferencia: El AuthCode ··· de anotado.es no es correcto.',
     ];
     expect(copiado()).toEqual(primeras);
     dd.historial.unshift(linea('20:50:00', 'Pendiente de authcode'));
@@ -399,6 +455,44 @@ describe('qué ha sido del código', () => {
     await trasladosEntradaTick(Date.now() + 7 * MIN, true);
     expect(copiado()).toEqual([...primeras, 'anotado.es (historial, 2026-12-26 20:50:00): Transferencia: Pendiente de authcode']);
     expect(JSON.stringify(listAudit({ limit: 100 }))).not.toContain(CODIGO);
+  });
+
+  it('si Dondominio anota que el código no vale, el cliente lo sabe en ese momento y no lo envía otra vez sin saberlo', async () => {
+    const c = cuenta();
+    dd.estado = 'pending-auth';
+    const madrid = (ms: number) => new Date(ms).toLocaleString('sv-SE', { timeZone: 'Europe/Madrid' });
+    const rechazo = (ms: number) => ({ ts: madrid(ms), title: 'Transfer process', message: "Transfer not initiated. AuthCode is invalid or hasn't been specified." });
+    // El de un intento anterior no cuenta para este código.
+    dd.historial = [rechazo(Date.now() - 60 * MIN)];
+    expect((await pedir(c, 'rechazado.es')).json.traslado.codigo).toBe('comprobando');
+    dd.historial = [rechazo(Date.now() + 2 * MIN), ...dd.historial];
+    await trasladosEntradaTick(Date.now() + 3 * MIN, true);
+    expect((await suyo(c)).codigo).toBe('no_valido');
+    expect(tipos()).toEqual(['domain_transfer_waiting', 'domain_transfer_code_rejected']);
+    expect(JSON.stringify(falso.correos.at(-1))).toContain('Busca «AuthCode»');
+    expect(listAudit({ limit: 100 }).some((a) => a.detail?.endsWith("AuthCode is invalid or hasn't been specified."))).toBe(true);
+
+    const antes = entregas('rechazado.es').length;
+    const mismo = await otroCodigo(c, 'rechazado.es', ` ${CODIGO} `);
+    expect([mismo.status, mismo.json.code]).toEqual([409, 'transfer_code_same']);
+    expect(entregas('rechazado.es')).toHaveLength(antes);
+    expect((await suyo(c)).codigo).toBe('no_valido');
+    // Avisado, si insiste se envía: el fallo podía no ser del código.
+    expect((await otroCodigo(c, 'rechazado.es', CODIGO)).json.traslado.codigo).toBe('comprobando');
+    expect(entregas('rechazado.es')).toHaveLength(antes + 1);
+    expect(JSON.stringify([filas('rechazado.es'), falso.correos, listAudit({ limit: 100 })])).not.toContain(CODIGO);
+  });
+
+  it('del historial se tapa lo que puede ser un código, una dirección o un teléfono', () => {
+    const casos: [string, string][] = [
+      ['AuthCode incorrecto. Código: abcdefgh', 'AuthCode incorrecto. Código: ···'],
+      ['El código «casa verde» de negocio.es ha caducado', 'El código ··· de negocio.es ha caducado'],
+      ['AuthCode ABCDEFGH enviado', 'AuthCode ··· enviado'],
+      ['Transferencia pendiente de authcode', 'Transferencia pendiente de authcode'],
+      ['Contacto <b>ana@cliente.test</b>, +34.600000000', 'Contacto ··· , ···'],
+      ['El AuthCode no es válido', 'El AuthCode no es válido'],
+    ];
+    for (const [entra, sale] of casos) expect(sinDatosReservados(entra, 'negocio.es')).toBe(sale);
   });
 
   it('si lo pide más tarde o falla la red, se entrega en una pasada; a la media hora se olvida', async () => {
@@ -422,7 +516,7 @@ describe('qué ha sido del código', () => {
     expect(new Set(falso.avisos.map((a) => a.dedupeKey)).size).toBe(1);
     expect(falso.avisos[0].subject).toBe('Código de traslado sin entregar: tarde.es');
     expect(falso.avisos[0].paragraphs[0]).toContain('error 1100');
-    expect(tipos()).toEqual(['domain_transfer_requested']);
+    expect(tipos()).toEqual(['domain_transfer_waiting', 'domain_transfer_requested']);
 
     const d = cuenta();
     Object.assign(dd, { estado: 'init', trasEntrega: '' });
@@ -430,6 +524,10 @@ describe('qué ha sido del código', () => {
     dd.estado = 'pending-auth';
     await trasladosEntradaTick(Date.now() + 31 * MIN, true);
     expect(entregas('olvidado.es')).toHaveLength(0);
+    // Sin nada anotado, un día entero de margen antes de solicitarle otro.
+    await trasladosEntradaTick(Date.now() + 23 * 60 * MIN, true);
+    expect((await suyo(d)).codigo).toBe('comprobando');
+    await trasladosEntradaTick(Date.now() + 25 * 60 * MIN, true);
     expect((await suyo(d)).codigo).toBe('no_valido');
   });
 
@@ -462,7 +560,7 @@ describe('qué ha sido del código', () => {
     const c = cuenta();
     dd.estado = 'pending-auth';
     await pedir(c, 'dudoso.es');
-    await trasladosEntradaTick(Date.now() + 11 * MIN, true);
+    await trasladosEntradaTick(Date.now() + 25 * 60 * MIN, true);
     dd.otroCodigo = 'red';
     expect((await otroCodigo(c, 'dudoso.es')).json.traslado.codigo).toBe('comprobando');
     Object.assign(dd, { otroCodigo: '', trasEntrega: 'set-auth' });
@@ -483,22 +581,22 @@ describe('qué ha sido del código', () => {
     expect(entregas('malo.es')).toHaveLength(3);
     expect(JSON.stringify(listAudit({ limit: 100 }))).toContain('error 2012');
     expect((await suyo(c)).codigo).toBe('no_valido');
-    expect(tipos()).toEqual(['domain_transfer_code_rejected']);
-    expect(falso.correos[0].action.url).toContain('dominio=malo.es');
+    expect(tipos()).toEqual(['domain_transfer_waiting', 'domain_transfer_code_rejected']);
+    expect(falso.correos[1].action.url).toContain('dominio=malo.es');
     await trasladosEntradaTick(Date.now() + 45 * MIN, true);
-    expect(falso.correos).toHaveLength(1);
+    expect(falso.correos).toHaveLength(2);
 
     const no = await otroCodigo(c, 'malo.es');
     expect([no.status, no.json.code]).toEqual([409, 'transfer_rejected']);
     dd.otroCodigo = 'cuenta';
-    expect((await otroCodigo(c, 'malo.es')).status).toBe(502);
+    expect((await otroCodigo(c, 'malo.es', 'OTRO-CODIGO-3')).status).toBe(502);
     expect(falso.avisos.map((x) => x.paragraphs[0])).toEqual([expect.stringContaining('No se vuelve a intentar automáticamente')]);
     expect((await suyo(c)).codigo).toBe('no_valido');
     dd.otroCodigo = '';
     dd.estado = 'set-auth';
     const si = await otroCodigo(c, 'malo.es');
     expect(si.json.traslado).toMatchObject({ codigo: 'comunicado', presupuesto: null });
-    expect(tipos()).toEqual(['domain_transfer_code_rejected', 'domain_transfer_requested']);
+    expect(tipos()).toEqual(['domain_transfer_waiting', 'domain_transfer_code_rejected', 'domain_transfer_requested']);
     expect(pedidos()).toHaveLength(1);
     expect(filas('malo.es')).toHaveLength(1);
     expect(dd.ordenes.filter((o) => o.orden === 'domain/transferrestart').at(-1)!.params).toMatchObject({ domain: 'malo.es', authcode: 'OTRO-CODIGO-2' });
@@ -509,7 +607,7 @@ describe('qué ha sido del código', () => {
     const c = cuenta();
     dd.estado = 'pending-auth';
     await pedir(c, 'ajeno.es');
-    await trasladosEntradaTick(Date.now() + 11 * MIN, true);
+    await trasladosEntradaTick(Date.now() + 25 * 60 * MIN, true);
     const otra = cuenta();
     expect((await otroCodigo(otra, 'ajeno.es')).status).toBe(404);
     expect((await otroCodigo(c, 'ajeno.es', ' ')).json.code).toBe('transfer_code');
@@ -533,11 +631,11 @@ describe('qué ha sido del código', () => {
   });
 
   it('un «cancelado» o un plazo del intento anterior no cierran el traslado que se acaba de reenviar', async () => {
-    for (const [dominio, espera] of [['reenviado.es', 40 * MIN], ['vencido.es', 16 * DAY]] as const) {
+    for (const [dominio, espera] of [['reenviado.es', 26 * 60 * MIN], ['vencido.es', 16 * DAY]] as const) {
       const c = cuenta();
       dd.estado = 'pending-auth';
       await pedir(c, dominio);
-      await trasladosEntradaTick(Date.now() + 11 * MIN, true);
+      await trasladosEntradaTick(Date.now() + 25 * 60 * MIN, true);
       falso.correos.length = 0;
       if (dominio === 'reenviado.es') dd.enCuenta.set(dominio, { status: 'transfer-cancel', transferStatus: 'cancelled' });
       else dd.enCamino.delete(dominio);
@@ -559,7 +657,7 @@ describe('qué ha sido del código', () => {
     const c = cuenta();
     dd.estado = 'pending-auth';
     await pedir(c, 'limites.es');
-    await trasladosEntradaTick(Date.now() + 11 * MIN, true);
+    await trasladosEntradaTick(Date.now() + 25 * 60 * MIN, true);
     const antes = entregas('limites.es').length;
     updateWorkspace(c.ws.id, { status: 'suspended' });
     expect((await otroCodigo(c, 'limites.es')).json.code).toBe('account_suspended');
@@ -581,6 +679,297 @@ describe('qué ha sido del código', () => {
     const c = cuenta();
     await pedir(c, 'presupuestado.com');
     expect(await suyo(c)).toMatchObject({ codigo: null, lento: false, hasta: null });
+  });
+});
+
+describe('la confirmación de lo que ha aceptado', () => {
+  const HORA = 3_600_000;
+  const LO_ACEPTADO = ['12,00', 'darte de baja', 'https://nubimio.test/dominios', 'versión 1.0', 'no se cobra'];
+  const tipos = () => falso.correos.map((m) => m.kind);
+  const fallos = (dominio: string) => listAudit({ limit: 200 }).filter((a) => a.action === 'domain_transfer_unconfirmed_mail' && a.detail === dominio);
+  const llevaLoAceptado = (m: unknown) => LO_ACEPTADO.every((dato) => JSON.stringify(m).includes(dato));
+  beforeEach(() => {
+    dd.estado = 'init';
+  });
+
+  it('si el correo no sale, no consta como enviado: se repite cada hora hasta que sale, y solo una vez', async () => {
+    const c = cuenta();
+    falso.sinCorreo = true;
+    expect((await pedir(c, 'repetido.es')).status).toBe(201);
+    expect(filas('repetido.es')[0]).toMatchObject({ avisado: null, aceptado_at: null });
+    await trasladosEntradaTick(Date.now() + 0.5 * HORA, true);
+    falso.sinCorreo = false;
+    await trasladosEntradaTick(Date.now() + 0.8 * HORA, true);
+    expect(falso.correos).toEqual([]);
+    await trasladosEntradaTick(Date.now() + 1.1 * HORA, true);
+    await trasladosEntradaTick(Date.now() + 9 * HORA, true);
+    expect(tipos()).toEqual(['domain_transfer_waiting']);
+    expect(llevaLoAceptado(falso.correos[0])).toBe(true);
+    expect(filas('repetido.es')[0]).toMatchObject({ avisado: 'espera', aviso_intento_at: null, aceptado_at: expect.any(Number) });
+    expect(fallos('repetido.es')).toHaveLength(1);
+  });
+
+  it('si mientras tanto se sabe del código, va en el correo que sale primero, sea cual sea', async () => {
+    for (const [dominio, estado, kind] of [['sigue.es', 'queued', 'domain_transfer_requested'], ['otro.es', 'pending-auth', 'domain_transfer_code_rejected']] as const) {
+      falso.correos.length = 0;
+      dd.estado = 'init';
+      falso.sinCorreo = true;
+      const c = cuenta();
+      await pedir(c, dominio);
+      falso.sinCorreo = false;
+      dd.estado = estado;
+      negocioRun("UPDATE traslados_entrada SET codigo_estado = ? WHERE dominio = ?", estado === 'queued' ? 'comprobando' : 'no_valido', dominio);
+      await trasladosEntradaTick(Date.now() + 1.1 * HORA, true);
+      expect(tipos()).toEqual([kind]);
+      expect(llevaLoAceptado(falso.correos[0])).toBe(true);
+      negocioRun('DELETE FROM traslados_entrada');
+    }
+  });
+
+  it('no depende de que el registrador conteste', async () => {
+    const c = cuenta();
+    dd.fallo = 'red';
+    await pedir(c, 'mudo.es');
+    dd.fallo = 'todo';
+    await trasladosEntradaTick(Date.now() + 1.5 * HORA, true);
+    expect(falso.correos).toEqual([]);
+    await trasladosEntradaTick(Date.now() + 2.1 * HORA, true);
+    expect(tipos()).toEqual(['domain_transfer_waiting']);
+    expect(llevaLoAceptado(falso.correos[0])).toBe(true);
+  });
+
+  it('a las 12 horas sin salir lo envía una persona, con el texto y la hora límite; si después sale, el aviso se cierra', async () => {
+    const c = cuenta();
+    falso.sinCorreo = true;
+    await pedir(c, 'atascado.es');
+    const deEsto = () => falso.avisos.filter((x) => x.subject === 'Confirmación de un traslado sin enviar: atascado.es');
+    await trasladosEntradaTick(Date.now() + 11.5 * HORA, true);
+    expect(deEsto()).toEqual([]);
+    await trasladosEntradaTick(Date.now() + 12.1 * HORA, true);
+    expect(deEsto()).toMatchObject([{ workspaceId: c.ws.id }]);
+    const [aviso] = deEsto();
+    expect(llevaLoAceptado(aviso)).toBe(true);
+    const limite = new Date(filas('atascado.es')[0].created_at + DAY).toLocaleTimeString('es-ES', { timeZone: 'Europe/Madrid', hour: '2-digit', minute: '2-digit' });
+    expect(aviso.paragraphs[1]).toContain(`a las ${limite}**`);
+    // El texto para copiar va entero: sin el dominio, la cuota y la fecha, la confirmación quedaría incompleta.
+    for (const dato of ['atascado.es', '12,00', 'Desde: ']) expect(aviso.paragraphs[2]).toContain(dato);
+    // Con la alerta ya creada, no se repite.
+    fireWorkspaceAlert({ workspaceId: c.ws.id, severity: 'warning', type: 'negocio', title: aviso.heading, message: '', dedupeKey: aviso.dedupeKey });
+    await trasladosEntradaTick(Date.now() + 14 * HORA, true);
+    expect(deEsto()).toHaveLength(1);
+    falso.sinCorreo = false;
+    await trasladosEntradaTick(Date.now() + 25 * HORA, true);
+    expect(falso.correos.filter(llevaLoAceptado)).toHaveLength(1);
+    expect(negocioGet<any>('SELECT resolved_at FROM alerts WHERE dedupe_key = ?', aviso.dedupeKey).resolved_at).not.toBeNull();
+  });
+
+  it('sin una dirección a la que escribir, se avisa en el momento; al añadirla, sale', async () => {
+    const c = cuenta();
+    falso.sinDireccion = true;
+    await pedir(c, 'sindireccion.es');
+    expect(falso.avisos).toMatchObject([{ subject: 'Confirmación de un traslado sin enviar: sindireccion.es' }]);
+    expect(falso.avisos[0].paragraphs[0]).toContain('no tiene una dirección de correo');
+    falso.sinDireccion = false;
+    await trasladosEntradaTick(Date.now() + 1.1 * HORA, true);
+    expect(falso.correos.map(llevaLoAceptado)).toEqual([true]);
+  });
+
+  it('si ya ha llegado y no hay dirección, el aviso no promete un correo que no va a salir', async () => {
+    const c = cuenta();
+    falso.sinCorreo = true;
+    await pedir(c, 'llegado.es');
+    falso.sinDireccion = true;
+    dd.enCuenta.set('llegado.es', { status: 'active', tsExpir: fecha(200) });
+    await trasladosEntradaTick(Date.now() + 0.5 * HORA, true);
+    expect(filas('llegado.es')[0].estado).toBe('hecho');
+    expect(falso.avisos).toMatchObject([{ subject: 'Confirmación de un traslado sin enviar: llegado.es' }]);
+    expect(falso.avisos[0].paragraphs[0]).toBe('Ha solicitado un traslado y su cuenta no tiene una dirección de correo a la que escribirle.');
+  });
+
+  it('dice la versión que aceptó, aunque se haya publicado otra antes de salir', async () => {
+    const c = cuenta();
+    falso.sinCorreo = true;
+    await pedir(c, 'version.es');
+    falso.sinCorreo = false;
+    guardarDocumentoLegal('dominios', { version: '1.1', url: 'https://nubimio.test/dominios-nuevas' });
+    await trasladosEntradaTick(Date.now() + 1.1 * HORA, true);
+    guardarDocumentoLegal('dominios', { version: '1.0', url: 'https://nubimio.test/dominios' });
+    expect(falso.correos.map(llevaLoAceptado)).toEqual([true]);
+  });
+
+  it('dos a la vez no escriben dos veces, y si escribe otro código mientras sale el aviso, el nuevo tiene el suyo', async () => {
+    const c = cuenta();
+    // La pasada periódica coincide con la solicitud.
+    falso.alEnviar = () => trasladosEntradaTick(Date.now() + 1000, true);
+    await pedir(c, 'coincide.es');
+    expect(tipos()).toEqual(['domain_transfer_waiting']);
+    negocioRun("UPDATE traslados_entrada SET codigo_estado = 'no_valido' WHERE dominio = 'coincide.es'");
+    dd.estado = 'pending-auth';
+    falso.alEnviar = async () => {
+      dd.estado = 'set-auth';
+      await app.inject({ method: 'POST', url: `/api/portal/accounts/${c.ws.id}/traslados/codigo`, headers: { authorization: `Bearer ${clave}`, 'x-portal-user': c.duena.id }, payload: { dominio: 'coincide.es', codigo: 'OTRO-CODIGO-2' } });
+    };
+    await trasladosEntradaTick(Date.now() + 2.1 * HORA, true);
+    expect(tipos()).toEqual(['domain_transfer_waiting', 'domain_transfer_requested', 'domain_transfer_code_rejected']);
+    expect(filas('coincide.es')[0]).toMatchObject({ codigo_estado: 'comunicado', avisado: 'aceptar' });
+  });
+});
+
+describe('«¿Caduca en los próximos 45 días?»', () => {
+  const sinFecha = { caduca: undefined };
+  const no = { ...sinFecha, caducaPronto: false };
+  const lineas = (id: string) => negocioGet<{ lines: string }>('SELECT lines FROM quotes WHERE id = ?', id)!.lines;
+  const facturas = (ws: string) => negocioAll<any>('SELECT * FROM workspace_invoices WHERE workspace_id = ?', ws);
+  /** Solicitado hace `hace` días, llega con `quedan` por delante. */
+  const llega = async (dominio: string, hace: number, quedan: number) => {
+    negocioRun('UPDATE traslados_entrada SET created_at = ? WHERE dominio = ?', Date.now() - hace * DAY, dominio);
+    dd.enCuenta.set(dominio, { status: 'active', tsExpir: fecha(quedan) });
+    await trasladosEntradaTick(Date.now(), true);
+  };
+
+  it('.es: con «No» se solicita al momento, sin fecha; con «Sí», se paga antes un año; sin respuesta, se pregunta', async () => {
+    const c = cuenta();
+    dd.estado = 'set-auth';
+    expect((await pedir(c, 'tranquilo.es', no)).json.traslado).toMatchObject({ estado: 'en_curso', presupuesto: null });
+    expect(filas('tranquilo.es')[0].caduca_ms).toBeNull();
+    expect(JSON.stringify(falso.correos[0].details)).toContain('La fecha de caducidad que ya tiene');
+    const si = await pedir(c, 'justo.es', { ...sinFecha, caducaPronto: true, codigo: undefined });
+    expect(si.status, si.raw).toBe(201);
+    expect(lineas(si.json.traslado.presupuesto)).toMatch(/con un año de renovación.*1200/);
+    expect(getQuote(si.json.traslado.presupuesto)!.notes_internal).toContain('hay que renovarlo antes de añadirlo');
+    expect(pedidos().map((p) => p.params.domain)).toEqual(['tranquilo.es']);
+    const r = await pedir(c, 'callado.es', sinFecha);
+    expect([r.status, r.json.code]).toEqual([400, 'transfer_expiry']);
+    expect(r.raw).toContain('45 días');
+  });
+
+  it('la web anterior, que envía la fecha, usa el mismo margen', async () => {
+    const c = cuenta();
+    expect((await pedir(c, 'cuarentaycuatro.es', { caduca: fecha(44) })).json.traslado.estado).toBe('por_aceptar');
+    expect((await pedir(c, 'cuarentaysiete.es', { caduca: fecha(47) })).json.traslado.estado).toBe('en_curso');
+    expect((await llamar(c, 'GET')).json.margenDias).toBe(45);
+  });
+
+  it('.com: no se pregunta nada, aunque el registro no diga su fecha', async () => {
+    dd.rdap = { ...rdap(), events: [{ eventAction: 'registration', eventDate: '2020-01-01T00:00:00Z' }] };
+    const r = await pedir(cuenta(), 'sinfecha.com', sinFecha);
+    expect(r.status, r.raw).toBe(201);
+    expect(lineas(r.json.traslado.presupuesto)).toMatch(/\.com, con un año de renovación/);
+  });
+
+  it('«No» con 30 días o menos: el registrador lo renueva y cobra, y la factura de ese año sale al momento, una vez', async () => {
+    setBillingAutomation({ autoGenerate: true, autoIssue: true, emailOnIssue: false });
+    const c = cuenta();
+    dd.coste = '6.95';
+    await pedir(c, 'apurado.es', no);
+    expect(falso.avisos).toMatchObject([{ subject: 'Traslado con coste: apurado.es' }]);
+    falso.correos.length = 0;
+    await llega('apurado.es', 5, 380);
+    await trasladosEntradaTick(Date.now(), true);
+    renovacionDominioTick(Date.now());
+    renovacionDominioTick(Date.now() + 60 * DAY);
+    expect(facturas(c.ws.id)).toMatchObject([{ status: 'issued', subtotal_cents: 1200, tax_rate: 21 }]);
+    expect(facturas(c.ws.id)[0].lines).toContain('apurado.es (año incluido en el traslado)');
+    // Va aparte, como las demás del dominio: su impago no corta la web.
+    expect(esFacturaSoloDeDominio(facturas(c.ws.id)[0])).toBe(true);
+    // Pagada, no renueva el dominio otra vez: el año siguiente tiene su propia factura, 30 días antes.
+    negocioRun("UPDATE workspace_invoices SET status = 'paid', issued_at = ? WHERE workspace_id = ?", Date.now(), c.ws.id);
+    expect(facturaDeRenovacion(c.ws.id, 'apurado.es', Date.parse(fecha(380)))).toBeNull();
+    renovacionDominioTick(Date.now() + 352 * DAY);
+    expect(facturas(c.ws.id)).toHaveLength(2);
+    expect(listSubscriptions(c.ws.id)).toMatchObject([{ started_at: Date.parse(fecha(380)) }]);
+    expect(falso.correos.map((m) => m.kind)).toEqual(['domain_transferred_in']);
+    expect(falso.correos[0].paragraphs[2]).toMatch(/30 días o menos.*renovación hasta el .*12,00.*su factura se emite ahora/);
+    // Lo que cobra sin renovarlo no lo paga el cliente: ya lo sabe la administración.
+    const d = cuenta();
+    await pedir(d, 'cobrado.es', no);
+    await llega('cobrado.es', 5, 200);
+    renovacionDominioTick(Date.now());
+    expect([facturas(d.ws.id), listSubscriptions(d.ws.id).length]).toEqual([[], 1]);
+    setBillingAutomation({ autoGenerate: false, autoIssue: false });
+  });
+
+  it('«No» con 31 a 45 días: se añade igual y la factura de ese año sale al momento, una sola vez', async () => {
+    setBillingAutomation({ autoGenerate: true, autoIssue: true, emailOnIssue: false });
+    const c = cuenta();
+    await pedir(c, 'ajustado.es', no);
+    falso.correos.length = 0;
+    await llega('ajustado.es', 12, 22);
+    expect(filas('ajustado.es')[0].estado).toBe('hecho');
+    expect(falso.correos[0].paragraphs[2]).toContain('la de este año se emite ahora');
+    renovacionDominioTick(Date.now());
+    renovacionDominioTick(Date.now() + 5 * DAY);
+    renovacionDominioTick(Date.now() + 60 * DAY);
+    expect(facturas(c.ws.id)).toMatchObject([{ status: 'issued', subtotal_cents: 1200 }]);
+    expect(JSON.parse(facturas(c.ws.id)[0].lines)[0].annualFee.dueAt).toBe(new Date(`${fecha(22)}T00:00:00`).getTime());
+    // Con menos tiempo del que hace falta para cobrarlo y renovarlo, o sin margen al solicitarlo, una persona.
+    for (const [dominio, hace, quedan] of [['agotado.es', 30, 5], ['tarde.es', 5, 20]] as const) {
+      await pedir(c, dominio, no);
+      falso.avisos.length = 0;
+      await llega(dominio, hace, quedan);
+      expect(filas(dominio)[0].estado).toBe('en_curso');
+      expect(falso.avisos).toMatchObject([{ subject: `Traslado de dominio por revisar: ${dominio}` }]);
+      dd.enCuenta.delete(dominio);
+    }
+    setBillingAutomation({ autoGenerate: false, autoIssue: false });
+  });
+
+  it('si ya pagó un año y el registrador no lo ha renovado, no se añade hasta renovarlo', async () => {
+    const c = cuenta();
+    const q = (await pedir(c, 'pagado.es', { ...sinFecha, caducaPronto: true })).json.traslado.presupuesto;
+    negocioRun("UPDATE quotes SET status = 'accepted', paid_at = 1 WHERE id = ?", q);
+    const anadir = () => app.inject({ method: 'POST', url: `/api/workspaces/${c.ws.id}/dominios-trasladados`, headers: admin, payload: { dominio: 'pagado.es' } });
+    dd.enCuenta.set('pagado.es', { status: 'active', tsExpir: fecha(35) });
+    expect((await anadir()).json().code).toBe('sin_renovar');
+    dd.enCuenta.set('pagado.es', { status: 'active', tsExpir: fecha(400) });
+    expect((await anadir()).statusCode).toBe(201);
+  });
+
+  it('tampoco si lo pagó con un presupuesto que no dice el dominio (correo y traslado): vale para uno solo', async () => {
+    const c = cuenta();
+    const anadir = async (dominio: string, quedan: number) => {
+      dd.enCuenta.set(dominio, { status: 'active', tsExpir: fecha(quedan) });
+      const r = await app.inject({ method: 'POST', url: `/api/workspaces/${c.ws.id}/dominios-trasladados`, headers: admin, payload: { dominio } });
+      return r.statusCode === 201 ? 'añadido' : r.json().code;
+    };
+    // El que ya tenía no lo pagó ese presupuesto.
+    expect(await anadir('primero.es', 200)).toBe('añadido');
+    negocioRun('UPDATE registros_dominio SET created_at = created_at - 1000 WHERE dominio = ?', 'primero.es');
+    const q = createQuote({ ...customerFromWorkspace(c.ws), title: 'Correo profesional', lines: [lineaTraslado(listProducts(false), 'es', true)], currency: 'EUR' }, 'Prueba');
+    expect(await anadir('borrador.es', 200)).toBe('añadido');
+    negocioRun("UPDATE quotes SET status = 'accepted', accepted_at = ? WHERE id = ?", Date.now() + 1, q.id);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(await anadir('correo.es', 35)).toBe('sin_renovar');
+    // Lo que se pide desde el Área se sabe si se ha pagado: no lo retiene el presupuesto de otro.
+    await pedir(c, 'aparte.es', no);
+    await llega('aparte.es', 5, 200);
+    expect(filas('aparte.es')[0].estado).toBe('hecho');
+    expect(await anadir('correo.es', 400)).toBe('añadido');
+    expect(await anadir('segundo.es', 200)).toBe('añadido');
+  });
+
+  it('si lo añade una persona, el año renovado al trasladar se factura igual', async () => {
+    setBillingAutomation({ autoGenerate: true, autoIssue: true, emailOnIssue: false });
+    const c = cuenta();
+    dd.coste = '6.95';
+    await pedir(c, 'amano.es', no);
+    dd.enCuenta.set('amano.es', { status: 'active', tsExpir: fecha(380) });
+    expect((await app.inject({ method: 'POST', url: `/api/workspaces/${c.ws.id}/dominios-trasladados`, headers: admin, payload: { dominio: 'amano.es' } })).statusCode).toBe(201);
+    renovacionDominioTick(Date.now());
+    expect(facturas(c.ws.id)).toMatchObject([{ status: 'issued', subtotal_cents: 1200 }]);
+    setBillingAutomation({ autoGenerate: false, autoIssue: false });
+  });
+
+  it('las condiciones dicen lo mismo, también si se guardaron con el límite anterior', () => {
+    const { transferTerms, mailTransferTerms } = getQuoteSettings();
+    setSetting('quotes', JSON.stringify({
+      transferTerms: transferTerms.replace('Si caduca en 45 días o menos, se paga antes del traslado, con un año de renovación incluido.', 'Si caduca en 30 días o menos, se paga antes del traslado, que incluye un año de renovación.'),
+      mailTransferTerms: mailTransferTerms.replace('45 días o menos', '30 días o menos'),
+    }));
+    expect(getQuoteSettings()).toMatchObject({ transferTerms, mailTransferTerms });
+    expect(transferTerms).toContain('45 días o menos');
+    expect(mailTransferTerms).toContain('al trasladarlo si caduca en 45 días o menos');
+    setSetting('quotes', '{}');
   });
 });
 
@@ -714,9 +1103,9 @@ describe('aislado', () => {
     dd.enCuenta.set('vuelve.es', { status: 'active', tsExpir: fecha(200) });
     await trasladosEntradaTick(Date.now(), true);
     expect(listSubscriptions(a.ws.id).filter((s) => s.status === 'active')).toHaveLength(1);
-    // Ha llegado antes de saberse nada del código: las condiciones van en este correo.
-    expect(falso.correos.map((m) => m.kind)).toEqual(['domain_transferred_in']);
-    expect(JSON.stringify(falso.correos[0])).toMatch(/darte de baja.*versión 1\.0/);
+    // Ha llegado antes de saberse nada del código: las condiciones van en el primero y no se repiten.
+    expect(falso.correos.map((m) => m.kind)).toEqual(['domain_transfer_waiting', 'domain_transferred_in']);
+    expect(falso.correos.map((m) => /darte de baja.*versión 1\.0/.test(JSON.stringify(m)))).toEqual([true, false]);
   });
 
   it('si reaparece con otra referencia o con otra caducidad, lo decide una persona', async () => {
@@ -904,7 +1293,7 @@ describe('un dominio autorizado para una cuenta, con el general desactivado', ()
 
   it('se autoriza de uno en uno, a una cuenta con el contrato aceptado, y la actividad dice cuál', async () => {
     const c = cuenta();
-    expect((await autorizar('otro.com', c.ws.id)).status).toBe(400);
+    expect((await autorizar('otro.net', c.ws.id)).status).toBe(400);
     expect((await autorizar('prueba.es', 'ws_no_existe')).status).toBe(404);
     expect((await autorizar('prueba.es', cuenta({ contrato: false }).ws.id)).json.code).toBe('transfer_contract');
     expect((await autorizar('prueba.es', c.ws.id, { authorization: `Bearer ${clave}` })).status).toBe(401);

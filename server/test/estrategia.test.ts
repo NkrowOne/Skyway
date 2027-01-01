@@ -143,6 +143,7 @@ describe('estrategiaDespliegue', () => {
       ),
     ).toEqual(estado);
     expect(estrategiaDespliegue(imagen({ hostPort: 8080 }), false)).toEqual(estado);
+    expect(estrategiaDespliegue(app({ extraPorts: [{ protocol: 'udp', port: 19132, hostPort: 19132 }], deployStrategy: 'overlap' }), true)).toEqual(estado);
     // Una lista de volúmenes vacía o un puerto nulo no son estado.
     expect(estrategiaDespliegue(app({ volumes: [], hostPort: null }), false).motivo).toBe('sin_trafico');
   });

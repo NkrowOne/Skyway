@@ -384,6 +384,15 @@ export const FAQ: FaqEntry[] = [
     keywords: ['interno', 'interna', 'red', 'privada', 'conectar servicios', 'hostname', 'host', 'puerto publico', 'exponer', 'direccion interna', 'nombre del servicio'],
   },
   {
+    id: 'puertos-adicionales',
+    category: 'dominios',
+    question: '¿Cómo publico un puerto UDP o varios puertos de un mismo servicio?',
+    answer:
+      'En **Ajustes del servicio → Dirección interna → Puertos adicionales**, el administrador añade cada puerto con su protocolo (TCP o UDP), el puerto en el que escucha el servicio y el puerto público. Con el puerto público vacío, Skyway asigna uno y lo conserva.\n\n' +
+      'Los cambios se aplican al volver a desplegar, con unos segundos sin servicio. Es necesario abrir también el puerto en el cortafuegos del proveedor del servidor, con el mismo protocolo.',
+    keywords: ['udp', 'tcp', 'puertos', 'puerto adicional', 'varios puertos', 'juego', 'servidor de juegos', 'minecraft', 'bedrock', 'geyser', 'chat de voz', 'cortafuegos'],
+  },
+  {
     id: 'correo-mailway',
     category: 'dominios',
     question: '¿Cómo creo buzones de correo con mi dominio y los conecto a mi aplicación?',
