@@ -469,7 +469,8 @@ nada (`--forzar` reconstruye igualmente). La base de datos vive en el volumen
 `skyway-data`, así que no se toca, y las apps desplegadas siguen corriendo (solo
 parpadea el panel unos segundos). La imagen se construye con el panel aún en
 marcha y, antes de recrear el contenedor, mira si hay despliegues en curso
-(leyendo la base del panel desde el propio contenedor, en solo lectura): si los
+(leyendo la base del panel desde el propio contenedor, en solo lectura) o copias
+de bases de datos a medias (su temporal, tocado en los últimos cinco minutos): si los
 hay, los enumera y ofrece esperar a que terminen (con `-y` o `--auto`, espera;
 como mucho 30 minutos). Un despliegue cortado por el reinicio se reintenta una
 vez al arrancar, con su alerta. Al terminar avisa si la imagen se quedó sin
