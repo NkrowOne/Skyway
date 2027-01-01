@@ -214,7 +214,7 @@ export function BloquePendiente() {
 
           {q.data.hayMas && (
             <p role="status" className="border-t border-line px-4 py-2.5 text-xs leading-relaxed text-warn">
-              La lista está limitada: puede haber más asuntos por revisar.
+              Lista parcial: puede haber más asuntos por revisar.
             </p>
           )}
           {q.data.incompleta && (

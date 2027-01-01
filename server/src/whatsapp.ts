@@ -1330,7 +1330,7 @@ function recuperarAcuseCambio(a: AccionRow, waId: string): ResultadoAccion {
   }
   return {
     resultado: 'no_disponible',
-    texto: 'No he podido comprobar si la petición quedó registrada. Consulta tus solicitudes en el Área de clientes o contacta con el equipo de Nubimio antes de volver a enviarla.',
+    texto: 'No he podido comprobar si la solicitud se ha registrado. Consulta tus solicitudes en el Área de clientes o contacta con el equipo de Nubimio antes de enviarla de nuevo.',
     ...enlace,
   };
 }
