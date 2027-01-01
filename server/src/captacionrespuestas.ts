@@ -52,6 +52,7 @@ import { estadoIaInterna } from './iainterna';
 import { createApiKey, revokeApiKey, revokeAppPassword } from './mailway';
 import { cifrarSecreto, descifrarSecreto } from './registrador';
 import { anotarFotografias } from './declaracioncambio';
+import { datosDelInforme, deProveedorDeInformes, ParteInforme, partesDelInforme } from './informesabuso';
 import { getRequest, solicitudDelCorreo } from './requests';
 import { algunaConSoportePrioritario, MARCA_PRIORITARIO } from './soporteprioritario';
 import { reservaDeTexto } from './respuestasia';
@@ -265,6 +266,8 @@ export interface Correo {
   responderA: string[];
   /** Sin recortar, para reconocer los avisos de Skyway. */
   crudo: CorreoCrudo;
+  /** Las partes de un informe de abuso (`informesabuso.ts`); null si no lo es. */
+  informe: ParteInforme[] | null;
 }
 
 const PROPIEDADES = [
@@ -286,6 +289,7 @@ const PROPIEDADES = [
   'header:Auto-Submitted:asText',
   `header:${CABECERA_AVISO}:asText`,
   'header:Precedence:asText',
+  'header:Content-Type:asText',
   'header:X-Autoreply:asText',
   'header:X-Autorespond:asText',
   'inReplyTo',
@@ -361,6 +365,7 @@ function correoDeJmap(e: any, sessionUrl: string): Correo {
     references: ids(e.references).slice(-20),
     enRespuestaA: ids(e.inReplyTo).slice(-5),
     crudo: crudoDeJmap(e),
+    informe: partesDelInforme(e),
     responderA: (Array.isArray(e.replyTo) ? e.replyTo : []).flatMap((d: any) => (typeof d?.email === 'string' ? [d.email.trim().toLowerCase()] : [])),
     para: [e.to, e.cc].flatMap((l) => (Array.isArray(l) ? l : [])).flatMap((d) => (typeof d?.email === 'string' ? [d.email.trim().toLowerCase()] : [])),
   };
@@ -1014,7 +1019,8 @@ export const sinRespuestaPosible = (c: Correo): boolean => c.automatico || (c.ma
  * la revisión de lo ya guardado. Una solicitud de datos de una persona nunca entra.
  */
 function vaAAutomaticas(uso: UsoBuzon, c: Correo, slug: string | null, solicitud: string | null): boolean {
-  if (deAdministracion(c.de)) return false;
+  // Una queja la mira una persona, aunque el informe lo envíe un programa.
+  if (c.informe || deAdministracion(c.de)) return false;
   if (uso === 'captacion' && c.automatico) return true;
   // Sus boletines sí se apartan.
   if (!c.masivo && deProveedor(c.de)) return false;
@@ -1025,6 +1031,59 @@ function vaAAutomaticas(uso: UsoBuzon, c: Correo, slug: string | null, solicitud
   if (RECLAMACION.test(enLlano(c)) || reservaDeTexto(`${c.asunto}\n${c.texto}`)) return false;
   // A captación solo escribe quien ha recibido una propuesta.
   return c.lista || (uso === 'captacion' && !slug && !NOS_NOMBRA.test(enLlano(c)));
+}
+
+/** De cada parte de un informe se lee solo el principio: ahí están las cabeceras, que es lo único que interesa. */
+const MAX_INFORME = 64 * 1024;
+const INTENTOS_INFORME = 3;
+
+const yaApuntado = (uso: UsoBuzon, id: string): boolean => !!negocioGet('SELECT 1 AS n FROM captacion_respuestas WHERE uso = ? AND jmap_id = ?', uso, id);
+
+/** ¿Se le ha escrito? Un informe de otro negocio no puede ser suyo. */
+function escrito(slug: string): boolean {
+  const o = getCaptacionOportunidad(slug);
+  return !!o && (o.presentada_at !== null || !!negocioGet('SELECT 1 AS n FROM envio_comercial_permisos WHERE slug = ?', slug));
+}
+
+/** Tras los intentos se sigue sin esa parte: un correo que no se descarga no puede dejar el buzón sin leer. */
+async function principioDeParte(uso: UsoBuzon, blobId: string): Promise<string> {
+  for (let intento = 1; ; intento++) {
+    try {
+      return (await descargarAdjunto(uso, blobId, MAX_INFORME, true))?.toString('utf8') ?? '';
+    } catch (err) {
+      if (intento < INTENTOS_INFORME) continue;
+      console.warn(`[captación] no se ha podido descargar un informe de abuso (${uso}): ${err instanceof Error ? err.message : String(err)}`);
+      return '';
+    }
+  }
+}
+
+/** Con cualquiera de sus correos en una cuenta, o con la propuesta aceptada. */
+function negocioCliente(slug: string): boolean {
+  const o = getCaptacionOportunidad(slug);
+  return !!o && (o.estado === 'aceptada' || contactoDe(o).correos.some((d) => cuentasDe(d) !== null));
+}
+
+/**
+ * Alguien ha marcado un correo como no deseado: se detiene el envío. Devuelve el negocio que nombra el informe.
+ * Solo queda de baja si lo envía un proveedor comprobado y no es cliente: cualquiera puede escribir un informe
+ * con el nombre de otro, así que en los demás casos decide una persona.
+ */
+async function atenderInforme(uso: UsoBuzon, c: Correo, partes: ParteInforme[]): Promise<string | null> {
+  // La parada, antes de descargar nada.
+  vigilarCorreo(uso, c, false);
+  const textos: string[] = [];
+  for (const p of partes) textos.push(await principioDeParte(uso, p.blobId));
+  const { referencia, correos } = datosDelInforme(textos);
+  // «…-2» puede ser el segundo intento o el final del nombre del negocio: primero, tal cual.
+  const slug =
+    (referencia ? [referencia, referencia.replace(/-\d+$/, '')].find(escrito) : undefined) ??
+    correos.map(oportunidadDe).find((s): s is string => s !== null && escrito(s)) ??
+    null;
+  if (!slug || !c.dominioComprobado || !deProveedorDeInformes(c.de) || negocioCliente(slug)) return slug;
+  registrarBajaDe(slug, null);
+  auditSystem('captacion_baja', 'queja al proveedor de correo (informe de abuso)', { type: 'captacion_baja', id: slug });
+  return slug;
 }
 
 // ---------- spam ----------
@@ -1052,7 +1111,8 @@ const RESUMEN_FILTRO = 'Apartado por el filtro del servidor de correo.';
 const RESUMEN_SUPLANTACION = 'Dice ser una empresa conocida y escribe desde otro dominio.';
 
 /** Una suplantación de quien no tiene relación con la casa: va a «Spam», sin IA ni plazo, y se puede recuperar. */
-const esSuplantacion = (uso: UsoBuzon, c: Correo): boolean => suplantaMarca(c) && !esConocido(uso, c);
+// Un informe de abuso lo envía el proveedor de correo en su nombre: es una queja, no una suplantación.
+const esSuplantacion = (uso: UsoBuzon, c: Correo): boolean => !c.informe && suplantaMarca(c) && !esConocido(uso, c);
 
 /** Lo que tiene que leer una persona, y por qué; null si puede pasar por la IA. */
 function motivoReservado(c: Correo): 'datos' | 'legal' | null {
@@ -1118,7 +1178,11 @@ function spamSinLeer(uso: UsoBuzon, now: number, err: unknown): void {
 async function leerSpam(uso: UsoBuzon, a: AjusteBuzon, now: number, leidosEnCaptacion: ReadonlyMap<string, string>): Promise<void> {
   const hasta = Number(getSetting(claveSpam(uso))) || now - SPAM_VISIBLE_MS;
   const correos = await correosDesde(a, hasta - SOLAPE_MS, 'junk');
-  for (const c of correos) tratarSpam(uso, c, leidosEnCaptacion);
+  for (const c of correos) {
+    // Lleva copia de nuestro correo y un filtro puede apartarlo: se atiende como si hubiera llegado bien.
+    if (c.informe && !c.remitenteFalso) await atenderYTratar(uso, c, leidosEnCaptacion);
+    else tratarSpam(uso, c, leidosEnCaptacion);
+  }
   const ultimo = correos.at(-1)?.recibidaAt;
   if (ultimo && ultimo > hasta) setSetting(claveSpam(uso), String(ultimo));
 }
@@ -1155,9 +1219,18 @@ export function recuperarDeSpam(f: FilaRespuesta, c: Correo | null): boolean {
   return true;
 }
 
+/**
+ * Un informe de abuso se atiende antes de apuntar el correo: si el proceso se corta, la pasada siguiente lo
+ * repite. Con el remitente falso no nombra a nadie.
+ */
+async function atenderYTratar(uso: UsoBuzon, c: Correo, leidosEnCaptacion: ReadonlyMap<string, string>): Promise<void> {
+  const delInforme = c.informe && !c.remitenteFalso && !yaApuntado(uso, c.id) ? await atenderInforme(uso, c, c.informe) : null;
+  tratar(uso, c, leidosEnCaptacion, delInforme);
+}
+
 /** Clasifica un correo y lo apunta una sola vez. */
-function tratar(uso: UsoBuzon, c: Correo, leidosEnCaptacion: ReadonlyMap<string, string>): void {
-  if (negocioGet('SELECT 1 AS n FROM captacion_respuestas WHERE uso = ? AND jmap_id = ?', uso, c.id)) return;
+function tratar(uso: UsoBuzon, c: Correo, leidosEnCaptacion: ReadonlyMap<string, string>, delInforme: string | null = null): void {
+  if (yaApuntado(uso, c.id)) return;
   if (esCopiaDeCaptacion(uso, c, leidosEnCaptacion) && apuntarAtendido(uso, c, () => true)) return;
   const nuestra = deCasa(c);
   // Antes de apuntarlo: si el proceso se corta aquí, la pasada siguiente lo mira otra vez.
@@ -1175,7 +1248,7 @@ function tratar(uso: UsoBuzon, c: Correo, leidosEnCaptacion: ReadonlyMap<string,
     return;
   }
   let tipo: TipoRespuesta = 'soporte';
-  let slug: string | null = null;
+  let slug: string | null = delInforme;
   const solicitud = !nuestra && !c.automatico ? solicitudDelCorreo(c) : null;
   const de = normalizarCorreo(c.de);
   if (uso === 'captacion') {
@@ -1369,7 +1442,7 @@ async function leerBuzones(now: number): Promise<void> {
         await apartarAutomaticos(uso);
         const correos = await correosDesde(a, a.hasta ? a.hasta - SOLAPE_MS : now - PRIMERA_LECTURA_MS);
         for (const c of correos) {
-          tratar(uso, c, enCaptacion);
+          await atenderYTratar(uso, c, enCaptacion);
           if (!c.messageId) continue;
           if (uso === 'captacion') enCaptacion.set(c.messageId, c.id);
           // El mismo mensaje está en el general, donde lo lee una persona: no se avisa de él. Se comprueba que haya
@@ -1485,10 +1558,10 @@ export async function correosDe(uso: UsoBuzon, filas: readonly FilaRespuesta[]):
 }
 
 /** Un archivo de un correo de ese buzón; null si pasa de `max` bytes. */
-export async function descargarAdjunto(uso: UsoBuzon, blobId: string, max: number): Promise<Buffer | null> {
+export async function descargarAdjunto(uso: UsoBuzon, blobId: string, max: number, recortar = false): Promise<Buffer | null> {
   const a = ajuste(uso);
   if (!a) throw new Error('El buzón ya no está conectado.');
-  return descargarJmap(credencialesDe(a), blobId, max);
+  return descargarJmap(credencialesDe(a), blobId, max, recortar);
 }
 
 /** Quién escribe cada una de esas filas, leído ahora del buzón y sin pedir el mensaje. La que falta ya no está en él. */

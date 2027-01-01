@@ -1,8 +1,12 @@
 /**
  * Cuántos correos a negocios salen como mucho, por semana y servidor. Las cifras
  * son de Ventas (`empresa/ventas/topes-envio.json` y `calendario-por-pasos.md`,
- * 23-12-2026) y del presidente (22 y 23-12-2026). Es un techo, no una orden: cada
- * grupo de correos necesita además su «sí».
+ * 25-12-2026) y del presidente (22, 23 y 25-12-2026). Es un techo, no una orden:
+ * cada grupo de correos necesita además su «sí».
+ *
+ * Desde el 25-12-2026 salen solo del servidor aparte («nuevo»). El principal, donde
+ * están los clientes, no envía ninguno (presidente: «Necesitamos separarlo del
+ * principal»). Sigue en la tabla porque Skyway cuenta también lo que saliera de él.
  *
  * Van en el código a propósito: subir un tope pasa por una revisión y queda en el
  * historial. Ningún agente puede cambiarlos con su clave.
@@ -27,8 +31,8 @@ export interface TopesDelDia extends Record<Servidor, Tope> {
   total: number;
 }
 
-/** Decisión del presidente (23-12-2026): el principal, donde están los clientes, no pasa nunca de aquí. */
-const TECHO: TopesDelDia = { principal: { dia: 15, semana: 75 }, nuevo: { dia: 3, semana: 15 }, total: 90 };
+/** Decisión del presidente (25-12-2026): desde el principal no sale ninguno; el aparte admite hasta 90 por semana. */
+const TECHO: TopesDelDia = { principal: { dia: 0, semana: 0 }, nuevo: { dia: 18, semana: 90 }, total: 90 };
 
 /**
  * Con las seis condiciones del 8-2-2027 cumplidas (`calendario-por-pasos.md`, apartado
@@ -37,26 +41,26 @@ const TECHO: TopesDelDia = { principal: { dia: 15, semana: 75 }, nuevo: { dia: 3
  */
 const TOTAL_CONFORME = 20;
 
-const tramo = (desde: string, hasta: string | null, pd: number, ps: number, nd: number, ns: number): Tramo => ({
+const tramo = (desde: string, hasta: string | null, dia: number, semana: number): Tramo => ({
   desde,
   hasta,
-  principal: { dia: pd, semana: ps },
-  nuevo: { dia: nd, semana: ns },
-  total: ps + ns,
+  principal: { dia: 0, semana: 0 },
+  nuevo: { dia, semana },
+  total: semana,
 });
 
 const TRAMOS: readonly Tramo[] = [
-  tramo('2027-01-04', '2027-01-10', 5, 5, 0, 0),
-  tramo('2027-01-11', '2027-01-17', 5, 10, 0, 0),
-  tramo('2027-01-18', '2027-01-24', 5, 10, 1, 5),
-  tramo('2027-01-25', '2027-02-07', 5, 15, 1, 5),
-  tramo('2027-02-08', '2027-02-21', 6, 30, 2, 10),
-  tramo('2027-02-22', '2027-03-07', 9, 45, 3, 15),
-  tramo('2027-03-08', '2027-03-14', 15, 75, 3, 15),
-  tramo('2027-03-15', '2027-03-21', 15, 60, 3, 12),
-  tramo('2027-03-22', '2027-04-04', 0, 0, 0, 0),
-  tramo('2027-04-05', '2027-04-11', 9, 45, 3, 15),
-  tramo('2027-04-12', null, 15, 75, 3, 15),
+  tramo('2027-01-04', '2027-01-10', 5, 5),
+  tramo('2027-01-11', '2027-01-17', 5, 10),
+  tramo('2027-01-18', '2027-01-24', 8, 15),
+  tramo('2027-01-25', '2027-02-07', 10, 20),
+  tramo('2027-02-08', '2027-02-21', 10, 40),
+  tramo('2027-02-22', '2027-03-07', 12, 60),
+  tramo('2027-03-08', '2027-03-14', 18, 90),
+  tramo('2027-03-15', '2027-03-21', 15, 72),
+  tramo('2027-03-22', '2027-04-04', 0, 0),
+  tramo('2027-04-05', '2027-04-11', 12, 60),
+  tramo('2027-04-12', null, 18, 90),
 ];
 
 /** Como mucho, la mitad del día al mismo proveedor de correo (Ciberseguridad, 23-12-2026). Uno siempre cabe. */
