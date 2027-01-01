@@ -39,7 +39,7 @@ import { gestionAdministrativa, vistaNoRenovacionDominio } from '../src/gestionc
 import { confirmarRevisionNoRenovacion, vistaRevisionNoRenovacion, type LecturaRegistral } from '../src/revisionintenciondominio';
 import { createRequest, deleteRequest, getRequest, updateRequest } from '../src/requests';
 import { hashPassword } from '../src/util';
-import { closeDb, createUser, createInvoice, createProduct, createSubscription, createWorkspaceRow, getInvoice, getWorkspace, initDb, listWorkspaceAlerts, negocioAll, negocioGet, negocioRun, reviveDunningSubscriptions, setWorkspaceSubscriptionsStatus, updateInvoice, updateProduct, updateWorkspace } from '../src/db';
+import { closeDb, createUser, createInvoice, createProduct, createSubscription, createWorkspaceRow, deleteSubscription, getInvoice, getWorkspace, initDb, listWorkspaceAlerts, negocioAll, negocioGet, negocioRun, reviveDunningSubscriptions, setWorkspaceSubscriptionsStatus, updateInvoice, updateProduct, updateWorkspace } from '../src/db';
 import { cutoffAfter, generateCycleDraft } from '../src/routes/billing';
 import { facturaDeRenovacion, proximasRenovaciones, recordatoriosRenovacionTick, renovacionesDominioTick } from '../src/renovaciones';
 import type { InvoiceLine, InvoiceRow } from '../src/types';
@@ -158,6 +158,18 @@ describe('identidad persistente de la cuota de dominio', () => {
     expect(vincularCuotaDominio(c.ws.id, id, nueva)).toBe(true);
     expect(cuotaVinculadaAlDominio(c.ws.id, id)?.id).toBe(nueva);
     expect(negocioGet('SELECT cuota_id FROM registros_dominio WHERE id = ?', id)).toEqual({ cuota_id: nueva });
+  });
+
+  it('con su cuota eliminada y el dominio vigente, también pasa a la cuota nueva', () => {
+    const c = conDominio('RecontrataBorrada', 60);
+    const id = 'dom_' + c.dominio;
+    expect(vincularCuotaDominio(c.ws.id, id, c.subId)).toBe(true);
+    deleteSubscription(c.subId);
+    const nueva = cuota(c.ws.id, c.p.id, 1200, c.vence);
+    expect(cuotaDelDominio(c.ws.id, c.dominio)?.id).toBe(nueva);
+    expect(cuotaParaCierreRegistral(c.ws.id, id)?.id).toBe(nueva);
+    expect(vincularCuotaDominio(c.ws.id, id, nueva)).toBe(true);
+    expect(cuotaVinculadaAlDominio(c.ws.id, id)?.id).toBe(nueva);
   });
 
   it('cantidad múltiple o extensión incompatible no se vinculan ni desplazan otras cuotas', () => {

@@ -88,11 +88,11 @@ const compatible = (d: DominioComprado, c: CuotaDominio): boolean =>
   c.status !== 'cancelled' && c.qty === 1 && (c.extension === null || c.extension === terminacion(d.dominio));
 
 /**
- * Sin vínculo, o vinculado a una cuota que se canceló. Un dominio que sigue vigente
- * tiene que poder pasar a la cuota nueva: atado a la cancelada, no se facturaba y caducaba.
+ * Sin vínculo, o vinculado a una cuota que se canceló o se eliminó. Un dominio que sigue
+ * vigente tiene que poder pasar a la cuota nueva: atado a la otra, no se facturaba y caducaba.
  */
 const sinVinculoVigente = (cuotaId: string | null): boolean =>
-  cuotaId === null || !!negocioGet("SELECT 1 FROM workspace_subscriptions WHERE id = ? AND status = 'cancelled'", cuotaId);
+  cuotaId === null || !negocioGet("SELECT 1 FROM workspace_subscriptions WHERE id = ? AND status <> 'cancelled'", cuotaId);
 
 /** Dominios de la cuenta, sin los que se dieron por caducados ni los que se han ido a otro proveedor. */
 function dominiosComprados(workspaceId: string): RegistroVinculable[] {
