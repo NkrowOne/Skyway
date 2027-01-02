@@ -420,7 +420,7 @@ sin error ([RECOMENDACIONES.md](RECOMENDACIONES.md)).
 
 ### Vista previa e imágenes
 
-Quien solicita una web en el formulario de Nubimio recibe siempre una vista previa
+Quien solicita una web o una tienda en el formulario de Nubimio recibe siempre una vista previa
 de la suya con el presupuesto (decisión del usuario, 25-12-2026). La web lo indica
 con `meta.vistaPrevia` y de ahí salen dos cosas:
 
@@ -428,6 +428,7 @@ con `meta.vistaPrevia` y de ahí salen dos cosas:
   `quotes.preview_url`) forma parte del contenido: cambiarla crea otra versión. Sin
   ella vale la maqueta publicada de `propuestaSlug`; sin ninguna de las dos,
   `409 falta_vista_previa`. No se exige si solo se presupuesta correo o un dominio.
+  La de una tienda se prepara con `scripts/previa-tienda.mjs` de `skyway-tools` (`tienda/README.md`).
   La ven el cliente (`previewUrl` en su presupuesto) y el correo de envío, y
   `previewRequired` dice al panel si hace falta.
 - **Admite imágenes durante una hora** (`imagenessolicitud.ts`). La respuesta de
