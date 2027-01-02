@@ -34,11 +34,11 @@
  * en `skyway-edge`, funcionando igual, hasta su siguiente despliegue o hasta
  * que un administrador los pase (`aislamientored.ts`).
  */
-import crypto from 'crypto';
 import { fireAlert } from './alerts';
 import { getEnv, getProject, getSetting, listProjects, listServices, resolveAlertsByDedupe, setSetting } from './db';
 import { docker, dockerQuery } from './docker/client';
-import { EDGE_NETWORK, ensureNetwork, esRedDeBordeDeProyecto, projectEdgeNetworkName, PROJECT_EDGE_PREFIX } from './docker/networks';
+import { crearRedAcotada, parseCidr, PREFIJO_SONDA } from './docker/subredes';
+import { EDGE_NETWORK, ensureNetwork, esRedDeBordeDeProyecto, projectEdgeNetworkName } from './docker/networks';
 import { dockerErrorText } from './docker/resources';
 import { mailwayProject } from './mailway';
 import { ProjectRow } from './types';
@@ -48,13 +48,12 @@ export const TRAEFIK_CONTAINER = process.env.SKYWAY_TRAEFIK_CONTAINER || 'skyway
 
 /** Marca de las redes de borde de los proyectos. */
 export const ETIQUETA_BORDE = 'skyway.edge';
-/** Trozo del espacio de direcciones de Docker del que sale la subred de una red de borde. */
-const ETIQUETA_TROZO = 'skyway.edge.pool';
-/** Prefijo de la red de un momento con la que se le pide a Docker un trozo libre. */
-const PREFIJO_SONDA = `${PROJECT_EDGE_PREFIX}_sonda_`;
 
 const AJUSTE_AISLAMIENTO = 'red.aislamiento';
 export const ALERTA_SIN_AISLAR = 'system:red-borde-sin-aislar';
+
+export { cidrTexto, parseCidr, primerBloqueLibre, seSolapan } from './docker/subredes';
+export type { Cidr } from './docker/subredes';
 
 // ---------- interruptor ----------
 
@@ -140,126 +139,52 @@ export function redDeBordeDeseada(project: ProjectRow): string {
   return projectEdgeNetworkName(project);
 }
 
-// ---------- subredes ----------
-
-export interface Cidr {
-  /** Dirección de red, como entero sin signo de 32 bits. */
-  base: number;
-  bits: number;
-}
-
-/** `172.18.0.0/16`. Solo IPv4: las redes de borde no llevan IPv6. */
-export function parseCidr(texto: unknown): Cidr | null {
-  if (typeof texto !== 'string') return null;
-  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/.exec(texto.trim());
-  if (!m) return null;
-  const o = m.slice(1, 5).map(Number);
-  const bits = Number(m[5]);
-  if (o.some((x) => x > 255) || bits > 32) return null;
-  const ip = ((o[0] << 24) | (o[1] << 16) | (o[2] << 8) | o[3]) >>> 0;
-  return { base: (bits === 0 ? 0 : (ip & (0xffffffff << (32 - bits))) >>> 0) >>> 0, bits };
-}
-
-export function cidrTexto(c: Cidr): string {
-  return `${c.base >>> 24}.${(c.base >>> 16) & 255}.${(c.base >>> 8) & 255}.${c.base & 255}/${c.bits}`;
-}
-
-function tamano(c: Cidr): number {
-  return 2 ** (32 - c.bits);
-}
-
-export function seSolapan(a: Cidr, b: Cidr): boolean {
-  return a.base < b.base + tamano(b) && b.base < a.base + tamano(a);
-}
-
-/** Primer bloque `/bits` del trozo que no pisa ninguna subred en uso; null si no queda ninguno. */
-export function primerBloqueLibre(trozo: Cidr, bits: number, usadas: readonly Cidr[]): Cidr | null {
-  if (bits < trozo.bits) return null;
-  const paso = 2 ** (32 - bits);
-  const fin = trozo.base + tamano(trozo);
-  for (let base = trozo.base; base < fin; base += paso) {
-    const bloque = { base, bits };
-    if (!usadas.some((u) => seSolapan(u, bloque))) return bloque;
-  }
-  return null;
-}
+// ---------- redes de borde de un proyecto ----------
 
 /**
- * Tamaño de la subred de cada red de borde. Sin esto, cada red se llevaría un
- * trozo entero del espacio de Docker (un /16 o un /20, y con la configuración
- * de fábrica solo hay unos 30): una red más por proyecto habría dejado sin
- * direcciones a un servidor con quince proyectos. Con /25 caben el enlace,
- * Traefik y 124 contenedores por proyecto, y 512 redes de borde en un /16.
+ * Tamaño de la subred de cada red de borde. Con /25 caben el enlace, Traefik y
+ * 124 contenedores por red, y 512 redes en un /16. Un proyecto que no cabe en
+ * una (las webs de propuesta) sigue en otra de ampliación.
  */
 export function bitsDeSubred(raw: string | undefined = process.env.SKYWAY_EDGE_SUBNET_BITS): number {
   const n = Number(raw);
   return Number.isInteger(n) && n >= 22 && n <= 28 ? n : 25;
 }
 
-interface Eleccion {
-  subred: string;
-  trozo: string;
-}
+/** Direcciones que se dejan libres en una red: el relevo sin corte usa dos copias a la vez. */
+const MARGEN_DE_RED = 4;
+/** Tope de redes de borde de un proyecto: con /25 son casi 2.000 servicios con dominio. */
+const MAX_REDES_POR_PROYECTO = 16;
 
 /**
- * Subred para una red de borde nueva: el primer bloque libre de un trozo que
- * ya use otra red de borde o, si no queda, de uno nuevo que se le pide a
- * Docker con una red de un momento. Así el trozo es uno que Docker ha dado por
- * bueno (no pisa otra red ni una ruta del servidor: una VPN, la red privada
- * del proveedor) y Docker deja de ofrecerlo para otras redes mientras quede
- * una de borde dentro. Null: que elija Docker la subred entera.
+ * Nombre de la red de borde número `n` de un proyecto: la primera es la de
+ * siempre; las de ampliación, `…__2`, `…__3`. Un slug no lleva guion bajo, así
+ * que no coinciden con la de otro proyecto.
  */
-async function elegirSubred(descartadas: ReadonlySet<string>): Promise<Eleccion | null> {
-  const bits = bitsDeSubred();
-  const redes = (await dockerQuery.listNetworks()) as { Labels?: Record<string, string> | null; IPAM?: { Config?: { Subnet?: string }[] | null } | null }[];
-  const usadas: Cidr[] = [];
-  const trozos = new Map<string, Cidr>();
-  for (const red of redes) {
-    for (const cfg of red.IPAM?.Config ?? []) {
-      const c = parseCidr(cfg?.Subnet);
-      if (c) usadas.push(c);
-    }
-    const trozo = parseCidr(red.Labels?.[ETIQUETA_TROZO]);
-    if (trozo) trozos.set(cidrTexto(trozo), trozo);
-  }
-  for (const d of descartadas) {
-    const c = parseCidr(d);
-    if (c) usadas.push(c);
-  }
-  for (const [texto, trozo] of trozos) {
-    const libre = primerBloqueLibre(trozo, bits, usadas);
-    if (libre) return { subred: cidrTexto(libre), trozo: texto };
-  }
-
-  const sonda = `${PREFIJO_SONDA}${crypto.randomBytes(4).toString('hex')}`;
-  let dado: Cidr | null = null;
-  try {
-    const red = await docker.createNetwork({ Name: sonda, Driver: 'bridge', Labels: { 'skyway.managed': 'true' } });
-    try {
-      const info = (await red.inspect()) as { IPAM?: { Config?: { Subnet?: string }[] | null } };
-      dado = (info.IPAM?.Config ?? []).map((c) => parseCidr(c?.Subnet)).find((c): c is Cidr => c !== null) ?? null;
-    } finally {
-      await red.remove().catch(() => undefined);
-    }
-  } catch {
-    return null;
-  }
-  if (!dado) return null;
-  const texto = cidrTexto(dado);
-  // Un trozo tan pequeño como la subred (o más): entero. Es lo que da un
-  // Docker con `default-address-pools` de /24 o más fino.
-  if (dado.bits >= bits) return descartadas.has(texto) ? null : { subred: texto, trozo: texto };
-  const libre = primerBloqueLibre(dado, bits, usadas);
-  return libre ? { subred: cidrTexto(libre), trozo: texto } : null;
+export function redDeAmpliacion(project: Pick<ProjectRow, 'slug'>, n: number): string {
+  const base = projectEdgeNetworkName(project);
+  return n <= 1 ? base : `${base}__${n}`;
 }
 
-/** Las altas de redes de borde, de una en una: dos a la vez elegirían el mismo bloque. */
-let colaDeAltas: Promise<unknown> = Promise.resolve();
+/** ¿Es `nombre` una red de borde de este proyecto, la primera o una de ampliación? */
+export function esRedDeEsteProyecto(project: Pick<ProjectRow, 'slug'>, nombre: string): boolean {
+  const base = projectEdgeNetworkName(project);
+  return nombre === base || (nombre.startsWith(`${base}__`) && /^\d+$/.test(nombre.slice(base.length + 2)));
+}
 
-function enSerie<T>(fn: () => Promise<T>): Promise<T> {
-  const turno = colaDeAltas.then(fn, fn);
-  colaDeAltas = turno.catch(() => undefined);
-  return turno;
+/** ¿Cabe otro contenedor? Sin dato de la subred se da por bueno. */
+export function quedaSitio(subred: unknown, ocupadas: number): boolean {
+  const c = parseCidr(subred);
+  // La dirección de red, la de difusión y la puerta de enlace no se reparten.
+  return !c || 2 ** (32 - c.bits) - 3 - ocupadas >= MARGEN_DE_RED;
+}
+
+async function tieneSitio(nombre: string): Promise<boolean> {
+  const info = (await dockerQuery.getNetwork(nombre).inspect()) as { IPAM?: { Config?: { Subnet?: string }[] | null } };
+  const subred = info.IPAM?.Config?.find((c) => parseCidr(c?.Subnet))?.Subnet;
+  // Los detenidos también cuentan: al arrancar piden dirección.
+  const conectados = await dockerQuery.listContainers({ all: true, filters: { network: [nombre] } as never });
+  return quedaSitio(subred, conectados.length);
 }
 
 async function existeRed(nombre: string): Promise<boolean> {
@@ -272,39 +197,22 @@ async function existeRed(nombre: string): Promise<boolean> {
   }
 }
 
-/** Crea la red de borde del proyecto si no existe. */
-export function asegurarRedDeBorde(project: ProjectRow): Promise<string> {
-  const nombre = projectEdgeNetworkName(project);
-  return enSerie(async () => {
-    if (await existeRed(nombre)) return nombre;
-    const etiquetas = { 'skyway.managed': 'true', [ETIQUETA_BORDE]: 'true', 'skyway.project': project.id };
-    const descartadas = new Set<string>();
-    for (let intento = 0; intento < 4; intento++) {
-      const eleccion = await elegirSubred(descartadas);
-      try {
-        await docker.createNetwork({
-          Name: nombre,
-          Driver: 'bridge',
-          Labels: eleccion ? { ...etiquetas, [ETIQUETA_TROZO]: eleccion.trozo } : etiquetas,
-          ...(eleccion ? { IPAM: { Driver: 'default', Config: [{ Subnet: eleccion.subred }] } } : {}),
-        });
-        return nombre;
-      } catch (err) {
-        // Otro proceso la creó a la vez.
-        if (/already exists/i.test(dockerErrorText(err))) return nombre;
-        if (!eleccion) throw err;
-        // El bloque se ocupó entre la consulta y el alta (otra red, otra
-        // instancia): se prueba el siguiente y, al final, sin subred.
-        descartadas.add(eleccion.subred);
-      }
+/**
+ * La red de borde del proyecto en la que cabe un contenedor más: la primera con
+ * sitio y, si están llenas, una de ampliación nueva. Los contenedores en marcha
+ * no se mueven.
+ */
+export async function asegurarRedDeBorde(project: ProjectRow): Promise<string> {
+  const etiquetas = { 'skyway.managed': 'true', [ETIQUETA_BORDE]: 'true', 'skyway.project': project.id };
+  for (let n = 1; n <= MAX_REDES_POR_PROYECTO; n++) {
+    const nombre = redDeAmpliacion(project, n);
+    if (!(await existeRed(nombre))) {
+      await crearRedAcotada(nombre, etiquetas, bitsDeSubred());
+      return nombre;
     }
-    try {
-      await docker.createNetwork({ Name: nombre, Driver: 'bridge', Labels: etiquetas });
-    } catch (err) {
-      if (!/already exists/i.test(dockerErrorText(err))) throw err;
-    }
-    return nombre;
-  });
+    if (await tieneSitio(nombre)) return nombre;
+  }
+  throw new Error(`Las ${MAX_REDES_POR_PROYECTO} redes de borde del proyecto están llenas.`);
 }
 
 // ---------- Traefik ----------
@@ -381,9 +289,9 @@ export async function prepararRedDeBorde(project: ProjectRow, log: (l: string) =
     return { red: EDGE_NETWORK, aislada: false };
   }
   try {
-    await asegurarRedDeBorde(project);
-    await conectarTraefik(deseada);
-    return { red: deseada, aislada: true };
+    const red = await asegurarRedDeBorde(project);
+    await conectarTraefik(red);
+    return { red, aislada: true };
   } catch (err) {
     const motivo = dockerErrorText(err);
     log(
@@ -412,11 +320,17 @@ export async function prepararRedDeBorde(project: ProjectRow, log: (l: string) =
 }
 
 /**
- * Al borrar un proyecto: su red de borde, con Traefik desconectado antes
+ * Al borrar un proyecto: sus redes de borde, con Traefik desconectado antes
  * (Docker no borra una red con contenedores dentro). Lanza si no se puede.
  */
 export async function retirarRedDeBorde(project: Pick<ProjectRow, 'slug'>): Promise<void> {
-  const nombre = projectEdgeNetworkName(project);
+  const base = projectEdgeNetworkName(project);
+  const listadas = (await dockerQuery.listNetworks({ filters: { label: [`${ETIQUETA_BORDE}=true`] } as never })) as { Name: string }[];
+  const ampliaciones = listadas.map((r) => r.Name).filter((n) => n !== base && esRedDeEsteProyecto(project, n));
+  for (const nombre of [base, ...ampliaciones]) await retirarUna(nombre);
+}
+
+async function retirarUna(nombre: string): Promise<void> {
   let info: { Containers?: Record<string, unknown> | null };
   try {
     info = (await dockerQuery.getNetwork(nombre).inspect()) as typeof info;
