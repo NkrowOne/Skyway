@@ -156,7 +156,8 @@ export function BloquePendiente() {
   const textos = totales ? textoTotales(totales) : null;
   const pasosVivos = pasos.filter((p) => !p.omitido).length;
   // Con pasos de la puesta en marcha por hacer no se dice «Sin pendientes»: la propia lista lo desmentiría.
-  const alDia = !!totales && totales.urgente === 0 && totales.atencion === 0 && pasosVivos === 0;
+  const revisionParcial = !!q.data?.hayMas || !!q.data?.incompleta;
+  const alDia = !revisionParcial && !!totales && totales.urgente === 0 && totales.atencion === 0 && pasosVivos === 0;
   const restantes = asuntos.length - VISIBLES;
   const abiertos = pasosAbiertos ?? asuntos.length === 0;
 
@@ -208,10 +209,15 @@ export function BloquePendiente() {
                   </button>
                 </div>
               )}
-              {q.data.hayMas && <p className="px-4 py-2.5 text-xs text-subtle">Hay más asuntos. Aparecen al resolver estos.</p>}
             </div>
           )}
 
+          {/* Un solo aviso: la lectura fallida ya dice que puede faltar algo. */}
+          {q.data.hayMas && !q.data.incompleta && (
+            <p role="status" className="border-t border-line px-4 py-2.5 text-xs leading-relaxed text-warn">
+              Lista parcial: puede haber más asuntos por revisar.
+            </p>
+          )}
           {q.data.incompleta && (
             <p role="status" className="border-t border-line px-4 py-2.5 text-xs leading-relaxed text-warn">
               No se ha podido revisar todo: puede faltar algún asunto en esta lista.
@@ -231,7 +237,7 @@ export function BloquePendiente() {
                   >
                     <span className="text-sm font-semibold text-txt">Puesta en marcha</span>
                     <span className="tnum text-xs text-subtle">
-                      {pasosVivos === 0 ? 'completa' : pasosVivos === 1 ? '1 paso por hacer' : `${pasosVivos} pasos por hacer`}
+                      {pasosVivos === 0 ? (revisionParcial ? 'por comprobar' : 'completa') : pasosVivos === 1 ? '1 paso por hacer' : `${pasosVivos} pasos por hacer`}
                     </span>
                     <ChevronDown size={14} aria-hidden className={cx('shrink-0 text-subtle transition-transform duration-[--dur-2]', abiertos && 'rotate-180')} />
                   </button>
@@ -239,7 +245,7 @@ export function BloquePendiente() {
                   // Sin pasos no hay nada que desplegar: es un dato, no un botón.
                   <p className="flex min-w-0 flex-1 items-center gap-2 max-sm:min-h-10">
                     <span className="text-sm font-semibold text-txt">Puesta en marcha</span>
-                    <span className="text-xs text-subtle">completa</span>
+                    <span className="text-xs text-subtle">{revisionParcial ? 'por comprobar' : 'completa'}</span>
                   </p>
                 )}
                 {(q.data.omitidos > 0 || conOmitidos) && (

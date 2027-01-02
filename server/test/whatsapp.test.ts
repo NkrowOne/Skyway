@@ -589,7 +589,7 @@ describe('ficha común y acciones', () => {
     });
     expect(a.status, a.raw).toBe(200);
     const hecho = await call('POST', `/api/whatsapp/bot/acciones/${a.json.id}/confirmar`, bot(), mensaje('34600112233', { boton: `acc:${a.json.id}` }));
-    expect(hecho.json.texto).toBe('✅ *Alias creado*\n\n*Alias:* pedidos@ruiz.test\n*Sus mensajes llegarán a:* tienda@ruiz.test');
+    expect(hecho.json.texto).toBe('✅ *Alias creado*\n\n*Alias:* pedidos@ruiz.test\n*Destino de los mensajes:* tienda@ruiz.test');
     expect(escrituras('/api/aliases')[0].body).toEqual({ domainId: 'dom_a', localPart: 'pedidos', destinations: ['tienda@ruiz.test'] });
   });
 
@@ -1645,5 +1645,137 @@ describe('confirmación durable de las reservas de salida v2', () => {
     expect(marcarSalida(id, { estado: 'fallido', error: 'rechazo_meta', envioId: tres }, t + 906_000)).toBe(true);
     expect(fila(id)).toMatchObject({ estado: 'fallido', intentos: 3, error: 'rechazo_meta' });
     expect(tomarSalida(50, t + 2_000_000, true).some((m) => m.id === id)).toBe(false);
+  });
+});
+
+describe('acuse recuperable de cambio web', () => {
+  const WA = '34655501234';
+  let cuenta: WorkspaceRow;
+  beforeEach(() => {
+    negocioRun('DELETE FROM whatsapp_numbers WHERE wa_id=?', WA);
+    cuenta = createWorkspaceRow('Cuenta acuse ficticia', { billing_email: 'acuse@test.local' });
+    savePortalSettings({ publicUrl: 'https://nubimio.test' });
+    negocioRun("INSERT INTO whatsapp_numbers (id,workspace_id,wa_id,method,verified_at,created_at) VALUES (?,?,?,'correo',?,?)", 'acuse-numero-ficticio', cuenta.id, WA, Date.now(), Date.now());
+  });
+  const proponer = () => call('POST', '/api/whatsapp/bot/acciones', bot(), { ...mensaje(WA), tipo: 'cambio_web', params: { texto: 'Cambiad horario de viernes' } });
+  const confirmar = (id: string, waId = WA) => call('POST', `/api/whatsapp/bot/acciones/${id}/confirmar`, bot(), mensaje(waId, { boton: `acc:${id}` }));
+  const peticion = (id: string) => negocioGet<{ id: string; referencia: string }>('SELECT id,referencia FROM requests WHERE external_id = ?', `whatsapp:${id}`);
+  const contar = () => negocioGet<{ n: number }>('SELECT COUNT(*) AS n FROM requests WHERE workspace_id = ?', cuenta.id)!.n;
+  it('repetir tras perder el acuse recupera una sola solicitud, sin efectos duplicados', async () => {
+    const p = await proponer(); expect(p.status, p.raw).toBe(200);
+    const antes = contar();
+    const primero = await confirmar(p.json.id); expect(primero.status).toBe(200);
+    const referencia = peticion(p.json.id)!.referencia;
+    const correos = correo.enviados.length;
+    const recuperado = await confirmar(p.json.id);
+    expect(recuperado.status, recuperado.raw).toBe(200);
+    expect(recuperado.json).toMatchObject({ resultado: 'hecho', texto: expect.stringContaining(referencia), url: 'https://nubimio.test/clientes/solicitudes' });
+    expect(contar()).toBe(antes + 1);
+    expect(correo.enviados.length).toBe(correos);
+    expect(negocioGet<{n:number}>('SELECT COUNT(*) AS n FROM declaraciones_contenidos WHERE solicitud_id=?', peticion(p.json.id)!.id)!.n).toBe(1);
+  });
+
+  it('confirmaciones concurrentes y reinicio antes de guardar el resultado: una sola petición', async () => {
+    const p = await proponer(); expect(p.status, p.raw).toBe(200);
+    const antes = contar();
+    const respuestas = await Promise.all([confirmar(p.json.id), confirmar(p.json.id)]);
+    expect(respuestas.map(r => r.status)).toEqual([200, 200]);
+    expect(respuestas.some(r => r.json.resultado === 'hecho')).toBe(true);
+    expect(contar()).toBe(antes + 1);
+    const solicitud = peticion(p.json.id)!;
+    negocioRun('UPDATE whatsapp_acciones SET resultado=NULL WHERE id=?', p.json.id);
+    const recuperado = await confirmar(p.json.id);
+    expect(recuperado.json).toMatchObject({ resultado: 'hecho', texto: expect.stringContaining(solicitud.referencia) });
+    expect(contar()).toBe(antes + 1);
+    expect(negocioGet<{n:number}>('SELECT COUNT(*) AS n FROM declaraciones_contenidos WHERE solicitud_id=?', solicitud.id)!.n).toBe(1);
+  });
+  it('acción consumida sin petición o con petición borrada/incompleta nunca vuelve a crearla', async () => {
+    const p = await proponer(); expect(p.status, p.raw).toBe(200);
+    negocioRun('UPDATE whatsapp_acciones SET used_at=? WHERE id=?', Date.now(), p.json.id);
+    const antes = contar();
+    const incierta = await confirmar(p.json.id);
+    expect(incierta.json).toMatchObject({resultado: 'no_disponible', texto: expect.stringContaining('No he podido comprobar'), url: 'https://nubimio.test/clientes/solicitudes'});
+    expect(contar()).toBe(antes);
+    const q = await proponer(); expect(q.status, q.raw).toBe(200);
+    expect((await confirmar(q.json.id)).status).toBe(200);
+    const solicitud = peticion(q.json.id)!;
+    negocioRun('DELETE FROM declaraciones_contenidos WHERE solicitud_id=?', solicitud.id);
+    const incompleta = await confirmar(q.json.id);
+    expect(incompleta.json.resultado).toBe('no_disponible');
+    expect(incompleta.raw).not.toContain(solicitud.referencia);
+    negocioRun('DELETE FROM requests WHERE id=?', solicitud.id);
+    const borrada = await confirmar(q.json.id);
+    expect(borrada.json.resultado).toBe('no_disponible');
+    expect(borrada.raw).not.toContain(solicitud.referencia);
+    expect(contar()).toBe(antes);
+  });
+  it('referencia incoherente o solicitud de otra cuenta nunca se exponen', async () => {
+    const p = await proponer(); expect(p.status, p.raw).toBe(200);
+    expect((await confirmar(p.json.id)).status).toBe(200);
+    const solicitud = peticion(p.json.id)!;
+    negocioRun("UPDATE requests SET numero='SOL-AAAA' WHERE id=?", solicitud.id);
+    const incoherente = await confirmar(p.json.id);
+    expect(incoherente.json.resultado).toBe('no_disponible');
+    expect(incoherente.raw).not.toContain(solicitud.referencia);
+    negocioRun('UPDATE requests SET workspace_id=?,numero=? WHERE id=?', wsB.id, solicitud.referencia, solicitud.id);
+    const ajena = await confirmar(p.json.id);
+    expect(ajena.json.resultado).toBe('no_disponible');
+    expect(ajena.raw).not.toContain(solicitud.referencia);
+  });
+  it.each([
+    'declaracion_numero', 'declaracion_cuenta', 'declaracion_canal', 'peticion_tipo', 'peticion_canal', 'peticion_origen',
+  ] as const)('no revela la referencia si falla la guarda individual: %s', async (guarda) => {
+    const p = await proponer(); expect(p.status, p.raw).toBe(200);
+    expect((await confirmar(p.json.id)).status).toBe(200);
+    const solicitud = peticion(p.json.id)!;
+    if (guarda.startsWith('declaracion_')) {
+      // Las declaraciones reales son inmutables: en esta BD ficticia se sustituye
+      // el fixture por una declaración nueva e incongruente, no se toca el trigger.
+      negocioRun('DELETE FROM declaraciones_contenidos WHERE solicitud_id=?', solicitud.id);
+      negocioRun(
+        'INSERT INTO declaraciones_contenidos (id,workspace_id,alta_id,version,texto,ficheros,at,solicitud_id,canal,numero) VALUES (?,?,?,?,?,?,?,?,?,?)',
+        `dcl_fixture_${solicitud.id}`, guarda === 'declaracion_cuenta' ? wsB.id : cuenta.id, '', DECLARACION_CAMBIO.version, DECLARACION_CAMBIO.texto, 0, Date.now(), solicitud.id,
+        guarda === 'declaracion_canal' ? 'correo' : 'whatsapp', guarda === 'declaracion_numero' ? '34655504321' : WA,
+      );
+    }
+    switch (guarda) {
+      case 'peticion_tipo': negocioRun("UPDATE requests SET kind='support' WHERE id=?", solicitud.id); break;
+      case 'peticion_canal': negocioRun('UPDATE requests SET meta=? WHERE id=?', JSON.stringify({ canal: 'Nubi' }), solicitud.id); break;
+      case 'peticion_origen': negocioRun("UPDATE requests SET source='admin' WHERE id=?", solicitud.id); break;
+    }
+    const antes = contar();
+    const correos = correo.enviados.length;
+    const respuesta = await confirmar(p.json.id);
+    expect(respuesta.status, respuesta.raw).toBe(200);
+    expect(respuesta.json).toMatchObject({ resultado: 'no_disponible', texto: expect.stringContaining('No he podido comprobar'), url: 'https://nubimio.test/clientes/solicitudes' });
+    expect(respuesta.raw).not.toContain(solicitud.referencia);
+    expect(contar()).toBe(antes);
+    expect(correo.enviados.length).toBe(correos);
+    expect(negocioGet<{n:number}>('SELECT COUNT(*) AS n FROM declaraciones_contenidos WHERE solicitud_id=?', solicitud.id)!.n).toBe(1);
+  });
+  it('un número distinto, revocado o reasignado no recupera el acuse', async () => {
+    const p = await proponer(); expect(p.status, p.raw).toBe(200);
+    expect((await confirmar(p.json.id)).status).toBe(200);
+    const referencia = peticion(p.json.id)!.referencia;
+    const otro = await confirmar(p.json.id, '34655504321');
+    expect(otro.status).toBe(404); expect(otro.raw).not.toContain(referencia);
+    negocioRun('UPDATE whatsapp_numbers SET workspace_id=? WHERE wa_id=?', wsB.id, WA);
+    const reasignado = await confirmar(p.json.id);
+    expect(reasignado.status).toBe(404); expect(reasignado.raw).not.toContain(referencia);
+    negocioRun('DELETE FROM whatsapp_numbers WHERE wa_id=?', WA);
+    const revocado = await confirmar(p.json.id);
+    expect(revocado.status).toBe(404); expect(revocado.raw).not.toContain(referencia);
+  });
+  it('la misma prueba de Meta no se reutiliza y la acción mantiene su caducidad', async () => {
+    const p = await proponer(); expect(p.status, p.raw).toBe(200);
+    const ruta = `/api/whatsapp/bot/acciones/${p.json.id}/confirmar`;
+    const prueba = mensaje(WA, { boton: `acc:${p.json.id}` });
+    expect((await call('POST', ruta, bot(), prueba)).status).toBe(200);
+    const referencia = peticion(p.json.id)!.referencia;
+    const duplicada = await call('POST', ruta, bot(), prueba);
+    expect(duplicada.status).toBe(409); expect(duplicada.raw).not.toContain(referencia);
+    negocioRun('UPDATE whatsapp_acciones SET expires_at=? WHERE id=?', Date.now()-1, p.json.id);
+    const caducada = await confirmar(p.json.id);
+    expect(caducada.status).toBe(410); expect(caducada.raw).not.toContain(referencia);
   });
 });

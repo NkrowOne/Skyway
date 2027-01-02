@@ -72,7 +72,7 @@ import {
 import { renderInvoicePdf } from './invoicepdf';
 import { diaMadrid } from './fechamadrid';
 import { INTENTOS_ENVIO, LineDraft, applyAccountDiscount, computeTotals, cuota, esperaTrasIntento, issueInvoice, legalMention, markIssuedInvoicePaid, roundCents } from './routes/billing';
-import { NOMBRES_RENOVACION, NOMBRES_WEB, PRODUCTO_WEB_RENOVACION } from './nombrescatalogo';
+import { NOMBRES_RENOVACION, NOMBRES_WEB, PRODUCTO_WEB_RENOVACION, conAltaDeWebConDatos, plazoDelBorrador } from './nombrescatalogo';
 import { getBillingAutomation } from './billingsettings';
 import { alCobrarFactura, alEmitirFactura, presupuestoCobrado } from './pagos';
 import { pendienteDeFactura } from './saldofacturas';
@@ -87,7 +87,7 @@ import { InvoiceLine, InvoiceRow, WorkspaceRow } from './types';
 import { DOCUMENTOS_LEGALES, DocumentoLegalId, ID_DOCUMENTOS, LegalError, comprobarVersionesVistas, documentosParaAceptar, registrarAceptacionesLegales } from './legal';
 import { anotarInformado } from './ofertas';
 import { NOMBRES_CORREO_ALTA, PRODUCTOS_CORREO_NEGOCIO } from './nombrescatalogo';
-import { conceptoTransferencia, fechaPrueba, id as newId, safeParse, sumarMeses, titularCuenta } from './util';
+import { conceptoTransferencia, fechaPrueba, id as newId, safeParse, slugify, sumarMeses, titularCuenta } from './util';
 
 const DAY_MS = 86_400_000;
 
@@ -454,6 +454,8 @@ export interface PortalQuote {
 }
 
 export interface PortalQuoteSummary {
+  /** Lo pagado que aún no se ha entregado (las cuotas empiezan al publicar): los nombres, para el Área de clientes. */
+  preparing?: string[];
   id: string;
   number: string;
   status: QuoteStatus;
@@ -462,6 +464,7 @@ export interface PortalQuoteSummary {
   monthlyTotalCents: number;
   yearlyTotalCents: number;
   /** La cuota entera no se paga hasta el segundo año (con otra que empieza ya, el importe es el de entonces). */
+  monthlyFirstYearCents?: number;
   monthlyFromSecondYear?: true;
   yearlyFromSecondYear?: true;
   currency: string;
@@ -688,7 +691,8 @@ export function normalizeLines(input: QuoteLineInput[]): QuoteLine[] {
       productId: product ? product.id : null,
       irpfRate: product ? product.irpf_rate || 0 : profile.defaultIrpfRate,
     };
-    const desc = l.description?.trim();
+    // Sin descripción en la petición, la del catálogo: el presupuesto dice qué incluye. Vacía a propósito, ninguna.
+    const desc = (l.description ?? product?.description ?? '').trim().slice(0, 600);
     if (desc) line.description = desc;
     // La instantánea solo sale del catálogo: lo que diga la petición se ignora.
     const provision = product ? parseProvision(product.provision) : null;
@@ -700,6 +704,8 @@ export function normalizeLines(input: QuoteLineInput[]): QuoteLine[] {
       const plan = getPlan(provision.planId);
       if (plan) line.condition = condicionDelPlan(plan);
     }
+    const plazo = plazoDelBorrador(line);
+    if (plazo) line.condition = [line.condition, plazo].filter(Boolean).join('\n');
     // Cuota con la primera aplazada (una renovación anual con el primer año
     // incluido en el alta): sale del catálogo, como `provision`, y el cliente
     // la lee junto a la línea. Sin ella, la primera anualidad se facturaría en
@@ -1040,6 +1046,9 @@ export interface QuoteSummary {
   onceTotalCents: number;
   monthlyTotalCents: number;
   yearlyTotalCents: number;
+  monthlyFirstYearCents?: number;
+  monthlyFromSecondYear?: true;
+  yearlyFromSecondYear?: true;
   currency: string;
   validUntil: number | null;
   sentAt: number | null;
@@ -1069,6 +1078,8 @@ export function quoteSummary(q: QuoteRow): QuoteSummary {
     onceTotalCents: t.once.totalCents,
     monthlyTotalCents: t.monthly.totalCents,
     yearlyTotalCents: t.yearly.totalCents,
+    ...(t.monthlyFirstYear ? { monthlyFromSecondYear: true as const, monthlyFirstYearCents: t.monthlyFirstYear.totalCents } : {}),
+    ...(t.yearlyFromSecondYear ? { yearlyFromSecondYear: true as const } : {}),
     currency: q.currency,
     validUntil: q.valid_until,
     sentAt: q.sent_at,
@@ -1487,7 +1498,7 @@ export function portalQuoteSummaries(workspaceId: string, limite = 50): PortalQu
       onceTotalCents: t.once.totalCents,
       monthlyTotalCents: t.monthly.totalCents,
       yearlyTotalCents: t.yearly.totalCents,
-      ...(t.monthlyFirstYear ? { monthlyFromSecondYear: true as const } : {}),
+      ...(t.monthlyFirstYear ? { monthlyFromSecondYear: true as const, monthlyFirstYearCents: t.monthlyFirstYear.totalCents } : {}),
       ...(t.yearlyFromSecondYear ? { yearlyFromSecondYear: true as const } : {}),
       currency: c.currency,
       validUntil: q.valid_until,
@@ -1496,8 +1507,23 @@ export function portalQuoteSummaries(workspaceId: string, limite = 50): PortalQu
       paidAt: q.paid_at,
       ...portalQuoteDue(q),
       awaitingPayment: awaitsPayment(q),
+      ...sinEntregar(q, c),
     };
   });
+}
+
+/**
+ * Pagado y todavía sin entregar: la web a medida o de plan cuyas cuotas empiezan al publicar. Hasta entonces no hay
+ * cuota, plan ni servicio, y sin esto el Área de clientes parecería vacía justo después de pagar.
+ */
+function sinEntregar(q: QuoteRow, c: QuoteContent): Pick<PortalQuoteSummary, 'preparing'> {
+  if (q.status !== 'accepted' || !q.paid_at || q.recurring_activated_at || c.recurringStart !== 'manual') return {};
+  if (!c.lines.some((l) => l.period !== 'once')) return {};
+  const nombres = c.lines
+    .filter((l) => l.period === 'once' && l.unitCents > 0)
+    .filter((l) => !l.productId || ['web', 'app', 'ia'].includes(getProduct(l.productId)?.category ?? ''))
+    .map((l) => l.label);
+  return nombres.length > 0 ? { preparing: nombres } : {};
 }
 
 /** Pago pendiente de un presupuesto aceptado, para el resumen del Área de clientes. */
@@ -1564,6 +1590,7 @@ export function createQuote(input: QuoteInput, actor: string, createdBy: string 
   const settings = getQuoteSettings();
   const profile = getBillingProfile();
   const lines = normalizeLines(input.lines);
+  const enDosPagos = conAltaDeWebConDatos(lines);
   const id = newId('quo');
   const t = Date.now();
   transaction(() => {
@@ -1591,8 +1618,9 @@ export function createQuote(input: QuoteInput, actor: string, createdBy: string 
       input.notesInternal ?? '',
       JSON.stringify(lines),
       input.discountPct ?? 0,
-      input.depositPct ?? 100,
-      input.recurringStart ?? settings.defaultStart,
+      input.depositPct ?? (enDosPagos ? 50 : 100),
+      // «manual»: las cuotas se inician desde la ficha al publicar la web.
+      input.recurringStart ?? (enDosPagos ? 'manual' : settings.defaultStart),
       input.planId ?? null,
       input.validUntil ?? null,
       (input.currency ?? profile.currency).toUpperCase(),
@@ -1677,7 +1705,7 @@ function expectedCurrency(workspaceId: string | null): string {
 const EMAIL_RE = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:"]+$/;
 
 /**
- * Quien solicita una web en el formulario recibe siempre su vista previa con el
+ * Quien solicita una web o una tienda en el formulario recibe siempre su vista previa con el
  * presupuesto (decisión del usuario, 25-12-2026; condición de Legal). Lo dice la
  * solicitud (`meta.vistaPrevia`). Si al final solo se le presupuesta correo o un
  * dominio, no hay web que enseñar.
@@ -1686,8 +1714,6 @@ function exigeVistaPrevia(q: Pick<QuoteRow, 'request_id'>, c: QuoteContent): boo
   if (!q.request_id) return false;
   const meta = safeParse<Record<string, unknown>>(negocioGet<{ meta: string }>('SELECT meta FROM requests WHERE id = ?', q.request_id)?.meta ?? '', {});
   const activa = c.lines.map((l) => parseProvision(l.provision).kind);
-  // Una tienda sale de la plantilla: no hay una vista previa que hacer antes de contratarla.
-  if (activa.includes('tienda') && !activa.includes('web')) return false;
   return !!meta.vistaPrevia && activa.some((k) => !['mail', 'mailboxes', 'domain'].includes(k));
 }
 
@@ -1713,6 +1739,40 @@ function faltaRenovacionWeb(lines: QuoteLine[]): boolean {
   return hayWeb && enCatalogo() && !lines.some((l) => l.period === 'yearly' && (l.firstChargeMonths ?? 0) > 0 && es(l, NOMBRES_RENOVACION));
 }
 
+/** Solo al congelar una versión nueva: lo que un cliente ya recibió no cambia. Como al guardar
+ * un borrador (normalizeLines), una línea que selecciona un producto no puede referirse a uno
+ * inexistente: revisarla o convertirla expresamente en libre evita perder prestaciones del catálogo.
+ * La oferta estándar moderna identifica ambos productos mediante el grupo comercial explícito
+ * «Web de una página» del catálogo (además de slug o nombre conocido). Los productos antiguos
+ * desagrupados conservan su circuito histórico. La pareja moderna es una alta y una renovación
+ * anual a los 12 meses. Los importes se negocian: incluso un alta de promoción a 0 €
+ * es válida, siempre que la renovación tenga un precio positivo tras el descuento global. Otros
+ * productos o líneas libres pueden tener las condiciones que se pacten, sin deducirlas del texto. */
+function assertNuevaVersion(c: QuoteContent): void {
+  const productos = c.lines.map((l) => l.productId ? getProduct(l.productId) : undefined);
+  const faltan: Record<string, string> = {};
+  c.lines.forEach((l, i) => {
+    if (l.productId && !productos[i]) faltan[`lines.${i}.productId`] = 'El producto ya no existe. Elige otro o utiliza una línea libre.';
+  });
+  if (Object.keys(faltan).length) {
+    throw new QuoteError(409, 'quote_product_deleted', 'Hay líneas con productos que ya no están en el catálogo. Revísalas antes de enviar el presupuesto.', faltan);
+  }
+  const lineasDe = (slug: string, nombres: readonly string[]) => c.lines.filter((_, i) => {
+    const p = productos[i];
+    return !!p && p.service_group === 'Web de una página' && (p.slug === slug || nombres.includes(p.name) || nombres.some((n) => slugify(n) === p.slug));
+  });
+  const altas = lineasDe('pack-arranque', NOMBRES_WEB);
+  if (!altas.length) return; // Por sí sola, la renovación de un cliente existente es válida.
+  const renovaciones = lineasDe('renovacion-pack-arranque', NOMBRES_RENOVACION);
+  if (altas.length !== 1 || altas[0]!.qty !== 1 || altas[0]!.period !== 'once' || renovaciones.length !== 1 || renovaciones[0]!.qty !== 1) {
+    throw new QuoteError(409, 'falta_renovacion', 'La oferta estándar necesita exactamente una alta de pago único y una renovación (cantidad 1 cada una). Para varias webs, prepara presupuestos separados o usa un circuito personalizado.');
+  }
+  const r = renovaciones[0]!;
+  if (r.period !== 'yearly' || r.firstChargeMonths !== 12 || r.firstYearOnAccept || discountedUnit(r.unitCents, c.discountPct) <= 0) {
+    throw new QuoteError(409, 'falta_renovacion', `La web de una página necesita su renovación anual «${PRODUCTO_WEB_RENOVACION}» con importe positivo después de descuentos y primera cuota a los 12 meses. Revisa las líneas y el catálogo, o utiliza un producto personalizado si las condiciones son distintas.`);
+  }
+}
+
 function assertSendable(q: QuoteRow, c: QuoteContent): void {
   const errors: Record<string, string> = {};
   if (!c.customerName.trim()) errors.customerName = 'Indica el cliente.';
@@ -1721,7 +1781,7 @@ function assertSendable(q: QuoteRow, c: QuoteContent): void {
   if (c.lines.length === 0) errors.lines = 'Añade al menos una línea.';
   if (Object.keys(errors).length > 0) throw new QuoteError(400, 'validation', 'Completa el presupuesto antes de enviarlo.', errors);
   if (exigeVistaPrevia(q, c) && !vistaPreviaDe(q, c)) {
-    throw new QuoteError(409, 'falta_vista_previa', 'Falta la vista previa de la web. Añade su dirección antes de enviar el presupuesto.');
+    throw new QuoteError(409, 'falta_vista_previa', 'Falta la vista previa de la web o de la tienda. Añade su dirección antes de enviar el presupuesto.');
   }
   if (faltaRenovacionWeb(c.lines)) {
     throw new QuoteError(409, 'falta_renovacion', `Falta la renovación de la web. Añade la línea «${PRODUCTO_WEB_RENOVACION}», con la primera cuota aplazada, antes de enviar el presupuesto.`);
@@ -1862,12 +1922,21 @@ export function registrarEnvio(q: QuoteRow, opts: { validDays?: number; automati
     assertEditable(actual);
     if (bajaDePropuesta(actual)) throw new QuoteError(409, 'baja', AVISO_BAJA_PROPUESTA);
     const c = conDescuentoRecomendacion(actual, quoteContent(actual));
-    assertSendable(actual, c);
     const now = Date.now();
     const hash = contentHash(c);
     let version = actual.version;
     const ultima = version > 0 ? getVersion(actual.id, version) : undefined;
-    if (!ultima || ultima.hash !== hash) {
+    const nuevaVersion = !ultima || ultima.hash !== hash;
+    if (nuevaVersion) assertNuevaVersion(c);
+    assertSendable(actual, c);
+    if (nuevaVersion) {
+      // El aprovisionamiento web encola por línea, pero altas_web tiene una sola alta por
+      // quote_id y no consume qty. No ofrecer dos altas que solo podrían entregar una.
+      // Solo al enviar una versión nueva; no se reescribe lo que el cliente ya recibió.
+      const webs = c.lines.filter((l) => l.provision && parseProvision(l.provision).kind === 'web');
+      if (webs.length > 1 || webs.some((l) => l.qty !== 1)) {
+        throw new QuoteError(409, 'quote_web_multiple', 'Cada presupuesto permite una sola web con alta automática (cantidad 1). Para varias webs, prepara presupuestos separados o un circuito personalizado manual.');
+      }
       version += 1;
       newVersion = true;
       negocioRun('INSERT INTO quote_versions (quote_id, version, content, hash, sent_at) VALUES (?, ?, ?, ?, ?)', actual.id, version, JSON.stringify(c), hash, now);
@@ -1989,10 +2058,12 @@ async function emailQuoteToClient(q: QuoteRow, url: string | null, opts: { mensa
     pdf = null;
   }
   const alAceptar = t.dueOnAccept.totalCents > 0;
+  const activa = c.lines.map((l) => parseProvision(l.provision).kind);
+  const pagina = activa.includes('tienda') && !activa.includes('web') ? 'tienda' : 'web';
   const parrafos = [
     saludo(c.contactName || c.customerName),
     vistaPreviaDe(q, c)
-      ? `Te enviamos tu presupuesto con la vista previa de tu web. Puedes ver la web, aceptar el presupuesto en línea o solicitar cambios desde la misma página.${pdf ? ' También te adjuntamos el presupuesto en PDF.' : ''}`
+      ? `Te enviamos tu presupuesto con la vista previa de tu ${pagina}. Puedes ver la ${pagina}, aceptar el presupuesto en línea o solicitar cambios desde la misma página.${pdf ? ' También te adjuntamos el presupuesto en PDF.' : ''}`
       : `Te enviamos tu presupuesto. Puedes revisarlo y aceptarlo en línea, o solicitar cambios desde la misma página.${pdf ? ' También te lo adjuntamos en PDF.' : ''}`,
   ];
   if (alAceptar) parrafos.push(stripeDisponible(q.workspace_id) ? 'Puedes pagar con tarjeta, desde un enlace de pago, o por transferencia bancaria.' : 'Puedes pagar por transferencia bancaria.');

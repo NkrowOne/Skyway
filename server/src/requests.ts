@@ -17,6 +17,7 @@ import { skywayPublicUrl } from './sso';
 import { ALFABETO_CODIGO_CLIENTE, getWorkspace, negocioAll, negocioGet, negocioRun, transaction } from './db';
 import { QuoteError } from './quotes';
 import { asuntoConPrioridad, MARCA_PRIORITARIO, tieneSoportePrioritario } from './soporteprioritario';
+import type { ExtensionDominio } from './provision';
 import { esNoRenovacionDominio, huellaGestion, identidadGestion, leerGestion, prepararRegistroGestion } from './gestioncontrato';
 import { intencionDominioPrevia, leerIntencionDominio } from './intenciondominio';
 import { esMetaCambioWeb, huellaCambioWeb, leerCambioWeb, prepararCambioWeb } from './cambiowebportal';
@@ -285,6 +286,12 @@ function previaDe(externalId: string, workspaceId: string | null): string | null
   return previa.id;
 }
 
+/** El dominio que el formulario de la web dice que hay que comprar (`meta.dominio`), o null. */
+export function dominioSolicitado(meta: unknown): ExtensionDominio | null {
+  const d = meta && typeof meta === 'object' ? (meta as Record<string, unknown>).dominio : undefined;
+  return d === 'No, quiere un .es' ? 'es' : d === 'No, quiere un .com' ? 'com' : null;
+}
+
 /** Un teléfono al que se puede llamar: de 8 a 15 cifras, con espacios, guiones, paréntesis o prefijo. */
 const esTelefonoContacto = (phone: string): boolean => /^\+?[\d\s().-]+$/.test(phone) && /^\d{8,15}$/.test(phone.replace(/\D/g, ''));
 
@@ -483,7 +490,7 @@ export function marcarRespondida(requestId: string, ahora = Date.now()): void {
 
 export function deleteRequest(requestId: string): boolean {
   const actual = getRequest(requestId);
-  if (actual?.source === 'portal' && leerIntencionDominio(actual.meta)) throw new QuoteError(409,'gestion_no_disponible','La intención de no renovación debe conservarse hasta que se resuelva su conciliación.');
+  if (actual?.source === 'portal' && leerIntencionDominio(actual.meta)) throw new QuoteError(409,'gestion_no_disponible','Conserva la solicitud de no renovación hasta completar su conciliación.');
   const borradas = transaction(() => {
     alEliminar(requestId);
     return negocioRun('DELETE FROM requests WHERE id = ?', requestId);

@@ -43,11 +43,11 @@ let app: FastifyInstance;
 let headers: Record<string, string>;
 let sesion: Record<string, string>;
 
-async function call(method: 'GET' | 'POST' | 'PATCH' | 'PUT', url: string, body?: unknown): Promise<{ status: number; json: Json }> {
+async function call(method: 'GET' | 'POST' | 'PATCH' | 'PUT', url: string, body?: unknown, h = headers): Promise<{ status: number; json: Json }> {
   const r = await app.inject({
     method,
     url,
-    headers: body === undefined ? headers : { ...headers, 'content-type': 'application/json' },
+    headers: body === undefined ? h : { ...h, 'content-type': 'application/json' },
     payload: body === undefined ? undefined : JSON.stringify(body),
   });
   let json: Json = null;
@@ -117,7 +117,7 @@ beforeAll(async () => {
     smtpHost: 'smtp.ejemplo.test',
     smtpPort: 587,
     smtpFrom: 'facturas@ejemplo.test',
-  });
+  }, sesion);
   expect(r.status, JSON.stringify(r.json)).toBe(200);
   r = await call('PUT', '/api/billing/automation', { dunningGraceDays: 14, dunningCancelDays: 44 });
   expect(r.status, JSON.stringify(r.json)).toBe(200);
@@ -563,7 +563,7 @@ describe('aviso de impago al cliente', () => {
   });
 
   it('no se puede activar sin correo saliente, y quitar el correo lo apaga', async () => {
-    let r = await call('PUT', '/api/billing/profile', { smtpHost: '' });
+    let r = await call('PUT', '/api/billing/profile', { smtpHost: '' }, sesion);
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     r = await call('GET', '/api/billing/automation');
     expect(r.json.automation.emailOnOverdue).toBe(false);

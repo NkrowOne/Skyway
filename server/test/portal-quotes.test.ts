@@ -375,3 +375,46 @@ describe('solicitud contextual de cambio de contenido', () => {
     expect((await pedir(base)).json).toMatchObject({id:ok.json.id,created:false,numero:ok.json.numero});
   });
 });
+
+describe('pagado y sin entregar', () => {
+  it('el resumen dice lo contratado y el presupuesto, qué incluye y el plazo', async () => {
+    const alta = createProduct({ name: 'Web Esencial', description: 'Cinco secciones y formulario.', category: 'web', price_cents: 39900, tax_rate: 21 });
+    const creado = createQuote(
+      {
+        customerName: 'Horno Ruiz',
+        email: 'horno@nuevo.test',
+        title: 'Presupuesto: Página web',
+        recurringStart: 'manual',
+        lines: [
+          { label: 'Web Esencial', productId: alta.id, qty: 1, unitCents: 39900, taxRate: 21, period: 'once' },
+          { label: 'Web Esencial: cuota', qty: 1, unitCents: 1990, taxRate: 21, period: 'monthly' },
+        ],
+      },
+      'admin@test.local',
+    );
+    const linea = JSON.parse(creado.lines)[0];
+    expect(linea.description).toBe('Cinco secciones y formulario.');
+    expect(linea.condition).toContain('10 días laborables');
+    const enviado = (await sendQuote(creado, { sendEmail: false }, 'admin@test.local')).quote;
+    const token = tokenDe(enviado);
+    const ok = await call('POST', `/api/portal/quotes/by-token/${token}/accept`, portal(), aceptar(1));
+    expect(ok.status, JSON.stringify(ok.json)).toBe(200);
+    const ws = getQuote(creado.id)!.workspace_id!;
+    const owner = getUserByEmail('horno@nuevo.test')!;
+    const ver = async () => (await call('GET', `/api/portal/accounts/${ws}/overview`, portal({ 'x-portal-user': owner.id }))).json.quotes.find((x: Json) => x.id === creado.id);
+    expect((await ver()).preparing).toBeUndefined();
+    negocioRun('UPDATE quotes SET paid_at = ? WHERE id = ?', Date.now(), creado.id);
+    expect((await ver()).preparing).toEqual(['Web Esencial']);
+    negocioRun('UPDATE quotes SET recurring_activated_at = ? WHERE id = ?', Date.now(), creado.id);
+    expect((await ver()).preparing).toBeUndefined();
+  });
+
+  it('una descripción vacía a propósito se respeta', () => {
+    const p = createProduct({ name: 'Web Profesional', description: 'Con blog.', category: 'web', price_cents: 89900, tax_rate: 21 });
+    const q = createQuote(
+      { customerName: 'X', email: 'x@nuevo.test', title: 'X', lines: [{ label: p.name, description: '', productId: p.id, qty: 1, unitCents: 89900, taxRate: 21, period: 'once' }] },
+      'admin@test.local',
+    );
+    expect(JSON.parse(q.lines)[0].description).toBeUndefined();
+  });
+});

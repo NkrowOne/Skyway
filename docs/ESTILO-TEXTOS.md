@@ -61,6 +61,8 @@ impersonal «No se ha podido…»).
 | En lugar de | Se escribe |
 |---|---|
 | «La app se configura sola» | «Configuración automática» |
+| «Se renueva solo» | «Renovación automática», solo si la configuración está activa. No implica por sí sola el cobro automático ni su autorización |
+| «Lo pides» | «Solicita [acción]» o «lo solicitas», según el contexto. En un botón, «Solicitar [acción]» |
 | «La factura se envía automáticamente al emitirla» | «Envío automático de facturas» o «El sistema envía la factura» |
 | «Al aceptar el presupuesto, se abona el 50 % del alta» | «Al aceptar el presupuesto, abonas el 50 % del alta» |
 | «¿Cómo se realiza el pago?» | «¿Cuáles son las formas de pago?» |

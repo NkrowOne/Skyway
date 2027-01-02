@@ -192,6 +192,13 @@ describe('configuración de Mailway', () => {
     resetMailwayCaches();
   });
 
+  it('los planes llevan sus límites de envío, solo para la administración', async () => {
+    const r = await call('GET', '/api/mailway/plans', admin());
+    expect(r.status, r.raw).toBe(200);
+    expect(r.json.plans[0]).toMatchObject({ id: 'pln_1', smtpDailyLimit: 300, apiDailyLimit: 50 });
+    expect((await call('GET', '/api/mailway/plans', ownerHeaders)).status).toBe(403);
+  });
+
   it('con un token de API no se puede probar otra dirección con el token guardado', async () => {
     const otroAdmin = createUser('admin2@example.com', hashPassword('contraseña1'), 'admin');
     const secreto = `${API_TOKEN_PREFIX}${randomToken(24)}`;

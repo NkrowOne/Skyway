@@ -202,7 +202,7 @@ export function AjustesImpago({ perfil, q, correo }: { perfil: UseQueryResult<Bi
   const consulta = perfil.isError ? perfil : q;
 
   return (
-    <Seccion id="impago" titulo="Vencimiento e impago" descripcion="Cuántos días tiene el cliente para pagar y qué ocurre, paso a paso, si no lo hace.">
+    <Seccion id="impago" titulo="Vencimiento e impago" descripcion="Plazos de pago y medidas en caso de impago.">
       <Carga listo={!!d} consulta={consulta} alto="h-56">
         {d && (
           <>
@@ -229,7 +229,7 @@ export function AjustesImpago({ perfil, q, correo }: { perfil: UseQueryResult<Bi
                 y el servicio no se suspende ni se cancela de forma automática.
               </Opcion>
               <Opcion
-                titulo="Recordar las renovaciones anuales"
+                titulo="Recordatorios de renovación anual"
                 activa={d.renovacion}
                 onChange={(v) => set({ renovacion: v })}
                 desactivada={sinCorreo && !d.renovacion}

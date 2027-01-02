@@ -4,7 +4,7 @@
  * `cancelUnpaidDays` días de aceptar se cancela y se avisa a la administración.
  *
  * Si no se están leyendo los ingresos del banco, espera: no consta un pago
- * porque nadie lo ha mirado. Solo toca los pedidos que esperan al cobro y no han empezado. Nunca borra ni
+ * porque nadie lo ha mirado. Solo toca los pedidos sin empezar: los que esperan al cobro o a iniciarse a mano. Nunca borra ni
  * anula una factura (eso se decide a mano) y nunca escribe al cliente.
  */
 import { fireAlert, fireWorkspaceAlert } from './alerts';
@@ -37,7 +37,8 @@ function hayIngresoSinResolver(q: QuoteRow, inv: InvoiceRow | undefined): boolea
 
 /** Un pedido con dinero en camino, o ya empezado, no se cancela solo. */
 function sePuedeCancelar(q: QuoteRow): boolean {
-  if (acceptedContent(q).recurringStart !== 'on_payment') return false;
+  // También el de inicio manual: las condiciones cancelan cualquier pedido sin primer pago (Legal, 1-1-2027).
+  if (acceptedContent(q).recurringStart === 'on_accept') return false;
   const pago = paymentInstructions(q);
   if (!pago || pago.paidAt || pago.amountCents <= 0) return false;
   const inv = q.deposit_invoice_id ? getInvoice(q.deposit_invoice_id) : undefined;

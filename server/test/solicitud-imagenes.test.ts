@@ -312,6 +312,16 @@ describe('vista previa en el presupuesto', () => {
     expect((await enviar(id)).status).toBe(200);
   });
 
+  it('un presupuesto solo de tienda tampoco sale sin ella', async () => {
+    const id = await borrador({ servicios: ['Tienda online'], vistaPrevia: 'Sí' });
+    const tienda = { ...linea, label: 'Tienda online, alta', id: 'l1', taxRate: 21, period: 'once', productId: null, provision: { kind: 'tienda' } };
+    negocioRun('UPDATE quotes SET lines = ? WHERE id = ?', JSON.stringify([tienda]), id);
+    expect((await call('GET', `/api/quotes/${id}`, admin)).json.quote.previewRequired).toBe(true);
+    expect(await enviar(id)).toMatchObject({ status: 409, json: { code: 'falta_vista_previa' } });
+    await call('PATCH', `/api/quotes/${id}`, admin, { previewUrl: 'https://vista.nubimio.test/tienda' });
+    expect((await enviar(id)).status).toBe(200);
+  });
+
   it('quitarla cambia lo que recibe el cliente; no tenerla no cambia la huella de los demás', async () => {
     const id = await borrador({ servicios: ['Web'] });
     await enviar(id);

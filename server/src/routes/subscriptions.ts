@@ -16,6 +16,8 @@ import {
   getPendingCharge,
   getPlan,
   getProduct,
+  getProject,
+  getService,
   getSubscription,
   getWorkspace,
   listPendingCharges,
@@ -124,6 +126,14 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
         firstChargeMonths: z.coerce.number().int().min(0).max(PRIMERA_CUOTA_MESES_MAX).optional(),
       })
       .parse(req.body);
+    // La cuota puede pertenecer a la cuenta sin un servicio concreto. Si se
+    // selecciona uno, su proyecto tiene que pertenecer a la misma cuenta.
+    if (body.serviceId != null) {
+      const service = getService(body.serviceId);
+      if (!service || getProject(service.project_id)?.workspace_id !== id) {
+        return reply.code(400).send({ error: 'El servicio seleccionado no pertenece a esta cuenta.', code: 'invalid_service' });
+      }
+    }
     const product = getProduct(body.productId);
     if (!product || product.archived) return reply.code(400).send({ error: 'Producto del catálogo no válido' });
     // Un producto de pago único NO es una suscripción: como línea recurrente se

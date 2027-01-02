@@ -26,6 +26,7 @@ import {
   awaitsPayment,
   computeQuoteTotals,
   datosTransferencia,
+  fmtEur,
   frasePago,
   paymentInstructions,
   quoteFilename,
@@ -120,6 +121,14 @@ export async function enviarConfirmacionAceptacion(q: QuoteRow, opts: OpcionesCo
   const t = computeQuoteTotals(c.lines, c.discountPct, c.depositPct, q.number);
   const detalles: Detalle[] = [{ label: 'Presupuesto', value: `${q.number} · ${c.title}` }, ...totalsDetails(t, c.currency, c.depositPct)];
   const parrafos = [saludoCorreo(c.contactName), 'Hemos registrado la aceptación de tu presupuesto. Gracias por tu confianza.'];
+  // Con anticipo, cuánto falta y cuándo se paga: el mismo importe que enseña el Área de clientes.
+  const resto = c.depositPct < 100 ? t.once.totalCents - (t.dueOnAccept.totalCents - t.dueOnAccept.firstYearCents) : 0;
+  if (resto > 0) {
+    // «manual» es la web que se paga en dos mitades (condiciones del presupuesto); el resto, al terminar, como en su PDF.
+    const alPublicar = c.recurringStart === 'manual';
+    detalles.push({ label: alPublicar ? 'Al publicar' : 'Al terminar', value: `${fmtEur(resto, c.currency)} (resto del pago único)` });
+    if (alPublicar && (t.monthly.subtotalCents || t.yearly.subtotalCents)) parrafos.push('Las cuotas empiezan el día de la publicación.');
+  }
   const adjuntos: Adjunto[] = [];
   const url = quotePublicUrl(q);
 

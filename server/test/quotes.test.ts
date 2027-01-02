@@ -15,7 +15,7 @@ import { closeDb, createUser, getInvoice, initDb, insertApiToken, listSubscripti
 import { savePortalSettings } from '../src/brandmail';
 import { generateCycleDraft } from '../src/routes/billing';
 import { getWorkspace } from '../src/db';
-import { QuoteActor, QuoteError, acceptQuote, commentQuote, createQuote, getQuote, getQuoteByPublicToken, registrarEnvio, quotesTick, updateQuote } from '../src/quotes';
+import { QuoteActor, QuoteError, acceptQuote, commentQuote, contentHash, createQuote, getQuote, quoteContent, getQuoteByPublicToken, registrarEnvio, quotesTick, updateQuote } from '../src/quotes';
 import { hashPassword, randomToken } from '../src/util';
 import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
 import { textoPdf } from './textopdf';
@@ -447,5 +447,283 @@ describe('la web de una página y su renovación', () => {
   it('con la renovación del catálogo, aplazada 12 meses, sí se envía', async () => {
     const q = await crearYEnviar({ email: nuevoEmail(), lines: [web, { productId: renovacion, label: 'Renovación de la web de una página', qty: 1, unitCents: 9480, period: 'yearly' }] });
     expect(q.status).toBe('sent');
+  });
+});
+
+describe('un solo alta automática de web por presupuesto', () => {
+  let estandar: string;
+  let renovacion: string;
+  let aMedida: string;
+  let otra: string;
+  beforeAll(async () => {
+    const crearProducto = async (datos: Record<string, unknown>) => {
+      const p = await call('POST', '/api/products', datos);
+      expect(p.status, JSON.stringify(p.json)).toBe(201);
+      return p.json.product.id as string;
+    };
+    estandar = await crearProducto({ name: 'Web de una página', category: 'web', priceCents: 19900, provision: { kind: 'web' } });
+    renovacion = await crearProducto({ name: 'Renovación de la web de una página', category: 'web', billingModel: 'subscription', interval: 'yearly', priceCents: 9480, firstChargeMonths: 12 });
+    aMedida = await crearProducto({ name: 'Web automática personalizada A', category: 'web', priceCents: 56000, provision: { kind: 'web' } });
+    otra = await crearProducto({ name: 'Web automática personalizada B', category: 'web', priceCents: 58000, provision: { kind: 'web' } });
+  });
+  const web = (productId: string, qty = 1) => ({ productId, label: 'Desarrollo web', qty, unitCents: 19900, period: 'once' });
+  const cuota = () => ({ productId: renovacion, label: 'Renovación', qty: 1, unitCents: 9480, period: 'yearly' });
+  async function crear(lines: unknown[]) {
+    const r = await call('POST', '/api/quotes', { customerName: 'Cliente SL', title: 'Web', email: nuevoEmail(), lines });
+    expect(r.status, JSON.stringify(r.json)).toBe(201);
+    return r.json.quote.id as string;
+  }
+  async function noEnviar(lines: unknown[]) {
+    const id = await crear(lines);
+    const r = await call('POST', `/api/quotes/${id}/send`, { sendEmail: false });
+    expect(r.status, JSON.stringify(r.json)).toBe(409);
+    expect(r.json.code).toBe('quote_web_multiple');
+    expect(getQuote(id)!.status).toBe('draft');
+    expect(getQuote(id)!.version).toBe(0);
+  }
+  it('rechaza un alta estándar correcta junto a otra web automática', async () => {
+    await noEnviar([web(estandar), cuota(), web(aMedida)]);
+  });
+  it('rechaza dos webs automáticas personalizadas distintas', async () => {
+    await noEnviar([web(aMedida), web(otra)]);
+  });
+  it.each([2, 1.5, 0.5])('rechaza un único producto de alta automática con cantidad %s', async (qty) => {
+    await noEnviar([web(aMedida, qty)]);
+  });
+  it('respeta una versión histórica ya ofrecida y no la reescribe al reenviar o aceptar', async () => {
+    const id = await crear([web(aMedida), web(otra)]);
+    // Simula un envío del comportamiento anterior. No modifica contratos reales.
+    const c = quoteContent(getQuote(id)!);
+    const ahora = Date.now();
+    const hash = contentHash(c);
+    negocioRun('INSERT INTO quote_versions (quote_id, version, content, hash, sent_at) VALUES (?, 1, ?, ?, ?)', id, JSON.stringify(c), hash, ahora);
+    negocioRun("UPDATE quotes SET status = 'sent', version = 1, sent_at = ?, valid_until = ? WHERE id = ?", ahora, ahora + 86_400_000, id);
+    const anterior = await call('POST', `/api/quotes/${id}/send`, { sendEmail: false });
+    expect(anterior.status).toBe(200);
+    expect(anterior.json.quote.version).toBe(1);
+    const aceptado = acceptQuote(getQuote(id)!, datosAceptacion(1), cliente);
+    expect(aceptado.quote.status).toBe('accepted');
+    expect(negocioAll<{ hash: string }>('SELECT hash FROM quote_versions WHERE quote_id = ?', id)).toEqual([{ hash }]);
+  });
+  it('rechaza una edición que añade otra web automática y conserva la versión ya ofrecida', async () => {
+    const q = await crearYEnviar({ email: nuevoEmail(), lines: [web(aMedida)] });
+    const v = negocioGet<{ hash: string }>('SELECT hash FROM quote_versions WHERE quote_id = ? AND version = 1', q.id)!;
+    expect((await call('PATCH', `/api/quotes/${q.id}`, { lines: [web(aMedida), web(otra)] })).status).toBe(200);
+    const r = await call('POST', `/api/quotes/${q.id}/send`, { sendEmail: false });
+    expect(r.status).toBe(409);
+    expect(r.json.code).toBe('quote_web_multiple');
+    expect(getQuote(q.id)!.version).toBe(1);
+    expect(negocioAll<{ hash: string }>('SELECT hash FROM quote_versions WHERE quote_id = ?', q.id)).toEqual([v]);
+  });
+  it('admite una sola web automática con extras manuales y otra web en presupuesto separado', async () => {
+    const p = await call('POST', '/api/products', { name: 'Diseño manual adicional', category: 'web', priceCents: 40000, provision: { kind: 'none' } });
+    expect(p.status).toBe(201);
+    const q1 = await crearYEnviar({ email: nuevoEmail(), lines: [web(estandar), cuota(), { productId: p.json.product.id, label: 'Desarrollo manual adicional', qty: 2, unitCents: 40000 }, { label: 'Textos manuales', qty: 3, unitCents: 1500 }] });
+    const q2 = await crearYEnviar({ email: nuevoEmail(), lines: [web(aMedida)] });
+    expect(q1.status).toBe('sent');
+    expect(q2.status).toBe('sent');
+  });
+});
+
+describe('la oferta estándar usa exactamente su renovación a los 12 meses', () => {
+  let alta: string;
+  let renovacion: string;
+  beforeAll(async () => {
+    const a = await call('POST', '/api/products', { name: 'Pack Arranque', category: 'web', serviceGroup: 'Web de una página', priceCents: 19900, provision: { kind: 'web' } });
+    const r = await call('POST', '/api/products', { name: 'Renovación Pack Arranque', category: 'web', serviceGroup: 'Web de una página', billingModel: 'subscription', interval: 'yearly', priceCents: 9480, firstChargeMonths: 12 });
+    expect(a.status).toBe(201);
+    expect(r.status).toBe(201);
+    alta = a.json.product.id;
+    renovacion = r.json.product.id;
+  });
+
+  const web = () => ({ productId: alta, label: 'Web para el negocio', qty: 1, unitCents: 19900, period: 'once' });
+  const cuota = (cents: number) => ({ productId: renovacion, label: 'Renovación', qty: 1, unitCents: cents, period: 'yearly' });
+  async function crear(lines: unknown[]) {
+    const r = await call('POST', '/api/quotes', { customerName: 'Cliente SL', title: 'Web', email: nuevoEmail(), lines });
+    expect(r.status, JSON.stringify(r.json)).toBe(201);
+    return r.json.quote.id as string;
+  }
+  async function comprobarBloqueo(id: string) {
+    const r = await call('POST', `/api/quotes/${id}/send`, { sendEmail: false });
+    expect(r.status, JSON.stringify(r.json)).toBe(409);
+    expect(r.json.code).toBe('falta_renovacion');
+    expect(getQuote(id)!.status).toBe('draft');
+    expect(getQuote(id)!.version).toBe(0);
+  }
+
+  it('no envía una renovación a 0 €, aunque esté aplazada 12 meses', async () => {
+    await comprobarBloqueo(await crear([web(), cuota(0)]));
+  });
+
+  it.each([0, 6])('no envía una renovación configurada a %i meses en lugar de 12', async (meses) => {
+    expect((await call('PATCH', `/api/products/${renovacion}`, { firstChargeMonths: meses })).status).toBe(200);
+    try {
+      await comprobarBloqueo(await crear([web(), cuota(9480)]));
+    } finally {
+      expect((await call('PATCH', `/api/products/${renovacion}`, { firstChargeMonths: 12 })).status).toBe(200);
+    }
+  });
+
+  it('no envía el alta estándar sin renovación aunque falte la configuración del catálogo', async () => {
+    expect((await call('PATCH', `/api/products/${renovacion}`, { active: false })).status).toBe(200);
+    try {
+      await comprobarBloqueo(await crear([web()]));
+    } finally {
+      expect((await call('PATCH', `/api/products/${renovacion}`, { active: true })).status).toBe(200);
+    }
+  });
+
+  it('respeta una versión histórica ya enviada con seis meses y no la reescribe al reenviar o aceptar', async () => {
+    expect((await call('PATCH', `/api/products/${renovacion}`, { firstChargeMonths: 6 })).status).toBe(200);
+    try {
+      const id = await crear([web(), cuota(9480)]);
+      // Simula una versión congelada por el comportamiento anterior: el contrato ya fue ofrecido.
+      const c = quoteContent(getQuote(id)!);
+      const ahora = Date.now();
+      negocioRun('INSERT INTO quote_versions (quote_id, version, content, hash, sent_at) VALUES (?, 1, ?, ?, ?)', id, JSON.stringify(c), contentHash(c), ahora);
+      negocioRun("UPDATE quotes SET status = 'sent', version = 1, sent_at = ?, valid_until = ? WHERE id = ?", ahora, ahora + 86_400_000, id);
+      const reenviado = await call('POST', `/api/quotes/${id}/send`, { sendEmail: false });
+      expect(reenviado.status, JSON.stringify(reenviado.json)).toBe(200);
+      expect(reenviado.json.quote.version).toBe(1);
+      expect(reenviado.json.quote.lines[1].firstChargeMonths).toBe(6);
+      const aceptado = acceptQuote(getQuote(id)!, datosAceptacion(1), cliente);
+      expect(aceptado.quote.status).toBe('accepted');
+      expect(aceptado.quote.version).toBe(1);
+    } finally {
+      expect((await call('PATCH', `/api/products/${renovacion}`, { firstChargeMonths: 12 })).status).toBe(200);
+    }
+  });
+
+  it.each([[2, 1], [1, 2], [1.5, 1.5]])('no envía %s altas con %s renovaciones', async (altas, cuotas) => {
+    await comprobarBloqueo(await crear([{ ...web(), qty: altas }, { ...cuota(9480), qty: cuotas }]));
+  });
+
+  it('no envía dos altas y dos renovaciones: el circuito solo entrega una web por presupuesto', async () => {
+    for (const lines of [[{ ...web(), qty: 2 }, { ...cuota(9480), qty: 2 }], [web(), web(), cuota(9480), cuota(9480)]]) {
+      await comprobarBloqueo(await crear(lines));
+    }
+  });
+
+  it('no envía una renovación sin importe efectivo por el descuento global', async () => {
+    const id = await crear([web(), cuota(9480)]);
+    expect((await call('PATCH', `/api/quotes/${id}`, { discountPct: 100 })).status).toBe(200);
+    await comprobarBloqueo(id);
+  });
+
+  it('no confunde el pago único con una cuota', async () => {
+    await comprobarBloqueo(await crear([{ ...web(), period: 'monthly' }, cuota(9480)]));
+  });
+
+  it('no omite la renovación en una promoción de alta gratuita', async () => {
+    await comprobarBloqueo(await crear([{ ...web(), unitCents: 0 }]));
+    const q = await crearYEnviar({ email: nuevoEmail(), lines: [{ ...web(), unitCents: 0 }, cuota(9480)] });
+    expect(q.status).toBe('sent');
+  });
+
+  it('no envía una nueva versión con un producto seleccionado que ya no existe; sí permite una línea libre', async () => {
+    const p = await call('POST', '/api/products', { name: 'Web de una página', category: 'web', serviceGroup: 'Web de una página', priceCents: 19900 });
+    expect(p.status).toBe(201);
+    const id = await crear([{ ...web(), productId: p.json.product.id }, cuota(9480)]);
+    const borrado = await call('DELETE', `/api/products/${p.json.product.id}`);
+    expect(borrado.json.archived).toBe(false);
+    const r = await call('POST', `/api/quotes/${id}/send`, { sendEmail: false });
+    expect(r.status, JSON.stringify(r.json)).toBe(409);
+    expect(r.json.code).toBe('quote_product_deleted');
+    expect(getQuote(id)!.status).toBe('draft');
+    expect(getQuote(id)!.version).toBe(0);
+    expect((await call('PATCH', `/api/quotes/${id}`, { lines: [{ label: 'Desarrollo personalizado', qty: 1, unitCents: 19900 }] })).status).toBe(200);
+    expect((await call('POST', `/api/quotes/${id}/send`, { sendEmail: false })).status).toBe(200);
+  });
+
+  it('conserva una renovación válida del borrador si el producto existe pero está inactivo', async () => {
+    const id = await crear([web(), cuota(9480)]);
+    expect((await call('PATCH', `/api/products/${renovacion}`, { active: false })).status).toBe(200);
+    try {
+      const r = await call('POST', `/api/quotes/${id}/send`, { sendEmail: false });
+      expect(r.status, JSON.stringify(r.json)).toBe(200);
+      expect(r.json.quote.lines[1].firstChargeMonths).toBe(12);
+    } finally {
+      expect((await call('PATCH', `/api/products/${renovacion}`, { active: true })).status).toBe(200);
+    }
+  });
+
+  it('rechaza una edición incoherente al reenviar y conserva intacta la versión ofrecida', async () => {
+    const q = await crearYEnviar({ email: nuevoEmail(), lines: [web(), cuota(9480)] });
+    const v = negocioGet<{ hash: string }>('SELECT hash FROM quote_versions WHERE quote_id = ? AND version = 1', q.id)!;
+    expect((await call('PATCH', `/api/quotes/${q.id}`, { discountPct: 100 })).status).toBe(200);
+    const r = await call('POST', `/api/quotes/${q.id}/send`, { sendEmail: false });
+    expect(r.status).toBe(409);
+    expect(r.json.code).toBe('falta_renovacion');
+    expect(getQuote(q.id)!.version).toBe(1);
+    expect(negocioAll<{ hash: string }>('SELECT hash FROM quote_versions WHERE quote_id = ?', q.id)).toEqual([v]);
+  });
+
+  it('mantiene una renovación independiente de un cliente existente', async () => {
+    const q = await crearYEnviar({ email: nuevoEmail(), lines: [cuota(9480)] });
+    expect(q.status).toBe('sent');
+  });
+
+  it('mantiene condiciones históricas de un producto con nombre conocido pero sin grupo comercial explícito', async () => {
+    const a = await call('POST', '/api/products', { name: 'Pack Arranque', category: 'web', priceCents: 12000, provision: { kind: 'web' } });
+    const r = await call('POST', '/api/products', { name: 'Renovación Pack Arranque', category: 'web', billingModel: 'subscription', interval: 'yearly', firstChargeMonths: 6, priceCents: 3900 });
+    expect(a.status).toBe(201);
+    expect(r.status).toBe(201);
+    const q = await crearYEnviar({ email: nuevoEmail(), lines: [{ ...web(), productId: a.json.product.id, unitCents: 12000 }, { ...cuota(3900), productId: r.json.product.id }] });
+    expect(q.status).toBe('sent');
+    expect(q.lines[1].firstChargeMonths).toBe(6);
+  });
+
+  it('mantiene la identidad reconocida por slug cuando cambia el nombre visible del producto agrupado', async () => {
+    expect((await call('PATCH', `/api/products/${alta}`, { name: 'Oferta web renombrada' })).status).toBe(200);
+    expect((await call('PATCH', `/api/products/${renovacion}`, { name: 'Renovación renombrada' })).status).toBe(200);
+    try {
+      await comprobarBloqueo(await crear([web()]));
+      const q = await crearYEnviar({ email: nuevoEmail(), lines: [web(), cuota(9480)] });
+      expect(q.status).toBe('sent');
+    } finally {
+      expect((await call('PATCH', `/api/products/${alta}`, { name: 'Pack Arranque' })).status).toBe(200);
+      expect((await call('PATCH', `/api/products/${renovacion}`, { name: 'Renovación Pack Arranque' })).status).toBe(200);
+    }
+  });
+
+  it('no usa una renovación desagrupada como si fuera el producto moderno explícito', async () => {
+    const r = await call('POST', '/api/products', { name: 'Renovación Pack Arranque', category: 'web', billingModel: 'subscription', interval: 'yearly', firstChargeMonths: 12, priceCents: 9480 });
+    expect(r.status).toBe(201);
+    await comprobarBloqueo(await crear([web(), { ...cuota(9480), productId: r.json.product.id }]));
+  });
+
+  it('admite importes negociados y no impone 12 meses a un producto personalizado', async () => {
+    const q = await crearYEnviar({ email: nuevoEmail(), lines: [web(), cuota(8500)] });
+    expect(q.status).toBe('sent');
+    const p = await call('POST', '/api/products', { name: 'Cuota personalizada', serviceGroup: 'Web de una página', billingModel: 'subscription', interval: 'yearly', priceCents: 7200, firstChargeMonths: 6 });
+    expect(p.status).toBe(201);
+    const especial = await crearYEnviar({ email: nuevoEmail(), lines: [{ label: 'Desarrollo personalizado', qty: 1, unitCents: 88000 }, { productId: p.json.product.id, label: 'Cuota personalizada', qty: 1, unitCents: 7200, period: 'yearly' }] });
+    expect(especial.status).toBe('sent');
+  });
+});
+
+describe('webs Esencial, Profesional y a medida: dos pagos y cuotas desde la publicación', () => {
+  const alta = (label: string) => ({ label, qty: 1, unitCents: 39900, period: 'once' as const });
+  const crear = (lines: Record<string, unknown>[], extra: Record<string, unknown> = {}) =>
+    createQuote({ customerName: 'Cliente SL', title: 'Web', lines: lines as never, ...extra }, 'pruebas');
+
+  it('salen de serie con el 50 % y el inicio manual', () => {
+    for (const nombre of ['Web Esencial', 'Web Profesional', 'Web a medida: alta']) {
+      const q = crear([alta(nombre)]);
+      expect([q.deposit_pct, q.recurring_start], nombre).toEqual([50, 'manual']);
+    }
+  });
+
+  it('la web de una página, la tienda y una cuota suelta se quedan como estaban', () => {
+    for (const lines of [[alta('Web de una página')], [alta('Tienda online')], [{ label: 'Web Esencial, cuota', qty: 1, unitCents: 1990, period: 'monthly' }]]) {
+      const q = crear(lines);
+      expect([q.deposit_pct, q.recurring_start]).toEqual([100, 'on_payment']);
+    }
+  });
+
+  it('lo que indica quien lo prepara manda', () => {
+    const q = crear([alta('Web Esencial')], { depositPct: 100, recurringStart: 'on_payment' });
+    expect([q.deposit_pct, q.recurring_start]).toEqual([100, 'on_payment']);
   });
 });

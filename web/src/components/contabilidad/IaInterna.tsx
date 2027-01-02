@@ -100,7 +100,7 @@ export function IaInterna() {
                   />
                 </Field>
               )}
-              <Field label="Tope al mes (€)" hint={`Gastado este mes: ${fmtMoney(e.gastoCents, 'EUR')}.`}>
+              <Field label="Tope al mes (€)" hint={`Coste acumulado este mes: ${fmtMoney(e.gastoCents, 'EUR')}.`}>
                 <input className="input" inputMode="decimal" value={d.tope} onChange={(ev) => set({ tope: ev.target.value })} />
               </Field>
             </Cuerpo>

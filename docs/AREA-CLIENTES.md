@@ -42,8 +42,10 @@ Por eso el portal está aislado del resto de la API.
   borrador o cancelados, ni notas internas, ni claves o tokens de Mailway, ni
   datos de otra cuenta, ni lo que activa cada producto por dentro. Una factura
   o un presupuesto de otra cuenta responde `404`, como si no existiera.
-- **Límite de ritmo por clave** (600 peticiones por minuto, `429
-  rate_limited`): acota un bucle de la web.
+- **Límite de ritmo** (`429 rate_limited`, `portalauth.ts`): 600 peticiones por
+  minuto de cada persona (la IP de `X-Portal-Client-Ip`; una IPv6, por su /64) y
+  6.000 de toda la web. Todos los clientes comparten la clave: con un único tope,
+  quien abría páginas muy deprisa dejaba el Área sin servicio para los demás.
 - **Todas las respuestas llevan `Cache-Control: no-store`.**
 - **La guarda de origen (CSRF) no cambia.** Solo actúa sobre peticiones con la
   cookie del panel y sin `Bearer`; la web habla con `Bearer` y sin cookie, así
@@ -64,7 +66,14 @@ Por eso el portal está aislado del resto de la API.
   su hash, caduca a los **15 minutos** y se consume **una sola vez** con un
   `UPDATE` condicionado (dos canjes simultáneos no abren dos sesiones).
 - Como mucho **3 enlaces por usuario cada 15 minutos** (los de más no se crean,
-  con la misma respuesta) y **120 peticiones por clave y hora**.
+  con la misma respuesta).
+- **20 peticiones por origen y hora** (`429`; la IP es `X-Portal-Client-Ip`, y
+  una IPv6 cuenta por su /64). Solo frena a quien las hace. Las que llegan sin
+  una IP válida cuentan juntas, con 60 por hora.
+- **120 enlaces enviados por clave y hora**. Agotados, cada cuenta sigue
+  recibiendo uno cuando no tiene ninguno vigente. Los correos que no son de
+  nadie no cuentan, así que nadie deja sin acceso a los demás. La respuesta no
+  cambia y el panel recibe una alerta.
 - Sin SMTP, sin dirección pública configurada o con `loginEnabled = false`:
   `503 login_unavailable` (igual para cualquier correo).
 
@@ -238,7 +247,10 @@ Notas del resumen (`overview`):
   `transferNotifiedAt`. Con la factura en borrador (`onAccept: 'draft'`), es la
   única señal de que hay un pago pendiente. `awaitingPayment` es `true` mientras
   las cuotas y los servicios de un presupuesto aceptado esperan a ese pago
-  (inicio «al cobrar»); el presupuesto completo lo lleva también.
+  (inicio «al cobrar»); el presupuesto completo lo lleva también. `preparing`
+  (solo si hay algo) son los nombres de lo pagado y todavía sin entregar de un
+  presupuesto cuyas cuotas empiezan al publicar (`manual`): hasta entonces no hay
+  cuota ni servicio, y con ello el Área dice «En preparación».
 - `plan`: lo contratado aunque no haya nada publicado.
   `{ name, consumption: { mode, cpuCeiling, memoryCeilingMb }, quota: { cpuCores, memoryMb, diskMb, maxProjects, maxServices, maxMembers }, usage: { projects, services, members, cpuCores, memoryMb, diskMb } }`.
   `consumption.mode` es la condición contratada: `cerrado` (no consume más de la cuota y no se factura uso), `ampliable` (puede llegar al techo y lo consumido sobre la cuota se factura) o `sin_tope`; `cpuCeiling` y `memoryCeilingMb` son el tope real (`null` en `sin_tope`). `usage.cpuCores` y `usage.memoryMb` son lo reservado (la suma de límites de los servicios), no el uso del momento. Ver [CONSUMO-CUENTAS.md](CONSUMO-CUENTAS.md).

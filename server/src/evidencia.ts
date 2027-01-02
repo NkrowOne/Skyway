@@ -2,7 +2,8 @@
  * Desde dónde actúa una persona cuando llama la web de Nubimio en su nombre: la
  * IP de la petición es la del contenedor de la web, así que manda la suya aparte.
  *
- * Solo es evidencia (firmas, aceptaciones e historial): nunca decide un acceso.
+ * Es evidencia (firmas, aceptaciones e historial) y la cuenta del tope de enlaces
+ * de acceso por origen: nunca decide un acceso.
  * Una IP que no es una IP se descarta, y el navegador se limpia de caracteres de
  * control y se acota, para que no ensucie la auditoría ni un PDF.
  */

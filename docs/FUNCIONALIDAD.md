@@ -555,14 +555,21 @@ tiene su red de borde y `skyway-edge` es solo de la plataforma.
   sin red de borde propia»): un despliegue no deja un dominio sin servicio por
   esto, y el siguiente lo reintenta.
 - **Subredes**: Docker reparte de fábrica un /16 o un /20 por red y solo tiene
-  unas 30; una red más por proyecto las habría agotado. Cada red de borde usa un
-  /25 (Traefik y 124 contenedores; `SKYWAY_EDGE_SUBNET_BITS`, de 22 a 28). El
+  unas 30, así que Skyway pide subredes pequeñas: /25 para cada red de borde
+  (`SKYWAY_EDGE_SUBNET_BITS`, de 22 a 28) y /23 para la red privada de cada
+  proyecto (`SKYWAY_PROJECT_SUBNET_BITS`, de 20 a 28; 509 contenedores). El
   bloque sale de un trozo que Docker ha dado por libre: Skyway se lo pide con
   una red de un momento (`skyway_edge__sonda_…`), lo anota en la etiqueta
   `skyway.edge.pool` y reparte el resto del trozo entre las redes siguientes
-  (512 en un /16). Así no pisa otra red ni una ruta del servidor (una VPN, la
-  red privada del proveedor). Si no puede, deja que Docker elija la subred
-  entera. Las redes llevan `skyway.edge=true` y `skyway.project=<id>`.
+  (`docker/subredes.ts`). Así no pisa otra red ni una ruta del servidor (una
+  VPN, la red privada del proveedor). Si no puede, deja que Docker elija la
+  subred entera. Las redes creadas antes conservan la suya.
+- **Redes de ampliación**: en una red /25 caben Traefik y 124 contenedores. Con
+  una red de borde llena (quedan menos de cuatro direcciones), el siguiente
+  despliegue usa otra, `skyway_edge_<slug>__2`, `__3`… (hasta 16). Los
+  contenedores en marcha no se mueven, Traefik se conecta a todas y al eliminar
+  el proyecto se retiran todas. Las redes llevan `skyway.edge=true` y
+  `skyway.project=<id>`.
 - **Proyectos de plataforma** (`motivoDePlataforma`): se quedan en
   `skyway-edge`, con el panel, Traefik y el motor de correo. Lo son, por este
   orden: el proyecto donde corre el panel de Mailway conectado en Ajustes →
@@ -5883,7 +5890,7 @@ booleanos, igual que el token de GitHub).
 | Método | Ruta | Nivel | Descripción |
 | --- | --- | --- | --- |
 | GET | `/billing/profile` | admin | perfil fiscal del emisor (IVA/IRPF por defecto, modo Verifactu) + estado de Stripe (claves como booleanos y `secretKeyMode`: `test`, `live`, `unknown` o null, según el prefijo) |
-| PUT | `/billing/profile` | admin | actualiza el perfil fiscal (incl. `defaultIrpfRate`, `sifMode`, `paymentTermsDays`); es parcial: solo cambia lo que se envía. Las claves de Stripe se guardan solo si se envían (`''` las borra). Vaciar `smtpHost` desactiva `emailOnIssue` y `emailOnOverdue` únicamente si no queda otro correo saliente (`mailReady()`) |
+| PUT | `/billing/profile` | admin | actualiza el perfil fiscal (incl. `defaultIrpfRate`, `sifMode`, `paymentTermsDays`); es parcial: solo cambia lo que se envía. Las claves de Stripe se guardan solo si se envían (`''` las borra). La cuenta bancaria, Stripe y el correo saliente solo se cambian con la sesión del navegador: con un token `sky_` responde `403 session_required` (y con la clave de gestión, `gestion_session_required`). Cada cambio queda en la auditoría y avisa (`cobro_destino`). Vaciar `smtpHost` desactiva `emailOnIssue` y `emailOnOverdue` únicamente si no queda otro correo saliente (`mailReady()`) |
 | GET·PUT | `/billing/automation` | admin | automatización: `autoGenerate` (generar el borrador del ciclo), `autoIssue` (emitirlo automáticamente; opt-in, off por defecto), `emailOnIssue` (enviar la factura al cliente al emitirla), `emailOnOverdue` (avisar al cliente por correo en cada etapa de impago; opt-in, off por defecto), `emailOnRenewal` (recordar al cliente por correo, 30 y 7 días antes, cada renovación anual; opt-in, off por defecto), `emailOnPaid` (confirmar al cliente por correo cada pago recibido, con su factura; opt-in, off por defecto), `emailOnMailboxFull` (avisar al cliente de un buzón al 80 % y al 95 %; opt-in, off por defecto) y umbrales de morosidad (`dunningGraceDays` ≤ `dunningCancelDays`). El `PUT` es parcial. Activar `emailOnIssue`, `emailOnOverdue`, `emailOnRenewal`, `emailOnPaid` o `emailOnMailboxFull` sin correo saliente (`mailReady()`: Mailway o SMTP) da 400; la comprobación solo se hace al activarlos, así que el resto de ajustes se guarda aunque no haya correo |
 | GET | `/accounting/summary?months=` | admin | `totals` en la moneda principal (facturado/cobrado/pendiente/borrador/anulado, más `draftCount`, `pendingCount`, `overdue`, `overdueCount`, `refund`, `refundCount` y lo facturado y cobrado en el mes en curso: `monthInvoiced`, `monthPaid`), `monthStart`, serie mensual de ingresos y `byClient` completo, sin recorte (`invoiced`, `paid`, `pending`, `overdue`, `count` por cliente y moneda) |
 | GET | `/accounting/invoices?status=` | admin | todas las facturas de todos los clientes (nº, tipo, NIF, base, IVA, IRPF), cada una con `client_name` (el nombre del cliente guardado en la factura: lo que queda si la cuenta ya no existe), `created_at`, `effective_due_at` (el vencimiento guardado al emitir o, si falta, emisión + plazo de pago), `pending_cents` (lo que queda por cobrar tras sus rectificativas), `overdue` (emitida, con saldo por cobrar y fuera de plazo), `emailed_at` (último envío al cliente, o `null`) y `quote_id` y `quote_number` (el presupuesto del que nace, o `null`) |
@@ -7252,6 +7259,7 @@ por minuto y clave, con `Retry-After`).
 | `SKYWAY_DOMAIN_EXTRA` | — | nombres adicionales del panel, separados por comas (p. ej. el anterior mientras se cambia de dominio). Mismas reservas que `SKYWAY_DOMAIN`; sus routers (HTTP con redirección y HTTPS con certificado propio, hacia `skyway@docker`) los publica Skyway en el proveedor dinámico que Traefik ya lee (`/api/traefik/mailway`) |
 | `SKYWAY_TRAEFIK_CONTAINER` | `skyway-traefik` | contenedor de Traefik: de él se lee el correo de Let's Encrypt (`tls.ts`) y sus IP de confianza (`proxyconfianza.ts`), y es el que Skyway conecta a las redes de borde (`redesborde.ts`) |
 | `SKYWAY_EDGE_SUBNET_BITS` | `25` | tamaño de la subred de cada red de borde de proyecto, de 22 a 28 (§2). Solo cuenta al crear una red |
+| `SKYWAY_PROJECT_SUBNET_BITS` | `23` | tamaño de la subred de la red privada de cada proyecto, de 20 a 28 (§2). Solo cuenta al crear una red |
 | `SKYWAY_RELEVO_TRAEFIK_MS` | `4500` | lo que Skyway espera a Traefik en el relevo de un servicio con dominio (§2): desde que para una copia hasta retirar la ruta temporal y, si no hay ruta temporal, entre que la copia nueva atiende y la parada de la anterior; `0` quita la espera y la ruta temporal, tope de 60000 |
 | `SKYWAY_ERROR_PAGES` | — | `off` (o `false`, `0`) desactiva las páginas de error de las webs alojadas (§2): las rutas de último recurso, al momento; el middleware de cada servicio, en su siguiente despliegue. Sin definir, se activan solas con Traefik 3.7.0 o posterior. El `docker-compose.yml` la lee del `.env` |
 | `SKYWAY_ERROR_PAGES_URL` | `http://skyway:<PORT>` | dirección por la que Traefik llega a Skyway para pedir esas páginas (`http://host[:puerto]`, sin ruta). Solo hace falta si el contenedor del panel no se llama `skyway` en la red de Traefik; otro formato se ignora |
@@ -7692,7 +7700,7 @@ sudo skyway ordenes off
   ese commit hayan terminado bien; si no lo puede saber, no actualiza. El commit
   queda fijado (`ACTUALIZAR_SOLO`): si `main` avanza entre medias, no se aplica.
 - **Reiniciar** lanza `skyway reiniciar panel|traefik --auto` (espera a los
-  despliegues en curso, reinicia el contenedor sin recrearlo y lo comprueba) o
+  despliegues y a las copias de bases de datos en curso, reinicia el contenedor sin recrearlo y lo comprueba) o
   `mailway reiniciar --auto`. También se pueden usar a mano. No depende de GitHub.
   La máquina entera no se puede reiniciar con una orden, ni con la sesión ni con
   ninguna clave: solo en su consola (§9.1, «Parches del sistema»).

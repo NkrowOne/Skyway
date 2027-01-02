@@ -19,9 +19,11 @@ import {
   listAlerts,
   listDeployments,
   markStaleDeploymentsFailed,
+  transaction,
   updateDeployment,
 } from '../src/db';
 import { awaitDeployment, resumeInterruptedDeployments, RETRY_TRIGGER, triggerDeploy } from '../src/deploy/deployer';
+import { onDeployFeed } from '../src/events';
 
 beforeAll(() => {
   initDb();
@@ -50,6 +52,32 @@ async function esperarReintentos(serviceId: string) {
 }
 
 describe('despliegues interrumpidos por un reinicio', () => {
+  it('si la transacción que reserva el despliegue se deshace, no se anuncia ni ejecuta', async () => {
+    const s = servicio('Reserva revertida');
+    const avisos: string[] = [];
+    const quitar = onDeployFeed((d) => { if (d.serviceId === s.id) avisos.push(d.id); });
+    try {
+      expect(() => transaction(() => {
+        triggerDeploy(s.id, 'modelo-ia', { imageTag: 'skyway/reserva:1' });
+        throw new Error('Se deshace la reserva');
+      })).toThrow('Se deshace la reserva');
+      await Promise.resolve();
+      expect(listDeployments(s.id, 10)).toHaveLength(0);
+      expect(avisos).toEqual([]);
+    } finally { quitar(); }
+  });
+  it('un fallo del aviso SSE no deja sin encolar una reserva ya guardada', async () => {
+    const s = servicio('Aviso defectuoso');
+    const quitar = onDeployFeed((d) => {
+      if (d.serviceId === s.id) throw new Error('Canal SSE cerrado');
+    });
+    let despliegue: ReturnType<typeof triggerDeploy>;
+    try {
+      despliegue = transaction(() => triggerDeploy(s.id, 'modelo-ia', { imageTag: 'skyway/reserva:1' }));
+    } finally { quitar(); }
+    const estado = await awaitDeployment(despliegue.id, 10_000);
+    expect(['failed', 'canceled', 'success']).toContain(estado?.status);
+  });
   it('al arrancar se avisa y se reintentan una vez; un segundo arranque no repite nada', async () => {
     const s = servicio('Uno');
     const cortado = createDeployment(s.id, 'webhook');

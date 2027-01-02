@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { api } from './api';
 import { RUTA_SALTO_CORREO, RUTA_SALTO_PANEL, estadoParaAcceder } from './cuentanubimio';
+import { precargarAlSenalar } from './precarga';
 import { Spinner } from './components/ui';
 import Layout from './components/Layout';
 import { Me } from './types';
@@ -105,6 +106,8 @@ function precargarRuta(pathname: string) {
   PRECARGAS.find(([patron]) => patron.test(ruta))?.[1]().catch(() => undefined);
 }
 precargarRuta(window.location.pathname);
+// Al señalar un enlace (ratón, dedo o tabulador), el código de su página ya se está descargando cuando se pulsa.
+precargarAlSenalar(document, window.location.origin, precargarRuta);
 
 const pageFallback = (
   <div className="flex h-full items-center justify-center">

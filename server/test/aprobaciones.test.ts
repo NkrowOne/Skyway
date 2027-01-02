@@ -209,10 +209,10 @@ describe('aprobar', () => {
 describe('avisos y orden', () => {
   it('avisa sin decir a quién afecta, sale en «Pendiente» y se cierra al decidir', async () => {
     const a = await pedida('enviar_correo', { id: (await correo()).id });
-    const aviso = () => negocioAll<Json>("SELECT title, message, resolved_at FROM alerts WHERE dedupe_key = ?", `aprobacion:${a.id}`)[0];
-    expect(aviso()).toMatchObject({ title: 'Por aprobar: enviar un correo', resolved_at: null });
+    const aviso = () => negocioAll<Json>("SELECT title, message, explanation, resolved_at FROM alerts WHERE dedupe_key = ?", `aprobacion:${a.id}`)[0];
+    expect(aviso()).toMatchObject({ title: 'Por aprobar: enviar un correo', resolved_at: null, explanation: 'La acción no se ejecutará sin tu aprobación. Si no la apruebas en 72 horas, se descartará.' });
     expect(JSON.stringify(aviso())).not.toContain('ana@');
-    expect((await listarPendientes()).pendientes.find((p) => p.tipo === 'por_aprobar')).toMatchObject({ enlace: `/approvals?id=${a.id}` });
+    expect((await listarPendientes()).pendientes.find((p) => p.tipo === 'por_aprobar')).toMatchObject({ enlace: `/approvals?id=${a.id}`, detalle: 'La acción no se ejecutará sin tu aprobación.' });
     await call('POST', `${RUTA}/${a.id}/rechazar`, sesion);
     expect(aviso().resolved_at).not.toBeNull();
     expect((await listarPendientes()).pendientes.some((p) => p.tipo === 'por_aprobar')).toBe(false);

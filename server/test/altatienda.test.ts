@@ -124,7 +124,7 @@ vi.mock('../src/docker/containers', async (importOriginal) => ({
 
 import os from 'node:os';
 import { cambiaPlantilla, datosTienda } from '../src/altatienda';
-import { altasTick, eventosDeAlta, getAlta, listAltas } from '../src/altaweb';
+import { altasTick, avanzarAlta, eventosDeAlta, getAlta, listAltas } from '../src/altaweb';
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
@@ -540,6 +540,57 @@ describe('un corte en cada paso', () => {
       return c;
     });
     expect(fallos).toEqual({});
+  });
+});
+
+describe('todo a la vez', () => {
+  // La tarea, el cliente en su página y «Reintentar» del panel pueden coincidir en el mismo minuto.
+  const aLaVez = (c: Cliente, ahora: number) =>
+    Promise.all([
+      altasTick(ahora),
+      avanzarAlta(c.altaId),
+      pedir(c),
+      vista(c),
+      post(`/api/altas-web/${c.altaId}/reintentar`, admin),
+      altasTick(ahora),
+      avanzarAlta(c.altaId),
+      pedir(c),
+    ]);
+
+  it('dominio incluido: un dominio, una tienda, una clave, un acceso y un correo final', { timeout: 60_000 }, async () => {
+    const c = await cliente('es');
+    const compras = reg.compras.length;
+    for (let h = 0; h <= 48 && getAlta(c.altaId)!.estado !== 'hecho'; h++) {
+      terminar();
+      await aLaVez(c, Date.now() + h * 60 * MINUTO);
+    }
+    // Y otra vez con todo terminado: nada se repite.
+    await aLaVez(c, Date.now() + 49 * 60 * MINUTO);
+    expect(defectos(c)).toEqual([]);
+    expect(reg.compras.slice(compras)).toEqual([c.dominio]);
+    expect(correosA(c.email, 'ya están activos')).toHaveLength(1);
+    expect(eventosDeAlta(c.altaId).filter((e: Json) => e.tipo === 'tienda' || e.tipo === 'tienda_acceso' || e.tipo === 'hecho')).toHaveLength(3);
+    expect(workspaceAllocation(c.ws)).toMatchObject({ projects: 1, services: 2 });
+  });
+
+  it('dominio propio: lo mismo, con los registros añadidos a mitad', { timeout: 60_000 }, async () => {
+    const c = await cliente('net');
+    await Promise.all([conectar(c), altasTick(Date.now()), avanzarAlta(c.altaId)]);
+    const ronda = () => Promise.all([altasTick(Date.now()), avanzarAlta(c.altaId), vista(c), post(`/api/altas-web/${c.altaId}/reintentar`, admin), altasTick(Date.now())]);
+    for (let h = 1; h <= 6; h++) {
+      terminar();
+      await ronda();
+      await altasTick(Date.now() + h * 60 * MINUTO);
+    }
+    anadirRegistros(c);
+    for (let h = 7; h <= 54 && getAlta(c.altaId)!.estado !== 'hecho'; h++) {
+      terminar();
+      await Promise.all([ronda(), altasTick(Date.now() + h * 60 * MINUTO)]);
+    }
+    await ronda();
+    expect(defectos(c)).toEqual([]);
+    expect(correosA(c.email, 'ya están activos')).toHaveLength(1);
+    expect(workspaceAllocation(c.ws)).toMatchObject({ projects: 1, services: 2 });
   });
 });
 

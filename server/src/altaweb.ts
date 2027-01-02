@@ -734,8 +734,9 @@ function saludoCliente(a: Pick<AltaRow, 'workspace_id' | 'quote_id'>): string {
   return saludoCorreo(getQuote(a.quote_id)?.contact_name?.trim() || ws?.contact_name?.trim() || ws?.name);
 }
 
-/** Enlace del cliente a su página del alta, o null si no hay URL pública o no se puede descifrar. */
-export function enlaceAlta(a: AltaRow, elegir?: string): string | null {
+/** Enlace vigente del cliente a su página del alta, o null si ha caducado o no se puede construir. */
+export function enlaceAlta(a: AltaRow, elegir?: string, ahora = Date.now()): string | null {
+  if (enlaceCaducado(a, ahora)) return null;
   const base = portalPublicUrl();
   const token = descifrarSecreto(a.token_enc);
   if (!base || !token) return null;
@@ -2960,6 +2961,17 @@ interface CorreoAlta {
   showUrl?: boolean;
 }
 
+/** Identifica únicamente enlaces al token de esta alta (con cualquier paso, opción o fragmento).
+ *  No depende del portal configurado ahora ni de poder descifrar el token. */
+function enlaceDeEstaAlta(a: AltaRow, url: string): boolean {
+  try {
+    const token = new URL(url).pathname.match(/\/dominio\/([A-Za-z0-9_-]{43})\/?$/)?.[1];
+    return !!token && hashToken(token) === a.token_hash;
+  } catch {
+    return false;
+  }
+}
+
 export async function enviar(a: AltaRow, correo: CorreoAlta, clave: string): Promise<boolean> {
   const to = correoCliente(a);
   if (!to || !canSendMail()) {
@@ -2970,10 +2982,26 @@ export async function enviar(a: AltaRow, correo: CorreoAlta, clave: string): Pro
   // respuesta, no se duplica. Después cambia, porque Mailway repite durante un día
   // el resultado de una clave, también cuando fue un fallo.
   const ronda = Math.floor(a.intentos / INTENTOS_AVISO);
+  const caducado = enlaceCaducado(a, Date.now());
+  const ayuda = caducado ? portalPublicUrl() : '';
+  // El correo puede haberse compuesto justo antes de superar su plazo. En el
+  // último punto común antes del envío se retiran solo los enlaces a esta alta,
+  // no una URL de presupuesto, de pago, de ayuda o de la propia web.
+  const retirarAction = caducado && !!correo.action && enlaceDeEstaAlta(a, correo.action.url);
+  const retirarEnlace = caducado && !!correo.enlace && enlaceDeEstaAlta(a, correo.enlace.url);
+  const action = retirarAction ? undefined : correo.action;
+  const choices = caducado ? correo.choices?.filter((c) => !enlaceDeEstaAlta(a, c.url)) : correo.choices;
+  const recuperar = caducado
+    ? 'El enlace de puesta en marcha ha caducado. Si queda alguna gestión pendiente, solicita ayuda desde el Área de clientes o responde a este correo.'
+    : '';
   const r = await sendBrandMail({
     to,
     ...correo,
-    paragraphs: [saludoCliente(a), ...correo.paragraphs],
+    action: action ?? (caducado && ayuda ? { label: 'Solicitar ayuda', url: `${ayuda}/clientes/solicitudes` } : undefined),
+    choices,
+    enlace: retirarEnlace ? undefined : correo.enlace,
+    showUrl: retirarAction ? false : correo.showUrl,
+    paragraphs: [saludoCliente(a), ...(recuperar ? [recuperar] : []), ...correo.paragraphs],
     subject: `${correo.subject} [${referenciaAlta(a)}]`,
     replyTo: buzonRespuestas() ?? undefined,
     kind: 'alta_web',
@@ -3073,16 +3101,16 @@ async function correoEleccion(a: AltaRow, recordatorio: boolean): Promise<void> 
           ...(opciones.length === 0
             ? [
                 `${pago} Para ${publicar}crear tu correo profesional, necesitamos que elijas un nombre de dominio.`,
-                'Los nombres más parecidos al de tu negocio no están disponibles. Escribe el que prefieras en la página de tu alta y comprueba si está disponible.',
+                enlace ? 'Los nombres más parecidos al de tu negocio no están disponibles. Escribe el que prefieras en la página de tu alta y comprueba si está disponible.' : 'Los nombres más parecidos al de tu negocio no están disponibles. Solicita ayuda para revisar otras opciones.',
               ]
             : [
                 `${pago} Para ${publicar}crear tu correo profesional, elige la dirección que prefieras entre estos nombres, cuya disponibilidad hemos comprobado.`,
-                respuestas ? 'Pulsa el botón del nombre que prefieras o responde a este correo con su número.' : 'Pulsa el botón del nombre que prefieras.',
+                enlace ? (respuestas ? 'Pulsa el botón del nombre que prefieras o responde a este correo con su número.' : 'Pulsa el botón del nombre que prefieras.') : 'Solicita ayuda para continuar con la elección.',
               ]),
-          ...(faltan.length > 0
+          ...(enlace && faltan.length > 0
             ? [`Antes de elegir, la página te solicitará ${faltan.map((f) => (f === 'telefono' ? 'un teléfono' : 'tu domicilio completo')).join(' y ')}: es obligatorio para registrar el dominio a tu nombre.`]
             : []),
-          ...(opciones.length > 0 ? ['Si prefieres otro nombre, puedes comprobar su disponibilidad en la página de tu alta.'] : []),
+          ...(enlace && opciones.length > 0 ? ['Si prefieres otro nombre, puedes comprobar su disponibilidad en la página de tu alta.'] : []),
         ],
         details: [{ label: 'Negocio', value: a.negocio }],
         choices: opciones
@@ -3164,13 +3192,17 @@ async function correoRegistros(a: AltaRow, dns: EstadoDns, recordatorio: boolean
   if (a.fase === 'preparar') {
     const faltanDirecciones = !buzonesPedidos(a);
     const servidores = vistaServidores(a, dns.proveedor ?? null);
+    const paso = `**${faltanDirecciones ? '2. ' : ''}Conecta el dominio.**`;
+    // Los datos técnicos quedan en la página (con su mensaje para quien lleve el dominio); sin enlace, van aquí.
     const conectar = servidores
-      ? `**${faltanDirecciones ? '2. ' : ''}Conecta el dominio.** Solo es necesario cambiar sus dos servidores DNS en la empresa donde contrataste el dominio. El dominio sigue siendo tuyo y en esa empresa. Pulsa el botón y verás los pasos.`
-      : conWeb && !webLista(a)
-        ? `**${faltanDirecciones ? '2. ' : ''}Conecta el dominio.** Revisa el aviso legal de tu web y añade el registro que aparece abajo en el panel de la empresa en la que contrataste el dominio. El registro demuestra que el dominio es tuyo y no afecta a tu web ni a tu correo. El aviso contiene tus datos como titular y se publica en tu nombre; cuando tengamos tu confirmación, te daremos los registros para publicar la web nueva.`
-        : conWeb
-          ? `**${faltanDirecciones ? '2. ' : ''}Conecta el dominio.** Añade los registros que aparecen abajo en el panel de la empresa en la que contrataste el dominio. El TXT demuestra que el dominio es tuyo; los demás publican la web nueva en lugar de la que tengas ahora. Ninguno afecta a tu correo.`
-          : `**${faltanDirecciones ? '2. ' : ''}Conecta el dominio.** Añade el registro que aparece abajo en el panel de la empresa en la que contrataste el dominio. Demuestra que el dominio es tuyo y no afecta a tu web ni a tu correo.`;
+      ? `${paso} Solo es necesario cambiar sus dos servidores DNS en la empresa donde contrataste el dominio. El dominio sigue siendo tuyo y en esa empresa. ${enlace ? 'Pulsa el botón y verás los pasos.' : 'Solicita ayuda para completar este paso.'}`
+      : !enlace
+        ? `${paso} Añade los datos que aparecen abajo en la empresa donde contrataste el dominio. No afectan a tu correo.`
+        : conWeb && !webLista(a)
+          ? `${paso} Revisa el aviso legal de tu web: contiene tus datos como titular y se publica en tu nombre. En la misma página verás el dato que debes añadir en la empresa donde contrataste el dominio. No afecta a tu web ni a tu correo. Cuando lo confirmemos, te daremos lo necesario para publicar la web nueva.`
+          : conWeb
+            ? `${paso} Pulsa el botón y verás los datos que debes añadir en la empresa donde contrataste el dominio. Así se publicará la web nueva en lugar de la actual. No afecta a tu correo.`
+            : `${paso} Pulsa el botón y verás los datos que debes añadir en la empresa donde contrataste el dominio. No afecta a tu web ni a tu correo.`;
     await enviarImprescindible(
       a,
       {
@@ -3183,9 +3215,10 @@ async function correoRegistros(a: AltaRow, dns: EstadoDns, recordatorio: boolean
           conectar,
           // Solo a quien puede tener correo: a los demás les hablaría de algo que no tienen.
           ...(a.correo_previo === 'no' ? [] : ['Si ya recibes correo en este dominio, seguirás recibiéndolo en tu proveedor actual hasta que confirmes el cambio.']),
-          'Si otra persona gestiona tu dominio, no le reenvíes este correo: el botón es personal y da acceso a los datos de tu alta. En la página puedes enviarle solo los datos que necesita.',
+          'Si otra persona gestiona tu dominio, en la página encontrarás un mensaje preparado para esa persona. No le reenvíes este correo: el botón es personal y da acceso a los datos de tu alta.',
+          LO_CONFIGURAMOS,
         ],
-        details: [{ label: 'Dominio', value: a.dominio ?? '' }, ...(servidores ? servidores.nameServers.map((n, k) => ({ label: `Servidor DNS ${k + 1}`, value: n })) : filasDeRegistros(dns))],
+        details: [{ label: 'Dominio', value: a.dominio ?? '' }, ...(servidores ? servidores.nameServers.map((n, k) => ({ label: `Servidor DNS ${k + 1}`, value: n })) : enlace ? [] : filasDeRegistros(dns))],
         action: enlace ? { label: 'Continuar', url: enlace } : undefined,
       },
       `preparar:${a.fase_at ?? 0}:${a.recordatorios}${webLista(a) ? ':web' : ''}`,
@@ -3220,9 +3253,10 @@ async function correoRegistros(a: AltaRow, dns: EstadoDns, recordatorio: boolean
       heading: conTienda ? 'Publica tu tienda' : 'Activa tu correo',
       paragraphs: [
         ...(conTienda ? [`Tu tienda ya está preparada. Para publicarla en ${a.dominio}, falta conectar el dominio. Si ya tienes una web en ese dominio, la tienda la sustituirá cuando añadas los registros.`] : []),
-        `${preparados(a)} Pulsa el botón: verás los registros que tienes que añadir en tu proveedor de dominio y, después, crearás tu contraseña.`,
+        `${preparados(a)} ${enlace ? 'Pulsa el botón: verás los registros que tienes que añadir en tu proveedor de dominio y, después, crearás tu contraseña.' : 'Solicita ayuda para completar la activación del correo.'}`,
         ...(a.correo_previo === 'no' ? [] : [HASTA_EL_CAMBIO]),
         ...avisosDeRegistros(dns),
+        LO_CONFIGURAMOS,
       ],
       details: [{ label: 'Dominio', value: a.dominio ?? '' }],
       action: enlace ? { label: conTienda ? 'Conectar mi dominio' : 'Activar mi correo', url: `${enlace}?paso=conectar#paso` } : undefined,
@@ -3236,6 +3270,8 @@ function preparados(a: AltaRow): string {
   const buzones = buzonesCreados(a).map((b) => b.email);
   return buzones.length === 1 ? `Tu buzón ${buzones[0]} ya está creado.` : `Tus buzones ya están creados: ${buzones.join(', ')}.`;
 }
+
+const LO_CONFIGURAMOS = 'Si prefieres que hagamos la configuración contigo, responde a este correo.';
 
 /** Lo que supone el cambio se le explica en la página, justo antes de confirmarlo (texto de Legal). */
 const HASTA_EL_CAMBIO = 'Mientras no hagas el cambio, seguirás recibiendo el correo en tu proveedor actual.';
@@ -3271,7 +3307,7 @@ async function correoConServidores(a: AltaRow, pre: string): Promise<void> {
       preheader: preparados(a),
       heading: falta ? 'Activa tu correo' : 'Crea tu contraseña',
       paragraphs: falta
-        ? [`${preparados(a)} Pulsa el botón para empezar a recibir el correo en Nubimio y crear tu contraseña.`, HASTA_EL_CAMBIO]
+        ? [`${preparados(a)} ${enlace ? 'Pulsa el botón para empezar a recibir el correo en Nubimio y crear tu contraseña.' : 'Solicita ayuda para completar la activación del correo.'}`, HASTA_EL_CAMBIO]
         : [`${preparados(a)} ${buzonesCreados(a).length === 1 ? 'Crea su contraseña para empezar a utilizarlo.' : 'Crea sus contraseñas para empezar a utilizarlos.'}`],
       details: [{ label: 'Dominio', value: a.dominio ?? '' }],
       action: enlace ? { label: falta ? 'Activar mi correo' : 'Crear mi contraseña', url: `${enlace}?paso=activar#paso` } : undefined,
@@ -3331,7 +3367,7 @@ async function correoTerminada(a: AltaRow): Promise<void> {
         a.tipo === 'tienda'
           ? `**Accede a tu tienda.** Te hemos enviado otro correo con el enlace para crear su contraseña. Al acceder, un asistente te guiará para añadir tus productos, los envíos y los cobros. Hasta que la abras, tus clientes no podrán comprar. Si no encuentras ese correo, solicita otro enlace en ${accesoTienda(a)}`
           : '',
-        falta ? '**Crea ahora la contraseña de tu correo.** Con ella podrás utilizarlo en el navegador, en el móvil y en el ordenador. El enlace caduca a los 14 días.' : '',
+        falta ? '**Crea ahora la contraseña de tu correo.** Con ella podrás utilizarlo en el navegador, en el móvil y en el ordenador. El enlace caduca como máximo a los 14 días.' : faltaContrasena(a) ? 'Solicita ayuda para configurar la contraseña de tu correo.' : '',
         sinCrear > 0 ? `Tienes ${sinCrear === 1 ? 'un buzón contratado' : `${sinCrear} buzones contratados`} sin crear. Responde a este correo con ${sinCrear === 1 ? 'la dirección que quieras' : 'las direcciones que quieras'}.` : '',
         a.tipo === 'web' ? 'Si necesitas cambiar algo de la web, responde a este correo.' : 'Si necesitas ayuda, responde a este correo.',
       ],
