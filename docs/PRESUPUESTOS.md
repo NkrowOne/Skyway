@@ -49,7 +49,8 @@ pantalla y en el PDF, y debajo, en una línea pequeña, va «Titular: nombre · 
 de las facturas emitidas desde este cambio (las anteriores siguen con la
 cabecera con la que se emitieron).
 
-Cada línea lleva `label`, `description` opcional, `qty` (hasta 3 decimales),
+Cada línea lleva `label`, `description` opcional (sin ella, se copia la del
+producto del catálogo; enviada vacía, la línea se queda sin ninguna), `qty` (hasta 3 decimales),
 `unitCents`, `taxRate` (el indicado, el del producto o el del perfil),
 `period` (`once`, `monthly` o `yearly`) y `productId` opcional. La retención
 de IRPF de la línea sale del producto o de la retención por defecto del perfil.
@@ -57,6 +58,9 @@ Si la línea viene de un producto del catálogo, guarda también `provision`: lo
 ese producto activa al contratarse (`hosting_plan`, `resources`, `mail` o `ai`).
 La copia se hace al guardar, desde el catálogo (lo que llegue en la petición se
 ignora), y queda congelada en la versión enviada. El cliente no la ve nunca.
+La línea de alta de «Web de una página», «Tienda online», «Web Esencial» y
+«Web Profesional» lleva además el plazo del primer borrador, el mismo que dice
+la web de Nubimio (`DIAS_BORRADOR`, en `nombrescatalogo.ts`).
 Con la misma regla, una línea `monthly` o `yearly` de un producto con la primera
 cuota aplazada guarda `firstChargeMonths` (ver «Cuota con la primera aplazada»).
 

@@ -72,7 +72,7 @@ import {
 import { renderInvoicePdf } from './invoicepdf';
 import { diaMadrid } from './fechamadrid';
 import { INTENTOS_ENVIO, LineDraft, applyAccountDiscount, computeTotals, cuota, esperaTrasIntento, issueInvoice, legalMention, markIssuedInvoicePaid, roundCents } from './routes/billing';
-import { NOMBRES_RENOVACION, NOMBRES_WEB, PRODUCTO_WEB_RENOVACION, conAltaDeWebConDatos } from './nombrescatalogo';
+import { NOMBRES_RENOVACION, NOMBRES_WEB, PRODUCTO_WEB_RENOVACION, conAltaDeWebConDatos, plazoDelBorrador } from './nombrescatalogo';
 import { getBillingAutomation } from './billingsettings';
 import { alCobrarFactura, alEmitirFactura, presupuestoCobrado } from './pagos';
 import { pendienteDeFactura } from './saldofacturas';
@@ -454,6 +454,8 @@ export interface PortalQuote {
 }
 
 export interface PortalQuoteSummary {
+  /** Lo pagado que aún no se ha entregado (las cuotas empiezan al publicar): los nombres, para el Área de clientes. */
+  preparing?: string[];
   id: string;
   number: string;
   status: QuoteStatus;
@@ -689,7 +691,8 @@ export function normalizeLines(input: QuoteLineInput[]): QuoteLine[] {
       productId: product ? product.id : null,
       irpfRate: product ? product.irpf_rate || 0 : profile.defaultIrpfRate,
     };
-    const desc = l.description?.trim();
+    // Sin descripción en la petición, la del catálogo: el presupuesto dice qué incluye. Vacía a propósito, ninguna.
+    const desc = (l.description ?? product?.description ?? '').trim().slice(0, 600);
     if (desc) line.description = desc;
     // La instantánea solo sale del catálogo: lo que diga la petición se ignora.
     const provision = product ? parseProvision(product.provision) : null;
@@ -701,6 +704,8 @@ export function normalizeLines(input: QuoteLineInput[]): QuoteLine[] {
       const plan = getPlan(provision.planId);
       if (plan) line.condition = condicionDelPlan(plan);
     }
+    const plazo = plazoDelBorrador(line);
+    if (plazo) line.condition = [line.condition, plazo].filter(Boolean).join('\n');
     // Cuota con la primera aplazada (una renovación anual con el primer año
     // incluido en el alta): sale del catálogo, como `provision`, y el cliente
     // la lee junto a la línea. Sin ella, la primera anualidad se facturaría en
@@ -1502,8 +1507,23 @@ export function portalQuoteSummaries(workspaceId: string, limite = 50): PortalQu
       paidAt: q.paid_at,
       ...portalQuoteDue(q),
       awaitingPayment: awaitsPayment(q),
+      ...sinEntregar(q, c),
     };
   });
+}
+
+/**
+ * Pagado y todavía sin entregar: la web a medida o de plan cuyas cuotas empiezan al publicar. Hasta entonces no hay
+ * cuota, plan ni servicio, y sin esto el Área de clientes parecería vacía justo después de pagar.
+ */
+function sinEntregar(q: QuoteRow, c: QuoteContent): Pick<PortalQuoteSummary, 'preparing'> {
+  if (q.status !== 'accepted' || !q.paid_at || q.recurring_activated_at || c.recurringStart !== 'manual') return {};
+  if (!c.lines.some((l) => l.period !== 'once')) return {};
+  const nombres = c.lines
+    .filter((l) => l.period === 'once' && l.unitCents > 0)
+    .filter((l) => !l.productId || ['web', 'app', 'ia'].includes(getProduct(l.productId)?.category ?? ''))
+    .map((l) => l.label);
+  return nombres.length > 0 ? { preparing: nombres } : {};
 }
 
 /** Pago pendiente de un presupuesto aceptado, para el resumen del Área de clientes. */
