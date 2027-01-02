@@ -148,18 +148,22 @@ const SEGMENTOS: Record<string, string> = {
   charges: 'pending_charges', connectors: 'github_connectors', installations: 'github_installations', requests: 'requests',
   subscriptions: 'workspace_subscriptions', tokens: 'api_tokens', users: 'users', members: 'users', team: 'users', keys: 'workspace_api_keys',
   numeros: 'whatsapp_numbers', gastos: 'gastos', 'altas-web': 'altas_web', contenidos: 'alta_contenidos', deployments: 'deployments',
-  alerts: 'alerts', jobs: 'provision_jobs', conversaciones: 'whatsapp_conversations', exportaciones: 'exportaciones',
+  alerts: 'alerts', jobs: 'provision_jobs', conversaciones: 'whatsapp_conversations', bandeja: 'whatsapp_conversations', notas: 'whatsapp_notas', archivos: 'whatsapp_archivos', exportaciones: 'exportaciones',
   'domain-migrations': 'domain_migrations', products: 'catalog_products', oportunidades: 'captacion_oportunidades',
   preparados: 'correos_preparados', acciones: 'whatsapp_acciones', salida: 'whatsapp_salida', asistentes: 'projects', visits: 'services', reviews: 'services', solicitudes: 'requests', 'google-reviews': 'services', dominios: 'registros_dominio',
   github: 'services', analytics: 'services', webs: 'services', servicios: 'services', despliegues: 'deployments', catalogo: 'catalog_products',
-  minutos: 'minutos_trabajo', cuentas: 'workspaces', correos: 'correos_preparados',
-  'claves-alojamiento': 'alojamiento_keys',
+  minutos: 'minutos_trabajo', cuentas: 'workspaces', vista: 'workspaces', correos: 'correos_preparados',
+  'claves-alojamiento': 'alojamiento_keys', log: 'mail_log', accesos: 'services',
   mailboxes: '@m', aliases: '@a', domains: '@d', invites: '@i', 'api-keys': '@k', 'app-passwords': '@w',
 };
 /** No nombran nada de un cliente, o su enlace secreto no se conoce (los prueba cada módulo). */
 const SIN_DUENO = new Set([
   'plans', 'plazos', 'prices', 'previous-hosts', 'records', 'servers', 'respuestas', 'correo', 'buzones', 'textos', 'registros-proteccion', 'error',
-  'dns', 'password-link', 'status', 'altas', 'by-token', 'passkeys', 'backups', 'ficheros', 'visitors', 'redes', ':lote', 'imagenes',
+  'dns', 'password-link', 'status', 'altas', 'by-token', 'passkeys', 'backups', 'ficheros', 'aprobaciones', 'visitors', 'redes', ':lote', 'imagenes',
+  // La fecha de un periodo sin facturar: se busca siempre dentro de la cuenta de la ruta.
+  'skipped-periods',
+  // Un nombre de dominio de la lista de traslados autorizados: solo la administración.
+  'transfer-domains',
 ]);
 
 function identificador(p: string, antes: string, nombre: string): string {

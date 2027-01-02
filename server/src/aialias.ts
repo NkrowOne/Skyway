@@ -25,6 +25,11 @@ export interface CambioServicio {
   despliegue: string | null;
   /** Revisión de la configuración que dejó el cambio: si falla y nadie ha tocado nada más, se vuelve a la anterior. */
   rev?: number;
+  /** Valor propio anterior, incluido el caso de no tener override (null).
+   * Ausente en cambios antiguos: se conserva su modo de recuperación. */
+  valorPropioAnterior?: string | null;
+  /** El valor realmente escrito: el alias puede cambiar otra vez mientras se despliega. */
+  valorAplicado?: string;
   estado: 'desplegando' | 'hecho' | 'fallido';
 }
 

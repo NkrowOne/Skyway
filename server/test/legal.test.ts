@@ -11,7 +11,7 @@ import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
-import { closeDb, createUser, createWorkspaceRow, initDb, insertApiToken, insertPortalKey, negocioGet, transaction } from '../src/db';
+import { alertaAbierta, closeDb, createUser, createWorkspaceRow, initDb, insertApiToken, insertPortalKey, negocioAll, negocioGet, transaction } from '../src/db';
 import { aceptacionesDe, cuentaConContrato, estadoLegalDe, guardarDocumentoLegal } from '../src/legal';
 import { RUTAS_GESTION } from '../src/gestionauth';
 import { listarPendientes } from '../src/pendientes';
@@ -165,6 +165,26 @@ describe('sin contrato no se activa nada con datos del cliente', () => {
     await runProvisionJobs({ workspaceId: ws.id, force: true });
     const job = negocioGet<{ status: string; attempts: number; last_error: string }>('SELECT status, attempts, last_error FROM provision_jobs WHERE quote_id = ?', q.id)!;
     expect(job).toMatchObject({ status: 'pending', attempts: 0, last_error: MOTIVO_SIN_CONTRATO });
+  });
+
+  it('si la activación espera más de un día, la administración lo sabe una vez y el aviso se cierra al aceptar', async () => {
+    const ws = createWorkspaceRow('Cuenta que no acepta');
+    const owner = createUser('tarda@alta.test', hashPassword('secreto123'), 'owner', ws.id);
+    const q = createQuote({ customerName: 'Cuenta', email: 'tarda@alta.test', title: 'Correo', lines: [{ label: 'Correo', qty: 1, unitCents: 100, taxRate: 21, period: 'once' }] }, 'admin');
+    transaction(() => enqueueProvisionJobsTx(q.id, ws.id, [{ id: 'l-tarda', qty: 1, label: 'Correo', provision: { kind: 'mail' } }]));
+    const abiertas = () => negocioAll<{ id: string }>('SELECT id FROM quote_events WHERE quote_id = ? AND message LIKE ?', q.id, 'Aviso a la administración:%').length;
+    await runProvisionJobs({ workspaceId: ws.id, force: true });
+    expect(abiertas()).toBe(0);
+    const manana = Date.now() + 25 * 60 * 60_000;
+    await runProvisionJobs({ workspaceId: ws.id, force: true, now: manana });
+    await runProvisionJobs({ workspaceId: ws.id, force: true, now: manana + 60 * 60_000 });
+    expect(abiertas()).toBe(1);
+    expect(alertaAbierta(`provision:contrato:${q.id}`)).toBe(true);
+
+    const cab = portal({ 'x-portal-user': owner.id });
+    await call('POST', `/api/portal/accounts/${ws.id}/legal/accept`, cab, { name: 'Dueña', accept: true, versions: { encargo: '1', dominios: '1' } });
+    await runProvisionJobs({ workspaceId: ws.id, force: true, now: manana + 2 * 60 * 60_000 });
+    expect(alertaAbierta(`provision:contrato:${q.id}`)).toBe(false);
   });
 
   it('el cliente lo acepta en el Área de clientes y el trabajo se pone en marcha', async () => {

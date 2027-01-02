@@ -37,6 +37,39 @@ export interface PruebaCorreo {
   error?: string;
 }
 
+/** Acción preparada que espera el sí de una persona (`server/src/aprobaciones.ts`). */
+export interface Aprobacion {
+  id: string;
+  accion: string;
+  titulo: string;
+  nota: string;
+  estado: 'pendiente' | 'ejecutando' | 'hecha' | 'fallida' | 'rechazada' | 'retirada' | 'caducada';
+  creadaPor: string;
+  creadaEn: number;
+  caducaEn: number;
+  decididaPor: string | null;
+  decididaEn: number | null;
+  error: string | null;
+}
+
+export interface FichaAprobacion {
+  titulo: string;
+  efecto: string;
+  afecta: string;
+  coste: string;
+  deshacer: string;
+  datos: { etiqueta: string; valor: string; enlace?: string }[];
+  previa?: string;
+}
+
+export interface AprobacionCompleta extends Aprobacion {
+  /** Solo mientras está pendiente. */
+  ficha: FichaAprobacion | null;
+  /** Null si ya no se puede aprobar; `motivo` dice por qué. */
+  huella: string | null;
+  motivo: string | null;
+}
+
 /** Correo suelto que se revisa en el panel antes de enviarlo. */
 export interface CorreoPreparado {
   id: string;

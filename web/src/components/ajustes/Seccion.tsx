@@ -1,24 +1,20 @@
 import { useState } from 'react';
 import { CheckCircle2, ChevronDown } from 'lucide-react';
 import { cx } from '../../utils';
-import { Chip } from '../ui';
+import { StatusBadge } from '../ui';
 import { useSinGuardar } from './PaginaPestanas';
 
 /* Piezas de «Ajustes» y «Área de clientes»: la tarjeta de una sección, con su ancla, las etiquetas de su cabecera y lo que va plegado. */
 
 export function OkPill({ label, dot }: { label: string; dot?: boolean }) {
   return (
-    <Chip size="sm" tone="ok" dot={dot} icon={dot ? undefined : <CheckCircle2 size={10} aria-hidden />}>
-      {label}
-    </Chip>
+    <StatusBadge size="sm" tone="ok" label={label} />
   );
 }
 
 export function ErrPill({ label }: { label: string }) {
   return (
-    <Chip size="sm" tone="err" dot>
-      {label}
-    </Chip>
+    <StatusBadge size="sm" tone="err" label={label} />
   );
 }
 

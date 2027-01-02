@@ -27,8 +27,8 @@ import { auditSystem } from './audit';
 import { BrandMail, canSendMail, saludoCorreo, sendBrandMail } from './brandmail';
 import { destinatarioDe } from './clientaccounts';
 import {
-  activeDeploymentIdsForServices, appliedConfigRevs, bumpConfigRev, getEnv, getProject, getService, getWorkspace,
-  getModelPrice, lastSuccessfulImage, negocioAll, negocioRun, patchEnv, resolveAlertsByDedupe, servicesWithPendingChanges,
+  activeDeploymentIdsForServices, appliedConfigRevs, bumpConfigRev, getEnv, getProject, getProjectVars, getService, getWorkspace,
+  getModelPrice, lastSuccessfulImage, negocioAll, negocioRun, patchEnv, resolveAlertsByDedupe, servicesWithPendingChanges, transaction,
 } from './db';
 import { triggerDeploy } from './deploy/deployer';
 import { imageExists } from './docker/containers';
@@ -142,28 +142,28 @@ export function textoCambioDeModelo(o: {
 }): Pick<BrandMail, 'subject' | 'label' | 'preheader' | 'heading' | 'paragraphs' | 'details'> {
   const sube = typeof o.precio === 'object' ? o.precio : null;
   const precio = sube
-    ? `${sube.pct > 0 ? `El precio por uso del modelo nuevo sube alrededor de un ${sube.pct} % de media.` : 'El precio por uso del modelo nuevo cambia, aunque de media no sube.'} **No se aplicará hasta el ${fechaLargaMadrid(o.subeDesde)}**; hasta entonces pagas como máximo lo mismo que ahora. Si no estás de acuerdo, responde a este correo antes de esa fecha para darte de baja de la IA sin coste. La baja cuenta desde el día de tu respuesta.`
+    ? `${sube.pct > 0 ? `El precio por uso del nuevo modelo aumenta alrededor de un ${sube.pct} % de media.` : 'El precio por uso del nuevo modelo cambia, aunque de media no aumenta.'} **No se aplicará hasta el ${fechaLargaMadrid(o.subeDesde)}**; hasta entonces, el precio máximo será el actual. Si no estás de acuerdo, responde a este correo antes de esa fecha para solicitar la baja del servicio de IA sin coste. La baja será efectiva desde el día de tu respuesta.`
     : o.precio === 'igual'
       // La misma cuenta puede tener además un servicio que paga al proveedor: solo se habla de lo que cobra Nubimio.
-      ? 'El precio que pagas a Nubimio no sube.'
-      : `La IA de este servicio se paga directamente a ${o.proveedor}, que cobra el modelo nuevo según su tarifa.`;
+      ? 'El precio que pagas a Nubimio no aumenta.'
+      : 'El nuevo modelo es facturado según la tarifa del proveedor.';
   return {
     subject: 'Cambio del modelo de IA de tu servicio',
     label: 'Inteligencia artificial',
-    preheader: sube ? 'El precio por uso cambia. Consulta la fecha y cómo darte de baja sin coste.' : 'El cambio es automático y no tienes que hacer nada.',
+    preheader: sube ? 'El precio por uso cambia. Consulta la fecha y las condiciones de baja sin coste.' : 'El cambio es automático y no requiere ninguna acción por tu parte.',
     heading: 'Cambio del modelo de IA',
     paragraphs: [
       o.hecho
-        ? `${o.proveedor} ha retirado el modelo de IA que usaba tu servicio. Lo hemos cambiado por otro equivalente del mismo proveedor. **No tienes que hacer nada.**`
-        : `${o.proveedor} retira el modelo de IA que usa tu servicio. Lo cambiaremos por otro equivalente del mismo proveedor. **El cambio es automático y no tienes que hacer nada.**`,
+        ? `${o.proveedor} ha retirado el modelo de IA que utilizaba tu servicio. Se ha sustituido por un modelo equivalente del mismo proveedor. **No es necesaria ninguna acción por tu parte.**`
+        : `${o.proveedor} retirará el modelo de IA que utiliza tu servicio. Se sustituirá automáticamente por un modelo equivalente del mismo proveedor. **No es necesaria ninguna acción por tu parte.**`,
       precio,
-      `Si ${o.hecho ? '' : 'después del cambio '}notas algo distinto en las respuestas, responde a este correo y lo revisaremos.`,
+      `Si ${o.hecho ? '' : 'después del cambio '}detectas diferencias en las respuestas, responde a este correo y las revisaremos.`,
     ],
     details: [
       { label: o.hecho ? 'Modelo anterior' : 'Modelo actual', value: o.antes },
-      { label: 'Modelo nuevo', value: o.despues },
+      { label: 'Nuevo modelo', value: o.despues },
       { label: 'Fecha del cambio', value: fechaLargaMadrid(o.aplicarAt) },
-      ...(sube ? [{ label: 'Precio actual', value: sube.antes }, { label: 'Precio nuevo', value: sube.despues }] : []),
+      ...(sube ? [{ label: 'Precio actual', value: sube.antes }, { label: 'Nuevo precio', value: sube.despues }] : []),
       ...(o.retirada ? [{ label: `Retirada de ${o.proveedor}`, value: fechaLargaMadrid(Date.parse(`${o.retirada}T12:00:00Z`)) }] : []),
     ],
   };
@@ -395,16 +395,28 @@ function seguirDespliegues(): boolean {
         resolveAlertsByDedupe(alertaServicio(c.serviceId));
         continue;
       }
-      // La versión anterior sigue en marcha con su variable: se deja como estaba.
-      guardarServicio(s.model, { ...c, estado: 'fallido' });
-      if (!getService(c.serviceId)) continue; // eliminado mientras tanto
-      if (getEnv(c.serviceId)[c.clave] === modeloVigente(s.model)) {
-        patchEnv(c.serviceId, { [c.clave]: s.model }, []);
+      // Marca del fallo y restauración en la misma escritura. Se revierte el
+      // valor realmente aplicado, no el alias (que puede haber vuelto a cambiar).
+      const restaurado = transaction(() => {
+        guardarServicio(s.model, { ...c, estado: 'fallido' });
+        if (!getService(c.serviceId)) return false; // eliminado mientras tanto
+        if (getEnv(c.serviceId)[c.clave] !== (c.valorAplicado ?? modeloVigente(s.model))) return false;
+        // Si el servicio heredaba la variable, quitar el override mantiene la herencia.
+        // Las filas antiguas no contienen este dato: conservar su comportamiento.
+        if (c.valorPropioAnterior === null) patchEnv(c.serviceId, {}, [c.clave]);
+        else patchEnv(c.serviceId, { [c.clave]: c.valorPropioAnterior ?? s.model }, []);
         // Vuelve a ser lo que está en marcha: con otra revisión figuraría «con cambios sin desplegar».
         if (getService(c.serviceId)?.config_rev === c.rev) negocioRun('UPDATE services SET config_rev = config_rev - 1 WHERE id = ?', c.serviceId);
         else bumpConfigRev([c.serviceId]);
+        return true;
+      });
+      // Si una persona cambió la variable mientras tanto, no anunciar que se restauró.
+      const service = getService(c.serviceId);
+      if (service && (getEnv(c.serviceId)[c.clave] ?? getProjectVars(service.project_id)[c.clave])?.trim() === s.model) {
+        avisarServicio(c.serviceId, s.model, restaurado
+          ? 'El despliegue con el modelo nuevo ha fallado y se ha restablecido el anterior.'
+          : 'El despliegue con el modelo nuevo ha fallado y el servicio sigue con el modelo anterior.');
       }
-      avisarServicio(c.serviceId, s.model, 'El despliegue con el modelo nuevo ha fallado y se ha restablecido el anterior.');
     }
   }
   return esperando;
@@ -432,40 +444,69 @@ export async function serviciosSustitutosTick(now = Date.now(), existe: (tag: st
   }
 }
 
-/** Devuelve si ha empezado un despliegue: el siguiente servicio espera a que termine. */
-async function cambiarServicio(s: Sustitucion, d: Destino, existe: (tag: string) => Promise<boolean>): Promise<boolean> {
-  const service = getService(d.serviceId)!;
+/** No confiar en una lectura anterior del servicio: las consultas a Docker
+ * no bloquean las acciones del operador ni el resto del planificador. */
+function candidatoServicio(s: Sustitucion, d: Destino) {
+  const actual = sustituciones()[s.model];
+  if (!sustitucionAutomatica() || actual?.estado !== 'aplicada' || !actual.sustituto ||
+      actual.servicios.some((x) => x.serviceId === d.serviceId && x.clave === d.clave && x.estado === 'fallido')) return null;
+  const service = getService(d.serviceId);
+  if (!service || service.type === 'database') return null;
+  const propio = getEnv(service.id)[d.clave];
+  if ((propio ?? getProjectVars(service.project_id)[d.clave])?.trim() !== s.model) return null;
   // El sustituto puede haberse retirado también: se pone el que responde hoy.
   const nuevo = modeloVigente(s.model);
-  if (!appliedConfigRevs([service.id]).has(service.id)) return false;
-  if (activeDeploymentIdsForServices([service.id]).length > 0) return false;
+  if (nuevo === s.model || !appliedConfigRevs([service.id]).has(service.id)) return null;
+  if (activeDeploymentIdsForServices([service.id]).length > 0) return null;
   if (servicesWithPendingChanges([service]).size > 0) {
     avisarServicio(service.id, s.model, 'Tiene otros cambios sin desplegar y no se ha tocado.');
-    return false;
+    return null;
   }
   // Una imagen pública se descarga otra vez al desplegar y puede traer otra versión: lo decide una persona.
-  const propia = service.type === 'git' || esWebSubida(service);
-  if (!propia) {
+  if (service.type !== 'git' && !esWebSubida(service)) {
     avisarServicio(service.id, s.model, 'El servicio utiliza una imagen: al desplegarlo se descarga de nuevo y podría cambiar de versión.');
-    return false;
+    return null;
   }
+  return { service, nuevo, propio };
+}
+
+/** Devuelve si ha empezado un despliegue: el siguiente servicio espera a que termine. */
+async function cambiarServicio(s: Sustitucion, d: Destino, existe: (tag: string) => Promise<boolean>): Promise<boolean> {
+  const candidato = candidatoServicio(s, d);
+  if (!candidato) return false;
+  const { service, nuevo } = candidato;
   // Parado a mano: un despliegue lo pondría en marcha. Toma la variable en el próximo.
   if (service.stopped_at) {
-    escribirVariable(d, nuevo);
-    guardarServicio(s.model, { ...d, despliegue: null, estado: 'hecho' });
+    transaction(() => {
+      escribirVariable(d, nuevo);
+      guardarServicio(s.model, { ...d, despliegue: null, estado: 'hecho' });
+    });
     return false;
   }
   // Siempre la imagen en marcha: compilar publicaría cambios que nadie ha publicado.
   const imagen = lastSuccessfulImage(service.id);
-  if (!imagen || !(await existe(imagen).catch(() => false))) {
+  const disponible = !!imagen && await existe(imagen).catch(() => false);
+  // Mientras esperaba, pudo llegar una parada, editarse una variable, desactivarse
+  // la sustitución o desplegarse una versión nueva. Ni tocar nada ni arrancar la antigua.
+  const actual = candidatoServicio(s, d);
+  if (!actual || actual.service.stopped_at || actual.nuevo !== nuevo ||
+      actual.service.config_rev !== service.config_rev || actual.service.project_id !== service.project_id ||
+      lastSuccessfulImage(service.id) !== imagen) return false;
+  if (!imagen || !disponible) {
     avisarServicio(service.id, s.model, 'No se conserva la versión en marcha para desplegarla con el modelo nuevo.');
     return false;
   }
-  escribirVariable(d, nuevo);
+  // Una sola reserva durable. Ante una caída o excepción se conservan las
+  // tres escrituras o ninguna: variable, despliegue y seguimiento. El
+  // desplegador publica y encola solo tras guardarla.
+  transaction(() => {
+    escribirVariable(d, nuevo);
+    const dep = triggerDeploy(service.id, 'modelo-ia', { imageTag: imagen });
+    guardarServicio(s.model, { ...d, despliegue: dep.id, rev: getService(service.id)?.config_rev, estado: 'desplegando',
+      valorPropioAnterior: actual.propio ?? null, valorAplicado: nuevo });
+    auditSystem('ai_model_replaced', `${service.name}: ${d.clave} ${s.model} → ${nuevo}`, { type: 'service', id: service.id });
+  });
   markManualAction(service.id);
-  const dep = triggerDeploy(service.id, 'modelo-ia', { imageTag: imagen });
-  guardarServicio(s.model, { ...d, despliegue: dep.id, rev: getService(service.id)?.config_rev, estado: 'desplegando' });
-  auditSystem('ai_model_replaced', `${service.name}: ${d.clave} ${s.model} → ${nuevo}`, { type: 'service', id: service.id });
   return true;
 }
 

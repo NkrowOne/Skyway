@@ -7,12 +7,13 @@
 //
 // Con PANTALLAS_CAPTURAS=<carpeta>, deja ahí una captura de cada fallo. Chromium: el de Playwright
 // (npx playwright-core install chromium) o el de CHROMIUM_PATH.
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { promisify } from 'node:util';
 import { pestanasDeAjustes } from './pestanas.mjs';
 import { recorrer } from './recorrer.mjs';
 
@@ -31,14 +32,15 @@ const puerto = await new Promise((listo) => {
 const base = `http://127.0.0.1:${puerto}`;
 const datos = await mkdtemp(join(tmpdir(), 'pantallas-'));
 const registro = [];
-const servidor = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts'], {
+const dondeCorre = {
   cwd: join(RAIZ, 'server'),
   // Sin Docker (un socket que no existe) ni nada de la máquina: no crea contenedores ni sale a internet.
   env: {
     PATH: process.env.PATH, HOME: datos, DATA_DIR: datos, HOST: '127.0.0.1', PORT: String(puerto),
     DOCKER_SOCK: join(datos, 'sin-docker.sock'), SKYWAY_AI_PRICES_SYNC: 'off',
   },
-});
+};
+const servidor = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts'], dondeCorre);
 for (const salida of [servidor.stdout, servidor.stderr]) salida.on('data', (d) => registro.push(String(d)));
 
 // Las pantallas sin datos en la dirección salen de las rutas de la web: una nueva se revisa sin apuntarla aquí.
@@ -46,6 +48,7 @@ for (const salida of [servidor.stdout, servidor.stderr]) salida.on('data', (d) =
 const RUTAS = [...readFileSync(join(RAIZ, 'web/src/App.tsx'), 'utf8').matchAll(/<Route path="(\/[^":*]*)"/g)].map((m) => m[1]);
 if (RUTAS.length < 15) throw new Error('No se han encontrado las rutas en web/src/App.tsx.');
 const presupuestos = [];
+const aprobaciones = [];
 
 const CLAVE = 'prueba-de-pantallas-1';
 const ADMIN = { email: 'administracion@pantallas.test' };
@@ -130,10 +133,14 @@ try {
     });
     await api('POST', `/api/quotes/${quote.id}/send`, { sendEmail: false });
     presupuestos.push(`/quotes/${quote.id}/edit`);
+    const { id } = await api('POST', '/api/aprobaciones', { accion: 'documento_legal', datos: { documento: 'encargo', version: `1.${aprobaciones.length}`, url: `https://${c.web}.test/legal/encargo` }, nota: `Lo pide ${c.contacto}: https://${c.web}.test/documentacion` });
+    aprobaciones.push(`/approvals?id=${id}`);
   }
+  const sembrado = await promisify(execFile)(process.execPath, ['--import', 'tsx', '../scripts/pantallas/whatsapp.ts'], dondeCorre);
+  const conversaciones = JSON.parse(sembrado.stdout.trim().split('\n').at(-1));
 
   const { fallos, vistas, menus } = await recorrer(base, [
-    { nombre: 'administración', entrar: entrarPor('/api/auth/login', { email: ADMIN.email, password: CLAVE }), inicio: [...RUTAS, '/whatsapp?ver=ajustes', ...presupuestos] },
+    { nombre: 'administración', entrar: entrarPor('/api/auth/login', { email: ADMIN.email, password: CLAVE }), inicio: [...RUTAS, '/whatsapp?ver=ajustes', '/whatsapp?ver=ajustes&de=conexion', ...conversaciones, ...presupuestos, ...aprobaciones] },
     ...CLIENTES.map((c) => ({ nombre: c.web, entrar: entrarPor('/api/auth/login', { email: c.correo, password: CLAVE }), inicio: RUTAS })),
     { nombre: 'sin sesión', entrar: async () => undefined, inicio: ['/login', '/acceso', '/crear-contrasena'] },
   ], { omitir: /^\/(api|gw|webhooks)\// });

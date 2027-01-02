@@ -617,7 +617,9 @@ volver_atras() {
   esperar_salud "$(pkg_version "$repo/package.json")"
 }
 
-# Despliegues en cola o en marcha, uno por línea («servicio (estado)»). Se leen
+# Despliegues en cola o en marcha y copias de bases de datos a medias, uno por línea
+# («servicio (estado)»): la actualización nocturna coincide con las copias diarias, y
+# reiniciar el panel corta la que esté en marcha. Se leen
 # de la base del panel, en solo lectura, desde el propio contenedor: así no hace
 # falta token ni que el panel exponga nada en una ruta pública. Sale con error
 # si no se puede saber (contenedor parado, versión sin la tabla…).
@@ -633,6 +635,23 @@ try {
 } catch (e) {
   process.exit(2);
 }
+// Copias de bases de datos a medias: su temporal (`.<fichero>.parcial`) se escribe sin parar, así que
+// uno tocado hace poco es una copia en marcha. Uno antiguo es el resto de un corte y no se espera.
+// Si no se puede mirar, no frena la actualización.
+try {
+  const fs = require('fs');
+  const path = require('path');
+  const raiz = path.join(process.env.DATA_DIR || '/data', 'backups');
+  for (const carpeta of fs.readdirSync(raiz, { withFileTypes: true })) {
+    if (!carpeta.isDirectory() || !/^svc_[0-9a-f]{16}$/.test(carpeta.name)) continue;
+    for (const f of fs.readdirSync(path.join(raiz, carpeta.name))) {
+      if (!/^\..+\.parcial$/.test(f)) continue;
+      if (Date.now() - fs.statSync(path.join(raiz, carpeta.name, f)).mtimeMs < 5 * 60000) console.log(`copia de una base de datos (${carpeta.name})`);
+    }
+  }
+} catch (e) {
+  /* sin carpeta de copias no hay ninguna en marcha */
+}
 JS
 }
 
@@ -644,7 +663,7 @@ wait_for_deploys() {
   local list
   list="$(active_deploys)" || { info "No se ha podido comprobar si hay despliegues en curso; se continúa."; return 0; }
   [[ -n "$list" ]] || return 0
-  warn "Hay despliegues en curso; reiniciar el panel ahora los interrumpiría (al arrancar se reintentan una vez):${NL}$(printf '%s\n' "$list" | sed 's/^/    · /')"
+  warn "Hay despliegues o copias en curso; reiniciar el panel ahora los interrumpiría (al arrancar se reintentan una vez):${NL}$(printf '%s\n' "$list" | sed 's/^/    · /')"
   if confirm "¿Esperar a que terminen antes de reiniciar el panel?"; then
     local waited=0
     while list="$(active_deploys)" && [[ -n "$list" ]]; do
@@ -656,7 +675,7 @@ wait_for_deploys() {
       sleep "$PAUSA_DESPLIEGUES"
       waited=$((waited + 5))
     done
-    ok "No quedan despliegues en curso"
+    ok "No quedan despliegues ni copias en curso"
     return 0
   fi
   confirm "¿Reiniciar el panel de todos modos?"

@@ -1,6 +1,10 @@
 /**
- * Acuse de recibo de una solicitud del formulario de la web: un correo a quien
- * la envía. Apagado por defecto (`acuseSolicitudes`, ajustes de presupuestos).
+ * Acuse de recibo de una solicitud: un correo a quien la envía.
+ *
+ * Desde el Área de clientes (`acuseDelArea`) sale siempre, al registrarla: el
+ * titular ha accedido con su cuenta y es su constancia. No repite su mensaje.
+ *
+ * Desde el formulario de la web, apagado por defecto (`acuseSolicitudes`, ajustes de presupuestos).
  *
  * El formulario es público y cualquiera puede escribir en él la dirección de
  * otra persona. Por eso el correo no repite nada de lo escrito, tampoco el nombre
@@ -12,8 +16,10 @@
  * atendido la solicitud, no sale: confirmar tarde confunde.
  */
 import { canSendMail, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
-import { negocioAll, negocioRun } from './db';
+import { getWorkspace, negocioAll, negocioRun } from './db';
+import { fechaLargaMadrid } from './fechamadrid';
 import { getQuoteSettings } from './quotes';
+import { getRequest } from './requests';
 
 const HORA_MS = 3_600_000;
 export const ACUSES_POR_HORA = 20;
@@ -79,12 +85,12 @@ async function pasada(ahora: number): Promise<void> {
       label: 'Solicitud',
       idempotencyKey: `acuse:${f.id}`,
       subject: 'Hemos recibido tu solicitud · Nubimio',
-      preheader: 'Te responderemos en menos de 48 horas.',
+      preheader: 'Te responderemos en menos de 24 horas.',
       heading: 'Hemos recibido tu solicitud',
       paragraphs: [
         saludoCorreo(''),
-        'Gracias por escribirnos. Hemos recibido tu solicitud y te responderemos en menos de 48 horas.',
-        'Si quieres añadir algún dato, responde a este correo.',
+        'Gracias por escribirnos. Hemos recibido tu solicitud y te responderemos en menos de 24 horas.',
+        'Si necesitas ampliar la información de tu solicitud, responde a este correo.',
       ],
       footnote:
         'Recibes este correo porque se ha enviado una solicitud de presupuesto con esta dirección en nubimio.com. Si no la has enviado tú, responde a este mensaje y eliminamos los datos. Consulta la política de privacidad.',
@@ -97,5 +103,45 @@ async function pasada(ahora: number): Promise<void> {
     }
     fallos = 0;
     negocioRun("UPDATE requests SET acuse = 'enviado', acuse_at = ? WHERE id = ?", ahora, f.id);
+  }
+}
+
+/** Constancia de un cambio, una consulta o una gestión del contrato enviada desde el Área. Nunca lanza. */
+export async function acuseDelArea(requestId: string): Promise<void> {
+  try {
+    const r = getRequest(requestId);
+    // Un presupuesto ya tiene su propio correo y dos a la vez agobian.
+    if (!r?.workspaceId || !r.userEmail || (r.kind !== 'change' && r.kind !== 'support')) return;
+    const gestion = typeof r.meta.gestionPortal === 'string';
+    const que = gestion ? 'Gestión del contrato' : r.kind === 'change' ? 'Cambio' : 'Consulta';
+    const ws = getWorkspace(r.workspaceId);
+    const web = portalPublicUrl();
+    await sendBrandMail({
+      to: r.userEmail,
+      kind: 'request_area',
+      workspaceId: r.workspaceId,
+      label: 'Solicitud',
+      idempotencyKey: `acuse-area:${r.id}`,
+      subject: `Hemos recibido tu solicitud${r.numero ? ` ${r.numero}` : ''}`,
+      preheader: 'Queda registrada en tu Área de clientes.',
+      heading: 'Hemos recibido tu solicitud',
+      paragraphs: [
+        saludoCorreo(ws?.contact_name || ws?.name || ''),
+        gestion
+          ? 'Hemos registrado tu solicitud sobre el contrato, con la fecha que figura abajo. Te escribiremos con los próximos pasos. Mientras tanto, tus servicios siguen activos.'
+          : 'El equipo de Nubimio la revisará y te responderá por correo.',
+        'Si no has enviado esta solicitud, responde a este correo.',
+      ],
+      details: [
+        { label: 'Solicitud', value: que },
+        // El asunto de una gestión lo escribe Skyway: dice qué se pide y sobre qué.
+        ...(gestion ? [{ label: 'Asunto', value: r.subject.replace(/^.*?Gestión de contrato: /, '') }] : []),
+        ...(r.numero ? [{ label: 'Número', value: r.numero }] : []),
+        { label: 'Fecha', value: fechaLargaMadrid(r.createdAt) },
+      ],
+      ...(web ? { action: { label: 'Ver mis solicitudes', url: `${web}/clientes/solicitudes` } } : {}),
+    });
+  } catch (err) {
+    console.warn(`[solicitudes] no se ha podido enviar el acuse del Área: ${err instanceof Error ? err.message : String(err)}`);
   }
 }

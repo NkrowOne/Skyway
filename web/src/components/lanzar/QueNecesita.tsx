@@ -34,7 +34,7 @@ function Cantidad({ nombre, qty, onChange }: { nombre: string; qty: number; onCh
   const boton = 'press flex h-8 w-8 items-center justify-center rounded-md text-sub hover:bg-surface3 hover:text-txt disabled:opacity-30 max-sm:h-10 max-sm:w-10';
   return (
     <div className="flex items-center rounded-lg border border-line bg-surface2" role="group" aria-label={`Cantidad de ${nombre}`}>
-      <button type="button" className={boton} onClick={() => onChange(qty - 1)} aria-label={qty === 1 ? `Eliminar ${nombre}` : `Una menos de ${nombre}`}>
+      <button type="button" className={boton} onClick={() => onChange(qty - 1)} aria-label={qty === 1 ? `Eliminar ${nombre}` : `Reducir cantidad de ${nombre}`}>
         {qty === 1 ? <Trash2 size={13} /> : <Minus size={13} />}
       </button>
       <input
@@ -47,7 +47,7 @@ function Cantidad({ nombre, qty, onChange }: { nombre: string; qty: number; onCh
           if (Number.isFinite(n) && n > 0) onChange(n);
         }}
       />
-      <button type="button" className={boton} onClick={() => onChange(qty + 1)} disabled={qty >= CANTIDAD_MAX} aria-label={`Una más de ${nombre}`}>
+      <button type="button" className={boton} onClick={() => onChange(qty + 1)} disabled={qty >= CANTIDAD_MAX} aria-label={`Aumentar cantidad de ${nombre}`}>
         <Plus size={13} />
       </button>
     </div>
@@ -122,11 +122,11 @@ function FilaProducto({
           <div className="mt-3 flex flex-wrap items-end gap-x-3 gap-y-1 border-t border-line pt-3">
             <div className="w-36">
               <Field label="Precio unitario (€)" error={error}>
-                <input className="input h-8 tnum" inputMode="decimal" value={eleccion.precio} aria-invalid={!!error} onChange={(e) => onPrecio(e.target.value)} autoFocus />
+                <input className="input h-mini tnum" inputMode="decimal" value={eleccion.precio} aria-invalid={!!error} onChange={(e) => onPrecio(e.target.value)} autoFocus />
               </Field>
             </div>
             <button type="button" className="tap mb-2 text-xs font-medium text-acc-soft hover:underline" onClick={() => onPrecio(null)}>
-              Usar el del catálogo ({eurosTexto(p.price_cents)} €)
+              Usar precio del catálogo ({eurosTexto(p.price_cents)} €)
             </button>
           </div>
         ))}
@@ -147,7 +147,7 @@ function FilaLibre({ l, i, errores, onChange, onQuitar }: { l: LineaLibre; i: nu
               value={l.label}
               aria-invalid={!!err('label')}
               onChange={(e) => onChange({ label: e.target.value })}
-              placeholder="Migración de la web anterior"
+              placeholder="Ej.: Migración de la web anterior"
             />
           </Field>
         </div>
@@ -231,7 +231,7 @@ export function QueNecesita({
           <label className="relative w-full sm:w-56">
             <span className="sr-only">Buscar en el catálogo</span>
             <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-subtle" aria-hidden />
-            <input className="input h-8 pl-8 text-xs" value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar en el catálogo" />
+            <input className="input h-mini pl-8" value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar en el catálogo" />
           </label>
         )}
       </div>

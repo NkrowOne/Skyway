@@ -1,150 +1,92 @@
 import { lazy, memo, Suspense, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
-import { BellRing, Boxes, Building2, ChevronRight, FolderKanban, MoreHorizontal, Plus, Search, TrainFront, X } from 'lucide-react';
+import { ChevronRight, MoreHorizontal, Plus, Search, TrainFront } from 'lucide-react';
 import { api, listarProyectos } from '../api';
 import { useLatch } from '../hooks';
-import { FilaFiltros } from '../components/listas';
-import { Button, Chip, CopyButton, ErrorState, Field, Menu, MenuItem, Modal, PageHeader, Skeleton, Toggle, useToast } from '../components/ui';
+import { BarraLista, Buscador, CabeceraLista, SelectorFiltro } from '../components/listas';
+import { Button, CopyButton, EmptyState, ErrorState, Field, Menu, MenuItem, Modal, PageHeader, Skeleton, StatusBadge, Toggle, useToast } from '../components/ui';
 import { DeploySweep } from '../components/DeployBadge';
 import { BloquePendiente } from '../components/pendientes/BloquePendiente';
-import { ModuleBadge, ModuleLogo, moduleKind } from '../components/ModuleIcon';
+import { ModuleLogo, moduleFg, moduleKind } from '../components/ModuleIcon';
 
 // El asistente de importación de Railway solo se abre desde un botón: se carga
 // (React.lazy) en su 1ª apertura, no al entrar al panel.
 const RailwayImportModal = lazy(() => import('../components/RailwayImportModal'));
 import { Me, Project, ProjectServiceSummary } from '../types';
 import type { AiAvailability, ProjectAiCreateResult } from '../aitypes';
+import { buscarProyectos, compararProyectos } from '../proyectos';
 import { cx, EMPTY_LIST, timeAgo } from '../utils';
 
-/**
- * Monograma del proyecto: dos iniciales en monoespaciada sobre el azul de la
- * casa, muy rebajado. Antes cada proyecto recibía uno de siete degradados con
- * resplandor propio (decoraba más que identificaba); después fue gris del
- * todo, y una rejilla de tarjetas grises se leía como apagada. Un solo tinte,
- * el de marca, da vida sin robarle el color a los estados.
- */
-function Monogram({ name }: { name: string }) {
-  const words = name.trim().split(/[\s\-_]+/).filter(Boolean);
-  const initials = (words.length >= 2 ? words[0][0] + words[1][0] : name.trim().slice(0, 2)).toUpperCase();
+const REJILLA_PROYECTOS = 'lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1.4fr)_9.5rem_8.5rem_1rem]';
+
+/** Los servicios de un proyecto, con su logotipo y su nombre. */
+function Servicios({ services }: { services?: ProjectServiceSummary[] }) {
+  if (!services?.length) return <span className="text-subtle">Todavía no hay servicios</span>;
+  const visibles = services.slice(0, 3);
+  const resto = services.length - visibles.length;
   return (
-    <span className="flex h-9 w-9 shrink-0 select-none items-center justify-center rounded-lg border border-acc/25 bg-acc/[.14] font-mono text-xs font-semibold text-acc-soft">
-      {initials}
+    <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+      {visibles.map((s) => {
+        const kind = moduleKind(s);
+        return (
+          <span key={s.id} className="inline-flex min-w-0 max-w-full items-center gap-1.5">
+            <span className="shrink-0" style={{ color: moduleFg(kind) }}>
+              <ModuleLogo kind={kind} size={14} />
+            </span>
+            <span className="truncate">{s.name}</span>
+          </span>
+        );
+      })}
+      {resto > 0 && <span className="text-subtle">y {resto} más</span>}
     </span>
   );
 }
 
-/**
- * Mini-resumen visual con los logos y nombres de los servicios del proyecto
- */
-function ServiceStack({ services }: { services?: ProjectServiceSummary[] }) {
-  if (!services || services.length === 0) {
-    return (
-      <p className="mt-3 text-xs text-subtle">Todavía no hay servicios</p>
-    );
-  }
-
-  const maxVisible = 4;
-  const visible = services.slice(0, maxVisible);
-  const remaining = services.length - maxVisible;
-
-  return (
-    <div className="mt-3 flex flex-wrap items-center gap-1.5">
-      {visible.map((s) => {
-        const kind = moduleKind(s);
-        return <ModuleBadge key={s.id} kind={kind} name={s.name} />;
-      })}
-      {remaining > 0 && (
-        <Chip size="sm" title={`${remaining} servicio${remaining > 1 ? 's' : ''} más`}>
-          +{remaining}
-        </Chip>
-      )}
-    </div>
-  );
-}
-
 /*
- * Memoizada: la lista se refresca cada 8 s y con veinte proyectos repintarlos
- * todos por un despliegue que cambia en uno se nota en el móvil.
+ * Un proyecto por fila: con una tarjeta por proyecto y casi siempre uno por cliente,
+ * ocho clientes ocupaban tres pantallas. Memoizada: la lista se refresca cada 8 s.
  */
-const ProjectCard = memo(function ProjectCard({ project }: { project: Project }) {
-  const alerts = project.openAlerts ?? 0;
-  const deploying = project.activeDeploys ?? 0;
+const FilaProyecto = memo(function FilaProyecto({ project }: { project: Project }) {
+  const alertas = project.openAlerts ?? 0;
+  const desplegando = project.activeDeploys ?? 0;
   return (
     <Link
       to={`/projects/${project.id}`}
-      className="group card card-hover lit lit-bajo relative flex flex-col justify-between p-4"
+      className={cx(
+        'group relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 px-4 py-3 text-sm text-sub transition-colors duration-[--dur-1] hover:bg-surface2/70 focus-visible:outline-offset-[-2px] lg:min-h-[3.5rem] lg:py-2',
+        REJILLA_PROYECTOS,
+      )}
     >
-      {/* La misma cinta que la tarjeta del servicio: el aviso de «hay una versión saliendo» */}
-      {deploying > 0 && <DeploySweep />}
-      <div>
-        <div className="flex items-start justify-between gap-2">
-          <Monogram name={project.name} />
-          <div className="flex items-center gap-2 text-xs">
-            {deploying > 0 && (
-              <Chip tone="warn" dot pulse>
-                {deploying === 1 ? 'desplegando' : `${deploying} desplegando`}
-              </Chip>
-            )}
-            {alerts > 0 && (
-              <Chip tone="err" icon={<BellRing size={10} />} title={alerts === 1 ? '1 alerta abierta' : `${alerts} alertas abiertas`}>
-                {alerts}
-              </Chip>
-            )}
-            <span className="tnum font-mono text-xs text-subtle">
-              {project.serviceCount === 1 ? '1 servicio' : `${project.serviceCount ?? 0} servicios`}
-            </span>
-          </div>
-        </div>
-
-        <h3 className="mt-3 truncate text-base font-semibold text-txt">{project.name}</h3>
-        <p className="mt-0.5 truncate font-mono text-xs text-subtle">{project.slug}</p>
-
-        {/* Mini resumen visual de la pila de servicios */}
-        <ServiceStack services={project.services} />
-      </div>
-
-      <div className="mt-4 flex items-center justify-between border-t border-line pt-3 text-xs text-subtle">
-        <span className="truncate">
-          {project.lastDeployAt ? `Último despliegue ${timeAgo(project.lastDeployAt)}` : 'Todavía no hay despliegues'}
-        </span>
-        <ChevronRight size={14} className="shrink-0 transition-colors duration-[--dur-1] group-hover:text-txt" />
-      </div>
+      {desplegando > 0 && <DeploySweep />}
+      <span className="min-w-0">
+        <span className="block truncate text-base font-semibold leading-5 text-txt">{project.client || project.name}</span>
+        <span className="block truncate text-sm text-subtle">{project.client ? project.name : 'Sin cuenta'}</span>
+      </span>
+      <span className="min-w-0 max-lg:order-3 max-lg:col-span-2">
+        <Servicios services={project.services} />
+      </span>
+      <span className="truncate text-subtle max-lg:hidden">{project.lastDeployAt ? timeAgo(project.lastDeployAt) : 'Sin desplegar'}</span>
+      <span className="flex max-lg:justify-self-end">
+        {desplegando > 0 ? (
+          <StatusBadge tone="info" pulse label={desplegando === 1 ? 'Desplegando' : `${desplegando} desplegando`} />
+        ) : alertas > 0 ? (
+          <StatusBadge tone="err" label={alertas === 1 ? '1 alerta' : `${alertas} alertas`} />
+        ) : (
+          <StatusBadge tone="ok" label="Sin alertas" />
+        )}
+      </span>
+      <ChevronRight size={16} aria-hidden className="text-subtle transition-colors group-hover:text-txt max-lg:hidden" />
     </Link>
   );
 });
 
-/**
- * Orden dentro de cada grupo: lo que se mueve o falla arriba, el resto por
- * nombre. Un despliegue en marcha es a lo que se entra a mirar; una alerta,
- * lo que hay que atender; y lo demás debe encontrarse sin buscar.
- */
-function compararProyectos(a: Project, b: Project): number {
-  const despliegue = (p: Project) => ((p.activeDeploys ?? 0) > 0 ? 0 : 1);
-  const alerta = (p: Project) => ((p.openAlerts ?? 0) > 0 ? 0 : 1);
-  return despliegue(a) - despliegue(b) || alerta(a) - alerta(b) || a.name.localeCompare(b.name, 'es');
-}
-
 function DashboardSkeleton() {
   return (
-    <div aria-busy className="space-y-4">
-      <div className="flex items-center gap-3">
-        <Skeleton className="h-4 w-32" />
-        <div className="h-px flex-1 bg-line" />
-      </div>
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-4">
-        {Array.from({ length: 6 }).map((_, i) => (
-          <div key={i} className="card p-5">
-            <div className="flex items-start justify-between">
-              <Skeleton className="h-9 w-9 rounded-[10px]" />
-              <Skeleton className="h-5 w-20 rounded-full" />
-            </div>
-            <Skeleton className="mt-4 h-4 w-2/3" />
-            <Skeleton className="mt-2 h-3 w-1/2" />
-            <Skeleton className="mt-4 h-3 w-2/5" />
-          </div>
-        ))}
-      </div>
+    <div aria-busy className="card flex flex-col gap-3 p-5">
+      {Array.from({ length: 6 }).map((_, i) => (
+        <Skeleton key={i} className="h-10 w-full" />
+      ))}
     </div>
   );
 }
@@ -230,44 +172,17 @@ export default function Dashboard() {
 
   const totalProjects = all.length;
   const totalServices = all.reduce((sum, p) => sum + (p.serviceCount ?? 0), 0);
-  const totalDeploying = all.reduce((sum, p) => sum + (p.activeDeploys ?? 0), 0);
-  const totalAlerts = all.reduce((sum, p) => sum + (p.openAlerts ?? 0), 0);
 
   const visible = useMemo(() => {
-    let list = filter === null ? all : all.filter((p) => (filter === '' ? !p.client : p.client === filter));
-    if (projectQuery.trim()) {
-      const q = projectQuery.toLowerCase().trim();
-      list = list.filter(
-        (p) =>
-          p.name.toLowerCase().includes(q) ||
-          p.slug.toLowerCase().includes(q) ||
-          (p.services ?? []).some((s) => s.name.toLowerCase().includes(q)),
-      );
-    }
-    return [...list].sort(compararProyectos);
+    const list = buscarProyectos(filter === null ? all : all.filter((p) => p.client === filter), projectQuery);
+    return list.sort(compararProyectos);
   }, [all, filter, projectQuery]);
 
-  const grouped = useMemo(() => {
-    // `visible` ya viene ordenada, y el reparto por grupos conserva ese orden.
-    const groups = new Map<string, Project[]>();
-    for (const p of visible) {
-      const key = p.client ?? '';
-      const bucket = groups.get(key);
-      if (bucket) bucket.push(p);
-      else groups.set(key, [p]);
-    }
-    return [...groups.entries()].sort(([a], [b]) => (a === '' ? 1 : b === '' ? -1 : a.localeCompare(b, 'es')));
-  }, [visible]);
-
   return (
-    <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-10">
-      {/* Lo primero que ve el propietario: lo que espera a que haga algo. Solo
-          administración: cruza cobros y avisos de todas las cuentas. */}
-      {isAdmin && <BloquePendiente />}
-
+    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-8 sm:py-8">
       <PageHeader
-        className="mb-7"
-        title="Proyectos"
+        className="mb-6"
+        title={isAdmin ? 'Inicio' : 'Proyectos'}
         actions={
           isManager && (
             <>
@@ -281,7 +196,7 @@ export default function Dashboard() {
                     onClick={() => setMenuOpen((o) => !o)}
                     aria-haspopup="menu"
                     aria-expanded={menuOpen}
-                    className="press flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-surface2 text-txt hover:border-line2 hover:bg-surface3"
+                    className="press flex h-10 w-10 items-center justify-center rounded-lg border border-line2 bg-surface text-txt hover:bg-surface2"
                     title="Más acciones"
                     aria-label="Más acciones"
                   >
@@ -305,74 +220,9 @@ export default function Dashboard() {
         }
       />
 
-      {totalProjects > 0 && (
-        <div className="-mt-4 mb-6 flex flex-wrap items-center gap-1.5">
-          <Chip icon={<FolderKanban size={11} />}>
-            <span className="tnum font-semibold text-txt">{totalProjects}</span> {totalProjects === 1 ? 'proyecto' : 'proyectos'}
-          </Chip>
-          <Chip icon={<Boxes size={11} />}>
-            <span className="tnum font-semibold text-txt">{totalServices}</span> {totalServices === 1 ? 'servicio' : 'servicios'}
-          </Chip>
-          {totalDeploying > 0 && (
-            <Chip tone="warn" dot pulse>
-              <span className="tnum">{totalDeploying}</span> desplegando
-            </Chip>
-          )}
-          {totalAlerts > 0 && (
-            <Chip tone="err" icon={<BellRing size={11} />}>
-              <span className="tnum">{totalAlerts}</span> {totalAlerts === 1 ? 'alerta' : 'alertas'}
-            </Chip>
-          )}
-        </div>
-      )}
-
-      {/* Buscador en tiempo real y filtros por cuenta de cliente */}
-      {all.length > 0 && (
-        <div className="mb-7 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="relative w-full max-w-sm">
-            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-subtle pointer-events-none" />
-            <input
-              type="text"
-              value={projectQuery}
-              onChange={(e) => setProjectQuery(e.target.value)}
-              placeholder="Buscar proyecto o servicio"
-              className="input pl-9 pr-8"
-            />
-            {projectQuery && (
-              <button
-                onClick={() => setProjectQuery('')}
-                className="press absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-subtle hover:text-txt max-sm:right-1 max-sm:p-2"
-                title="Limpiar búsqueda"
-                aria-label="Limpiar búsqueda"
-              >
-                <X size={13} />
-              </button>
-            )}
-          </div>
-
-          {clients.length > 0 && (
-            <FilaFiltros etiqueta="Filtrar por cliente" className="gap-1.5 sm:flex-wrap">
-              <Chip tone="info" active={filter === null} onClick={() => setFilter(null)}>
-                Todas <span className="tnum opacity-70">{all.length}</span>
-              </Chip>
-              {clients.map((c) => {
-                const count = all.filter((p) => p.client === c).length;
-                return (
-                  <Chip
-                    key={c}
-                    tone="info"
-                    active={filter === c}
-                    onClick={() => setFilter(filter === c ? null : c)}
-                    icon={<Building2 size={11} />}
-                  >
-                    {c} <span className="tnum opacity-70">{count}</span>
-                  </Chip>
-                );
-              })}
-            </FilaFiltros>
-          )}
-        </div>
-      )}
+      {/* Lo primero que ve el propietario: lo que espera a que haga algo. Solo
+          administración: cruza cobros y avisos de todas las cuentas. */}
+      {isAdmin && <BloquePendiente />}
 
       {projects.isLoading && <DashboardSkeleton />}
 
@@ -418,35 +268,49 @@ export default function Dashboard() {
         </div>
       )}
 
-      {/* Solo con datos: mientras carga ya está el skeleton, y pintar además la
-          rejilla vacía dejaba un hueco con margen debajo de él. */}
-      {!projects.data ? null : clients.length === 0 ? (
-        <div className="stagger grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-4">
-          {visible.map((p) => (
-            <ProjectCard key={p.id} project={p} />
-          ))}
-        </div>
-      ) : (
-        <div className="flex flex-col gap-9">
-          {grouped.map(([clientName, list]) => (
-            <section key={clientName || '_none'}>
-              <div className="mb-3.5 flex items-center gap-3">
-                <h2 className="eyebrow min-w-0 text-sub [overflow-wrap:anywhere]">
-                  {clientName || 'Sin cuenta'}
+      {all.length > 0 && (
+        <section className="card overflow-hidden" aria-labelledby="proyectos-titulo">
+          <BarraLista
+            className="border-b border-line px-4 py-3"
+            filtros={
+              <div className="flex shrink-0 items-baseline gap-4">
+                <h2 id="proyectos-titulo" className="flex items-baseline gap-2 text-base font-semibold">
+                  Proyectos
+                  <span className="tnum text-sm font-normal text-subtle">
+                    {totalProjects} · {totalServices === 1 ? '1 servicio' : `${totalServices} servicios`}
+                  </span>
                 </h2>
-                <span className="shrink-0 whitespace-nowrap text-xs text-subtle tnum">
-                  {list.length === 1 ? '1 proyecto' : `${list.length} proyectos`}
-                </span>
-                <div className="h-px flex-1 bg-line" />
+                {isAdmin && (
+                  <Link to="/projects" className="tap text-sm font-medium text-acc-soft hover:underline max-lg:ml-auto">
+                    Ver por cliente
+                  </Link>
+                )}
               </div>
-              <div className="stagger grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-4">
-                {list.map((p) => (
-                  <ProjectCard key={p.id} project={p} />
+            }
+          >
+            <Buscador valor={projectQuery} onChange={setProjectQuery} etiqueta="Buscar proyectos" marcador="Cliente, proyecto o servicio" />
+            {clients.length > 1 && (
+              <SelectorFiltro nombre="Cliente" todos="Todos los clientes" valor={filter ?? ''} opciones={clients.map((c) => ({ valor: c, texto: c }))} onChange={(v) => setFilter(v || null)} />
+            )}
+          </BarraLista>
+          {visible.length === 0 ? (
+            <EmptyState compact icon={<Search />} title="Ningún proyecto coincide" />
+          ) : (
+            <>
+              <CabeceraLista rejilla={REJILLA_PROYECTOS}>
+                <span>Cliente</span>
+                <span>Servicios</span>
+                <span>Último despliegue</span>
+                <span>Estado</span>
+              </CabeceraLista>
+              <div className="divide-y divide-line">
+                {visible.map((p) => (
+                  <FilaProyecto key={p.id} project={p} />
                 ))}
               </div>
-            </section>
-          ))}
-        </div>
+            </>
+          )}
+        </section>
       )}
 
       {importLatched && (
@@ -498,7 +362,7 @@ export default function Dashboard() {
           </Field>
           {isAdmin && (
             <Field label="Cuenta de cliente (opcional)" hint="El proyecto se asigna a esa cuenta; si no existe, se crea">
-              <input className="input" list="clients-list" value={client} onChange={(e) => setClient(e.target.value)} placeholder="Acme S.L." />
+              <input className="input" list="clients-list" value={client} onChange={(e) => setClient(e.target.value)} placeholder="Ej.: Acme S.L." />
               <datalist id="clients-list">
                 {clients.map((c) => (
                   <option key={c} value={c} />

@@ -20,7 +20,8 @@ Se crean en **Mi perfil → Tokens de API**. El token completo (`sky_…`) solo 
 muestra una vez; guárdalo en un gestor de secretos. Cada token **hereda los
 permisos del usuario que lo crea**:
 
-- Token de un **admin** → control total (incluye gestión de usuarios y ajustes).
+- Token de un **admin** → control de todo, salvo lo que exige a una persona: usuarios, claves,
+  borrados, envíos y dinero. Eso se prepara en «Por aprobar» (docs/FUNCIONALIDAD.md §7.2.3).
 - Token de un **miembro** → solo sus workspaces asignados. Ideal para dar a un
   cliente acceso programático acotado, o para un agente con permisos limitados.
 
@@ -53,6 +54,11 @@ curl -s -X PATCH -H "Authorization: Bearer $TOKEN" -H "Content-Type: application
 # Reconstruir un commit concreto (p. ej. una versión cuya imagen ya se purgó)
 curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"commit":"<SHA de 40 caracteres>"}' "$BASE/api/services/SVC_ID/deploy"
+
+# Pedir a una persona algo que exige su sesión (docs/FUNCIONALIDAD.md §7.2.3, «Por aprobar»):
+# se lee y se aprueba en /approvals. GET /api/aprobaciones da la lista de acciones y su estado
+curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"accion":"enviar_correo","datos":{"id":"CP_ID"},"nota":"Por qué hace falta"}' "$BASE/api/aprobaciones"
 
 # Último despliegue con logs
 curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/deployments/DEP_ID"
@@ -463,7 +469,8 @@ nada (`--forzar` reconstruye igualmente). La base de datos vive en el volumen
 `skyway-data`, así que no se toca, y las apps desplegadas siguen corriendo (solo
 parpadea el panel unos segundos). La imagen se construye con el panel aún en
 marcha y, antes de recrear el contenedor, mira si hay despliegues en curso
-(leyendo la base del panel desde el propio contenedor, en solo lectura): si los
+(leyendo la base del panel desde el propio contenedor, en solo lectura) o copias
+de bases de datos a medias (su temporal, tocado en los últimos cinco minutos): si los
 hay, los enumera y ofrece esperar a que terminen (con `-y` o `--auto`, espera;
 como mucho 30 minutos). Un despliegue cortado por el reinicio se reintenta una
 vez al arrancar, con su alerta. Al terminar avisa si la imagen se quedó sin

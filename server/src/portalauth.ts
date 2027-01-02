@@ -13,8 +13,12 @@
  *   decide con `X-Portal-User`, que se comprueba en cada petición contra la
  *   base de datos (existe, no es administrador y es propietario de la cuenta).
  *   La web solo lo envía tras verificar su propia sesión firmada.
+ * - `X-Portal-Epoch` es el `session_epoch` con el que esa persona accedió (lo da
+ *   `access/verify` y la web lo guarda en su sesión). Al cambiar o recuperar la
+ *   contraseña deja de coincidir y la sesión del Área de clientes se cierra.
  * - `X-Portal-Client-Ip` y `X-Portal-Client-Ua` son evidencia (auditoría y
- *   aceptación de presupuestos): se sanean y nunca deciden un acceso.
+ *   aceptación de presupuestos): se sanean y nunca deciden un acceso. La IP
+ *   cuenta además para el tope de peticiones de enlaces de acceso.
  */
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { audit } from './audit';
@@ -22,7 +26,7 @@ import { hashApiToken } from './auth';
 import { claveIp } from './claveip';
 import { PortalKeyRow, getActivePortalKeyByHash, getUser, getWorkspace, touchPortalKey } from './db';
 import { Evidencia, evidenciaDeLaWeb } from './evidencia';
-import { rateLimit } from './ratelimit';
+import { dentroDelLimite, rateLimit } from './ratelimit';
 import { UserRow, WorkspaceRow } from './types';
 import { randomToken } from './util';
 
@@ -53,11 +57,26 @@ export function portalError(reply: FastifyReply, status: number, code: string, e
 }
 
 /**
- * Límite holgado por clave (600 peticiones por minuto): no está para frenar a
- * la web, sino para acotar un bucle suyo antes de que cargue el servidor.
+ * Límites de la API del portal, por minuto. Toda la web usa una sola clave, así
+ * que un tope bajo por clave lo comparten todos los clientes: con 600, una sola
+ * persona que abriera unas 85 páginas seguidas (cada una hace hasta siete
+ * peticiones) dejaba el Área de clientes sin respuesta para los demás. Por eso
+ * el tope que se nota va por persona, con la IP que envía la web, y el de la
+ * clave queda muy por encima: solo acota un bucle de la propia web. Se mira
+ * antes el de la persona, para que lo que se le rechaza no gaste el de todos.
  */
+export const PETICIONES_POR_PERSONA = 600;
+export const PETICIONES_POR_CLAVE = 6000;
+
+const limitePorPersona = rateLimit({
+  max: PETICIONES_POR_PERSONA,
+  windowMs: 60_000,
+  key: (req) => `pp:${req.portalKey?.id ?? ''}:${claveIp(portalClient(req).ip)}`,
+  code: 'rate_limited',
+});
+
 const limitePorClave = rateLimit({
-  max: 600,
+  max: PETICIONES_POR_CLAVE,
   windowMs: 60_000,
   key: (req) => `pk:${req.portalKey?.id ?? claveIp(req.ip)}`,
   code: 'rate_limited',
@@ -80,6 +99,8 @@ export async function portalAuth(req: FastifyRequest, reply: FastifyReply): Prom
   }
   req.portalKey = key;
   if (!key.last_used_at || Date.now() - key.last_used_at > TOUCH_INTERVAL_MS) touchPortalKey(key.id);
+  // Lo que la web pide para sí (el catálogo, su estado) no lleva la IP de nadie.
+  if (portalClient(req).ip && !(await dentroDelLimite(req, reply, limitePorPersona))) return;
   await limitePorClave(req, reply);
 }
 
@@ -92,16 +113,27 @@ function cabecera(req: FastifyRequest, nombre: string): string {
 export const portalClient = (req: FastifyRequest): Evidencia => evidenciaDeLaWeb(req, 'portal');
 
 /**
+ * ¿Es la sesión de la web de después del último cambio de contraseña? Sin la
+ * cabecera se admite: una web anterior no la envía. Con cualquier otro valor
+ * que no sea el de ahora, no.
+ */
+export function portalEpochVigente(req: FastifyRequest, user: UserRow): boolean {
+  const epoch = req.headers['x-portal-epoch'];
+  return epoch === undefined || epoch === String(user.session_epoch);
+}
+
+/**
  * preHandler de `/api/portal/accounts/:ws/*`: el usuario de `X-Portal-User`
  * existe, no es administrador y es PROPIETARIO de la cuenta `:ws`. Si no,
  * `403 forbidden` (sin distinguir el motivo). Se comprueba en cada petición:
- * quitar el acceso en Skyway corta la sesión del Área de clientes.
+ * quitar el acceso en Skyway, o cambiar la contraseña, corta la sesión del
+ * Área de clientes.
  */
 export async function requirePortalOwner(req: FastifyRequest, reply: FastifyReply): Promise<void> {
   const wsId = (req.params as { ws?: string })?.ws ?? '';
   const userId = cabecera(req, 'x-portal-user').trim();
   const owner = portalOwner(userId, wsId);
-  if (!owner) {
+  if (!owner || !portalEpochVigente(req, owner.user)) {
     portalError(reply, 403, 'forbidden', 'No tienes acceso a esta cuenta.');
     return;
   }

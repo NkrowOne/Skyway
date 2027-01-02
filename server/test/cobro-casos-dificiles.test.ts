@@ -19,7 +19,7 @@ import { diaMadrid } from '../src/fechamadrid';
 import { generatePortalKey } from '../src/portalauth';
 import { listarPendientes } from '../src/pendientes';
 import { fijarFetchQontoParaPruebas, guardarClaveQonto } from '../src/qonto';
-import { QuoteRow, acceptQuote, createQuote, getQuote, paymentInstructions, sendQuote, updateQuote } from '../src/quotes';
+import { QuoteRow, acceptQuote, createQuote, getQuote, paymentInstructions, quotesTick, sendQuote, updateQuote } from '../src/quotes';
 import { invoicePdf, issueInvoice, markIssuedInvoicePaid, repasarPagosStripe } from '../src/routes/billing';
 import { saldosDeFacturas } from '../src/saldofacturas';
 import { leerCobros } from '../src/scheduler';
@@ -457,6 +457,45 @@ describe('Stripe', () => {
     await webhook('checkout.session.completed', evento(id));
     await webhook('checkout.session.completed', evento(id));
     expect(getInvoice(a.id)).toEqual(cobrada);
+    expect(alertas('stripe_cobro_duplicado').some((x) => x.message.includes(id))).toBe(false);
+  });
+  it('el aviso dos veces, el repaso, el cobro a mano y la tarea periódica, todo a la vez: un cobro y un inicio', async () => {
+    const q0 = createQuote(
+      {
+        customerName: 'Cliente SL', email: `c${++n}@nuevo.test`, title: 'Web y cuota', recurringStart: 'on_payment',
+        lines: [
+          { label: 'Web', qty: 1, unitCents: 20000, taxRate: 21, period: 'once' },
+          { label: 'Mantenimiento', qty: 1, unitCents: 1900, taxRate: 21, period: 'monthly' },
+        ],
+      },
+      'admin@example.com',
+    );
+    const e = (await sendQuote(q0, { sendEmail: false }, 'admin@example.com')).quote;
+    acceptQuote(e, { version: e.version, name: 'Ana', taxId: 'B12345674', address: 'Calle Mayor 1, 28001 Madrid', country: 'ES', acceptTerms: true, ...ACEPTA_LEGAL }, { via: 'client_link', ip: '', ua: '', userId: null });
+    const q = getQuote(q0.id)!;
+    const inv = issueInvoice(q.deposit_invoice_id!)!;
+    await enlace(inv.id);
+    const id = getInvoice(inv.id)!.stripe_session_id!;
+    paga(id);
+    const r = await Promise.all([
+      webhook('checkout.session.completed', evento(id)),
+      webhook('checkout.session.completed', evento(id)),
+      repasarPagosStripe(),
+      api('POST', `/api/quotes/${q.id}/paid`),
+      quotesTick(),
+      quotesTick(),
+    ]);
+    expect(r[0]).toBe(200);
+    expect(r[1]).toBe(200);
+    await quotesTick();
+    const fin = getQuote(q.id)!;
+    expect(fin.paid_at).not.toBeNull();
+    expect(fin.recurring_activated_at).not.toBeNull();
+    expect(getInvoice(inv.id)!.status).toBe('paid');
+    expect(negocioAll('SELECT id FROM workspace_subscriptions WHERE workspace_id = ?', fin.workspace_id)).toHaveLength(1);
+    const hechos = negocioAll<{ type: string }>('SELECT type FROM quote_events WHERE quote_id = ?', q.id).map((x) => x.type);
+    expect(hechos.filter((t) => t === 'paid')).toHaveLength(1);
+    expect(hechos.filter((t) => t === 'recurring_activated')).toHaveLength(1);
     expect(alertas('stripe_cobro_duplicado').some((x) => x.message.includes(id))).toBe(false);
   });
   it('el repaso no vuelve a preguntar por una sesión caducada', async () => {

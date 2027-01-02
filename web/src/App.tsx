@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { api } from './api';
 import { RUTA_SALTO_CORREO, RUTA_SALTO_PANEL, estadoParaAcceder } from './cuentanubimio';
+import { precargarAlSenalar } from './precarga';
 import { Spinner } from './components/ui';
 import Layout from './components/Layout';
 import { Me } from './types';
@@ -25,6 +26,7 @@ const SitesPage = lazy(() => import('./pages/Sites'));
 const UsersPage = lazy(() => import('./pages/Users'));
 const WorkspacesPage = lazy(() => import('./pages/Workspaces'));
 const WorkspacePage = lazy(() => import('./pages/Workspace'));
+const VistaClientePage = lazy(() => import('./pages/VistaCliente'));
 const PlansPage = lazy(() => import('./pages/Plans'));
 const CatalogPage = lazy(() => import('./pages/Catalog'));
 const ConexionesPage = lazy(() => import('./pages/Conexiones'));
@@ -36,8 +38,10 @@ const PresupuestosPage = lazy(() => import('./pages/Presupuestos'));
 const PresupuestoPage = lazy(() => import('./pages/Presupuesto'));
 const PresupuestoEditorPage = lazy(() => import('./pages/PresupuestoEditor'));
 const SolicitudesPage = lazy(() => import('./pages/Solicitudes'));
+const ProyectosPage = lazy(() => import('./pages/Proyectos'));
 const WhatsAppPage = lazy(() => import('./pages/WhatsApp'));
 const EncargosPage = lazy(() => import('./pages/Encargos'));
+const AprobacionesPage = lazy(() => import('./pages/Aprobaciones'));
 const AreaClientesPage = lazy(() => import('./pages/AreaClientes'));
 // Lanzar un cliente desde un solo sitio (alta o ampliación, con su presupuesto) y la red de servidores.
 const LanzarPage = lazy(() => import('./pages/Lanzar'));
@@ -67,12 +71,14 @@ const PRECARGAS: [RegExp, () => Promise<unknown>][] = [
   [/^\/$/, () => import('./pages/Dashboard')],
   [/^\/projects\//, () => import('./pages/Project')],
   [/^\/web(\/|$)/, () => import('./hosting/HostingApp')],
+  [/^\/projects$/, () => import('./pages/Proyectos')],
   [/^\/monitor$/, () => import('./pages/Monitor')],
   [/^\/sites$/, () => import('./pages/Sites')],
   [/^\/account$/, () => import('./pages/Account')],
   [/^\/alerts$/, () => import('./pages/Alerts')],
   [/^\/help$/, () => import('./pages/Help')],
   [/^\/workspaces$/, () => import('./pages/Workspaces')],
+  [/^\/workspaces\/[^/]+\/vista$/, () => import('./pages/VistaCliente')],
   [/^\/workspaces\//, () => import('./pages/Workspace')],
   [/^\/plans$/, () => import('./pages/Plans')],
   [/^\/catalog$/, () => import('./pages/Catalog')],
@@ -87,6 +93,7 @@ const PRECARGAS: [RegExp, () => Promise<unknown>][] = [
   [/^\/quotes\/(?!new$)[^/]+$/, () => import('./pages/Presupuesto')],
   [/^\/requests$/, () => import('./pages/Solicitudes')],
   [/^\/whatsapp$/, () => import('./pages/WhatsApp')],
+  [/^\/approvals$/, () => import('./pages/Aprobaciones')],
   [/^\/custom-webs$/, () => import('./pages/Encargos')],
   [/^\/client-area$/, () => import('./pages/AreaClientes')],
   [/^\/launch$/, () => import('./pages/Lanzar')],
@@ -99,6 +106,8 @@ function precargarRuta(pathname: string) {
   PRECARGAS.find(([patron]) => patron.test(ruta))?.[1]().catch(() => undefined);
 }
 precargarRuta(window.location.pathname);
+// Al señalar un enlace (ratón, dedo o tabulador), el código de su página ya se está descargando cuando se pulsa.
+precargarAlSenalar(document, window.location.origin, precargarRuta);
 
 const pageFallback = (
   <div className="flex h-full items-center justify-center">
@@ -196,6 +205,8 @@ export default function App() {
           )}
           {user?.role === 'admin' && (
             <>
+              <Route path="/projects" element={<ProyectosPage />} />
+              <Route path="/workspaces/:id/vista" element={<VistaClientePage />} />
               <Route path="/plans" element={<PlansPage />} />
               <Route path="/catalog" element={<CatalogPage />} />
               <Route path="/accounting" element={<AccountingPage />} />
@@ -210,6 +221,7 @@ export default function App() {
               <Route path="/quotes/:id/edit" element={<PresupuestoEditorPage />} />
               <Route path="/requests" element={<SolicitudesPage />} />
               <Route path="/whatsapp" element={<WhatsAppPage />} />
+              <Route path="/approvals" element={<AprobacionesPage />} />
               <Route path="/custom-webs" element={<EncargosPage />} />
               <Route path="/client-area" element={<AreaClientesPage />} />
               <Route path="/launch" element={<LanzarPage />} />

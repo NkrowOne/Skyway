@@ -17,7 +17,8 @@ import { AltaRow, getAlta, registrarEventoAlta } from './altaweb';
 import { fireAlert } from './alerts';
 import { archivoCifrado } from './archivocifrado';
 import { getWorkspace, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, transaction } from './db';
-import { EXTENSION_IMAGEN, TipoImagen, limpiarImagen } from './imagenlimpia';
+import { EXTENSION_IMAGEN, TipoImagen, limpiarImagen, medidasImagen } from './imagenlimpia';
+import { imagenesParaAlta } from './imagenessolicitud';
 import { contratoDesde, finDeContrato } from './legal';
 import { id as newId } from './util';
 
@@ -26,6 +27,9 @@ export const MAX_FOTO_BYTES = 10 * 1024 * 1024;
 export const MAX_ENVIO_BYTES = 30 * 1024 * 1024;
 export const MAX_FOTOS_ENVIO = 10;
 export const MAX_TEXTO = 10_000;
+// Los mismos topes que en las imágenes de una solicitud: una enorme bloquea el navegador que la enseña.
+const MAX_LADO = 12_000;
+const MAX_PIXELES = 64_000_000;
 /** De un alta entera. */
 const MAX_FICHEROS = 60;
 const MAX_ALTA_BYTES = 200 * 1024 * 1024;
@@ -90,7 +94,10 @@ function admiteSubida(a: AltaRow): boolean {
 export function vistaContenidos(a: AltaRow) {
   const puedeSubir = admiteSubida(a);
   const archivos = contenidosDeAlta(a.id).map(vistaContenido);
-  return puedeSubir || archivos.length > 0 ? { puedeSubir, declaracion: DECLARACION, archivos } : null;
+  if (!puedeSubir && archivos.length === 0) return null;
+  // Lo que ya tenemos, para no volver a pedirlo: cuántas, nunca cuáles ni dónde están.
+  const recibidas = { imagenes: imagenesParaAlta(a.quote_id, a.workspace_id).length, otraVia: !!a.contenidos_donde };
+  return { puedeSubir, declaracion: DECLARACION, archivos, recibidas };
 }
 
 export interface EnvioContenidos {
@@ -110,6 +117,11 @@ export async function subirContenidos(alta: AltaRow, e: EnvioContenidos): Promis
 
   const nuevos = e.fotos.map((f) => {
     if (f.datos.length > MAX_FOTO_BYTES) throw new ContenidoError(400, 'foto_grande', `«${nombreLimpio(f.nombre)}» pesa más de ${MAX_FOTO_BYTES / 1024 / 1024} MB.`);
+    // Las medidas salen de la cabecera: se rechaza sin abrir la imagen.
+    const m = medidasImagen(f.datos);
+    if (m && (Math.max(m.ancho, m.alto) > MAX_LADO || m.ancho * m.alto > MAX_PIXELES)) {
+      throw new ContenidoError(400, 'foto_grande', `La resolución de «${nombreLimpio(f.nombre)}» es demasiado alta. Reduce su tamaño y añádela de nuevo.`);
+    }
     const limpia = limpiarImagen(f.datos);
     if (!limpia) throw new ContenidoError(400, 'foto_invalida', `«${nombreLimpio(f.nombre)}» no es una fotografía JPEG, PNG o WebP válida.`);
     return { nombre: `${nombreLimpio(f.nombre).replace(/\.[^.]{1,8}$/, '') || 'fotografia'}.${EXTENSION_IMAGEN[limpia.tipo]}`, tipo: limpia.tipo as ContenidoRow['tipo'], datos: limpia.datos };

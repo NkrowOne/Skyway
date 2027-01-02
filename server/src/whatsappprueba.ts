@@ -27,6 +27,7 @@ import crypto from 'crypto';
 import { z } from 'zod';
 import { negocioRun } from './db';
 import { secretosWhatsapp } from './whatsappavisos';
+import { Remitente, esUsuario, personaDe } from './whatsappidentidad';
 
 /** Vigencia de una prueba: el `timestamp` de Meta, como mucho 10 minutos atrás. */
 export const PRUEBA_VIGENCIA_MS = 10 * 60_000;
@@ -44,9 +45,19 @@ export const pruebaSchema = z
 
 export type Prueba = z.infer<typeof pruebaSchema>;
 
+/** Lo que acompaña a un mensaje: el identificador para pedirlo a Meta, nunca su dirección ni su tipo. */
+export interface ArchivoFirmado {
+  clase: 'imagen' | 'sticker' | 'audio' | 'video' | 'documento';
+  mediaId: string;
+  nombre: string | null;
+  pie: string;
+}
+
 /** El mensaje firmado, tal como lo describe Meta (solo lo que se usa). */
 export interface MensajeFirmado {
+  /** El teléfono o, si Meta no lo da, el identificador de usuario. */
   waId: string;
+  remitente: Remitente;
   wamid: string;
   /** Milisegundos. */
   timestamp: number;
@@ -54,6 +65,7 @@ export interface MensajeFirmado {
   texto: string;
   botonId: string;
   citaWamid: string | null;
+  archivo: ArchivoFirmado | null;
 }
 
 export class PruebaError extends Error {
@@ -80,6 +92,30 @@ function firmaCorrecta(secreto: string, cuerpo: Buffer, firma: string): boolean 
   return dada.length === esperada.length && crypto.timingSafeEqual(esperada, dada);
 }
 
+const CLASES_ARCHIVO: Record<string, ArchivoFirmado['clase']> = { image: 'imagen', sticker: 'sticker', audio: 'audio', video: 'video', document: 'documento' };
+
+function archivoDe(raw: Record<string, unknown>): ArchivoFirmado | null {
+  const clase = typeof raw.type === 'string' && Object.hasOwn(CLASES_ARCHIVO, raw.type) ? CLASES_ARCHIVO[raw.type] : undefined;
+  const a = clase && (raw[raw.type as string] as { id?: unknown; caption?: unknown; filename?: unknown } | undefined);
+  // El identificador acaba en una dirección de Meta: solo cifras.
+  if (!clase || typeof a?.id !== 'string' || !/^\d{1,40}$/.test(a.id)) return null;
+  // Sin caracteres de control ni los que cambian el sentido de la escritura («factura‮fdp.exe»).
+  const nombre = typeof a.filename === 'string' ? a.filename.replace(/[\p{Cc}\p{Cf}]/gu, '').trim().slice(0, 120) : '';
+  return { clase, mediaId: a.id, nombre: nombre || null, pie: typeof a.caption === 'string' ? a.caption.trim() : '' };
+}
+
+/** Quién escribe. El teléfono puede faltar si tiene nombre de usuario; el identificador, en avisos antiguos. */
+function remitenteDe(raw: Record<string, unknown>, contactos: unknown): Remitente {
+  const usuario = typeof raw.from_user_id === 'string' && esUsuario(raw.from_user_id) ? raw.from_user_id : null;
+  const suyo = usuario && Array.isArray(contactos) ? (contactos as { user_id?: unknown; profile?: { username?: unknown } }[]).find((c) => c?.user_id === usuario) : undefined;
+  const nombre = suyo?.profile?.username;
+  return {
+    telefono: typeof raw.from === 'string' && raw.from ? raw.from : null,
+    usuario,
+    nombreUsuario: typeof nombre === 'string' && /^[a-z0-9._]{1,40}$/i.test(nombre) ? nombre : null,
+  };
+}
+
 /** El mensaje `wamid` dentro del aviso de Meta, o null. */
 function buscarMensaje(json: unknown, wamid: string): MensajeFirmado | null {
   const entradas = (json as { entry?: unknown })?.entry;
@@ -88,15 +124,17 @@ function buscarMensaje(json: unknown, wamid: string): MensajeFirmado | null {
     const cambios = (entrada as { changes?: unknown })?.changes;
     if (!Array.isArray(cambios)) continue;
     for (const cambio of cambios) {
-      const mensajes = (cambio as { value?: { messages?: unknown } })?.value?.messages;
+      const valor = (cambio as { value?: { messages?: unknown; contacts?: unknown } })?.value;
+      const mensajes = valor?.messages;
       if (!Array.isArray(mensajes)) continue;
       for (const raw of mensajes as Record<string, unknown>[]) {
         if (raw?.id !== wamid) continue;
-        const from = raw.from;
+        const remitente = remitenteDe(raw, valor?.contacts);
+        const waId = remitente.telefono ?? remitente.usuario;
         const ts = Number(raw.timestamp);
-        if (typeof from !== 'string' || !Number.isFinite(ts) || ts <= 0) return null;
+        if (!waId || !Number.isFinite(ts) || ts <= 0) return null;
         const cita = (raw.context as { id?: unknown } | undefined)?.id;
-        const base = { waId: from, wamid, timestamp: ts * 1000, citaWamid: typeof cita === 'string' ? cita : null };
+        const base = { waId, remitente, wamid, timestamp: ts * 1000, citaWamid: typeof cita === 'string' ? cita : null, archivo: archivoDe(raw) };
         if (raw.type === 'text') {
           const body = (raw.text as { body?: unknown } | undefined)?.body;
           return { ...base, tipo: 'texto', texto: typeof body === 'string' ? body : '', botonId: '' };
@@ -107,6 +145,12 @@ function buscarMensaje(json: unknown, wamid: string): MensajeFirmado | null {
           if (r && typeof r.id === 'string') {
             return { ...base, tipo: i?.type === 'button_reply' ? 'boton' : 'lista', texto: typeof r.title === 'string' ? r.title : '', botonId: r.id };
           }
+        }
+        // El botón de una plantilla: sin identificador propio, Meta repite su texto.
+        if (raw.type === 'button') {
+          const b = raw.button as { text?: unknown; payload?: unknown } | undefined;
+          const titulo = typeof b?.text === 'string' ? b.text : '';
+          return { ...base, tipo: 'boton', texto: titulo, botonId: typeof b?.payload === 'string' ? b.payload : titulo };
         }
         return { ...base, tipo: 'otro', texto: '', botonId: '' };
       }
@@ -142,7 +186,8 @@ export function comprobarPrueba(prueba: Prueba | undefined, e: Exigencias, ahora
     throw invalida();
   }
   const m = buscarMensaje(json, e.wamid);
-  if (!m || m.waId !== e.waId) throw noCorresponde();
+  // Quien ha ocultado su teléfono sigue siendo la misma persona si se conocía.
+  if (!m || personaDe(m.waId) !== personaDe(e.waId)) throw noCorresponde();
   if (ahora - m.timestamp > PRUEBA_VIGENCIA_MS || m.timestamp - ahora > PRUEBA_ADELANTO_MS) throw caducada();
   if (e.cumple && !e.cumple(m)) throw noCorresponde();
   if (e.ambito) {

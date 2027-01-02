@@ -30,6 +30,8 @@ import {
   inicioServicios,
   parseDecimal,
   parseEuros,
+  conAltaDeWebEnDosPagos,
+  condicionesDeWeb,
 } from '../negocio';
 import { BillingProfileResponse, Plan, Product, Workspace } from '../types';
 import { LaunchOptions, Provision, textoActiva } from '../lanzamiento';
@@ -302,7 +304,7 @@ export default function PresupuestoEditorPage() {
 
   if (error) {
     return (
-      <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-10">
+      <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-8 sm:py-8">
         <Link to="/quotes" className="mb-4 inline-flex items-center gap-1.5 text-xs text-subtle hover:text-txt">
           <ArrowLeft size={13} /> Presupuestos
         </Link>
@@ -314,9 +316,9 @@ export default function PresupuestoEditorPage() {
   }
   if (!listo) {
     return (
-      <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-10" aria-busy>
+      <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-8 sm:py-8" aria-busy>
         <Skeleton className="h-8 w-64" />
-        <div className="mt-6 grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
+        <div className="mt-6 grid gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
           <Skeleton className="h-96 w-full" />
           <Skeleton className="h-64 w-full" />
         </div>
@@ -327,7 +329,7 @@ export default function PresupuestoEditorPage() {
   const quote = detalle.data?.quote ?? null;
   if (quote && LOCKED.includes(quote.status)) {
     return (
-      <div className="mx-auto max-w-[720px] px-4 py-10">
+      <div className="mx-auto max-w-[45rem] px-4 py-10">
         <div className="card flex flex-col items-center gap-3 px-6 py-12 text-center">
           <Lock size={22} className="text-subtle" aria-hidden />
           <p className="text-base font-semibold">
@@ -449,7 +451,12 @@ function Editor({
       [lines[i], lines[j]] = [lines[j], lines[i]];
       return { ...prev, lines };
     });
-  const quitarLinea = (i: number) => setB((prev) => ({ ...prev, lines: prev.lines.filter((_, j) => j !== i) }));
+  /** Cambia las líneas y, si entra o sale el alta de una web en dos pagos, sus condiciones. */
+  const conLineas = (prev: Borrador, lines: LineaEd[]): Borrador => {
+    const hay = (ls: LineaEd[]) => conAltaDeWebEnDosPagos(ls.map((l) => ({ label: l.label, period: l.period, precio: parseEuros(l.precio) })));
+    return condicionesDeWeb({ ...prev, lines }, hay(prev.lines), hay(lines), settings?.defaultStart ?? 'on_payment');
+  };
+  const quitarLinea = (i: number) => setB((prev) => conLineas(prev, prev.lines.filter((_, j) => j !== i)));
 
   // ---------- Totales del servidor, con espera ----------
   const [preview, setPreview] = useState<QuotePreviewResponse | null>(null);
@@ -535,7 +542,7 @@ function Editor({
   const volver = quote ? `/quotes/${quote.id}` : '/quotes';
 
   return (
-    <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-8 sm:py-8">
       <Link to={volver} className="mb-4 inline-flex items-center gap-1.5 text-xs text-subtle hover:text-txt max-sm:py-2">
         <ArrowLeft size={13} /> {quote ? quote.number : 'Presupuestos'}
       </Link>
@@ -580,7 +587,7 @@ function Editor({
         </div>
       )}
 
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
         <div className="flex min-w-0 flex-col gap-5">
           {/* ---------- Cliente ---------- */}
           <section className="card p-5">
@@ -631,7 +638,7 @@ function Editor({
             )}
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Empresa o persona" error={err('customerName')}>
-                <input className="input" value={b.customerName} aria-invalid={!!err('customerName')} onChange={(e) => set({ customerName: e.target.value })} placeholder="Acme S.L." />
+                <input className="input" value={b.customerName} aria-invalid={!!err('customerName')} onChange={(e) => set({ customerName: e.target.value })} placeholder="Ej.: Acme S.L." />
               </Field>
               <Field label="Persona de contacto" error={err('contactName')}>
                 <input className="input" value={b.contactName} onChange={(e) => set({ contactName: e.target.value })} />
@@ -645,7 +652,7 @@ function Editor({
                   value={b.email}
                   aria-invalid={!!err('email')}
                   onChange={(e) => set({ email: e.target.value })}
-                  placeholder="nombre@empresa.com"
+                  placeholder="Ej.: nombre@empresa.com"
                 />
               </Field>
               <Field label="Teléfono" error={err('phone')}>
@@ -687,7 +694,7 @@ function Editor({
                 const importe = importeLinea(l);
                 return (
                   <li key={l.id} className="rounded-xl border border-line bg-surface2/40 p-3">
-                    <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_150px]">
+                    <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_9.375rem]">
                       <Field label={`Concepto ${i + 1}`} error={err(`lines.${i}.label`)}>
                         <input
                           className="input"
@@ -695,7 +702,7 @@ function Editor({
                           maxLength={160}
                           aria-invalid={!!err(`lines.${i}.label`)}
                           onChange={(e) => setLinea(i, { label: e.target.value })}
-                          placeholder="Diseño y desarrollo de la web"
+                          placeholder="Ej.: Diseño y desarrollo de la web"
                         />
                       </Field>
                       <Field label="Periodo">
@@ -721,7 +728,7 @@ function Editor({
                     <div className="mt-3">
                       <Field label="Descripción" hint="Opcional. Aparece bajo el concepto.">
                         <textarea
-                          className="input min-h-[38px]"
+                          className="input min-h-[2.375rem]"
                           rows={1}
                           maxLength={600}
                           value={l.description}
@@ -729,7 +736,7 @@ function Editor({
                         />
                       </Field>
                     </div>
-                    <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-[90px_130px_90px_minmax(0,1fr)] sm:items-end">
+                    <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-[5.625rem_8.125rem_5.625rem_minmax(0,1fr)] sm:items-end">
                       <Field label="Cantidad" error={err(`lines.${i}.qty`)}>
                         <input
                           className="input tnum"
@@ -810,7 +817,7 @@ function Editor({
               <label className="min-w-0 sm:w-72">
                 <span className="sr-only">Añadir una línea del catálogo</span>
                 <select
-                  className="input h-8 text-xs"
+                  className="input h-mini"
                   value=""
                   disabled={catalogo.length === 0}
                   onChange={(e) => {
@@ -829,7 +836,7 @@ function Editor({
                     // Una primera línea vacía se sustituye en vez de quedarse colgando.
                     setB((prev) => {
                       const soloVacia = prev.lines.length === 1 && !prev.lines[0].label.trim() && !prev.lines[0].precio.trim();
-                      return { ...prev, lines: soloVacia ? [linea] : [...prev.lines, linea] };
+                      return conLineas(prev, soloVacia ? [linea] : [...prev.lines, linea]);
                     });
                   }}
                 >
@@ -898,7 +905,7 @@ function Editor({
 
           <section className="card p-5">
             <h2 className="text-base font-semibold">Nota interna</h2>
-            <p className="mb-3 mt-0.5 text-xs text-subtle">Solo la ve la administración. No aparece en el presupuesto ni en el PDF.</p>
+            <p className="mb-3 mt-0.5 text-xs text-subtle">Información de uso interno. No figura en el presupuesto ni en el PDF.</p>
             <label className="block">
               <span className="sr-only">Nota interna</span>
               <textarea className="input min-h-16" value={b.notesInternal} onChange={(e) => set({ notesInternal: e.target.value })} />

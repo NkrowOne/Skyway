@@ -296,6 +296,17 @@ const RULES: Rule[] = [
  */
 const FALLOS_DE_ARRANQUE = new Set(['container-died', 'healthcheck-failed', 'exited-clean', 'unknown']);
 
+/** Fallos que solo puede corregir quien administra el servidor: nombran Docker y órdenes del host. */
+export const FALLOS_DEL_SERVIDOR: ReadonlySet<string> = new Set(['docker-unavailable', 'no-space', 'registry-rate-limit']);
+
+/**
+ * La alerta de un despliegue fallido guarda el título del diagnóstico, no su id:
+ * por el título se reconocen (también las ya guardadas).
+ */
+export function esFalloDelServidor(mensaje: string): boolean {
+  return RULES.some((r) => FALLOS_DEL_SERVIDOR.has(r.id) && mensaje.startsWith(`${r.title.replace(/\.?$/, '.')} `));
+}
+
 /**
  * Errores de arranque de imágenes conocidas. Son seguros —el mensaje lo
  * escribe el entrypoint oficial, siempre igual— y por eso mandan sobre la

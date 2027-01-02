@@ -4,6 +4,7 @@
  * enlace de correo, resumen de la cuenta, facturas y correo. Cada prueba
  * afirma el comportamiento SEGURO.
  */
+import { TOPES } from '../src/portalaccess';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -42,6 +43,7 @@ import {
   insertAlert,
   insertApiToken,
   insertPortalLoginToken,
+  listAlerts,
   listAudit,
   setSetting,
 } from '../src/db';
@@ -279,7 +281,7 @@ describe('acceso por enlace de correo', () => {
     const token = new URL(correo.enviados[0].action!.url).searchParams.get('t')!;
     const r = await call('POST', '/api/portal/access/verify', portal(), { token });
     expect(r.status).toBe(200);
-    expect(r.json).toEqual({ user: { id: ownerA.id, email: ownerA.email, role: 'owner' }, workspace: { id: wsA.id, name: 'Cliente A' } });
+    expect(r.json).toEqual({ user: { id: ownerA.id, email: ownerA.email, role: 'owner' }, workspace: { id: wsA.id, name: 'Cliente A' }, epoch: ownerA.session_epoch });
     const otra = await call('POST', '/api/portal/access/verify', portal(), { token });
     expect(otra.status).toBe(401);
     expect(otra.json.code).toBe('invalid_token');
@@ -293,6 +295,42 @@ describe('acceso por enlace de correo', () => {
     const [bien, mal] = correo.enviados.map((m) => m.action!.url);
     expect(bien).toMatch(/\/clientes\/acceso\?t=[A-Za-z0-9_-]{43}&ir=primeros-pasos$/);
     expect(mal).toMatch(/\/clientes\/acceso\?t=[A-Za-z0-9_-]{43}$/);
+  });
+
+  it('el tope por origen solo frena a quien pide; sin él, los demás siguen', async () => {
+    const desde = (ip: string, email: string) => call('POST', '/api/portal/access/request', portal({ 'x-portal-client-ip': ip }), { email });
+    for (let i = 0; i < TOPES.porOrigen; i++) expect((await desde('203.0.113.9', `nadie${i}@nada.test`)).status).toBe(202);
+    const frenado = await desde('203.0.113.9', 'duena@a.test');
+    expect(frenado.status).toBe(429);
+    expect(frenado.json.code).toBe('rate_limited');
+    expect((await desde('198.51.100.4', 'nadie@nada.test')).status).toBe(202);
+  });
+
+  it('sin la IP de la persona, las peticiones cuentan juntas y también tienen tope', async () => {
+    const antes = TOPES.sinOrigen;
+    TOPES.sinOrigen = 0;
+    try {
+      expect((await pedir('nadie@nada.test')).status).toBe(429);
+      expect((await call('POST', '/api/portal/access/request', portal({ 'x-portal-client-ip': 'no-es-una-ip' }), { email: 'nadie@nada.test' })).status).toBe(429);
+      expect((await call('POST', '/api/portal/access/request', portal({ 'x-portal-client-ip': '2001:db8::1' }), { email: 'nadie@nada.test' })).status).toBe(202);
+    } finally {
+      TOPES.sinOrigen = antes;
+    }
+  });
+
+  it('agotado el tope de envíos, quien no tiene un enlace vigente recibe el suyo', async () => {
+    const antes = TOPES.envios;
+    TOPES.envios = 0;
+    const nueva = createUser('nueva@c.test', hashPassword('secreto123'), 'owner', createWorkspaceRow('Cliente C').id);
+    try {
+      correo.enviados.length = 0;
+      // «duena@a.test» ya tiene enlaces vigentes; la cuenta nueva, ninguno.
+      for (const email of ['duena@a.test', nueva.email, nueva.email]) expect((await pedir(email)).status).toBe(202);
+      expect(correo.enviados.map((m) => m.to)).toEqual([nueva.email]);
+      expect(listAlerts({ openOnly: true }).filter((a) => a.type === 'portal_access_limit')).toHaveLength(1);
+    } finally {
+      TOPES.envios = antes;
+    }
   });
 
   it('un enlace caducado o inventado es invalid_token', async () => {
@@ -472,6 +510,32 @@ describe('resumen, facturas y datos de la cuenta', () => {
   it('el propietario de otra cuenta no puede tocar la de A', async () => {
     const r = await call('PATCH', `/api/portal/accounts/${wsA.id}/profile`, como(ownerB), { taxId: 'X' });
     expect(r.status).toBe(403);
+  });
+});
+
+describe('recomendaciones por correo (LSSI, art. 21)', () => {
+  const url = () => `/api/portal/accounts/${wsA.id}/offers`;
+  const recibe = async () => (await call('GET', `/api/portal/accounts/${wsA.id}/overview`, como(ownerA))).json.offers;
+
+  it('están desactivadas hasta que el cliente las activa, y quedan la fecha y quién', async () => {
+    expect(await recibe()).toEqual({ receive: false, rejected: false });
+    const r = await call('PUT', url(), como(ownerA, { 'x-portal-client-ip': '203.0.113.7' }), { receive: true });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(r.json.offers).toEqual({ receive: true });
+    const fecha = getWorkspace(wsA.id)!.offers_informed_at;
+    expect(fecha).toBeGreaterThan(0);
+    // Repetirlo no mueve la fecha del consentimiento.
+    await call('PUT', url(), como(ownerA), { receive: true });
+    expect(getWorkspace(wsA.id)!.offers_informed_at).toBe(fecha);
+    const apunte = listAudit({ limit: 20 }).find((a) => a.action === 'portal_offers_changed')!;
+    expect(apunte.actor).toContain(ownerA.email);
+  });
+
+  it('desactivarlas queda como «sin ofertas» y otro cliente no puede cambiarlas', async () => {
+    expect((await call('PUT', url(), como(ownerA), { receive: false })).json.offers).toEqual({ receive: false });
+    expect(getWorkspace(wsA.id)!.offers_rejected_at).toBeGreaterThan(0);
+    expect((await call('PUT', url(), como(ownerB), { receive: true })).status).toBe(403);
+    expect((await call('PUT', url(), como(ownerA), { receive: 'si' })).status).toBe(400);
   });
 });
 

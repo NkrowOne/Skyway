@@ -60,6 +60,19 @@ export function huellaRobinson(correoNormalizado: string): string {
   return crypto.createHmac('sha256', secretoBajas()).update(`lista-robinson:${correoNormalizado}`).digest('hex');
 }
 
+/**
+ * La firma que acompaña a cada correo a un negocio, en `X-Envio-Ref`. Un informe de abuso solo da de baja
+ * sin una persona si la trae: así nadie puede hacerlo con el nombre de otro negocio.
+ */
+export function firmaEnvio(slug: string): string {
+  return crypto.createHmac('sha256', secretoBajas()).update(`envio-ref:${slug}`).digest('hex').slice(0, 16);
+}
+
+/** Huella de quien se sacó de «Spam» a mano. Con otro prefijo: no se puede cruzar con las demás. */
+export function huellaNoSpam(correoNormalizado: string): string {
+  return crypto.createHmac('sha256', secretoBajas()).update(`no-es-spam:${correoNormalizado}`).digest('hex');
+}
+
 /** Huella de una baja (HMAC-SHA-256): lo justo para reconocerla, no para saber de quién es. */
 export function huellaBaja(tipo: 'correo' | 'dominio', valorNormalizado: string): string {
   return crypto.createHmac('sha256', secretoBajas()).update(`captacion-baja:${tipo}:${valorNormalizado}`).digest('hex');

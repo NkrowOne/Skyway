@@ -367,6 +367,29 @@ describe('con el tope activo', () => {
   });
 });
 
+describe('MySQL en una cuenta con tope', () => {
+  const cuenta = async (nombre: string, memoryMb: number) => {
+    const ws = await call('POST', '/api/workspaces', { name: nombre });
+    await call('PATCH', `/api/workspaces/${ws.json.workspace.id}`, { cpuCores: 1, memoryMb, maxServices: 6 });
+    const project = await call('POST', '/api/projects', { name: nombre, workspaceId: ws.json.workspace.id });
+    const url = `/api/projects/${project.json.project.id}/services`;
+    await call('POST', url, { type: 'image', name: 'web', image: 'nginx', port: 80 });
+    return () => call('POST', url, { type: 'database', template: 'mysql', name: 'datos' });
+  };
+
+  it('recibe 512 MB aunque haya que reservar sitio para otros servicios', async () => {
+    const r = await (await cuenta('Tienda con base', 1024))();
+    expect(r.status, JSON.stringify(r.json)).toBe(201);
+    expect(cfgDe(getService(r.json.service.id)).memoryMb).toBe(512);
+  });
+
+  it('si no quedan 512 MB, no se crea', async () => {
+    const r = await (await cuenta('Sin sitio para la base', 900))();
+    expect(r.status).toBe(409);
+    expect(r.json.error).toMatch(/no queda cuota/);
+  });
+});
+
 describe('consumo ampliable', () => {
   const excesoCpu = () => createProduct({ name: `Exceso CPU ${++n}`, billing_model: 'metered', interval: 'metered', meter: 'cpu_core_hour_overage', price_cents: 5, unit: 'núcleo·h' });
   const excesoRam = () => createProduct({ name: `Exceso RAM ${++n}`, billing_model: 'metered', interval: 'metered', meter: 'mem_gb_hour_overage', price_cents: 2, unit: 'GB·h' });

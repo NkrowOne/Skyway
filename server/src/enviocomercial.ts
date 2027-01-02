@@ -18,7 +18,6 @@
 import dns from 'dns';
 import { contactoDe } from './captacionficha';
 import { ajuste, respuestasCaptacionTick, type UsoLeido } from './captacionrespuestas';
-import { AVISO_PERSONA } from './captacionrebotes';
 import { getCaptacionOportunidad, getSetting, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, setSetting, transaction } from './db';
 import { getServerIp, getServerIpv6 } from './domains';
 import { ENTRE_CORREOS_MS, lunesDe, maximoPorProveedor, sumarDias, topesDe, type Servidor, type Tope } from './enviocomercialtopes';
@@ -60,12 +59,12 @@ interface Enviado {
   at: number;
 }
 
-/** Cada correo permitido o ya enviado. El que salió sin pedir permiso, por una orden anterior, cuenta en el principal. */
+/** Cada correo permitido o ya enviado. El que salió sin pedir permiso, por una orden anterior, cuenta en el servidor aparte, que es el único que envía. */
 const enviados = (desde: number): Enviado[] =>
   negocioAll<Enviado>(
     `SELECT slug, servidor, proveedor, at FROM envio_comercial_permisos WHERE at >= ?
      UNION ALL
-     SELECT o.slug, 'principal' AS servidor, NULL AS proveedor, o.presentada_at AS at FROM captacion_oportunidades o
+     SELECT o.slug, 'nuevo' AS servidor, NULL AS proveedor, o.presentada_at AS at FROM captacion_oportunidades o
       WHERE o.presentada_at >= ? AND NOT EXISTS (SELECT 1 FROM envio_comercial_permisos p WHERE p.slug = o.slug)
       ORDER BY at ASC`,
     desde,
@@ -187,17 +186,13 @@ const LECTURA_VALE_MS = 10 * MINUTO_MS;
 const BUZONES: Readonly<Record<UsoLeido, string>> = { envio: 'de envío', captacion: 'de respuestas', soporte: 'general', clientes: 'de clientes' };
 
 /**
- * Lo que ha escrito alguien y todavía no ha leído ni la IA ni una persona. En el de soporte también
- * escriben los clientes: lo que se deja a una persona solo cuenta si es de un negocio con propuesta.
+ * Lo recién llegado que la IA todavía no ha leído: puede ser una queja que las reglas no reconocen. Lo que ya
+ * ha leído, o ha dejado para una persona, no detiene a los demás: una respuesta solo detiene los envíos a su
+ * negocio, que además recibe un único correo (Eduardo, 27-12-2026). Tampoco lo que llega al buzón de envío.
+ * Una queja detiene todo por su parada (`vigilarCorreo` y `vigilarEnvio`).
  */
 const mensajesSinLeer = (): number =>
-  negocioGet<{ n: number }>(
-    `SELECT (SELECT count(*) FROM captacion_respuestas WHERE atendida_at IS NULL AND tipo <> 'automatica' AND ia_estado IS NOT 'hecha'
-        AND (uso = 'captacion' OR slug IS NOT NULL OR ia_estado IS NOT 'a_mano'))
-      + (SELECT count(*) FROM alerts WHERE resolved_at IS NULL AND substr(dedupe_key, 1, ?) = ?) AS n`,
-    AVISO_PERSONA.length,
-    AVISO_PERSONA,
-  )!.n;
+  negocioGet<{ n: number }>("SELECT count(*) AS n FROM captacion_respuestas WHERE atendida_at IS NULL AND tipo <> 'automatica' AND (ia_estado IS NULL OR ia_estado = 'error')")!.n;
 
 function motivosComunes(now: number): Motivo[] {
   const motivos: Motivo[] = paradasVivas(now).map((p) => ({ code: 'detenido', texto: QUE_HA_PASADO[p.causa] }));
@@ -253,6 +248,7 @@ function estadoServidores(now: number, para?: string): Record<Servidor, EstadoSe
     if (servidor === 'principal' && principalCerrado()) motivos.push({ code: 'cerrado', texto: 'El servidor principal ya no puede enviar correos a negocios, porque su proveedor envió un aviso.' });
     if (servidor === 'nuevo' && !servidorNuevo()) motivos.push({ code: 'sin_servidor', texto: 'El servidor de correos comerciales no está en marcha.' });
     if (!topes) motivos.push({ code: 'sin_envio', texto: 'Hoy no hay ningún envío previsto en el calendario.' });
+    else if (servidor === 'principal' && !tope!.semana) motivos.push({ code: 'solo_aparte', texto: 'Los correos a negocios salen solo del servidor de correos comerciales.' });
     else if (!caben) motivos.push({ code: 'tope', texto: `Se ha alcanzado el límite: ${enviadosYa.dia} de ${tope!.dia} hoy y ${enviadosYa.semana} de ${tope!.semana} esta semana.` });
     const iguales = para ? suyos.filter((e) => e.dia === hoy && e.proveedor === para).length : 0;
     if (tope && iguales >= maximoPorProveedor(tope.dia)) motivos.push({ code: 'reparto', texto: `Hoy ya ${iguales === 1 ? 'se ha enviado 1 correo' : `se han enviado ${iguales} correos`} al mismo servicio (${para}), el máximo permitido. Envía antes a otros negocios o continúa mañana.` });

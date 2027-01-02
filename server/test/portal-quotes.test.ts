@@ -7,13 +7,15 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
 import { setBillingProfile, DEFAULT_PROFILE } from '../src/company';
-import { closeDb, createUser, createWorkspaceRow, getUserByEmail, initDb, insertPortalKey, createProject, createService, getWorkspace, negocioGet, negocioRun, insertApiToken } from '../src/db';
+import { closeDb, createProduct, createSubscription, updateProduct, createUser, createWorkspaceRow, getUserByEmail, initDb, insertPortalKey, createProject, createService, getWorkspace, negocioGet, negocioRun, insertApiToken } from '../src/db';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
 import { generatePortalKey } from '../src/portalauth';
 import { QuoteRow, createQuote, getQuote, quoteAdminView, quotePublicUrl, sendQuote, updateQuote } from '../src/quotes';
 import type { UserRow, WorkspaceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
+import { vincularCuotaDominio } from '../src/cuotadominio';
+import { vistaNoRenovacionDominio } from '../src/gestioncontrato';
 import { solicitudDelCorreo } from '../src/requests';
 import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
 
@@ -228,7 +230,7 @@ describe('solicitudes', () => {
     expect(a.status, JSON.stringify(a.json)).toBe(200);
     expect(a.json.created).toBe(true);
     const b = await call('POST', '/api/portal/requests', portal(), base);
-    expect(b.json).toEqual({ id: a.json.id, created: false });
+    expect(b.json).toEqual({ id: a.json.id, created: false, numero: a.json.numero });
   });
 
   it('desde el Área de clientes se comprueba la pertenencia', async () => {
@@ -242,6 +244,12 @@ describe('solicitudes', () => {
   });
 
   it('datos no válidos: 400 validation con el campo', async () => {
+    // Una solicitud de llamada entra sin correo; un presupuesto, no.
+    const llamada = { ...base, externalId: 'web-0000-0009', kind: 'other', email: '', phone: '600 123 456' };
+    expect((await call('POST', '/api/portal/requests', portal(), llamada)).status).toBe(200);
+    const sinCorreo = await call('POST', '/api/portal/requests', portal(), { ...llamada, externalId: 'web-0000-0010', kind: 'quote' });
+    expect(sinCorreo.status).toBe(400);
+    expect(sinCorreo.json.errors.email).toBeTruthy();
     const r = await call('POST', '/api/portal/requests', portal(), { ...base, externalId: 'corto', email: 'no' });
     expect(r.status).toBe(400);
     expect(r.json.code).toBe('validation');
@@ -284,11 +292,27 @@ describe('gestión contractual estructurada, solo revisión', () => {
     expect((await peticion({...base(6),meta:{gestionPortal:'no_renovar',objetivoTipo:'plan'}})).status).toBe(409);
     expect((await peticion({...base(7),meta:{gestionPortal:'trasladar',objetivoTipo:'dominio',objetivoId:'dom_no'}})).status).toBe(409);
   });
+  it('la no renovación individual aún no está habilitada por la ruta genérica', async () => {
+    const vence=Date.now()+32*86_400_000;
+    const p=createProduct({name:'Dominio prueba no renovar',billing_model:'subscription',interval:'yearly',price_cents:1200,tax_rate:21,currency:'EUR'});
+    updateProduct(p.id,{provision:'{"kind":"domain","extension":"es"}'});
+    const sub=createSubscription({workspace_id:wsB.id,product_id:p.id,service_id:null,qty:1,unit_cents:1200,currency:'EUR',interval:'yearly',status:'active',anchor_day:1,started_at:vence,cancelled_at:null});
+    negocioRun('UPDATE workspace_subscriptions SET created_at=? WHERE id=?',vence-365*86_400_000,sub.id);
+    negocioRun("INSERT INTO registros_dominio (id,dominio,workspace_id,registrador,referencia,estado,expira_at,created_at,updated_at) VALUES ('dom_prueba','dominioprueba.es',?,'dondominio','1234','hecho',?,?,?)",wsB.id,vence,Date.now(),Date.now());
+    expect(vincularCuotaDominio(wsB.id,'dom_prueba',sub.id)).toBe(true);
+    const v=vistaNoRenovacionDominio(wsB.id,'dom_prueba')!;
+    expect(v).toBeTruthy();
+    const b={...base(8),meta:{gestionPortal:'no_renovar',objetivoTipo:'dominio',objetivoId:'dom_prueba'}};
+    expect((await peticion(b)).status).toBe(409);
+    expect((await peticion({...b,gestionDominioVista:v.huella})).status).not.toBe(200);
+    expect((await peticion({...b,meta:{...b.meta,gestionInternaVistaDominio:v.huella}})).status).toBe(400);
+    expect(negocioGet("SELECT COUNT(*) AS n FROM requests WHERE external_id = ?",b.externalId)).toMatchObject({n:0});
+  });
   it('identidad autoritativa, replay exacto, estado administrativo y sin efecto contractual', async () => {
     const b=base(3);const antes=getWorkspace(wsB.id);
     const ok=await peticion(b);
     expect(ok.status).toBe(200);
-    expect((await peticion(b)).json).toEqual({id:ok.json.id,created:false});
+    expect((await peticion(b)).json).toEqual({id:ok.json.id,created:false,numero:ok.json.numero});
     expect((await peticion({...b,message:'Otra petición'})).status).toBe(409);
     const guardada=negocioGet<{email:string;subject:string;kind:string}>("SELECT email, subject, kind FROM requests WHERE id=?",ok.json.id);
     expect(guardada).toMatchObject({email:ownerB.email,subject:expect.stringMatching(/^Gestión de contrato: /),kind:'support'});
@@ -323,7 +347,7 @@ describe('solicitud contextual de cambio de contenido', () => {
     expect((await pedir(b(102,noWeb.id))).status).toBe(409);
     const ok=await pedir(base);
     expect(ok.status).toBe(200);
-    expect((await pedir(base)).json).toEqual({id:ok.json.id,created:false});
+    expect((await pedir(base)).json).toMatchObject({id:ok.json.id,created:false,numero:ok.json.numero});
     expect((await pedir({...base,message:'Otra petición'})).status).toBe(409);
     expect(negocioGet("SELECT email, subject, referencia FROM requests WHERE id=?",ok.json.id)).toMatchObject({email:ownerB.email,subject:'Contenido web: Mi web · ejemplo.test',referencia:null});
     // Ni siquiera una referencia añadida después autoriza derivación automática por correo.
@@ -348,6 +372,49 @@ describe('solicitud contextual de cambio de contenido', () => {
     expect(negocioGet("SELECT etapa FROM encargos_web WHERE id='enc_test_propio'")).toMatchObject({etapa:'ficha'});
     negocioRun("UPDATE encargos_web SET etapa='cancelado' WHERE id='enc_test_propio'");
     expect((await pedir(b(105,'enc_test_propio','encargo'))).status).toBe(409);
-    expect((await pedir(base)).json).toEqual({id:ok.json.id,created:false});
+    expect((await pedir(base)).json).toMatchObject({id:ok.json.id,created:false,numero:ok.json.numero});
+  });
+});
+
+describe('pagado y sin entregar', () => {
+  it('el resumen dice lo contratado y el presupuesto, qué incluye y el plazo', async () => {
+    const alta = createProduct({ name: 'Web Esencial', description: 'Cinco secciones y formulario.', category: 'web', price_cents: 39900, tax_rate: 21 });
+    const creado = createQuote(
+      {
+        customerName: 'Horno Ruiz',
+        email: 'horno@nuevo.test',
+        title: 'Presupuesto: Página web',
+        recurringStart: 'manual',
+        lines: [
+          { label: 'Web Esencial', productId: alta.id, qty: 1, unitCents: 39900, taxRate: 21, period: 'once' },
+          { label: 'Web Esencial: cuota', qty: 1, unitCents: 1990, taxRate: 21, period: 'monthly' },
+        ],
+      },
+      'admin@test.local',
+    );
+    const linea = JSON.parse(creado.lines)[0];
+    expect(linea.description).toBe('Cinco secciones y formulario.');
+    expect(linea.condition).toContain('10 días laborables');
+    const enviado = (await sendQuote(creado, { sendEmail: false }, 'admin@test.local')).quote;
+    const token = tokenDe(enviado);
+    const ok = await call('POST', `/api/portal/quotes/by-token/${token}/accept`, portal(), aceptar(1));
+    expect(ok.status, JSON.stringify(ok.json)).toBe(200);
+    const ws = getQuote(creado.id)!.workspace_id!;
+    const owner = getUserByEmail('horno@nuevo.test')!;
+    const ver = async () => (await call('GET', `/api/portal/accounts/${ws}/overview`, portal({ 'x-portal-user': owner.id }))).json.quotes.find((x: Json) => x.id === creado.id);
+    expect((await ver()).preparing).toBeUndefined();
+    negocioRun('UPDATE quotes SET paid_at = ? WHERE id = ?', Date.now(), creado.id);
+    expect((await ver()).preparing).toEqual(['Web Esencial']);
+    negocioRun('UPDATE quotes SET recurring_activated_at = ? WHERE id = ?', Date.now(), creado.id);
+    expect((await ver()).preparing).toBeUndefined();
+  });
+
+  it('una descripción vacía a propósito se respeta', () => {
+    const p = createProduct({ name: 'Web Profesional', description: 'Con blog.', category: 'web', price_cents: 89900, tax_rate: 21 });
+    const q = createQuote(
+      { customerName: 'X', email: 'x@nuevo.test', title: 'X', lines: [{ label: p.name, description: '', productId: p.id, qty: 1, unitCents: 89900, taxRate: 21, period: 'once' }] },
+      'admin@test.local',
+    );
+    expect(JSON.parse(q.lines)[0].description).toBeUndefined();
   });
 });

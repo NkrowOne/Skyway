@@ -165,6 +165,37 @@ it('asistente: solo en un proyecto de la empresa y si su IA cabe en el tope', as
   await cerrado('DELETE', `/api/projects/${suyo.id}/asistente`, {});
 });
 
+it('la misma acción repetida no llena la campana, y un cambio distinto entre medias sí se anota', async () => {
+  const { topeCents } = { topeCents: topeDominioCents() };
+  const bajar = (n: number) => pedir('PUT', '/api/registrador/limites', { topeCents: n });
+  const subirATope = () => pedir('PUT', '/api/registrador/limites', { topeCents }, true);
+  await bajar(topeCents - 100);
+  await subirATope();
+  await bajar(topeCents - 100);
+  expect(avisos()).toHaveLength(1);
+  expect(listAlerts({ limit: 5 })[0].read_at).toBeNull();
+  await subirATope();
+  await bajar(topeCents - 200);
+  await subirATope();
+  await bajar(topeCents - 100);
+  expect(avisos()).toHaveLength(3);
+  await subirATope();
+});
+
+it('la campana no cuenta lo ya cerrado, y un token no da por leídos sus avisos', async () => {
+  await pedir('PUT', '/api/registrador/limites', { topeCents: Math.max(100, topeDominioCents() - 1) });
+  const [aviso] = listAlerts({ limit: 5 }).filter((a) => a.type === 'cambio_sin_sesion');
+  const sinLeer = async () => (await pedir('GET', '/api/alerts', undefined, true)).json.unread as number;
+  expect(await sinLeer()).toBe(1);
+  expect((await pedir('POST', '/api/alerts/read-all', {})).status).toBe(200);
+  expect(await sinLeer()).toBe(1);
+  expect((await pedir('POST', '/api/alerts/read-all', {}, true)).status).toBe(200);
+  expect(await sinLeer()).toBe(0);
+  negocioRun('UPDATE alerts SET read_at = NULL');
+  expect((await pedir('POST', `/api/alerts/${aviso.id}/resolve`, {}, true)).status).toBe(200);
+  expect(await sinLeer()).toBe(0);
+});
+
 it('el aviso es interno: el cliente no lo ve', () => expect(esAvisoInterno('cambio_sin_sesion')).toBe(true));
 
 it('un token no crea, cambia ni elimina a quien puede acceder', async () => {
@@ -194,4 +225,8 @@ it('el enlace de configuración y la contraseña de un buzón no salen por un to
   await cerrado('POST', `/api/projects/${proyecto}/mail/mailboxes`, { domainId: 'dom_1', localPart: 'nuevo' });
   await cerrado('POST', `/api/projects/${proyecto}/mail/mailboxes/mbx_1/password`, {});
   await cerrado('POST', `/api/projects/${proyecto}/mail/mailboxes/mbx_1/setup-link`, {});
+});
+
+it('un token no devuelve a uso un modelo de IA que se ha sustituido', async () => {
+  await cerrado('POST', '/api/ai/gateway/sustituciones/deshacer', { model: 'gpt-4.1' });
 });

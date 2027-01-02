@@ -10,12 +10,14 @@
  * y la factura que Skyway puso en los metadatos (`invoiceId`, en la sesión y
  * en el PaymentIntent); nunca datos de la tarjeta.
  */
+import { cobroDeFactura } from './cobroprevisto';
 import { fireAlert, fireWorkspaceAlert } from './alerts';
 import { auditSystem } from './audit';
 import { getStripeKeyMode } from './company';
 import { fechaCorreo } from './brandmail';
 import { claveReclamacionPerdida } from './cobroretirado';
-import { getInvoice, getWorkspace, negocioGet, resolveAlertsByDedupe } from './db';
+import { getInvoice, getWorkspace, negocioGet, negocioRun, resolveAlertsByDedupe } from './db';
+import { pagadaPorDomiciliacion, retirarDomiciliacionDevuelta } from './tarjetaguardada';
 
 /** Eventos de Stripe que solo avisan. */
 export const EVENTOS_AVISO_STRIPE = [
@@ -67,6 +69,22 @@ function cuentaDeCliente(customer: unknown): string | null {
   return negocioGet<{ id: string }>('SELECT id FROM workspaces WHERE stripe_customer_id = ?', id)?.id ?? null;
 }
 
+/**
+ * El cobro que pagó la factura ya no es seguro: lo que gasta contando con él lo mira antes (`estadoDelCobro`). Uno
+ * duplicado que se devuelve no es el que la pagó, y no cambia nada.
+ */
+function anotarDevolucion(facturaId: string, pago: string | null): void {
+  negocioRun(
+    `UPDATE stripe_cobros SET retirado = 'devolucion' WHERE session_id = (SELECT stripe_session_id FROM workspace_invoices WHERE id = ?)
+       AND (payment_intent_id IS NULL OR ? IS NULL OR payment_intent_id = ?)`,
+    facturaId, pago, pago,
+  );
+}
+
+function anotarReclamacion(cargo: string | null, pago: string | null, como: 'reclamacion' | 'perdida' | null): void {
+  negocioRun("UPDATE stripe_cobros SET retirado = ? WHERE (charge_id = ? OR payment_intent_id = ?) AND retirado IS NOT 'devolucion'", como, cargo, pago);
+}
+
 /** Factura que se pagó con ese cargo. Una disputa no trae los metadatos: se busca en los cobros ya cuadrados. */
 function facturaDelCargo(cargo: string | null, pago: string | null): { id: string; numero: string; workspaceId: string } | null {
   if (!cargo && !pago) return null;
@@ -104,6 +122,7 @@ export function avisoDeStripe(event: { id?: unknown; type: string; data?: { obje
   switch (event.type) {
     case 'charge.refunded': {
       const factura = facturaDe(obj.metadata);
+      if (factura) anotarDevolucion(factura.id, texto(obj.payment_intent));
       const ref = factura ? `la factura ${factura.numero}` : `el cargo ${texto(obj.id) ?? '?'} (sin factura de Skyway)`;
       lanzar(
         {
@@ -127,6 +146,7 @@ export function avisoDeStripe(event: { id?: unknown; type: string; data?: { obje
       const ref = factura ? `de la factura ${factura.numero}` : `del cargo ${cargo ?? '?'} (sin factura de Skyway)`;
       const abierta = `stripe:disputa:${texto(obj.id) ?? eventId}`;
       const comun = { type: 'stripe_disputa', workspaceId: factura?.workspaceId ?? null };
+      anotarReclamacion(cargo, texto(obj.payment_intent), event.type === 'charge.dispute.created' ? 'reclamacion' : obj.status === 'lost' ? 'perdida' : null);
       if (event.type === 'charge.dispute.closed') {
         // Ganada, o cerrada sin llegar a reclamación: el dinero sigue en su sitio y no queda nada por hacer.
         resolveAlertsByDedupe(abierta);
@@ -145,6 +165,21 @@ export function avisoDeStripe(event: { id?: unknown; type: string; data?: { obje
             dedupeKey: cargo ? claveReclamacionPerdida(cargo) : `${abierta}:perdida`,
           },
           'stripe_dispute_lost',
+        );
+        return;
+      }
+      if (factura && pagadaPorDomiciliacion(factura.id)) {
+        retirarDomiciliacionDevuelta(cobroDeFactura(factura.id)?.tarjeta_id ?? null);
+        lanzar(
+          {
+            ...comun,
+            title: 'Cobro domiciliado devuelto',
+            message: `El banco ${quien ? `de ${quien}` : 'del titular'} ha devuelto el cobro de ${importe(obj.amount, obj.currency)} ${ref}.`,
+            explanation:
+              'Un adeudo se puede devolver sin motivo durante 8 semanas y la devolución no se puede recurrir. Si el servicio se ha prestado, registra el cobro retirado en Contabilidad → Facturas: el cliente recibe un correo y tiene 7 días para pagar de otra forma.',
+            dedupeKey: abierta,
+          },
+          'stripe_dispute',
         );
         return;
       }

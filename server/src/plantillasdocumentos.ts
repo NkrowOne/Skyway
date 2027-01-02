@@ -11,6 +11,7 @@
  * Un tipo sin plantilla solo admite subir el PDF. Un tipo nuevo es una línea en
  * `TIPOS_DOCUMENTO`.
  */
+import { TEXTO_CAMBIOS } from './condicionesrenovacion';
 
 export interface TipoDocumento {
   id: string;
@@ -38,10 +39,10 @@ export const TIPOS_DOCUMENTO: readonly TipoDocumento[] = [
   { id: 'medida', titulo: 'Condiciones del servicio a medida', ayuda: 'Webs y aplicaciones a medida.', seFirma: true, prueba: 'contrato' },
   { id: 'anexo_medida', titulo: 'Anexo de servicios a medida', ayuda: 'Datos de salud o asistente con IA.', seFirma: true, aconsejaCertificado: true, prueba: 'contrato' },
   { id: 'anexo_asistente', titulo: 'Anexo del asistente con inteligencia artificial', ayuda: 'Webs con un asistente que usa la cuenta de Google de Nubimio y guarda las conversaciones más de 30 días. En los demás casos, el anexo de servicios a medida.', seFirma: true, prueba: 'contrato' },
-  { id: 'permiso_web', titulo: 'Autorización para mostrar su web', ayuda: 'El cliente permite que nubimio.com enseñe su web como ejemplo. Es voluntaria.', seFirma: true, prueba: 'contrato', plazoDesdeUso: true },
+  { id: 'permiso_web', titulo: 'Autorización para mostrar su web', ayuda: 'El cliente permite que nubimio.com muestre su web como ejemplo. Es voluntaria.', seFirma: true, prueba: 'contrato', plazoDesdeUso: true },
   { id: 'evaluacion', titulo: 'Evaluación de impacto', ayuda: 'La hace el cliente con nuestra ayuda. No se firma: se archiva.', seFirma: false },
-  { id: 'renuncia_copia', titulo: 'Renuncia a la copia de los datos', ayuda: 'El cliente se va y no quiere la copia de sus datos.', seFirma: true, prueba: 'contrato' },
-  { id: 'supresion', titulo: 'Certificado de supresión', ayuda: 'Se entrega al borrar los datos de un cliente.', seFirma: false },
+  { id: 'renuncia_copia', titulo: 'Renuncia a la copia de los datos', ayuda: 'El cliente causa baja y renuncia a la copia de sus datos.', seFirma: true, prueba: 'contrato' },
+  { id: 'supresion', titulo: 'Certificado de supresión', ayuda: 'Se entrega al suprimir los datos de un cliente.', seFirma: false },
   { id: 'pago', titulo: 'Factura o justificante de pago', ayuda: 'Facturas y justificantes que no están en Facturación. Se conservan 6 años.', seFirma: false, prueba: 'pago' },
   { id: 'proveedor', titulo: 'Contrato con un proveedor', ayuda: 'Contratos de Nubimio con quien nos presta un servicio.', seFirma: false, interno: true },
   { id: 'proveedor_datos', titulo: 'Acuerdo de protección de datos con un proveedor', ayuda: 'El que exige el artículo 28 del RGPD a quien trata datos por encargo de Nubimio.', seFirma: false, interno: true },
@@ -102,7 +103,7 @@ export const CLAUSULA_JURIDICA =
 export const PLANTILLAS: readonly Plantilla[] = [
   {
     tipo: 'encargo',
-    version: '1.2',
+    version: '1.3',
     clase: 'este contrato',
     subtitulo: 'Encargo del tratamiento, artículo 28 del RGPD',
     entrada: `Este contrato regula el tratamiento de datos personales que Nubimio realiza por cuenta del Cliente al prestarle el alojamiento de su sitio web y de su correo profesional, conforme al artículo 28 del Reglamento (UE) 2016/679 (en adelante, «RGPD») y a la Ley Orgánica 3/2018 (en adelante, «LOPDGDD»). Cualquier cambio se comunica por correo electrónico con treinta (30) días de antelación.{{#retroactivo}} Se aplica también a los datos tratados desde el inicio de los servicios, aunque sea anterior a la firma.{{/retroactivo}}
@@ -131,7 +132,7 @@ Estadísticas detalladas. Solo si el Cliente las activa, y solo de los visitante
 
 ## 4. Datos y personas afectadas
 
-Datos identificativos y de contacto, contenido de los correos electrónicos y de sus adjuntos, mensajes enviados a través de los formularios del sitio web, textos e imágenes entregados para publicarlos y datos técnicos de conexión de quienes lo visitan. Personas afectadas: empleados, clientes, proveedores y contactos del Cliente y visitantes de su sitio web. El Cliente no alojará categorías especiales de datos (artículo 9 del RGPD) sin comunicarlo antes a Nubimio.{{#juridico}}
+Datos identificativos y de contacto, contenido de los correos electrónicos y de sus adjuntos, mensajes enviados a través de los formularios del sitio web y al asistente con inteligencia artificial, textos e imágenes entregados para publicarlos y datos técnicos de conexión de quienes lo visitan. Personas afectadas: empleados, clientes, proveedores y contactos del Cliente y visitantes de su sitio web. El Cliente no alojará categorías especiales de datos (artículo 9 del RGPD) sin comunicarlo antes a Nubimio.{{#juridico}}
 
 ${CLAUSULA_JURIDICA}{{/juridico}}
 
@@ -169,11 +170,13 @@ Nubimio ayudará al Cliente en las evaluaciones de impacto y en las consultas pr
 
 ## 13. Fin de los servicios y cambio de proveedor
 
-El Cliente puede dejar los servicios en cualquier momento, para pasar a otro proveedor o a sus propios sistemas, sin preaviso mínimo. Nubimio le ayudará en el traslado, mantendrá los servicios y su seguridad mientras dure y lo completará en un plazo máximo de treinta (30) días naturales. No cobra nada por el traslado ni por la entrega de los datos.
+El Cliente puede dejar los servicios en cualquier momento, para pasar a otro proveedor o a sus propios sistemas, sin preaviso mínimo. Nubimio le ayudará en el traslado, mantendrá los servicios y su seguridad mientras dure y lo completará en un plazo máximo de treinta (30) días naturales. No cobra nada por el traslado ni por la entrega de los datos. El Cliente puede ampliar ese plazo una vez, por el tiempo que considere necesario; durante la ampliación, los servicios se cobran a su precio normal.
 
 Nubimio entregará al Cliente una copia de sus datos: los buzones en un formato estándar, los ficheros publicados de su sitio web, sus bases de datos y los datos de su cuenta. No se incluyen las contraseñas, las claves ni el código interno de las herramientas de Nubimio. El Cliente podrá descargarlos durante al menos treinta (30) días naturales desde que termine el traslado o, si no lo hay, desde el fin de los servicios.
 
 Pasado ese plazo, o antes si el Cliente lo pide por escrito, Nubimio suprimirá los datos en los treinta (30) días siguientes y le enviará un certificado de supresión. En las copias de seguridad se suprimen cuando caducan, en siete (7) meses como máximo; si antes se restaura una copia, los datos se vuelven a suprimir. Nubimio podrá conservar datos bloqueados mientras puedan derivarse responsabilidades de la relación (artículo 33.4 de la LOPDGDD) y los que la ley le obligue a conservar.
+
+El procedimiento, los formatos de entrega, el país en el que están los servidores y las medidas frente al acceso de autoridades de otros países se publican en la página «Cambio de proveedor» del sitio web de Nubimio.
 
 ## 14. Demostración del cumplimiento y auditorías
 
@@ -200,7 +203,7 @@ Si Nubimio trata los datos para fines propios o infringe este contrato, será co
   },
   {
     tipo: 'medida',
-    version: '1.0',
+    version: '1.3',
     clase: 'estas condiciones',
     entrada: 'Estas condiciones se aplican al presupuesto {{presupuesto}} y forman parte de él.',
     campos: [{ id: 'presupuesto', rotulo: 'Número del presupuesto', tipo: 'texto' }],
@@ -214,11 +217,11 @@ Los importes no incluyen el IVA, que se añade al tipo vigente. El presupuesto e
 
 ## 3. Forma de pago
 
-El alta se paga en dos mitades: el 50 % al aceptar este presupuesto y el 50 % al publicar la web. Las cuotas empiezan el día de la publicación. Puede pagar con tarjeta o por transferencia, con el enlace de pago que recibirá. El trabajo empieza una vez recibido el primer pago.
+El alta se paga en dos mitades: el 50 % al aceptar este presupuesto y el 50 % al publicar la web. Las cuotas empiezan el día de la publicación. Puede pagar con tarjeta o por transferencia, con el enlace de pago que recibirá. El trabajo comienza una vez recibido el primer pago.
 
 ## 4. Fases
 
-Primero le enseñamos una maqueta de la portada y de la pantalla principal para su visto bueno. Después construimos la web en una dirección de prueba, que usted revisa antes de publicarla. Le pediremos los textos, las fotos y los datos que solo usted tiene; los plazos estimados cuentan desde que los recibimos.
+Primero le enseñamos una maqueta de la portada y de la pantalla principal para su visto bueno. Después construimos la web en una dirección de prueba, que usted revisa antes de publicarla. Le pediremos los textos, las fotografías y los datos que solo usted tiene; los plazos estimados cuentan desde que los recibimos.
 
 ## 5. Revisión y entrega
 
@@ -226,11 +229,15 @@ Durante la revisión puede pedir los ajustes que encajen con lo presupuestado. U
 
 ## 6. Cuota y cambios
 
-La cuota incluye el alojamiento, las copias de seguridad, las actualizaciones de seguridad, el correo del plan y el tiempo de cambios al mes de su plan. Sin permanencia: puede darse de baja en cualquier momento y la baja se hace efectiva al terminar el periodo pagado.
+La cuota incluye el alojamiento, las copias de seguridad, las actualizaciones de seguridad, el correo del plan, el soporte y hasta 30 minutos al mes de cambios de contenido, que no se acumulan. El tiempo que los supere se cobra aparte y solo se hace si usted lo acepta. Sin permanencia: puede darse de baja en cualquier momento y la baja se hace efectiva al terminar el periodo pagado.
+
+## 6 bis. Cambios de precio y de condiciones
+
+${TEXTO_CAMBIOS}
 
 ## 7. Contenidos
 
-Usted garantiza que tiene derecho a usar los textos, las fotos, los logotipos y los datos que nos entrega, y responde de ellos frente a terceros. Las imágenes que aporte Nubimio son propias o con licencia de uso.
+Usted garantiza que tiene derecho a usar los textos, las fotografías, los logotipos y los datos que nos entrega, y responde de ellos frente a terceros. Las imágenes que aporte Nubimio son propias o con licencia de uso.
 
 ## 8. Propiedad
 
@@ -250,7 +257,7 @@ Si el presupuesto lo incluye, el asistente se presenta como tal, ofrece hablar c
 
 ## 12. Servicios de terceros
 
-Las funciones que dependen de servicios ajenos (por ejemplo, Google Calendar o WhatsApp) se rigen también por las condiciones de esos servicios, y dejan de funcionar si el tercero las cambia o las retira; en ese caso le proponemos una alternativa.
+Las funciones que dependen de servicios ajenos (por ejemplo, Google Calendar o WhatsApp) se rigen también por las condiciones de esos servicios, y dejan de funcionar si el tercero las modifica o las retira; en ese caso le proponemos una alternativa.
 
 ## 13. Responsabilidad
 
@@ -270,7 +277,7 @@ Para cualquier consulta sobre este presupuesto, puede escribirnos a hola@nubimio
   },
   {
     tipo: 'anexo_medida',
-    version: '1.1',
+    version: '1.2',
     clase: 'este anexo',
     subtitulo: 'Anexo al contrato de protección de datos',
     entrada: '',
@@ -315,7 +322,7 @@ Para cualquier consulta sobre este presupuesto, puede escribirnos a hola@nubimio
 
 **11.** El asistente informa sobre los servicios, los horarios y las citas. No da diagnósticos, no valora síntomas ni urgencias, no da consejo médico, jurídico ni de otro tipo profesional y no toma decisiones sobre las personas. Ante una urgencia, indica que se llame al 112.
 
-**12.** El asistente pide que no se escriban datos de salud ni otros datos sensibles que no hagan falta para la cita. Las conversaciones se conservan treinta (30) días y después se suprimen. Ni Nubimio ni el proveedor de inteligencia artificial las utilizan para entrenar modelos.
+**12.** El asistente pide que no se escriban datos de salud ni otros datos sensibles que no sean necesarios para la cita. Las conversaciones se conservan treinta (30) días y después se suprimen. Ni Nubimio ni el proveedor de inteligencia artificial las utilizan para entrenar modelos.
 
 **13.** El Cliente revisa y aprueba la información que usa el asistente antes de publicarlo, y comunica a Nubimio cualquier error. El asistente puede equivocarse, por lo que sus respuestas no sustituyen la atención del Cliente.{{/asistente}}`,
   },

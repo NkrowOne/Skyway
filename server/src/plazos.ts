@@ -8,10 +8,12 @@
  * - Registro de actividad (`audit_log`): 12 meses, interés legítimo en la
  *   seguridad. Con una alerta crítica abierta (una incidencia en curso) se
  *   conserva desde 30 días antes de que empezara.
- * - Registro de correo enviado (`mail_log`): 12 meses. El asunto es contenido:
- *   se vacía a los 30 días y la fila sigue (criterio de Legal).
+ * - Registro de correo enviado (`mail_log`): 12 meses. El asunto y la copia del texto son contenido:
+ *   se vacían a los 30 días y la fila sigue (criterio de Legal).
  * - Correos preparados (`correos_preparados`): el texto y el PDF, 30 días; la
  *   fila, 12 meses, como el registro de correo.
+ * - Acciones por aprobar (`aprobaciones`): 30 días; quién aprobó qué sigue en el
+ *   registro de actividad.
  * - Captación sin respuesta (`captacion_oportunidades` que no acabaron en
  *   «aceptada»): 12 meses desde el último cambio. Las bajas
  *   (`captacion_bajas`) nunca se borran: son la lista de no contactar.
@@ -48,10 +50,12 @@
  * Las conversaciones de WhatsApp entrarán aquí cuando exista el bot.
  */
 import { purgarImagenesDeCambios } from './declaracioncambio';
+import { purgarImagenesDeSolicitudes } from './imagenessolicitud';
 import { insertAlert, negocioGet, negocioRun, getSetting, setSetting } from './db';
 import { diaDe, purgarRecuento } from './asistente';
 import { auditSystem } from './audit';
 import { purgarContenidos } from './contenidos';
+import { purgarAprobaciones } from './aprobaciones';
 import { purgarCorreosPreparados } from './correospreparados';
 import { purgarDocumentos } from './documentos';
 import { reanudarContratos } from './legal';
@@ -118,6 +122,7 @@ export interface ResultadoPurga {
   correo_enviado: number;
   asunto_correo: number;
   correos_preparados: number;
+  aprobaciones: number;
   captacion: number;
   encargos: number;
   minutos: number;
@@ -138,8 +143,9 @@ export interface ResultadoPurga {
 export function purgarPlazos(ahora = Date.now()): ResultadoPurga {
   const actividad = negocioRun('DELETE FROM audit_log WHERE ts < ?', corteDeActividad(haceMeses(ahora, meses('actividad'))));
   const correo_enviado = negocioRun('DELETE FROM mail_log WHERE ts < ?', haceMeses(ahora, meses('correo_enviado')));
-  const asunto_correo = negocioRun("UPDATE mail_log SET subject = '' WHERE ts < ? AND subject <> ''", ahora - DIAS_ASUNTO * DIA_MS);
+  const asunto_correo = negocioRun("UPDATE mail_log SET subject = '', cuerpo = NULL WHERE ts < ? AND (subject <> '' OR cuerpo IS NOT NULL)", ahora - DIAS_ASUNTO * DIA_MS);
   const correos_preparados = purgarCorreosPreparados(haceMeses(ahora, meses('correo_enviado')), ahora);
+  const aprobaciones = purgarAprobaciones(ahora);
   const captacion = negocioRun(
     "DELETE FROM captacion_oportunidades WHERE estado <> 'aceptada' AND updated_at < ?",
     haceMeses(ahora, meses('captacion')),
@@ -177,6 +183,7 @@ export function purgarPlazos(ahora = Date.now()): ResultadoPurga {
   const declaraciones = purgarPruebas('declaraciones_contenidos');
   const contenidos = purgarContenidos(ahora);
   purgarImagenesDeCambios(ahora);
+  purgarImagenesDeSolicitudes(ahora);
   const documentos = purgarDocumentos(haceMeses(ahora, meses('documentos')), haceMeses(ahora, meses('justificantes')));
   negocioRun(
     `DELETE FROM contratos_fin WHERE fin_at < ? AND workspace_id NOT IN (SELECT workspace_id FROM aceptaciones_legales)
@@ -219,7 +226,7 @@ export function purgarPlazos(ahora = Date.now()): ResultadoPurga {
       dedupe_key: 'plazos:gastos_antiguos',
     });
   }
-  return { actividad, correo_enviado, asunto_correo, correos_preparados, captacion, encargos, minutos, respuestas, aceptaciones, declaraciones, contenidos, documentos, asistente, facturas_antiguas, gastos_antiguos };
+  return { actividad, correo_enviado, asunto_correo, correos_preparados, aprobaciones, captacion, encargos, minutos, respuestas, aceptaciones, declaraciones, contenidos, documentos, asistente, facturas_antiguas, gastos_antiguos };
 }
 
 const CLAVE_ULTIMA = 'plazos:ultima_purga';

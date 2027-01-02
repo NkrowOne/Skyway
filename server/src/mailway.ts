@@ -234,6 +234,8 @@ export interface MailwayPlan {
   maxAliases?: number;
   mailboxQuotaMb: number;
   apiDailyLimit?: number;
+  /** Destinatarios al día de cada buzón autenticado; el motor suma además el cupo de API. */
+  smtpDailyLimit?: number;
   notes?: string;
 }
 
@@ -1532,7 +1534,7 @@ export interface WebZoneRecord {
  * configurada, los registros de los servicios se omiten y se dice en un
  * comentario.
  *
- * Los de los servicios van comentados: el importador de Cloudflare (y el de
+ * Los de los servicios están comentados: el importador de Cloudflare (y el de
  * casi cualquier proveedor) añade y no sustituye, así que sobre un nombre que
  * ya apunta al hosting anterior dejaría dos A y el tráfico se repartiría entre
  * los dos. Quien importa tiene que borrar antes el registro actual y quitar el
@@ -1616,6 +1618,11 @@ export function createMailbox(input: {
 /** Genera una contraseña nueva: los dispositivos configurados dejan de conectar. */
 export function resetMailboxPassword(mailboxId: string): Promise<{ ok: boolean; password?: string }> {
   return mailwayFetch(`/api/mailboxes/${enc(mailboxId)}/password`, { method: 'POST', body: {} });
+}
+
+/** Pone la contraseña que ha elegido el titular. Quien la pide es quien la conoce: no se devuelve. */
+export async function setMailboxPassword(mailboxId: string, password: string): Promise<void> {
+  await mailwayFetch(`/api/mailboxes/${enc(mailboxId)}/password`, { method: 'POST', body: { password } });
 }
 
 /**

@@ -11,6 +11,7 @@ import {
   requireAuth,
   requireSession,
 } from '../auth';
+import { cambiaPlantilla } from '../altatienda';
 import { rehacerCookies } from '../altaweb';
 import { audit } from '../audit';
 import { cloudflareConfigurado } from '../cloudflareconfig';
@@ -102,12 +103,15 @@ import { projectNetworkName } from '../docker/networks';
 import { aliasCompartido } from '../shares';
 import { availableReferences, internalPortOf, resolveServiceEnv } from '../variables';
 import { destaparCon, errorSinValor, resueltasPara, tapaSecretos, VALOR_TAPADO, variablesPara } from '../valorestapados';
-import { DatabaseConfig, GitConfig, ImageConfig, ProjectRow, ServiceConfig, ServiceRow, StaticSiteOptions } from '../types';
+import { DatabaseConfig, GitConfig, ImageConfig, ProjectRow, PuertoExtra, ServiceConfig, ServiceRow, StaticSiteOptions } from '../types';
+import { describirPuertos, principalEnConflicto, puertosExtraSchema, PuertosExtraPedidos, resolverPuertosExtra } from '../puertospublicos';
 import { medicionTick } from '../medicion/webs';
 import { randomAlnum, randomToken, slugify, VISIBLE_NAME_ERROR, VISIBLE_NAME_RE } from '../util';
 import { cryptSha512 } from '../cryptsha512';
 import { MAX_REDIRECCIONES, RedireccionError, normalizarRedirecciones } from '../redireccionesweb';
 import { configDeWebSubida, esWebSubida, USUARIO_WEB_RE } from '../webestatica';
+import { esWebDePrueba, pideAprobacion, quitaAlgo } from '../borradosintoken';
+import { avisarSinSesion } from '../sinsesion';
 import { confirmsDeletion, purgeService, PurgeBlockedError, purgeSummary, warningsForAudit } from '../purge';
 
 /** Antigüedad tolerada de la foto de Docker en las lecturas del panel. */
@@ -211,7 +215,7 @@ export const domainSchema = z
 const sinParejaSchema = z.array(domainSchema).max(200);
 
 /** Recursos del plan de integraciones que se pueden omitir al aplicarlo. */
-const planSkipSchema = z.array(z.enum(['postgres', 'redis', 'mysql', 'mongo', 'minio', 'mail', 'empty'])).max(10);
+const planSkipSchema = z.array(z.enum(['postgres', 'redis', 'mysql', 'mongo', 'minio', 'mail', 'volumes', 'empty'])).max(10);
 /** Huella del plan revisado (`IntegrationPlan.fingerprint`): sin ella no se aprueba nada privilegiado. */
 const planExpectSchema = z.string().regex(/^[0-9a-f]{32}$/, 'Huella del plan no válida');
 
@@ -266,7 +270,7 @@ const createGitSchema = z.object({
   env: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'Nombre de variable inválido'), z.string()).optional(),
   // Aplicar el plan de integraciones del repositorio (skyway.json o la
   // detección) antes del primer despliegue. `skip`: recursos que no se quieren
-  // (un motor, `mail` o `empty`). `expect`: huella del plan que se ha enseñado
+  // (un motor, `mail`, `volumes` o `empty`). `expect`: huella del plan que se ha enseñado
   // (GET …/github/needs); si al crear el repositorio dice otra cosa, lo
   // privilegiado queda pendiente. `confirmMailboxAccess`: confirmación del
   // acceso al buzón que se reutiliza, si el plan la pide.
@@ -371,6 +375,8 @@ const patchSchema = z.object({
       domains: z.array(domainSchema).optional(),
       dominiosSinPareja: sinParejaSchema.optional(),
       hostPort: z.coerce.number().int().min(1).max(65535).nullable().optional(),
+      // Puertos públicos adicionales, TCP o UDP (puertospublicos.ts): solo un administrador.
+      extraPorts: puertosExtraSchema.optional(),
       cpus: z.coerce.number().min(0.1).max(64).nullable().optional(),
       memoryMb: z.coerce.number().int().min(32).max(1024 * 512).nullable().optional(),
       diskMb: z.coerce.number().int().min(64).max(1024 * 1024).nullable().optional(),
@@ -406,7 +412,7 @@ const patchSchema = z.object({
       // caracteres que no puedan salirse de ella.
       visitas: z.boolean().optional(),
       visitasSolo: z
-        .array(z.string().trim().regex(RUTA_MEDIDA_RE, 'Cada ruta empieza por «/» y solo lleva letras, números, guiones, puntos y barras.'))
+        .array(z.string().trim().regex(RUTA_MEDIDA_RE, 'Cada ruta empieza por «/» y solo admite letras, números, guiones, puntos y barras.'))
         .max(20, 'Se pueden indicar 20 rutas como máximo.')
         .optional(),
       // Analítica completa (docs/ANALITICA.md): solo un administrador y solo en webs propias.
@@ -426,6 +432,12 @@ const patchSchema = z.object({
    */
   domainsBase: z.array(z.string().trim().toLowerCase().max(253)).max(200).optional(),
 });
+
+/** Los mismos puertos adicionales, en cualquier orden. */
+function mismosPuertos(a: PuertosExtraPedidos, b: PuertosExtraPedidos): boolean {
+  const claves = (l: PuertosExtraPedidos) => l.map((p) => `${p.hostPort ?? ''}/${p.protocol}:${p.port}`).sort().join();
+  return claves(a) === claves(b);
+}
 
 /** Mismo conjunto de dominios, sin importar el orden ni las repeticiones. */
 function mismosDominios(a: readonly string[], b: readonly string[]): boolean {
@@ -455,7 +467,7 @@ const INSTALACION_DEL_ADMINISTRADOR =
 /** Campos cuyo cambio requiere recrear el contenedor. */
 const REDEPLOY_FIELDS = [
   'repoUrl', 'connectorId', 'githubInstallationId', 'branch', 'rootDir', 'dockerfilePath', 'builder', 'startCmd', 'buildCmd', 'port',
-  'domains', 'hostPort', 'version', 'image', 'buildArgs', 'healthcheckPath', 'volumes', 'replicas', 'staticSite',
+  'domains', 'hostPort', 'extraPorts', 'version', 'image', 'buildArgs', 'healthcheckPath', 'volumes', 'replicas', 'staticSite',
   'visitas', 'visitasSolo',
 ] as const;
 
@@ -465,7 +477,7 @@ const REDEPLOY_FIELDS = [
  * datos propios. Ajustes reenvía varios al guardar cualquier cosa: se ignoran,
  * como el resto de campos que no aplican a un tipo de servicio.
  */
-const FIJOS_EN_WEB_SUBIDA = new Set(['image', 'port', 'startCmd', 'volumes']);
+const FIJOS_EN_WEB_SUBIDA = new Set(['image', 'port', 'startCmd', 'volumes', 'extraPorts']);
 
 /** Nombre de variable de entorno admitido. */
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -863,6 +875,8 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
       body.config.domains = undefined;
     }
 
+    if (body.config && quitaAlgo(found.project.id, found.service, body.config) && pideAprobacion(req, reply, 'quitar_de_servicio')) return reply;
+
     const isAdmin = currentUser(req)!.role === 'admin';
     // Renuncias a la pareja con o sin www: las que manda la petición o, si no
     // manda ninguna, las guardadas. Se aplican al completar los dominios y se
@@ -894,6 +908,23 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
           if ((value ?? null) !== (oldCfg.hostPort ?? null)) {
             return reply.code(403).send({ error: 'Solo un administrador puede publicar un puerto del servidor.' });
           }
+          continue;
+        }
+        if (key === 'extraPorts') {
+          // Una base de datos no necesita más puertos, y una web subida sirve solo HTTP.
+          if (found.service.type === 'database' || webSubida) continue;
+          const actuales = (oldCfg.extraPorts ?? []) as PuertoExtra[];
+          if (!isAdmin) {
+            if (!mismosPuertos(value as PuertosExtraPedidos, actuales)) {
+              return reply.code(403).send({ error: 'Solo un administrador puede publicar un puerto del servidor.' });
+            }
+            continue;
+          }
+          const hostPort = body.config.hostPort !== undefined ? body.config.hostPort : (oldCfg.hostPort ?? null);
+          const resueltos = resolverPuertosExtra(value as PuertosExtraPedidos, { serviceId: id, hostPort, actuales });
+          if ('error' in resueltos) return reply.code(resueltos.status).send({ error: resueltos.error });
+          if (!mismosPuertos(resueltos.puertos, actuales)) needsRedeploy = true;
+          newCfg.extraPorts = resueltos.puertos.length > 0 ? resueltos.puertos : undefined;
           continue;
         }
         // El conector y el auto-deploy solo tienen sentido en servicios de repositorio.
@@ -1070,7 +1101,12 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
       }
     }
 
-    if ((newCfg.replicas ?? 1) > 1 && ((newCfg.volumes?.length ?? 0) > 0 || newCfg.hostPort)) {
+    if (newCfg.hostPort && newCfg.hostPort !== oldCfg.hostPort) {
+      const conflicto = principalEnConflicto(newCfg.hostPort, id, newCfg.extraPorts ?? []);
+      if (conflicto) return reply.code(409).send({ error: conflicto });
+    }
+
+    if ((newCfg.replicas ?? 1) > 1 && ((newCfg.volumes?.length ?? 0) > 0 || newCfg.hostPort || newCfg.extraPorts?.length)) {
       return reply.code(400).send({
         error:
           'Las réplicas requieren un servicio sin volúmenes y sin puerto público: varias copias no pueden compartir el mismo volumen de escritura ni el mismo puerto del host.',
@@ -1121,7 +1157,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
         if (falta) {
           return reply.code(409).send({
             code: 'limit_required',
-            error: `En esta cuenta todos los servicios llevan límite de ${falta}: no se puede dejar sin límite. Indica un valor.`,
+            error: `En esta cuenta todos los servicios tienen límite de ${falta}: no se puede dejar sin límite. Indica un valor.`,
           });
         }
       }
@@ -1140,6 +1176,12 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
           });
         }
       }
+    }
+
+    // La plantilla de las tiendas es de Nubimio y se clona con sus credenciales: con otra carpeta
+    // u otra rama, un cliente publicaría lo que no es suyo.
+    if (!esAdmin && found.service.type === 'git' && cambiaPlantilla(oldCfg as GitConfig, newCfg as GitConfig)) {
+      return reply.code(403).send({ error: 'La rama, la carpeta y la construcción de la tienda las gestiona Nubimio. Solicita el cambio desde «Ayuda».' });
     }
 
     // El comando al parar se ejecuta dentro del contenedor en marcha en cada
@@ -1212,6 +1254,12 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
     if (needsRedeploy) bumpConfigRev([id]);
     const updated = getService(id)!;
     audit(req, 'service_updated', { type: 'service', id, detail: updated.name });
+    const puertosAntes = describirPuertos(oldCfg.extraPorts ?? []) || 'ninguno';
+    const puertosAhora = describirPuertos(newCfg.extraPorts ?? []) || 'ninguno';
+    if (puertosAntes !== puertosAhora) {
+      audit(req, 'service_ports', { type: 'service', id, detail: `${updated.name}: antes, ${puertosAntes}; ahora, ${puertosAhora}` });
+      avisarSinSesion(req, `Puertos públicos de «${updated.name}» cambiados`, `Antes: ${puertosAntes}. Ahora: ${puertosAhora}`);
+    }
     if (newCfg.analitica !== oldCfg.analitica) {
       audit(req, 'service_analitica', { type: 'service', id, detail: `${updated.name}: ${newCfg.analitica ? 'activada' : 'desactivada'}` });
       // Sin esperar al minuto siguiente. Si falla, lo repite la próxima vuelta.
@@ -1472,7 +1520,11 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
             : `Para eliminar el servicio, confirma con su nombre («${found.service.name}») en el parámetro confirm. Se eliminarán sus datos (volúmenes y copias de seguridad) sin posibilidad de recuperarlos.`,
       });
     }
-    return eliminarServicio(req, reply, found.project, found.service);
+    const dePrueba = esWebDePrueba(found.project.id, found.service);
+    if (!dePrueba && pideAprobacion(req, reply, 'borrar_servicio')) return reply;
+    const r = await eliminarServicio(req, reply, found.project, found.service);
+    if (!getService(id)) avisarSinSesion(req, 'Web de prueba eliminada', found.service.name);
+    return r;
   });
 
   /**

@@ -11,7 +11,7 @@ import {
   usosQueCambian,
   WebhookEnRiesgo,
 } from '../../cambioDominio';
-import { Button, Chip, ConfirmModal, useToast } from '../ui';
+import { Button, ConfirmModal, StatusBadge, useToast } from '../ui';
 import { Aviso, Avisos, AvisosWebhooks, Bloque } from './comunes';
 import ServiciosCambio from './ServiciosCambio';
 
@@ -220,9 +220,7 @@ export default function FaseTransicion({
                       <span className="text-sub">{x.ambito === 'project' ? 'Compartida' : x.serviceName}</span>
                       <span className="break-all font-mono text-txt">{x.key}</span>
                       <span className="break-all font-mono text-subtle">{x.usuario}</span>
-                      <Chip tone={x.estado === 'no_entra' ? 'err' : 'warn'} size="sm">
-                        {x.estado === 'no_entra' ? 'No entra' : 'Entra hasta actualizar'}
-                      </Chip>
+                      <StatusBadge tone={x.estado === 'no_entra' ? 'err' : 'warn'} size="sm" label={x.estado === 'no_entra' ? 'No entra' : 'Entra hasta actualizar'} />
                     </li>
                   ))}
                 </ul>
@@ -273,12 +271,12 @@ export default function FaseTransicion({
       {m.estado === 'pasada' && (
         <div className="flex flex-col-reverse gap-2 border-t border-line pt-4 sm:flex-row sm:justify-end">
           {m.puedeVolver && (
-            <Button variant="secondary" onClick={() => setVolverAbierto(true)} disabled={ocupado} className="max-sm:h-11">
+            <Button variant="secondary" onClick={() => setVolverAbierto(true)} disabled={ocupado}>
               Volver a {m.fromDomain}
             </Button>
           )}
           {m.soloWeb ? (
-            <Button onClick={() => setTerminarAbierto(true)} disabled={!m.puedeTerminar || ocupado} className="max-sm:h-11">
+            <Button onClick={() => setTerminarAbierto(true)} disabled={!m.puedeTerminar || ocupado}>
               Terminar
             </Button>
           ) : (
@@ -286,7 +284,6 @@ export default function FaseTransicion({
               variant="danger"
               onClick={() => setBajaAbierta(true)}
               disabled={!m.puedeDarDeBaja || ocupado}
-              className="max-sm:h-11"
             >
               Dar de baja {m.fromDomain}…
             </Button>

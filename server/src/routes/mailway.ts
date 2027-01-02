@@ -142,6 +142,8 @@ import { configuracionDeMedicion } from '../medicion/webs';
 import { configuracionDeResenas } from '../resenasgoogle';
 import { panelExtraTraefikConfig } from '../paneldomain';
 import { configuracionTraefikSkyway, mezclarConfiguracion } from '../redirecciones';
+import { pideAprobacion } from '../borradosintoken';
+import { marcarBuzonEnUso } from '../buzonenuso';
 import { anotarLecturaDeTraefik, configuracionDeRelevos } from '../relevotraefik';
 import { config } from '../config';
 import { ipsDeTraefik, normalizarIp, refrescarIpsTraefik } from '../proxyconfianza';
@@ -1442,7 +1444,8 @@ export async function mailwayRoutes(app: FastifyInstance): Promise<void> {
       { preHandler: requireAdmin },
       guarded(async () => {
         if (!mailwayConfigured()) throw httpError(409, NO_CONFIGURADO);
-        const plans = (await listPlans()).map(publicPlan);
+        // Los límites de envío, solo aquí (administración): hacen falta para publicarlos en la web.
+        const plans = (await listPlans()).map((p) => ({ ...publicPlan(p), smtpDailyLimit: p.smtpDailyLimit, apiDailyLimit: p.apiDailyLimit }));
         return { plans, defaultPlanId: getSetting(MAILWAY_SETTING.defaultPlanId) || null };
       }),
     );
@@ -2486,6 +2489,7 @@ export async function mailwayRoutes(app: FastifyInstance): Promise<void> {
         const summary = await ownedSummary(ctx.project, requireLink(ctx.project));
         const mailbox = ownMailbox(summary, mailboxId);
         const res = await resetMailboxPassword(mailboxId);
+        marcarBuzonEnUso(mailboxId);
         audit(req, 'mailway_mailbox_password_reset', { type: 'project', id: ctx.project.id, detail: mailbox.email });
         // Como al crear el buzón: la contraseña nueva se muestra una sola vez.
         return { password: res.password ?? null };
@@ -2547,6 +2551,7 @@ export async function mailwayRoutes(app: FastifyInstance): Promise<void> {
       guarded(async (req, reply) => {
         const ctx = projectCtx(req, reply, { manage: true });
         if (!ctx) return reply;
+        if (pideAprobacion(req, reply, 'borrar_buzon')) return reply;
         const { mailboxId } = req.params as { mailboxId: string };
         const summary = await ownedSummary(ctx.project, requireLink(ctx.project));
         const mailbox = ownMailbox(summary, mailboxId);

@@ -1,11 +1,13 @@
+import { buzonDeClientes } from '../captacionrespuestas';
 import { guardarSecreto, leerSecreto } from '../ajustessecretos';
 import crypto from 'crypto';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { fireAlert } from '../alerts';
 import { currentUser, requireAdmin, requireAuth, requireSession } from '../auth';
 import { audit } from '../audit';
 import { anotarRebaja, rebajaDeAutomatizacion } from '../avisoprecios';
-import { avisarSinSesion, diferencias, sesionOToken } from '../sinsesion';
+import { avisarSinSesion, diferencias, exigeSesion, sesionOToken } from '../sinsesion';
 import { exigirSesionDeSkyway } from '../gestionauth';
 import { retiradosPorSesion } from '../cobroretirado';
 import { getInvoice, getSetting, getWorkspace, listAllInvoices, listStripeCobros, quoteRefsByInvoice, setSetting } from '../db';
@@ -113,29 +115,54 @@ function mismoSecreto(a: string, b: string): boolean {
 }
 
 /**
- * El cuerpo cambia a dónde va el dinero o por dónde sale el correo: la cuenta
- * bancaria que se imprime en facturas y presupuestos, las claves de Stripe o el
- * servidor de correo saliente. Solo cuenta un valor DISTINTO del guardado: un
+ * Lo que el cuerpo cambia de a dónde va el dinero o por dónde sale el correo: la
+ * cuenta bancaria que se imprime en facturas y presupuestos, las claves de Stripe
+ * o el servidor de correo saliente. Solo cuenta un valor DISTINTO del guardado: un
  * formulario que reenvía el perfil entero tal como lo leyó no cambia nada.
+ * Devuelve los nombres de los campos, nunca sus valores.
  */
-function cambiaCobroOCorreo(body: z.infer<typeof profileSchema>, current: BillingProfile): boolean {
+function cambiosDeCobroOCorreo(body: z.infer<typeof profileSchema>, current: BillingProfile): string[] {
   const distinto = (nuevo: string | undefined, guardado: string | null | undefined): boolean => nuevo !== undefined && nuevo !== (guardado ?? '');
   const secretoDistinto = (nuevo: string | undefined, guardado: string | null): boolean => nuevo !== undefined && !mismoSecreto(nuevo, guardado ?? '');
-  if (distinto(body.iban, current.iban) || distinto(body.bic, current.bic)) return true;
-  if (distinto(body.bankName, current.bankName) || distinto(body.accountHolder, current.accountHolder)) return true;
-  if (secretoDistinto(body.stripeSecretKey, getStripeSecretKey()) || secretoDistinto(body.stripeWebhookSecret, getStripeWebhookSecret())) return true;
-  if (distinto(body.stripePublishableKey, getStripePublishableKey())) return true;
-  if (body.stripeTestAccounts && body.stripeTestAccounts.join() !== getStripeTestAccounts().join()) return true;
+  const cambios: string[] = [];
+  if (distinto(body.iban, current.iban)) cambios.push('IBAN');
+  if (distinto(body.bic, current.bic)) cambios.push('BIC');
+  if (distinto(body.bankName, current.bankName)) cambios.push('banco');
+  if (distinto(body.accountHolder, current.accountHolder)) cambios.push('titular de la cuenta');
+  if (secretoDistinto(body.stripeSecretKey, getStripeSecretKey())) cambios.push('clave secreta de Stripe');
+  if (secretoDistinto(body.stripeWebhookSecret, getStripeWebhookSecret())) cambios.push('secreto de los avisos de Stripe');
+  if (distinto(body.stripePublishableKey, getStripePublishableKey())) cambios.push('clave pública de Stripe');
+  if (body.stripeTestAccounts && body.stripeTestAccounts.join() !== getStripeTestAccounts().join()) cambios.push('cuentas de prueba de Stripe');
   // Se compara con los ajustes tal como están guardados, no con
   // `getSmtpSettings()`, que da null en cuanto falta el servidor o el remitente.
-  if (distinto(body.smtpHost, getSetting('smtpHost')) || distinto(body.smtpUser, getSetting('smtpUser'))) return true;
-  if (distinto(body.smtpFrom, getSetting('smtpFrom')) || distinto(body.smtpFromName, getSetting('smtpFromName'))) return true;
-  if (secretoDistinto(body.smtpPass, leerSecreto('smtpPass'))) return true;
-  if (body.smtpPort !== undefined) {
-    const guardado = parseInt(getSetting('smtpPort') ?? '', 10);
-    if (body.smtpPort !== (Number.isFinite(guardado) && guardado > 0 ? guardado : 587)) return true;
+  const puerto = parseInt(getSetting('smtpPort') ?? '', 10);
+  if (
+    distinto(body.smtpHost, getSetting('smtpHost')) ||
+    distinto(body.smtpUser, getSetting('smtpUser')) ||
+    distinto(body.smtpFrom, getSetting('smtpFrom')) ||
+    distinto(body.smtpFromName, getSetting('smtpFromName')) ||
+    secretoDistinto(body.smtpPass, leerSecreto('smtpPass')) ||
+    (body.smtpPort !== undefined && body.smtpPort !== (Number.isFinite(puerto) && puerto > 0 ? puerto : 587)) ||
+    (body.smtpSecure !== undefined && body.smtpSecure !== (getSetting('smtpSecure') === '1'))
+  ) {
+    cambios.push('correo saliente');
   }
-  return body.smtpSecure !== undefined && body.smtpSecure !== (getSetting('smtpSecure') === '1');
+  return cambios;
+}
+
+/**
+ * Aviso de que ha cambiado a dónde va el dinero o por dónde sale el correo. Sin
+ * `dedupeKey`: cada cambio avisa, aunque el anterior siga abierto.
+ */
+function avisarCambioDeCobro(quien: string, cambios: string[], iban: string): void {
+  const cuenta = cambios.includes('IBAN') ? (iban ? ` La cuenta nueva termina en ${iban.replace(/\s+/g, '').slice(-4)}.` : ' Se ha quitado la cuenta.') : '';
+  fireAlert({
+    severity: 'warning',
+    type: 'cobro_destino',
+    title: 'Han cambiado los datos de cobro o del correo saliente',
+    message: `${quien} ha cambiado: ${cambios.join(', ')}.${cuenta}`,
+    explanation: 'Si nadie del equipo ha hecho el cambio, corrígelo en Contabilidad → Ajustes, cambia la contraseña y revisa las sesiones y los tokens.',
+  });
 }
 
 /** Agrupa las facturas por mes de su periodo, sumando facturado y cobrado. */
@@ -184,6 +211,8 @@ export function isOverdue(inv: Pick<InvoiceRow, 'status' | 'total_cents' | 'issu
   return due != null && due < nowMs;
 }
 
+const NOMBRE_COBRO = { cardRenewal: 'renovaciones con la tarjeta guardada', monthlyAutopay: 'cobro automático de la cuota mensual', directDebit: 'domiciliación bancaria' } as const;
+
 export async function accountingRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('preHandler', requireAuth);
   app.addHook('preHandler', requireAdmin);
@@ -220,15 +249,17 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
   app.put('/api/billing/profile', async (req, reply) => {
     const body = profileSchema.parse(req.body ?? {});
     const current = getBillingProfile();
-    // Con la clave de gestión (panel de Nubimio) se llevan los datos fiscales,
-    // pero no lo que decide a dónde va el dinero ni por dónde sale el correo:
-    // una clave robada de la web pública no debe poder desviar los cobros a
-    // otra cuenta ni hacerse con el correo de las facturas.
+    // A dónde va el dinero y por dónde sale el correo solo se cambia con la
+    // sesión del navegador. Ni la clave de gestión (vive en la web pública) ni un
+    // token `sky_` (lo usan agentes y programas): robados, desviarían los cobros
+    // a otra cuenta o se harían con el correo de las facturas.
     // Los secretos ni siquiera se comparan: responder distinto según coincidan
     // con el guardado dejaría adivinarlos a base de probar.
     const traeSecreto = body.smtpPass !== undefined || body.stripeSecretKey !== undefined || body.stripeWebhookSecret !== undefined;
-    if (req.authMethod === 'gestion' && (traeSecreto || cambiaCobroOCorreo(body, current))) {
-      return exigirSesionDeSkyway(reply, 'La cuenta bancaria, Stripe y el correo saliente se cambian en Skyway, con la sesión iniciada.');
+    const cambios = cambiosDeCobroOCorreo(body, current);
+    if (req.authMethod !== 'cookie' && (traeSecreto || cambios.length > 0)) {
+      const texto = 'La cuenta bancaria, Stripe y el correo saliente se cambian en Skyway, con la sesión iniciada.';
+      return req.authMethod === 'gestion' ? exigirSesionDeSkyway(reply, texto) : exigeSesion(reply, 'Cambiar la cuenta bancaria, Stripe o el correo saliente');
     }
     // La moneda es también la de las tarifas de IA que no tienen otra: de ella depende cuánto cuenta cada petición.
     if (req.authMethod === 'token' && body.currency !== undefined && body.currency !== current.currency) {
@@ -279,12 +310,13 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     // Con Mailway como transporte el correo sigue saliendo y no se toca.
     if (body.smtpHost !== undefined && !body.smtpHost.trim() && !mailReady()) {
       const auto = getBillingAutomation();
-      if (auto.emailOnIssue || auto.emailOnOverdue || auto.emailOnRenewal || auto.emailOnPaid || auto.emailOnMailboxFull) {
-        setBillingAutomation({ emailOnIssue: false, emailOnOverdue: false, emailOnRenewal: false, emailOnPaid: false, emailOnMailboxFull: false });
+      if (auto.emailOnIssue || auto.emailOnOverdue || auto.emailOnRenewal || auto.emailOnPaid || auto.emailOnMailboxFull || auto.cardRenewal || auto.monthlyAutopay || auto.directDebit) {
+        setBillingAutomation({ emailOnIssue: false, emailOnOverdue: false, emailOnRenewal: false, emailOnPaid: false, emailOnMailboxFull: false, cardRenewal: false, monthlyAutopay: false, directDebit: false });
         audit(req, 'billing_email_on_issue_off', { type: 'system', id: 'billing', detail: 'sin correo saliente' });
       }
     }
-    audit(req, 'billing_profile_updated', { type: 'system', id: 'billing' });
+    audit(req, 'billing_profile_updated', { type: 'system', id: 'billing', detail: cambios.length ? `cambia: ${cambios.join(', ')}` : undefined });
+    if (cambios.length > 0) avisarCambioDeCobro(req.authActor ?? 'Un administrador', cambios, next.iban);
     return { ok: true, profile: next };
   });
 
@@ -304,8 +336,18 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
         emailOnRenewal: z.boolean().optional(),
         emailOnPaid: z.boolean().optional(),
         emailOnMailboxFull: z.boolean().optional(),
+        cardRenewal: z.boolean().optional(),
+        monthlyAutopay: z.boolean().optional(),
+        directDebit: z.boolean().optional(),
       })
       .parse(req.body ?? {});
+    // Empezar a cobrar automáticamente lo decide una persona; dejar de hacerlo, también un token.
+    const cobros = ['cardRenewal', 'monthlyAutopay', 'directDebit'] as const;
+    const previos = getBillingAutomation();
+    if (req.authMethod !== 'cookie' && cobros.some((k) => body[k] === true && !previos[k])) {
+      const texto = 'Activar el cobro automático exige la sesión del navegador en Skyway.';
+      return req.authMethod === 'gestion' ? exigirSesionDeSkyway(reply, texto) : exigeSesion(reply, 'Activar el cobro automático');
+    }
     // La cancelación nunca puede preceder a la suspensión: se validan los valores ya fusionados.
     const merged = { ...getBillingAutomation(), ...body };
     if (merged.dunningCancelDays < merged.dunningGraceDays) {
@@ -330,9 +372,28 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     if (body.emailOnMailboxFull === true && !mailReady()) {
       return reply.code(400).send({ error: 'Configura primero el correo saliente para poder avisar a los clientes.' });
     }
+    if (body.cardRenewal === true && !mailReady()) {
+      return reply.code(400).send({ error: 'Configura primero el correo saliente: sin el aviso previo no se puede cobrar con la tarjeta guardada.' });
+    }
+    if (body.cardRenewal === true && !getStripeSecretKey()) {
+      return reply.code(400).send({ error: 'Configura primero la clave de Stripe para poder cobrar con la tarjeta guardada.' });
+    }
+    if (body.cardRenewal === true && !buzonDeClientes()) {
+      return reply.code(400).send({ error: 'Conecta primero el buzón de clientes o el general en Captación: las bajas que se piden por correo tienen que leerse antes de cobrar.' });
+    }
+    // Se apoya en lo mismo que las renovaciones: correo, Stripe y el buzón de clientes.
+    if (body.monthlyAutopay === true && !merged.cardRenewal) {
+      return reply.code(400).send({ error: 'Activa primero «Cobrar las renovaciones con la tarjeta guardada».' });
+    }
+    if (body.directDebit === true && !merged.monthlyAutopay) {
+      return reply.code(400).send({ error: 'Activa primero «Cobrar la cuota mensual automáticamente».' });
+    }
+    // Quitar el de abajo quita los que dependen de él.
+    if (body.cardRenewal === false) body.monthlyAutopay = false;
+    if (body.monthlyAutopay === false) body.directDebit = false;
     const antes = getBillingAutomation();
     const automation = setBillingAutomation(body);
-    audit(req, 'billing_automation_updated', { type: 'system', id: 'billing', detail: `auto-emisión ${automation.autoIssue ? 'on' : 'off'}` });
+    audit(req, 'billing_automation_updated', { type: 'system', id: 'billing', detail: [`auto-emisión ${automation.autoIssue ? 'on' : 'off'}`, ...cobros.filter((k) => antes[k] !== automation[k]).map((k) => `${NOMBRE_COBRO[k]}: ${automation[k] ? 'activado' : 'desactivado'}`)].join(' · ') });
     anotarRebaja(req, 'Facturación automática', rebajaDeAutomatizacion(antes, automation), { type: 'system', id: 'billing' });
     return { ok: true, automation };
   });

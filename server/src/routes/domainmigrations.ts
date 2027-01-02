@@ -8,6 +8,7 @@
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { assertProjectAccess, assertProjectManage, currentUser, requireAuth } from '../auth';
+import { pideAprobacion } from '../borradosintoken';
 import {
   actualizarPersona,
   calcularPlan,
@@ -299,6 +300,7 @@ export async function domainMigrationRoutes(app: FastifyInstance): Promise<void>
         const project = proyecto(req, reply);
         if (!project) return reply;
         const { mid } = req.params as { mid: string };
+        if (pideAprobacion(req, reply, 'baja_dominio')) return reply;
         const { confirm } = confirmSchema.parse(req.body ?? {});
         const vista = await darDeBajaCambio(req, project, mid, confirm);
         reply.code(202);

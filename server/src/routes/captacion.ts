@@ -45,10 +45,12 @@ import {
   mensajeParaLeer,
   quitarBuzon,
   registrarBajaDe,
+  recuperarDeSpam,
   respuestasCaptacionTick,
   vistaBuzones,
   vistaBuzonesConEnvio,
   vistaSegura,
+  sinRespuestaPosible,
   type SinRevocar,
 } from '../captacionrespuestas';
 import {
@@ -426,13 +428,16 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
         return reply.code(502).send({ error: err.message, code: 'buzon' });
       }
       const texto = textoSugerido(f, c);
+      // Lo envía un programa: el panel no ofrece contestarlo.
+      const automatico = !!c && sinRespuestaPosible(c);
       return {
+        automatico,
         respuesta: vistaDelPanel(f),
         // Null si alguien lo ha borrado del buzón.
         correo: c ? { de: c.de, asunto: c.asunto, ...mensajeParaLeer(c), autenticado: c.autenticado, adjuntos: c.adjuntos } : null,
         borrador: texto,
         importesPorRevisar: importesDesconocidos(texto),
-        puedeEnviar: vistaBuzones().some((b) => b.uso === f.uso && b.puedeEnviar),
+        puedeEnviar: !automatico && vistaBuzones().some((b) => b.uso === f.uso && b.puedeEnviar),
         // Sin negocio: entre cuáles elegir. Solo los que ya han recibido su propuesta.
         negocios:
           f.uso === 'captacion' && !f.slug
@@ -512,6 +517,16 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
       const f = atenderRespuesta((req.params as { id: string }).id);
       if (!f) return reply.code(404).send({ error: 'No existe esa respuesta.', code: 'not_found' });
       anotarCaptacion(req, 'captacion_respuesta_atendida', { type: 'captacion_respuesta', id: f.id, detail: f.slug ?? f.uso });
+      return { ok: true };
+    });
+
+    // Se apartó como spam y no lo es: vuelve a los pendientes. Sin el buzón se recupera igual, pero no se recuerda a quien escribe.
+    persona.post('/api/captacion-admin/respuestas/:id/no-spam', async (req, reply) => {
+      const f = filaRespuesta((req.params as { id: string }).id);
+      if (!f) return reply.code(404).send({ error: 'No existe esa respuesta.', code: 'not_found' });
+      const c = (await correosDe(f.uso, [f]).catch(() => null))?.get(f.id) ?? null;
+      if (!recuperarDeSpam(f, c)) return reply.code(409).send({ error: 'Este mensaje no está en «Spam».', code: 'no_es_spam' });
+      anotarCaptacion(req, 'captacion_respuesta_no_spam', { type: 'captacion_respuesta', id: f.id, detail: f.uso });
       return { ok: true };
     });
 

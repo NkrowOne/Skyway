@@ -159,6 +159,8 @@ async function cliente(conDominio: boolean, nombre?: string): Promise<{ altaId: 
   expect((await post(`/api/quotes/${id}/paid`, admin)).status).toBe(200);
   await runProvisionJobs({ force: true });
   const alta = listAltas().find((a) => a.quote_id === id)!;
+  // La revisión completa: sin ella el alta no publica la web.
+  expect((await post(`/api/altas-web/${alta.id}/revisada`, admin)).status).toBe(200);
   const token = smtp.enviados.filter((m) => m.to === email).map((m) => /\/dominio\/([A-Za-z0-9_-]{43})/.exec(m.html)?.[1]).find(Boolean)!;
   expect(token).toBeTruthy();
   const aviso = await post(`/api/portal/altas/${token}/aviso`, portal, { domicilio: 'Calle Mayor 1, 28001 Madrid', registrales: 'Registro Mercantil de Madrid, tomo 1, folio 2, hoja M-3', autorizada: false, regulada: false });
@@ -186,7 +188,7 @@ async function defectos(c: { altaId: string; email: string; dominio: string }): 
   if (!dns.ok.has(c.dominio)) mal.push('sin DNS');
   const buzones = mw.mailboxes.filter((b) => b.domain === c.dominio);
   if (buzones.length !== 1) mal.push(`${buzones.length} buzones`);
-  if (!smtp.enviados.some((m) => m.to === c.email && m.html.includes('/conectar/'))) mal.push('el cliente no ha recibido el enlace de su buzón');
+  if (!smtp.enviados.some((m) => m.to === c.email && m.html.includes('Crear mi contraseña') && m.html.includes('/dominio/'))) mal.push('el cliente no ha recibido el enlace para crear su contraseña');
   if (!smtp.enviados.some((m) => m.to === c.email && m.subject.startsWith('Tu web y tu correo ya están activos'))) mal.push('sin correo final');
   return mal;
 }
@@ -515,9 +517,8 @@ describe('lo que tarda o falla durante días', () => {
     corte.siempre = null;
     await altasTick(Date.now() + 4 * 60 * MINUTO);
     expect(alertas(c.ws)).toHaveLength(0);
-    const [correo, ...mas] = correosA(c.email, 'Activa el correo');
-    expect(mas).toEqual([]);
-    expect(correo.text).toContain(`MX ${c.dominio}: 10 mail.example.com`);
+    expect(correosA(c.email, 'Activa el correo')).toHaveLength(1);
+    expect((await vista(c)).registros).toContainEqual(expect.objectContaining({ tipo: 'MX', nombre: c.dominio, prioridad: 10, valor: 'mail.example.com' }));
     mw.dnsDelDominio.set(c.dominio, { txt: true, mx: true });
     dns.ok.add(c.dominio);
     await pasadas(c.altaId);
@@ -692,7 +693,7 @@ describe('dominio propio escrito por error', () => {
     expect((await propio(c, c.dominio)).status).toBe(200);
     const v = await vista(c);
     expect(v.registros.map((r: Json) => r.nombre)).toEqual([`_mailway.${c.dominio}`]);
-    expect(correosA(c.email, `Prepara el dominio ${c.dominio}`)).toHaveLength(1);
+    expect(correosA(c.email, `Conecta el dominio ${c.dominio}`)).toHaveLength(1);
 
     mw.dnsDelDominio.set(c.dominio, { txt: true });
     await altasTick(Date.now() + 60 * MINUTO);

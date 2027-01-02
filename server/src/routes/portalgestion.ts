@@ -76,8 +76,10 @@ const AREA: Record<keyof PortalSelfService, string> = {
   mail: 'el correo',
   team: 'las personas con acceso',
   hosting: 'el alojamiento',
+  files: 'los archivos de tu web',
   domains: 'tus dominios',
   transfers: 'los traslados de dominios',
+  transfersCom: 'los traslados de dominios .com',
 };
 
 /** El cliente puede gestionar esa área; si no, responde `403 self_service_disabled` y devuelve false. */
@@ -101,7 +103,7 @@ const localPartSchema = z
   .string()
   .trim()
   .toLowerCase()
-  .min(1, 'Indica el nombre que va antes de la @.')
+  .min(1, 'Indica la parte anterior a la @.')
   .max(64, 'El nombre no puede superar los 64 caracteres.')
   .regex(/^[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?$/, 'Usa solo letras minúsculas, números, puntos, guiones y guiones bajos.')
   .refine((v) => !v.includes('..'), 'El nombre no puede contener dos puntos seguidos.');

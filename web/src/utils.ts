@@ -1,4 +1,24 @@
-import { ContainerState, DeploymentStatus } from './types';
+import { ContainerState, Deployment, DeploymentStatus, Diagnosis } from './types';
+
+/** Lo que lee un cliente cuando falla algo del servidor: el detalle es solo para la administración. */
+export const AVISO_NO_PUBLICADO = 'No se ha podido publicar. Nubimio está revisando la incidencia.';
+
+/** Los mismos ids que `FALLOS_DEL_SERVIDOR` en el servidor (`diagnose.ts`): solo los corrige quien administra. */
+const FALLOS_DEL_SERVIDOR = new Set(['docker-unavailable', 'no-space', 'registry-rate-limit']);
+
+/** El diagnóstico guardado al fallar (vale mientras llega el recalculado). */
+export function leerDiagnostico(raw: string | null): Diagnosis | null {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as Diagnosis;
+  } catch {
+    return null;
+  }
+}
+
+export function esFalloDelServidor(d: Deployment | undefined): boolean {
+  return FALLOS_DEL_SERVIDOR.has(leerDiagnostico(d?.diagnosis ?? null)?.id ?? '');
+}
 
 /* Secuencias ANSI CSI (colores de npm/docker build…): se limpian antes de pintar logs. */
 const ANSI_RE = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
@@ -142,38 +162,8 @@ export function fmtStamp(ts: number, hours: number): string {
   return dateFmt({ weekday: 'short', day: '2-digit', month: '2-digit' }).format(d);
 }
 
-export const STATE_LABEL: Record<ContainerState, string> = {
-  running: 'Activo',
-  restarting: 'Reiniciando',
-  exited: 'Detenido',
-  paused: 'Pausado',
-  created: 'Creado',
-  removing: 'Eliminando',
-  dead: 'Inoperativo',
-  not_created: 'Sin desplegar',
-  unknown: 'Desconocido',
-};
-
 /** Tonos semánticos del StatusBadge unificado. */
 export type Tone = 'ok' | 'warn' | 'err' | 'info' | 'neutral';
-
-export const STATE_TONE: Record<ContainerState, Tone> = {
-  running: 'ok',
-  restarting: 'warn',
-  exited: 'err',
-  paused: 'warn',
-  created: 'neutral',
-  removing: 'warn',
-  dead: 'err',
-  not_created: 'neutral',
-  unknown: 'neutral',
-};
-
-/** Estados transitorios: el dot del badge pulsa. */
-export const STATE_PULSE: Partial<Record<ContainerState, boolean>> = {
-  restarting: true,
-  removing: true,
-};
 
 /**
  * Lo que de verdad se quiere saber de un servicio, en cinco casos: está en
@@ -212,11 +202,11 @@ export function serviceStatus(
     case 'running':
       return { kind: 'up', tone: 'ok', label: 'Activo' };
     case 'restarting':
-      return { kind: 'transient', tone: 'warn', label: 'Reiniciando', pulse: true };
+      return { kind: 'transient', tone: 'info', label: 'Reiniciando', pulse: true };
     case 'removing':
-      return { kind: 'transient', tone: 'warn', label: 'Eliminando', pulse: true };
+      return { kind: 'transient', tone: 'info', label: 'Eliminando', pulse: true };
     case 'paused':
-      return { kind: 'stopped', tone: 'warn', label: 'Pausado' };
+      return { kind: 'stopped', tone: 'neutral', label: 'Pausado' };
     case 'created':
       return { kind: 'stopped', tone: 'neutral', label: 'Creado', detail: 'todavía no se ha iniciado' };
     case 'exited': {
@@ -236,7 +226,7 @@ export function serviceStatus(
     case 'not_created':
       return { kind: 'none', tone: 'neutral', label: 'Sin desplegar' };
     default:
-      return { kind: 'none', tone: 'neutral', label: 'Desconocido' };
+      return { kind: 'none', tone: 'neutral', label: 'Sin datos' };
   }
 }
 
@@ -247,6 +237,16 @@ export const DEPLOY_STATUS_LABEL: Record<DeploymentStatus, string> = {
   success: 'Completado',
   failed: 'Fallido',
   canceled: 'Cancelado',
+};
+
+/** Lo que está en curso, en azul; lo terminado, en verde; lo anulado, en gris. */
+export const DEPLOY_STATUS_TONE: Record<DeploymentStatus, Tone> = {
+  queued: 'info',
+  building: 'info',
+  deploying: 'info',
+  success: 'ok',
+  failed: 'err',
+  canceled: 'neutral',
 };
 
 /** De dónde vino el despliegue. Compartido: lo pintan el historial y la rejilla. */
@@ -285,7 +285,7 @@ export const SEVERITY_LABEL: Record<Severity, string> = {
 export const SEVERITY_TONE: Record<Severity, Tone> = {
   critical: 'err',
   warning: 'warn',
-  info: 'info',
+  info: 'neutral',
 };
 
 /**

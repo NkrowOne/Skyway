@@ -171,6 +171,12 @@ printf '.env\n' > "$SRV/Skyway/.gitignore"
 cat > "$SRV/Skyway/falso/node" <<'EOF'
 #!/bin/sh
 case "$1" in
+  # La comprobación de integridad de la restauración de prueba: la imagen de
+  # verdad la hace con better-sqlite3; aquí, con sqlite3 sobre el mismo fichero
+  # restaurado. Sin ella la restauración de prueba no se da por buena.
+  -e)
+    case "$2" in *integrity_check*) exec sqlite3 -readonly /p/skyway.db 'pragma integrity_check';; esac
+    exit 1;;
   server/dist/tools/copias.js)
     case "$2" in
       # Lanzado aparte (docker run, con DATA_DIR) hace de panel que no puede

@@ -31,7 +31,7 @@ import { API_TOKEN_PREFIX, hashApiToken, signToken } from '../src/auth';
 import { exigibleAlTerminar, textoAvisoImpago } from '../src/avisosimpago';
 import { dunningTick, reactivateWorkspaceIfCurrent } from '../src/billingauto';
 import { esAvisoInterno, savePortalSettings } from '../src/brandmail';
-import { closeDb, createUser, getInvoice, getWorkspace, initDb, insertApiToken, listWorkspaceAlerts, negocioGet, negocioRun, updateInvoice } from '../src/db';
+import { closeDb, createUser, getInvoice, getWorkspace, initDb, insertApiToken, listWorkspaceAlerts, negocioGet, negocioRun, setSetting, updateInvoice } from '../src/db';
 import type { InvoiceLine, InvoiceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
 
@@ -43,11 +43,11 @@ let app: FastifyInstance;
 let headers: Record<string, string>;
 let sesion: Record<string, string>;
 
-async function call(method: 'GET' | 'POST' | 'PATCH' | 'PUT', url: string, body?: unknown): Promise<{ status: number; json: Json }> {
+async function call(method: 'GET' | 'POST' | 'PATCH' | 'PUT', url: string, body?: unknown, h = headers): Promise<{ status: number; json: Json }> {
   const r = await app.inject({
     method,
     url,
-    headers: body === undefined ? headers : { ...headers, 'content-type': 'application/json' },
+    headers: body === undefined ? h : { ...h, 'content-type': 'application/json' },
     payload: body === undefined ? undefined : JSON.stringify(body),
   });
   let json: Json = null;
@@ -117,7 +117,7 @@ beforeAll(async () => {
     smtpHost: 'smtp.ejemplo.test',
     smtpPort: 587,
     smtpFrom: 'facturas@ejemplo.test',
-  });
+  }, sesion);
   expect(r.status, JSON.stringify(r.json)).toBe(200);
   r = await call('PUT', '/api/billing/automation', { dunningGraceDays: 14, dunningCancelDays: 44 });
   expect(r.status, JSON.stringify(r.json)).toBe(200);
@@ -172,6 +172,21 @@ describe('aviso de impago al cliente', () => {
     dunningTick(Date.now());
     await asentar();
     expect(avisosA('pagos@vencida.test')).toHaveLength(1);
+  });
+
+  it('si la cuenta puede pagar con tarjeta, el aviso lo dice y el botón lleva a pagar', async () => {
+    setSetting('stripeSecretKey', 'sk_live_prueba');
+    try {
+      const ws = await cuenta('Tarjeta', 'pagos@tarjeta.test');
+      await facturaVencida(ws, 12100, 2);
+      dunningTick(Date.now());
+      await asentar();
+      const texto = String(avisosA('pagos@tarjeta.test')[0].msg.text);
+      expect(texto).toContain('Puedes pagar con tarjeta desde tu Área de clientes o por transferencia bancaria con los datos del resumen.');
+      expect(texto).toContain('Pagar la factura: https://nubimio.test/clientes/facturas');
+    } finally {
+      setSetting('stripeSecretKey', '');
+    }
   });
 
   it('avisa también de la suspensión y de la cancelación, una vez cada una y nunca antes de la fecha comunicada', async () => {
@@ -548,7 +563,7 @@ describe('aviso de impago al cliente', () => {
   });
 
   it('no se puede activar sin correo saliente, y quitar el correo lo apaga', async () => {
-    let r = await call('PUT', '/api/billing/profile', { smtpHost: '' });
+    let r = await call('PUT', '/api/billing/profile', { smtpHost: '' }, sesion);
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     r = await call('GET', '/api/billing/automation');
     expect(r.json.automation.emailOnOverdue).toBe(false);

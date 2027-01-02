@@ -52,19 +52,19 @@ export default function MisWebs() {
         <div className="mw-tarjeta mw-vacio mt-7">
           {/* La ventana vacía: lo que falta es justo eso, una web dentro. */}
           <svg width="132" height="92" viewBox="0 0 132 92" fill="none" aria-hidden>
-            <rect x="1" y="1" width="130" height="90" rx="12" fill="#fff" stroke="oklch(84% 0.012 255)" strokeWidth="2" />
-            <path d="M1 25h130" stroke="oklch(91.5% 0.008 255)" strokeWidth="2" />
-            <circle cx="15" cy="13" r="3.5" fill="oklch(84% 0.012 255)" />
-            <circle cx="26" cy="13" r="3.5" fill="oklch(84% 0.012 255)" />
-            <circle cx="37" cy="13" r="3.5" fill="oklch(84% 0.012 255)" />
-            <rect x="50" y="8" width="68" height="10" rx="5" fill="oklch(94.5% 0.006 255)" />
-            <circle cx="66" cy="58" r="15" fill="oklch(95.5% 0.025 250)" />
-            <path d="M66 51v14M59 58h14" stroke="oklch(55% 0.135 250)" strokeWidth="2.5" strokeLinecap="round" />
+            <rect x="1" y="1" width="130" height="90" rx="12" fill="var(--mw-blanco)" stroke="var(--mw-raya-2)" strokeWidth="2" />
+            <path d="M1 25h130" stroke="var(--mw-raya)" strokeWidth="2" />
+            <circle cx="15" cy="13" r="3.5" fill="var(--mw-raya-2)" />
+            <circle cx="26" cy="13" r="3.5" fill="var(--mw-raya-2)" />
+            <circle cx="37" cy="13" r="3.5" fill="var(--mw-raya-2)" />
+            <rect x="50" y="8" width="68" height="10" rx="5" fill="var(--mw-pozo)" />
+            <circle cx="66" cy="58" r="15" fill="var(--mw-curso-bg)" />
+            <path d="M66 51v14M59 58h14" stroke="var(--mw-curso)" strokeWidth="2.5" strokeLinecap="round" />
           </svg>
           <div>
             <h2 className="mw-h2">Aún no tienes ninguna web</h2>
             <p className="mw-suave" style={{ margin: '6px 0 0' }}>
-              Sube tus archivos y estará en línea en un momento.
+              Sube tus archivos para publicar tu web.
             </p>
           </div>
           <Link to="/web/nueva" className="mw-btn mw-btn-principal">

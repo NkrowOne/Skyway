@@ -307,6 +307,11 @@ export function diasDeCalendario(ts: number, ahora = Date.now()): number {
   return Math.round((dia(ts) - dia(ahora)) / DIA_MS);
 }
 
+/** Emitida que vence en una semana o menos: conviene mirarla. */
+export function venceEnBreve(venceEl: number | null | undefined, ahora = Date.now()): boolean {
+  return venceEl != null && diasDeCalendario(venceEl, ahora) <= 7;
+}
+
 /** «Venció hace 12 días», «Vence hoy», «Vence en 5 días». */
 export function textoVencimiento(inv: Pick<FacturaContable, 'effective_due_at' | 'overdue'>, ahora = Date.now()): string {
   if (inv.effective_due_at == null) return 'Sin vencimiento';
@@ -468,13 +473,13 @@ export function hitosImpago(plazo: number, suspender: number, cancelar: number, 
     {
       dia: plazo + suspender,
       titulo: 'Se suspende el servicio',
-      detalle: `${condicion}Se paran la web y el acceso al correo (el correo que llega se sigue recibiendo), se suspenden las claves de IA y se pausan las cuotas. Se reactiva al cobrar.${correo}`,
+      detalle: `${condicion}Se detienen la web y el acceso al correo (el correo que llega se sigue recibiendo), se suspenden las claves de IA y se pausan las cuotas. Se reactiva al cobrar.${correo}`,
       tone: 'warn',
     },
     {
       dia: plazo + cancelar,
       titulo: 'Se cancela la cuenta',
-      detalle: `${condicion}Se revocan las claves y se cancelan las cuotas; la web y el correo siguen suspendidos. Al cobrar vuelven la web y el correo; el resto requiere un alta manual.${correo}`,
+      detalle: `${condicion}Se revocan las claves y se cancelan las cuotas; la web y el correo siguen suspendidos. Al cobrar se reactivan la web y el correo; el resto requiere un alta manual.${correo}`,
       tone: 'err',
     },
   ];

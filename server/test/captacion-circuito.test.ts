@@ -25,7 +25,7 @@ import { savePortalSettings } from '../src/brandmail';
 import { hashCaptacion } from '../src/captacionauth';
 import { huellaBaja } from '../src/captacionbajas';
 import { cierreCaptacionTick } from '../src/captacioncircuito';
-import { METODOS_LECTURA, pideBaja, respuestasCaptacionTick } from '../src/captacionrespuestas';
+import { METODOS_LECTURA, correoSinAtender, pideBaja, respuestasCaptacionTick } from '../src/captacionrespuestas';
 import {
   closeDb,
   createProduct,
@@ -43,6 +43,7 @@ import {
   listAudit,
   negocioAll,
   negocioRun,
+  setSetting,
   updateProduct,
   updateWorkspace,
 } from '../src/db';
@@ -76,6 +77,7 @@ async function call(method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, head
 // ---------- el buzón ----------
 
 interface CorreoFalso {
+  nombre?: string;
   id: string;
   buzon: string;
   de: string;
@@ -87,6 +89,10 @@ interface CorreoFalso {
   para?: string[];
   /** El mismo mensaje en dos buzones lleva el mismo. */
   mensaje?: string;
+  /** A qué mensaje contesta; sin indicarlo, a una propuesta nuestra. */
+  refs?: string[];
+  /** Otras cabeceras, con el nombre que pide JMAP. */
+  cabeceras?: Record<string, string>;
 }
 const jmap = { correos: [] as CorreoFalso[], metodos: [] as string[], caido: false };
 
@@ -113,12 +119,13 @@ async function jmapFalso(url: string, init?: RequestInit): Promise<Response> {
       .filter((c) => c.buzon === usuario && pedidos.includes(c.id))
       .map((c) => ({
         id: c.id,
-        from: [{ email: c.de }],
+        from: [{ email: c.de, name: c.nombre }],
         to: (c.para ?? []).map((email) => ({ email })),
         subject: c.asunto,
         receivedAt: new Date(c.at).toISOString(),
         messageId: [`${c.mensaje ?? c.id}@cliente.es`],
-        references: ['propuesta@web.nubimio.test'],
+        references: c.refs ?? ['propuesta@web.nubimio.test'],
+        ...c.cabeceras,
         hasAttachment: false,
         textBody: [{ partId: '1' }],
         htmlBody: [],
@@ -267,7 +274,10 @@ describe('presupuesto de una oportunidad', () => {
     const terms = getQuote(c.json.quote.id)!.terms!;
     expect(terms).toContain('Nubimio registra cada dominio que usted elija');
     expect(terms).not.toMatch(/que ya son suyos|ni el registro o la renovación/);
-    expect(terms.split('\n\n').map((x) => x.split('.')[0])).toEqual(Array.from({ length: 11 }, (_, i) => String(i + 1)));
+    // Numeradas y seguidas; la de cambios de precio va detrás de la de renovación, con su número y «bis».
+    const numeros = terms.split('\n\n').map((x) => x.split('.')[0]);
+    expect(numeros.filter((x) => !x.endsWith(' bis'))).toEqual(Array.from({ length: 11 }, (_, i) => String(i + 1)));
+    expect(numeros.filter((x) => x.endsWith(' bis'))).toHaveLength(1);
     expect(terms.length).toBeLessThan(8000);
     expect(lineas(c.json.quote.id)).toEqual([[4900, 'once', false], [1500, 'yearly', true], [1200, 'yearly', true]]);
     updateProduct(general.id, { active: 1 });
@@ -289,7 +299,7 @@ describe('presupuesto de una oportunidad', () => {
     // Un .es no se paga hasta que caduque; un .com, al trasladarlo, con el precio del catálogo.
     const es = await pedir('traslado-es', 'es');
     expect(es.dominio).toMatchObject({ label: 'Traslado del dominio .es', description: '12 € + IVA al año, a partir de la fecha de caducidad actual del dominio.', unitCents: 0, period: 'once' });
-    expect(es.q.notes_internal).toContain('30 días o menos');
+    expect(es.q.notes_internal).toContain('45 días o menos');
     const c = await pedir('traslado-com', 'com');
     expect(c.dominio).toMatchObject({ label: 'Traslado del dominio .com, con un año de renovación', unitCents: com.price_cents, period: 'once' });
     for (const { q, dominio } of [es, c]) {
@@ -595,6 +605,144 @@ describe('respuestas que no encajan solas', () => {
     expect((await pendientes()).some((x) => x.slug === 'ausente')).toBe(false);
     expect(getCaptacionOportunidad('ausente')!.respondio_at).toBeNull();
   });
+
+  it('un falso banco que pide confirmar datos va a «Spam», sin plazo; una petición de verdad sigue pendiente', async () => {
+    const texto = 'Confirme sus datos o su cuenta quedará restringida. Puede ejercer sus derechos de protección de datos.';
+    const malo = llega({ de: 'lauren@web.sendat.test', nombre: 'CaixaBank', buzon: SOPORTE, asunto: 'Aviso de seguridad', texto, refs: [] });
+    const bueno = llega({ de: 'ana@otra.test', nombre: 'Ana Santander', buzon: SOPORTE, asunto: 'Mis datos', texto: 'Quiero que borréis mis datos personales.', refs: [] });
+    await respuestasCaptacionTick();
+    const fila = (id: string) => negocioAll<Json>('SELECT categoria, atendida_at, ia_motivo, tipo, uso FROM captacion_respuestas WHERE jmap_id = ?', id)[0];
+    const [falso, real] = [fila(malo), fila(bueno)];
+    expect(falso).toMatchObject({ categoria: 'spam', ia_motivo: null });
+    expect(falso.atendida_at).not.toBeNull();
+    expect(real).toMatchObject({ atendida_at: null, ia_motivo: 'datos' });
+    // Fuera, para que no cuenten en el cierre de las propuestas, que se prueba después.
+    jmap.correos = jmap.correos.filter((c) => c.id !== malo && c.id !== bueno);
+    negocioRun('DELETE FROM captacion_respuestas WHERE jmap_id IN (?, ?)', malo, bueno);
+  });
+});
+
+describe('correos automáticos', () => {
+  const fila = (jmapId: string) => negocioAll<Json>('SELECT id, tipo, ia_motivo, atendida_at, enviada_at FROM captacion_respuestas WHERE jmap_id = ?', jmapId)[0];
+  const propios: string[] = [];
+  const nuevo = (c: Partial<CorreoFalso> & { de: string }) => {
+    const id = llega({ asunto: 'Novedades', refs: [], ...c });
+    propios.push(id);
+    return id;
+  };
+  // Lo que queda pendiente aquí no cuenta en el cierre de las propuestas, que se prueba después.
+  afterAll(() => {
+    jmap.correos = jmap.correos.filter((c) => !propios.includes(c.id));
+    for (const id of propios) negocioRun('DELETE FROM captacion_respuestas WHERE jmap_id = ?', id);
+  });
+  const AVISO = [
+    '<!--[if !mso]><!-->',
+    'Revisa tu cuenta. Consulta cómo tratamos tus datos personales en la política de privacidad.',
+    '<!--<![endif]-->',
+    'Has recibido este aviso para informarte de un cambio importante en tu cuenta.',
+    '',
+    'Has recibido este aviso para informarte de un cambio importante en tu cuenta.',
+  ].join('\n');
+
+  it('un aviso, un boletín o un correo ajeno van a «Automáticas», sin plazo ni respuesta', async () => {
+    const aviso = nuevo({ de: 'noreply-accounts@avisos.example', asunto: 'Alerta de seguridad', texto: AVISO });
+    const boletin = nuevo({ de: 'ofertas@proveedor.example', texto: 'Este mes, descuentos. Protección de datos: puede darse de baja.', cabeceras: { 'header:List-Unsubscribe': '<https://proveedor.example/baja>' } });
+    const ajeno = nuevo({ de: 'comercial@agencia.example', asunto: 'Posicionamiento para su empresa', texto: 'Le ofrecemos salir el primero en el buscador.' });
+    expect((await pendientes()).filter((r) => r.de?.endsWith('.example'))).toEqual([]);
+    for (const id of [aviso, boletin, ajeno]) expect(fila(id)).toMatchObject({ tipo: 'automatica', ia_motivo: null, atendida_at: expect.any(Number) });
+    const detalle = (await call('GET', `/api/captacion-admin/respuestas/${fila(aviso).id}`, admin())).json;
+    expect(detalle).toMatchObject({ automatico: true, puedeEnviar: false });
+    expect(detalle.correo.texto).not.toContain('<!--');
+    expect(detalle.correo.texto.match(/cambio importante/g)).toHaveLength(1);
+    const envio = await call('POST', `/api/captacion-admin/respuestas/${fila(aviso).id}/enviar`, admin(), { asunto: 'Re: Alerta', cuerpo: 'Hola' });
+    expect(envio.status, envio.body).toBeGreaterThanOrEqual(400);
+  });
+
+  it('una solicitud de datos, una respuesta o quien pregunta por la propuesta siguen pendientes', async () => {
+    const datos = nuevo({ de: 'persona@particular.example', asunto: 'Mis datos', texto: 'Quiero que borréis mis datos personales.' });
+    const porAsunto = nuevo({ asunto: 'Re: Su web', de: 'otra@particular.example', refs: [], texto: 'No entiendo lo que me enviáis.' });
+    const porReferencia = nuevo({ de: 'tercera@particular.example', texto: 'No entiendo lo que me enviáis.', refs: ['x@web.nubimio.test'] });
+    const porPropuesta = nuevo({ de: 'cuarta@particular.example', asunto: 'Consulta', texto: 'He visto la propuesta. ¿Me llamáis?' });
+    const lista = nuevo({ de: 'quinta@particular.example', asunto: 'Mis datos', texto: 'Solicito el acceso a mis datos personales.', cabeceras: { 'header:List-Id': '<grupo.particular.example>' } });
+    const soporte = nuevo({ de: 'vecino@particular.example', buzon: SOPORTE, asunto: 'Precio', texto: 'Buenos días, ¿cuánto cuesta una web?' });
+    await pendientes();
+    expect(fila(datos)).toMatchObject({ tipo: 'sin_identificar', ia_motivo: 'datos', atendida_at: null });
+    expect(fila(lista)).toMatchObject({ tipo: 'sin_identificar', ia_motivo: 'datos', atendida_at: null });
+    for (const id of [porAsunto, porReferencia, porPropuesta]) expect(fila(id)).toMatchObject({ tipo: 'sin_identificar', atendida_at: null });
+    expect(fila(soporte)).toMatchObject({ tipo: 'soporte', atendida_at: null });
+  });
+
+  it('un aviso de una administración no se aparta nunca: trae plazo', async () => {
+    const captacion = nuevo({ de: 'noreply@notificaciones.seg-social.es', asunto: 'Notificación', texto: 'Tiene una notificación disponible.', auto: 'auto-generated' });
+    const soporte = nuevo({ de: 'no-responder@correo.aepd.es', buzon: SOPORTE, asunto: 'Traslado', texto: 'Se le traslada una reclamación.', cabeceras: { 'header:Precedence:asText': 'bulk' } });
+    await pendientes();
+    expect(fila(captacion)).toMatchObject({ tipo: 'sin_identificar', atendida_at: null });
+    expect(fila(soporte)).toMatchObject({ tipo: 'soporte', atendida_at: null });
+  });
+
+  it('el aviso de un proveedor queda pendiente sin plazo de datos, y su boletín no', async () => {
+    const cobro = nuevo({ de: 'no-reply@notify.cloudflare.com', buzon: SOPORTE, asunto: 'Pago rechazado', texto: 'No se ha podido cobrar. Consulta cómo tratamos tus datos personales.' });
+    const boletin = nuevo({ de: 'news@cloudflare.com', buzon: SOPORTE, texto: 'Novedades del mes.', cabeceras: { 'header:List-Unsubscribe': '<https://cloudflare.com/baja>' } });
+    await pendientes();
+    expect(fila(cobro)).toMatchObject({ tipo: 'soporte', ia_motivo: null, atendida_at: null });
+    expect(fila(boletin)).toMatchObject({ tipo: 'automatica' });
+  });
+
+  it('en soporte, un boletín sale de pendientes y una devolución o lo que llega a privacidad@ se queda', async () => {
+    const boletin = nuevo({ de: 'ofertas@proveedor.example', buzon: SOPORTE, texto: 'Aviso de privacidad y protección de datos.', cabeceras: { 'header:List-Unsubscribe': '<mailto:baja@proveedor.example>' } });
+    const rebote = nuevo({ de: 'mailer-daemon@particular.example', buzon: SOPORTE, asunto: 'Undelivered Mail Returned to Sender', texto: 'No se ha podido entregar.' });
+    const privacidad = nuevo({ de: 'no-reply@autoridad.example', buzon: SOPORTE, para: ['privacidad@nubimio.test'], texto: 'Le trasladamos una reclamación sobre datos personales.' });
+    await pendientes();
+    expect(fila(boletin)).toMatchObject({ tipo: 'automatica', ia_motivo: null });
+    expect(fila(rebote)).toMatchObject({ tipo: 'soporte', atendida_at: null });
+    expect(fila(privacidad)).toMatchObject({ tipo: 'soporte', ia_motivo: 'datos', atendida_at: null });
+  });
+
+  it('lo automático ya guardado se aparta una vez, sin borrarlo ni contestarlo, y se dice cuántos eran', async () => {
+    const id = nuevo({ de: 'notifications@plataforma.example', asunto: 'Aviso', texto: 'Condiciones sobre tus datos personales.' });
+    await pendientes();
+    // Como lo dejaba la versión anterior.
+    negocioRun("UPDATE captacion_respuestas SET tipo = 'sin_identificar', ia_motivo = 'datos', atendida_at = NULL WHERE jmap_id = ?", id);
+    setSetting('captacion.automaticos_apartados.captacion', '');
+    const antes = mw.calls.filter((p) => p.path === '/v1/send').length;
+    await respuestasCaptacionTick();
+    expect(fila(id)).toMatchObject({ tipo: 'automatica', ia_motivo: null, atendida_at: expect.any(Number), enviada_at: null });
+    expect(listAlerts({ openOnly: true }).find((a) => a.dedupe_key === 'captacion:automaticos:captacion')?.title).toBe('1 correo automático apartado de Respuestas');
+    expect(mw.calls.filter((p) => p.path === '/v1/send')).toHaveLength(antes);
+  });
+});
+
+describe('correos nuestros', () => {
+  it('de cualquier dirección de nuestro dominio, comprobada, no queda pendiente; sin comprobar o reenviado con datos, sí', async () => {
+    const texto = 'Quiero que borréis mis datos personales.';
+    const nuestro = llega({ de: 'eduardo@web.nubimio.test', buzon: SOPORTE, asunto: 'Prueba', texto, refs: [] });
+    const falso = llega({ de: 'eduardo@nubimio.test', buzon: SOPORTE, asunto: 'Mis datos', texto, refs: [], dmarc: false });
+    const reenviado = llega({ de: 'otra@nubimio.test', buzon: SOPORTE, asunto: 'Para ti', texto: `---------- Forwarded message ---------\n${texto}`, refs: [] });
+    const parecido = llega({ de: 'ana@falsonubimio.test', buzon: SOPORTE, asunto: 'Mis datos', texto, refs: [] });
+    const formulario = llega({ de: 'avisos@nubimio.test', buzon: SOPORTE, asunto: 'Solicitud desde la web', texto, refs: [], cabeceras: { replyTo: [{ email: 'ana@particular.example' }] as unknown as string } });
+    await respuestasCaptacionTick();
+    const fila = (id: string) => negocioAll<Json>('SELECT atendida_at, ia_motivo FROM captacion_respuestas WHERE jmap_id = ?', id)[0];
+    expect(fila(nuestro).atendida_at).not.toBeNull();
+    expect(fila(nuestro).ia_motivo).toBeNull();
+    for (const [n, id] of Object.entries({ falso, reenviado, parecido, formulario })) expect(fila(id), n).toMatchObject({ atendida_at: null, ia_motivo: 'datos' });
+
+    // La pasada única quita la marca a lo nuestro que ya estaba cerrado.
+    negocioRun("UPDATE captacion_respuestas SET atendida_at = 1, ia_motivo = 'datos' WHERE jmap_id = ?", nuestro);
+    setSetting('captacion.correos_de_casa2.soporte', '');
+    await respuestasCaptacionTick();
+    expect(fila(nuestro).ia_motivo).toBeNull();
+    const ids = [nuestro, falso, reenviado, parecido, formulario];
+    jmap.correos = jmap.correos.filter((c) => !ids.includes(c.id));
+    negocioRun('DELETE FROM captacion_respuestas WHERE jmap_id IN (?, ?, ?, ?, ?)', ...ids);
+  });
+
+  it('uno enviado desde una dirección nuestra no queda pendiente, no abre plazo y no pasa por la IA', async () => {
+    llega({ de: SOPORTE, buzon: SOPORTE, asunto: 'Prueba', texto: 'Quiero que borréis mis datos personales.' });
+    await respuestasCaptacionTick();
+    const f = negocioAll<Json>('SELECT tipo, atendida_at, ia_motivo FROM captacion_respuestas ORDER BY rowid DESC LIMIT 1')[0];
+    expect(f).toMatchObject({ tipo: 'automatica', ia_motivo: null });
+    expect(f.atendida_at).not.toBeNull();
+  });
 });
 
 describe('cierre', () => {
@@ -697,13 +845,18 @@ describe('cierre', () => {
     mw.mailboxes.push({ id: 'mbx_clientes', domainId: 'dom_n', domain: 'nubimio.test', localPart: 'clientes', email: 'clientes@nubimio.test', displayName: '', quotaMb: 1024, status: 'active', usedBytes: 0 });
     expect((await call('POST', '/api/captacion-admin/buzones/clientes/conectar', admin(), { buzon: 'clientes@nubimio.test' })).status).toBe(200);
     expect(await usos()).toEqual(['captacion', 'soporte', 'clientes']);
+    // De un cliente: hasta que se atienda, no se le cobra con la tarjeta guardada.
+    const cuenta = createWorkspaceRow('Ana cliente', { billing_email: 'Ana@Cliente.es' }).id;
+    expect(correoSinAtender(cuenta)).toBe(false);
     // El mismo identificador en dos buzones son dos mensajes.
     const id = llega({ de: 'ana@cliente.es', buzon: SOPORTE, texto: 'Una consulta.' });
     llega({ id, de: 'ana@cliente.es', buzon: 'clientes@nubimio.test', asunto: 'baja', texto: 'Quiero la baja de un buzón', para: ['web@nubimio.test'] });
     const r = (await pendientes()).filter((x) => x.slug === null && x.tipo === 'soporte');
     expect(r.map((x) => x.uso).sort()).toEqual(['clientes', 'soporte']);
+    expect(correoSinAtender(cuenta)).toBe(true);
     expect(existeCaptacionBaja('correo', huellaBaja('correo', 'ana@cliente.es'))).toBe(false);
     for (const x of r) await call('POST', `/api/captacion/respuestas/${x.id}/atendida`, con(claveLee), {});
+    expect(correoSinAtender(cuenta)).toBe(false);
   });
 
   it('la copia en el buzón general de la respuesta de un negocio no se cuenta dos veces', async () => {

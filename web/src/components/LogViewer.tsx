@@ -318,6 +318,8 @@ function LogViewerImpl({
    * escribe el scroll; cuando se asienta, si toca seguir, se va al fondo.
    */
   const gestureRef = useRef(false);
+  /** Hasta cuándo un desplazamiento sin dedo (resto de inercia) no quita el seguimiento recién pedido. */
+  const holdUntilRef = useRef(0);
   const settleTimerRef = useRef(0);
   const pendingBottomRef = useRef(false);
 
@@ -393,7 +395,14 @@ function LogViewerImpl({
   // una franja de arriba más alta o más baja: cuenta en el techo del lienzo.
   layout.bannerTop = hasBanner ? BANNER_H : 0;
   layout.canvasTop = layout.bannerTop + padAdjRef.current;
-  const [start, end] = computeRange(layout.offsets, followRef.current, scrollTopRef.current - layout.canvasTop, viewportRef.current || 600);
+  // Con un gesto en curso el fondo aún no se puede escribir: se pinta lo que hay
+  // a la vista, no el final, o la consola se quedaría en blanco.
+  const [start, end] = computeRange(
+    layout.offsets,
+    followRef.current && !gestureRef.current,
+    scrollTopRef.current - layout.canvasTop,
+    viewportRef.current || 600,
+  );
   layout.start = start;
   layout.end = end;
   const canvasShift = canvasOffset(layout.offsets[start] + padAdjRef.current);
@@ -644,6 +653,43 @@ function LogViewerImpl({
   );
 
   /*
+   * El final del toque se escucha en el propio elemento tocado. Si la ventana de
+   * pintado lo quita mientras el dedo sigue puesto, el aviso ya no sube hasta
+   * el visor y el gesto se quedaba abierto: nada volvía a mover el scroll.
+   */
+  const onTouchStart = (e: React.TouchEvent) => {
+    holdUntilRef.current = 0;
+    beginGesture();
+    const target = e.target;
+    const end = () => {
+      target.removeEventListener('touchend', end);
+      target.removeEventListener('touchcancel', end);
+      settleSoon();
+    };
+    target.addEventListener('touchend', end);
+    target.addEventListener('touchcancel', end);
+  };
+
+  /*
+   * Pulsar un botón manda sobre el gesto anterior (inercia, o un final de toque
+   * que no llegó): se da por acabado para poder mover el scroll en el acto.
+   */
+  const endGesture = useCallback(() => {
+    if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
+    settleTimerRef.current = 0;
+    gestureRef.current = false;
+    pendingBottomRef.current = false;
+    foldPadAdj();
+    // La inercia sigue moviendo la consola aunque se escriba el scroll: quitar
+    // el desplazamiento durante un fotograma la detiene. Con `important`, que
+    // la hoja de estilos también lo usa.
+    const el = ref.current;
+    if (!el) return;
+    el.style.setProperty('overflow-y', 'hidden', 'important');
+    requestAnimationFrame(() => requestAnimationFrame(() => el.style.removeProperty('overflow-y')));
+  }, [foldPadAdj]);
+
+  /*
    * `overscroll-behavior: contain` solo cuando hay algo que desplazar (ver
    * .log-body en index.css): un visor corto con ese contain se tragaba el
    * gesto en iOS y la página de detrás no se movía.
@@ -734,14 +780,19 @@ function LogViewerImpl({
   }, [maximized, scrollToBottom, syncScrollable, relayout, measureCols]);
 
   const startFollowing = useCallback(() => {
+    endGesture();
+    holdUntilRef.current = performance.now() + 1200;
     pinnedRef.current = false;
     resumeOnCloseRef.current = false;
     followRef.current = true;
     setFollow(true);
     scrollToBottom();
-  }, [scrollToBottom]);
+    // Con «seguir» ya activo no cambia el estado: se repinta el final igualmente.
+    relayout();
+  }, [endGesture, scrollToBottom, relayout]);
 
   const pause = useCallback(() => {
+    holdUntilRef.current = 0;
     pinnedRef.current = true;
     followRef.current = false;
     setFollow(false);
@@ -878,7 +929,7 @@ function LogViewerImpl({
   }, [jumpId, model, q, level, layoutTick, relayout, writeScrollTop]);
 
   const showInContext = (id: number) => {
-    foldPadAdj();
+    endGesture();
     jumpPendingRef.current = true;
     jumpTriesRef.current = 0;
     resumeOnCloseRef.current = false;
@@ -886,6 +937,10 @@ function LogViewerImpl({
     setFilter('');
     setLevel('all');
     setJumpId(id);
+  };
+
+  const releaseHold = () => {
+    holdUntilRef.current = 0;
   };
 
   const onScroll = () => {
@@ -898,6 +953,10 @@ function LogViewerImpl({
     scrollTopRef.current = top;
     const programmatic = programmaticTopRef.current >= 0 && Math.abs(top - programmaticTopRef.current) < 1;
     programmaticTopRef.current = -1;
+    if (!programmatic && followRef.current && performance.now() < holdUntilRef.current) {
+      writeScrollTop(el, el.scrollHeight);
+      return;
+    }
     // Volver al fondo con el dedo reanuda, salvo una pausa pedida con el botón.
     if (!programmatic) followRef.current = el.scrollHeight - top - el.clientHeight < 45 && !pinnedRef.current;
     // Scroll con el dedo levantado = inercia: el gesto sigue vivo hasta que pare.
@@ -932,7 +991,8 @@ function LogViewerImpl({
   const jumpToTop = () => {
     const el = ref.current;
     if (!el) return;
-    foldPadAdj();
+    endGesture();
+    holdUntilRef.current = 0;
     followRef.current = false;
     setFollow(false);
     writeScrollTop(el, 0);
@@ -1021,7 +1081,7 @@ function LogViewerImpl({
           : 'text-subtle hover:bg-surface2 hover:text-txt',
       )}
     >
-      {tone && <span className={cx('h-[5px] w-[5px] rounded-full', tone === 'err' ? 'bg-err' : 'bg-warn')} />}
+      {tone && <span className={cx('h-[0.3125rem] w-[0.3125rem] rounded-full', tone === 'err' ? 'bg-err' : 'bg-warn')} />}
       {label}
       {n !== undefined && n > 0 && <span className="tnum font-mono opacity-85">{NF.format(n)}</span>}
     </button>
@@ -1162,7 +1222,7 @@ function LogViewerImpl({
                 >
                   <CircleHelp size={14} />
                 </button>
-                <Menu open={helpOpen} onClose={() => setHelpOpen(false)} align="right" className="w-[min(340px,100%)]">
+                <Menu open={helpOpen} onClose={() => setHelpOpen(false)} align="right" className="w-[min(21.25rem,100%)]">
                   <div className="overflow-y-auto overscroll-contain px-1.5 py-1 font-sans" style={{ maxHeight: menuMaxH }}>
                     <p className="px-1 pb-1 eyebrow text-subtle">Ayuda de búsqueda</p>
                     {SEARCH_EXAMPLES.map((ex) => (
@@ -1243,7 +1303,7 @@ function LogViewerImpl({
                   <SlidersHorizontal size={14} aria-hidden />
                   <span className="max-sm:hidden">Vista</span>
                 </button>
-                <Menu open={viewMenuOpen} onClose={() => setViewMenuOpen(false)} align="right" className="w-[264px]">
+                <Menu open={viewMenuOpen} onClose={() => setViewMenuOpen(false)} align="right" className="w-[16.5rem]">
                   <div className="overflow-y-auto overscroll-contain" style={{ maxHeight: menuMaxH }}>
                     {/* En el móvil la fila no da para todo: copiar y descargar viven aquí. */}
                     <div className="grid grid-cols-2 gap-1 p-1 sm:hidden">
@@ -1349,13 +1409,22 @@ function LogViewerImpl({
               </div>
               <ToolButton
                 title={maximized ? 'Restaurar (Esc)' : 'Pantalla completa'}
-                onClick={() => setMaximized((m) => !m)}
+                onClick={() => {
+                  endGesture();
+                  setMaximized((m) => !m);
+                }}
                 className={cx(maximized && 'max-sm:hidden')}
               >
                 {maximized ? <Minimize2 size={15} /> : <Maximize2 size={14} />}
               </ToolButton>
               {maximized && (
-                <ToolButton title="Cerrar (Esc)" onClick={() => setMaximized(false)}>
+                <ToolButton
+                  title="Cerrar (Esc)"
+                  onClick={() => {
+                    endGesture();
+                    setMaximized(false);
+                  }}
+                >
                   <X size={16} />
                 </ToolButton>
               )}
@@ -1373,14 +1442,16 @@ function LogViewerImpl({
         <div
           ref={ref}
           onScroll={onScroll}
-          onTouchStart={beginGesture}
-          onTouchEnd={settleSoon}
-          onTouchCancel={settleSoon}
+          onTouchStart={onTouchStart}
+          // Rueda, ratón o teclado son una orden nueva: el seguimiento vuelve a soltarse.
+          onWheel={releaseHold}
+          onPointerDown={releaseHold}
+          onKeyDown={releaseHold}
           className={cx(
             // Tamaño propio de terminal (fuera de la escala de la interfaz):
             // aquí manda la legibilidad de la monoespaciada, no la jerarquía.
-            'log-body h-full w-full font-mono text-[12.5px] leading-[1.65] text-txt/90',
-            maximized && 'text-[13.5px] leading-[1.7]',
+            'log-body h-full w-full font-mono text-[0.78125rem] leading-[1.65] text-txt/90',
+            maximized && 'text-[0.84375rem] leading-[1.7]',
             wrap ? 'overflow-y-auto overflow-x-hidden' : 'overflow-auto',
           )}
           role="log"
@@ -1398,7 +1469,7 @@ function LogViewerImpl({
                   type="button"
                   onClick={triggerLoadOlder}
                   disabled={loadingOlder}
-                  className="press inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-term2 px-3 text-xs text-sub hover:text-txt disabled:opacity-50"
+                  className="press inline-flex h-mini items-center gap-1.5 rounded-lg border border-line bg-term2 px-3 text-xs text-sub hover:text-txt disabled:opacity-50"
                 >
                   {loadingOlder ? 'Cargando líneas anteriores…' : 'Cargar líneas anteriores'}
                 </button>
@@ -1409,7 +1480,7 @@ function LogViewerImpl({
           )}
 
           {visible.length === 0 ? (
-            <div className="flex h-full min-h-[140px] items-center justify-center p-6 text-center font-sans">
+            <div className="flex h-full min-h-[8.75rem] items-center justify-center p-6 text-center font-sans">
               {state === 'loading' ? (
                 <Spinner label="Cargando el registro…" />
               ) : state === 'error' ? (
@@ -1501,7 +1572,7 @@ function LogViewerImpl({
         tabIndex={-1}
         // El relleno inferior respeta la barra de gestos del móvil: si no, el
         // botón «Ir al final» y la última línea quedaban debajo de ella.
-        className="console-in fixed inset-0 z-50 flex flex-col bg-bg p-3 pb-[max(12px,env(safe-area-inset-bottom))] outline-none sm:p-5"
+        className="console-in fixed inset-0 z-50 flex flex-col bg-bg p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] outline-none sm:p-5"
       >
         <div className="h-full w-full overflow-hidden rounded-xl border border-line shadow-modal">{shell}</div>
       </div>,

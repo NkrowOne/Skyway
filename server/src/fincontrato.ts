@@ -119,7 +119,7 @@ export interface Anualidad {
 
 /** La primera renovación de cada cuota anual desde que se pidió la baja (`desde`), dentro del plazo en que se puede poner el fin. */
 export function anualidadesProximas(workspaceId: string, ahora = Date.now(), desde = ahora): Anualidad[] {
-  const descuento = getWorkspace(workspaceId)?.discount_pct ?? 0;
+  const descuento = descuentoDeCuenta(workspaceId);
   return listSubscriptions(workspaceId)
     .filter((s) => s.status === 'active' && s.interval === 'yearly')
     .flatMap((s) => {
@@ -132,7 +132,7 @@ export function anualidadesProximas(workspaceId: string, ahora = Date.now(), des
           nombre: producto.name,
           venceAt,
           dominio: parseProvision(producto.provision).kind === 'domain',
-          anualCents: Math.round(s.qty * (s.unit_cents ?? producto.price_cents * (1 - descuento / 100))),
+          anualCents: Math.round(anualDe(s, producto, descuento)),
           facturada: factura?.status === 'issued' ? (getInvoice(factura.id)?.number ?? factura.id) : null,
         },
       ];
@@ -209,7 +209,7 @@ export interface Ampliacion {
  * pasen de ahí a su precio normal (Legal, 23-12-2026).
  */
 export function ampliaciones(workspaceId: string, finAt: number, pedidoAt: number): Ampliacion[] {
-  const descuento = getWorkspace(workspaceId)?.discount_pct ?? 0;
+  const descuento = descuentoDeCuenta(workspaceId);
   return listSubscriptions(workspaceId)
     .filter((s) => s.status === 'active' && s.interval === 'yearly' && s.created_at <= pedidoAt)
     .flatMap((s) => {
@@ -220,6 +220,12 @@ export function ampliaciones(workspaceId: string, finAt: number, pedidoAt: numbe
       const dias = Math.max(0, Math.round((finAt - venceAt) / DIA_MS) - DIAS_TRASLADO);
       return [{ nombre: producto.name, venceAt, dias, cents: Math.round((anualDe(s, producto, descuento) * dias) / 365), ...impuestosDe(producto) }];
     });
+}
+
+/** Como en la factura ordinaria: el descuento propio, incluso 0, prevalece sobre el de su plan. */
+function descuentoDeCuenta(workspaceId: string): number {
+  const ws = getWorkspace(workspaceId);
+  return ws?.discount_pct ?? (ws?.plan_id ? getPlan(ws.plan_id)?.discount_pct : 0) ?? 0;
 }
 
 /** Lo que paga la cuenta por un año de esa cuota, sin IVA y con su descuento. */
@@ -234,7 +240,7 @@ function cuentaViva(workspaceId: string): WorkspaceRow {
 
 const enumerar = (partes: string[]): string => (partes.length > 1 ? `${partes.slice(0, -1).join(', ')} y ${partes[partes.length - 1]}` : (partes[0] ?? ''));
 
-const DOMINIOS = 'Si tienes dominios registrados a través de nosotros, tú eres su titular: puedes solicitarnos el código de traslado para llevarlos a otro proveedor. Basta con responder a este correo.';
+const DOMINIOS = 'Si tienes dominios registrados a través de nosotros, tú eres su titular: puedes solicitarnos el código de traslado para trasladarlos a otro proveedor. Basta con responder a este correo.';
 
 /** Párrafos del correo del día en que termina. Pura, para probarla sin correo. */
 export function textoFinDeServicios(d: { finAt: number; hasta: number; retirada: Retirada; dominios: { dominio: string; expira_at: number }[] }): string[] {
@@ -242,7 +248,7 @@ export function textoFinDeServicios(d: { finAt: number; hasta: number; retirada:
   const retirado = [...(web ? ['tu web ya no está publicada'] : []), ...(correo ? ['el acceso a tus buzones está cerrado'] : []), ...(ia ? ['tus claves de IA ya no funcionan'] : [])];
   return [
     `Los servicios de tu cuenta han terminado el ${fechaEs(d.finAt)}.${retirado.length > 0 ? ` Desde entonces, ${enumerar(retirado)}. No hemos borrado nada.` : ''}`,
-    `Hasta el ${fechaEs(d.hasta)} puedes descargar una copia de tus datos desde el Área de clientes, sin coste y tantas veces como necesites. Después los suprimiremos en un plazo máximo de ${DIAS_PARA_SUPRIMIR} días, o antes si nos lo pides por escrito.`,
+    `Hasta el ${fechaEs(d.hasta)} puedes descargar una copia de tus datos desde el Área de clientes, sin coste y tantas veces como necesites. Después los suprimiremos en un plazo máximo de ${DIAS_PARA_SUPRIMIR} días, o antes si lo solicitas por escrito.`,
     ...(correo
       ? [
           'La copia no incluye los mensajes de tus buzones. Para conservarlos, responde a este correo antes de esa fecha: los trasladaremos a tu nuevo proveedor o te los entregaremos en un archivo, sin coste. Los mensajes que lleguen hasta esa fecha también se guardan y te los entregaremos. Las personas que te escriban no recibirán ningún aviso: comunica tu nueva dirección a tus contactos.',
@@ -270,7 +276,7 @@ export function textoFinPrevisto(d: { finAt: number; retirada: Retirada; dominio
   return [
     `Los servicios de tu cuenta terminarán el ${fechaEs(d.finAt)}.${activos ? ` Hasta ese día, ${activos} ${web && correo ? 'seguirán activos' : web ? 'seguirá activa' : 'seguirá activo'}.` : ''}`,
     `${cierre ? `Al terminar, ${cierre}. ` : ''}No borraremos nada en ese momento: tendrás hasta el ${fechaEs(descargaPrevista(d.finAt))} para descargar una copia de tus datos desde el Área de clientes.`,
-    ...(correo ? ['Si vas a llevar tus buzones a otro proveedor, responde a este correo antes de la fecha de fin: trasladaremos los mensajes sin coste y sin que pierdas el acceso.'] : []),
+    ...(correo ? ['Si vas a trasladar tus buzones a otro proveedor, responde a este correo antes de la fecha de fin: trasladaremos los mensajes sin coste y sin que pierdas el acceso.'] : []),
     ...(d.ampliaciones ?? []).map(textoAnualidad),
     ...(d.dominios > 0 ? [DOMINIOS] : []),
     'Si necesitas otra fecha, responde a este correo antes de ese día.',
@@ -357,6 +363,7 @@ function aplicarFin(workspaceId: string, at: number, avisoCorreo: string | null 
           kind: 'custom',
           qty: 1,
           unit_cents: a.cents,
+          precio_final: 1,
           tax_rate: a.taxRate,
           irpf_rate: a.irpfRate,
         });
@@ -368,7 +375,9 @@ function aplicarFin(workspaceId: string, at: number, avisoCorreo: string | null 
       antes.cuotas.push(...vivas.map(({ id, status, cancelled_at, status_changed_at, paused_by }) => ({ id, status, cancelled_at, status_changed_at, paused_by })));
       if (ws.plan_id) antes.plan = { id: ws.plan_id, desde: ws.plan_since ?? null };
       negocioRun(
-        "UPDATE workspace_subscriptions SET status = 'cancelled', cancelled_at = ?, status_changed_at = ?, paused_by = NULL WHERE workspace_id = ? AND status <> 'cancelled'",
+        "UPDATE workspace_subscriptions SET status = 'cancelled', cancelled_at = ?, status_changed_at = CASE WHEN status = 'paused' THEN COALESCE(status_changed_at, ?) ELSE ? END, paused_by = NULL WHERE workspace_id = ? AND status <> 'cancelled'",
+        at,
+        // Lo que ya estaba en pausa dejó de prestarse entonces: esos días no se facturan.
         at,
         at,
         workspaceId,
@@ -507,7 +516,7 @@ const avisarDeLaFecha = unaVez(async function previsto(ws) {
  */
 export async function deshacerFin(workspaceId: string, ahora = Date.now()): Promise<{ cuotas: number; avisado: boolean }> {
   const ws = cuentaViva(workspaceId);
-  if (getSupresion(workspaceId)) throw new ErrorSupresion('La supresión de los datos ya está pedida: el fin del contrato no se puede deshacer.', 409, 'deletion_requested');
+  if (getSupresion(workspaceId)) throw new ErrorSupresion('La supresión de los datos ya está solicitada: el fin del contrato no se puede deshacer.', 409, 'deletion_requested');
   const previsto = finPrevisto(workspaceId);
   const fila = finDeContrato(workspaceId) === null ? undefined : negocioGet<{ fin_at: number; aviso_at: number | null; antes: string | null; pedido_at: number | null }>('SELECT fin_at, aviso_at, antes, pedido_at FROM contratos_fin WHERE workspace_id = ?', workspaceId);
   if (!previsto && !fila) throw new ErrorSupresion('El contrato de la cuenta sigue activo.', 409, 'contract_active');
@@ -537,11 +546,14 @@ export async function deshacerFin(workspaceId: string, ahora = Date.now()): Prom
     for (const c of canceladas) {
       // La que pausó el impago vuelve en pausa solo si se sigue debiendo.
       const status = c.status === 'paused' && c.paused_by === 'dunning' && !conDeuda ? 'active' : c.status;
+      // La que vuelve en pausa conserva su fecha: no ha habido servicio desde entonces. Y la
+      // que estaba en pausa y vuelve activa, solo desde ahora.
+      const reanudada = status === 'active' && !(enseguida && c.status === 'active');
       vueltas += negocioRun(
         "UPDATE workspace_subscriptions SET status = ?, cancelled_at = ?, status_changed_at = ?, paused_by = ? WHERE id = ? AND workspace_id = ? AND status = 'cancelled'",
         status,
         c.cancelled_at,
-        enseguida ? c.status_changed_at : ahora,
+        reanudada ? ahora : c.status_changed_at,
         status === 'active' ? null : c.paused_by,
         c.id,
         workspaceId,
@@ -578,6 +590,8 @@ export async function deshacerFin(workspaceId: string, ahora = Date.now()): Prom
  * se cobra con un cargo aparte.
  */
 function cobrarElAnio(ws: WorkspaceRow, pedidoAt: number, ahora: number): void {
+  // Al deshacer un fin ya aplicado, el plan pudo restaurarse dentro de la transacción.
+  const descuento = descuentoDeCuenta(ws.id);
   const cierre = cutoffAfter(ahora, ws.billing_day);
   for (const s of listSubscriptions(ws.id)) {
     if (s.status !== 'active' || s.interval !== 'yearly' || s.created_at > pedidoAt) continue;
@@ -599,7 +613,8 @@ function cobrarElAnio(ws: WorkspaceRow, pedidoAt: number, ahora: number): void {
         label: `${producto.name}: año desde el ${fechaEs(venceAt)}`.slice(0, 120),
         kind: 'custom',
         qty: 1,
-        unit_cents: Math.round(anualDe(s, producto, ws.discount_pct ?? 0)),
+        unit_cents: Math.round(anualDe(s, producto, descuento)),
+        precio_final: 1,
         tax_rate: taxRate,
         irpf_rate: irpfRate,
       });
@@ -643,7 +658,7 @@ export function textoFinAnulado(d: { terminado: boolean; conDeuda: boolean }): s
   if (!d.terminado) return ['Hemos anulado la fecha de fin de tus servicios. Tu contrato y tus cuotas continúan con las mismas condiciones.'];
   return [
     'Hemos anulado el fin de tus servicios. Tu contrato y tus cuotas continúan con las mismas condiciones, y no suprimiremos tus datos.',
-    d.conDeuda ? 'Tu cuenta tiene un pago pendiente: los servicios se reactivarán automáticamente al recibirlo.' : 'Estamos reactivando tus servicios; puede llevar algún tiempo si necesitamos repetir una comprobación.',
+    d.conDeuda ? 'Tu cuenta tiene un pago pendiente: los servicios se reactivarán automáticamente al recibirlo.' : 'Estamos reactivando tus servicios; puede tardar un tiempo si necesitamos repetir una comprobación.',
   ];
 }
 
@@ -725,7 +740,7 @@ function cerrarRecepciones(ahora: number): void {
 /** Cierra o vuelve a abrir la recepción de correo durante el plazo de descarga, porque el cliente lo ha pedido por escrito. */
 export function cambiarRecepcion(workspaceId: string, cerrada: boolean, ahora = Date.now()): EstadoRecepcion {
   cuentaViva(workspaceId);
-  if (getSupresion(workspaceId)) throw new ErrorSupresion('La supresión de los datos ya está pedida.', 409, 'deletion_requested');
+  if (getSupresion(workspaceId)) throw new ErrorSupresion('La supresión de los datos ya está solicitada.', 409, 'deletion_requested');
   if (finDeContrato(workspaceId) === null || recepcionDe(workspaceId) === null) {
     throw new ErrorSupresion('Solo se puede cambiar con el contrato terminado y el acceso al correo cerrado.', 409, 'mail_not_closed');
   }

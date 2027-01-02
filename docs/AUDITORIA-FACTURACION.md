@@ -171,7 +171,7 @@ reproducidos**. Los 14 de más impacto están corregidos:
 | 51 | Media | **El backfill de atribución corría ANTES de la migración de clientes→workspaces**: una instalación que saltara versiones perdía la atribución de todo su histórico, y la marcaba como hecha. | Se ejecuta después, y solo se da por hecha cuando no queda ninguna fila con titular resoluble sin resolver. |
 | 52 | Media | **Las claves y suscripciones cortadas por la versión anterior nunca revivían al pagar** (`suspended_by` NULL): la cuenta quedaba reactivada a medias. | Migración `dunning_actor_v1` que las marca como cortadas por morosidad, acotada a las cuentas efectivamente en mora. |
 | 53 | Media | **La contraseña SMTP acababa en claro (base64) en la auditoría y en las alertas** cuando el relé repite el comando no reconocido. | Todo texto del servidor pasa por un saneador que enmascara los bloques largos de base64 antes de salir del módulo. |
-| 54 | Media | **Reanudar una suscripción pausada cobraba el mes entero** por unos días de servicio (asimétrico con la baja, que sí se prorrateaba). | Se cobra desde la reanudación (`status_changed_at`). Limitación conocida: si la pausa y la reanudación caen en el mismo ciclo, solo se cobra el tramo posterior. |
+| 54 | Media | **Reanudar una suscripción pausada cobraba el mes entero** por unos días de servicio (asimétrico con la baja, que sí se prorrateaba). | Se cobran los días servidos y se restan los de cada pausa (`pausas_cuota`, que anotan dos disparadores en cada cambio de estado). Antes solo se conocía el último cambio: se perdía lo servido antes de la pausa o, al cancelar, se cobraban los días en pausa. De lo reanudado antes de existir la tabla solo consta cuándo volvió. |
 | 55 | Media | **El PDF imprimía un tipo de retención inventado** cuando la factura mezclaba conceptos con y sin IRPF (13,86 % sobre una base que no da ese importe). | Con tipos mezclados se imprime «Retención IRPF» sin porcentaje; el tipo solo se muestra cuando es uniforme. |
 | 56 | Baja | `workspaceUsageByProject` se quedó sin migrar: el desglose por proyecto no cuadraba con el total ni con la factura. | Filtra por el titular congelado, como el resto. |
 | 57 | Baja | La traza de `POST /api/usage` escribía una fila de auditoría **por evento**. | Una traza por (cuenta, medidor, día). |
@@ -408,6 +408,7 @@ en verde:
 | Cobro sobre factura anulada | no resucita; se audita y alerta |
 | Reclamación de tarjeta perdida o transferencia devuelta | la factura vuelve a estar pendiente siete días, con su número; el aviso repetido de Stripe no la paga |
 | Alta el día 16 de un mes de 31 | cuota prorrateada 16/31, no completa |
+| Mes con cambio de hora | el día civil completo cuenta como un día, aunque dure 23 o 25 horas; una pausa resta su fracción de duración real del día antes de aplicar la tolerancia previa (0,05 % del mes cerca de un mes completo) y el redondeo |
 | Cambio de Pro a Básico el día 25 de un mes de 31 | dos líneas: 24/31 de Pro + 7/31 de Básico = 79,68 € |
 | Tres tramos de plan en el mismo ciclo | tres líneas; la suma nunca supera el mes del plan más caro |
 | Plan anual con ida y vuelta al mismo plan en un ciclo | ninguna anualidad extra |

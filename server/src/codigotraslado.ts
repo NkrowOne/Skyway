@@ -24,7 +24,7 @@ export function correoCodigoTraslado(i: { to: string; saludo: string; dominio: s
       i.saludo,
       'Este es el código para trasladar tu dominio a otro proveedor. Introdúcelo en el proveedor nuevo cuando te lo solicite.',
       '**No lo compartas con nadie más**: permite trasladar el dominio.',
-      ...(i.conDnssec ? ['Hemos desactivado DNSSEC, una protección del dominio que es necesario retirar para cambiar de proveedor. Puedes solicitar el traslado cuando quieras. Para que la web y el correo sigan funcionando, espera 48 horas antes de cambiar los servidores DNS. Si los cambia tu proveedor nuevo, pídele que lo haga pasado ese tiempo.'] : []),
+      ...(i.conDnssec ? ['Hemos desactivado DNSSEC, una protección del dominio que es necesario retirar para cambiar de proveedor. Puedes solicitar el traslado cuando quieras. Para que la web y el correo sigan funcionando, espera 48 horas antes de cambiar los servidores DNS. Si los cambia tu proveedor nuevo, solicítale que lo haga pasado ese tiempo.'] : []),
       ...(i.dominio.endsWith('.es')
         ? ['El código caduca a los 10 días. Cuando solicites el traslado, recibirás un correo de Dominios.es para confirmarlo. Acéptalo antes de 10 días: si no, se cancela.']
         : []),
@@ -71,9 +71,9 @@ async function avisarPropietarios(ws: WorkspaceRow, dominio: string, menos: stri
         to,
         subject: `Se ha solicitado el código de traslado de ${dominio}`,
         label: 'Dominio',
-        preheader: 'Con él se puede llevar el dominio a otro proveedor.',
+        preheader: 'Con él se puede trasladar el dominio a otro proveedor.',
         heading: 'Se ha solicitado el código de traslado de tu dominio',
-        paragraphs: ['Se ha solicitado desde el Área de clientes. Con ese código se puede llevar el dominio a otro proveedor.', '**Si no has sido tú ni nadie de tu equipo, cambia tu contraseña y responde a este correo.**'],
+        paragraphs: ['Se ha solicitado desde el Área de clientes. Con ese código se puede trasladar el dominio a otro proveedor.', '**Si no has sido tú ni nadie de tu equipo, cambia tu contraseña y responde a este correo.**'],
         details: [{ label: 'Dominio', value: dominio }],
         kind: 'domain_transfer_code_notice',
         workspaceId: ws.id,
@@ -117,9 +117,9 @@ export async function pedirCodigoTraslado(ws: WorkspaceRow, dominioId: string): 
   const avisada = await notifyAdmin({
     subject: `Código de traslado pendiente: ${d.dominio}`,
     label: 'Dominio',
-    heading: 'Un cliente quiere llevarse su dominio',
+    heading: 'Un cliente solicita trasladar su dominio',
     paragraphs: [
-      'Ha solicitado el código de traslado en su Área de clientes y no ha salido automáticamente. Obtenlo y envíalo solo a la dirección del titular.',
+      'Ha solicitado el código de traslado en su Área de clientes y no se ha enviado automáticamente. Obtenlo y envíalo solo a la dirección del titular.',
       motivo,
       ...(conDnssec ? ['DNSSEC se está retirando: recuérdale que espere 48 horas antes de cambiar los servidores DNS.'] : []),
     ],

@@ -8,10 +8,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { buildApp } from '../src/app';
 import { savePortalSettings } from '../src/brandmail';
 import { hashCaptacion } from '../src/captacionauth';
-import { huellaRobinson } from '../src/captacionbajas';
-import { closeDb, getSetting, guardarCaptacionOportunidad, initDb, insertCaptacionKey, insertGestionKey, listAlerts, listUsers, negocioAll, negocioRun, setSetting } from '../src/db';
+import { firmaEnvio, huellaRobinson } from '../src/captacionbajas';
+import { closeDb, createWorkspaceRow, getCaptacionOportunidad, getSetting, guardarCaptacionOportunidad, initDb, insertCaptacionKey, insertGestionKey, listAlerts, listUsers, negocioAll, negocioRun, setSetting } from '../src/db';
 import { envioComercialTick } from '../src/enviocomercial';
-import { vigilarCorreo, vigilarDevuelto } from '../src/enviocomercialparadas';
+import { detenerEnvio, vigilarCorreo, vigilarDevuelto } from '../src/enviocomercialparadas';
 import { ENTRE_CORREOS_MS, maximoPorProveedor, topesDe } from '../src/enviocomercialtopes';
 import { ponerEnEspera, quitarEspera } from '../src/espera';
 import { crearSesionGestion, hashGestion } from '../src/gestionauth';
@@ -25,9 +25,11 @@ type Json = any;
 const SAME_ORIGIN = { 'sec-fetch-site': 'same-origin' };
 const MIN = 60_000;
 const DIA = 86_400_000;
-/** Un martes laborable: diez a la semana y cinco al día en el servidor principal. */
+/** Un martes laborable: diez a la semana y cinco al día, desde el servidor aparte. */
 const MARTES = Date.parse('2027-01-12T10:00:00Z');
 const IP = '203.0.113.10';
+/** La del servidor aparte, el único que envía. */
+const IP_APARTE = '198.51.100.7';
 const ZONAS = ['zen.spamhaus.org', 'bl.spamcop.net', 'b.barracudacentral.org'];
 
 let app: FastifyInstance;
@@ -43,7 +45,16 @@ interface Falso {
   texto: string;
   at: number;
   auto: string | null;
+  carpeta?: 'inbox' | 'junk';
+  tipo?: string;
+  adjuntos?: { tipo: string; texto: string }[];
+  /** Lo que apunta nuestro servidor sobre el remitente. */
+  autenticacion?: string;
 }
+const blobs = new Map<string, string>();
+/** Cuántas descargas fallan antes de responder. */
+let descargasRotas = 0;
+let descargas = 0;
 const buzones = new Map<string, Falso[]>();
 const caidos = new Set<string>();
 let n = 0;
@@ -59,13 +70,18 @@ const retrasa = (slug: string, c: Partial<Falso> = {}) => vuelve(slug, { asunto:
 async function jmapFalso(url: string, init?: RequestInit): Promise<Response> {
   const [buzon] = Buffer.from(new Headers(init?.headers).get('authorization')?.replace('Basic ', '') ?? '', 'base64').toString().split(':');
   if (caidos.has(buzon)) return new Response('{}', { status: 503 });
-  if (url.endsWith('/.well-known/jmap')) return Response.json({ apiUrl: 'https://mail.example.com/jmap/', primaryAccounts: { 'urn:ietf:params:jmap:mail': 'c' } });
+  if (url.endsWith('/.well-known/jmap')) return Response.json({ apiUrl: 'https://mail.example.com/jmap/', downloadUrl: 'https://mail.example.com/descarga/{accountId}/{blobId}/{name}?type={type}', primaryAccounts: { 'urn:ietf:params:jmap:mail': 'c' } });
+  if (url.includes('/descarga/')) {
+    descargas++;
+    if (descargasRotas > 0 && descargasRotas--) return new Response('', { status: 503 });
+    return new Response(blobs.get(url.split('/descarga/')[1].split('/')[1]) ?? '');
+  }
   let vistos: Falso[] = [];
   return Response.json({
     methodResponses: (JSON.parse(String(init?.body)).methodCalls as [string, Json, string][]).map(([metodo, args, tag]) => {
-      if (metodo === 'Mailbox/query') return [metodo, { ids: ['inbox'] }, tag];
+      if (metodo === 'Mailbox/query') return [metodo, { ids: [args.filter.role] }, tag];
       if (metodo === 'Email/query') {
-        vistos = (buzones.get(buzon) ?? []).filter((c) => c.at >= Date.parse(args.filter.after)).slice(args.position, args.position + args.limit);
+        vistos = (buzones.get(buzon) ?? []).filter((c) => (c.carpeta ?? 'inbox') === args.filter.inMailbox && c.at >= Date.parse(args.filter.after)).slice(args.position, args.position + args.limit);
         return [metodo, { ids: vistos.map((c) => c.id) }, tag];
       }
       const list = vistos.map((c) => ({
@@ -76,6 +92,12 @@ async function jmapFalso(url: string, init?: RequestInit): Promise<Response> {
         textBody: [{ partId: '1' }],
         bodyValues: { 1: { value: c.texto } },
         'header:Auto-Submitted:asText': c.auto,
+        'header:Content-Type:asText': c.tipo,
+        'header:Authentication-Results:asText:all': c.autenticacion ? [c.autenticacion] : [],
+        attachments: (c.adjuntos ?? []).map((a, i) => {
+          blobs.set(`${c.id}-${i}`, a.texto);
+          return { blobId: `${c.id}-${i}`, type: a.tipo, size: a.texto.length };
+        }),
       }));
       return [metodo, { list }, tag];
     }),
@@ -88,7 +110,7 @@ async function call(method: 'GET' | 'POST' | 'PUT', url: string, headers: Record
 }
 const admin = () => ({ cookie, ...SAME_ORIGIN });
 const conClave = () => ({ authorization: `Bearer ${clave}` });
-const pedir = (slug: string, servidor?: string, dominio = `${slug}.es`) => call('POST', '/api/captacion/envio/permiso', conClave(), { slug, dominio, ...(servidor ? { servidor } : {}) });
+const pedir = (slug: string, servidor = 'nuevo', dominio = `${slug}.es`) => call('POST', '/api/captacion/envio/permiso', conClave(), { slug, dominio, ...(servidor ? { servidor } : {}) });
 /** Como la orden de envío, que espera entre un correo y otro. */
 const permiso = (slug: string, servidor?: string) => {
   vi.setSystemTime(Date.now() + ENTRE_CORREOS_MS);
@@ -154,14 +176,14 @@ beforeEach(() => {
     if (a) setSetting(`captacion.buzon.${uso}`, JSON.stringify({ ...JSON.parse(a), hasta: null }));
   }
   setSetting('envio_comercial.listas', null);
-  setSetting('envio_comercial.servidor_nuevo', null);
+  setSetting('envio_comercial.servidor_nuevo', IP_APARTE);
   for (let i = 1; i <= 60; i++) guardarCaptacionOportunidad({ slug: `bar-${i}`, id_fuente: `x:${i}`, nombre: `Bar ${i}`, estado: 'maqueta', datos: JSON.stringify({ correo: `info@bar-${i}.es` }) });
 });
 
 describe('los topes', () => {
   it('ni fines de semana, ni festivos, ni las semanas sin envío, ni antes de empezar', () => {
     for (const dia of ['2026-12-23', '2027-01-06', '2027-01-09', '2027-01-10', '2027-03-19', '2027-03-24']) expect(topesDe(dia), dia).toBeNull();
-    expect(topesDe('2027-01-04')).toEqual({ principal: { dia: 5, semana: 5 }, nuevo: { dia: 0, semana: 0 }, total: 5 });
+    expect(topesDe('2027-01-04')).toEqual({ principal: { dia: 0, semana: 0 }, nuevo: { dia: 5, semana: 5 }, total: 5 });
   });
 
   it('sin la conformidad de Ciberseguridad no pasa de veinte a la semana, llegue la fecha que llegue', () => {
@@ -172,14 +194,21 @@ describe('los topes', () => {
   });
 
   it('con ella, los pasos de Ventas y el techo del presidente', () => {
-    expect(topesDe('2027-02-08', {}, 90)).toEqual({ principal: { dia: 6, semana: 30 }, nuevo: { dia: 2, semana: 10 }, total: 40 });
-    expect(topesDe('2027-05-03', {}, 90)).toEqual({ principal: { dia: 15, semana: 75 }, nuevo: { dia: 3, semana: 15 }, total: 90 });
+    expect(topesDe('2027-02-08', {}, 90)).toEqual({ principal: { dia: 0, semana: 0 }, nuevo: { dia: 10, semana: 40 }, total: 40 });
+    expect(topesDe('2027-05-03', {}, 90)).toEqual({ principal: { dia: 0, semana: 0 }, nuevo: { dia: 18, semana: 90 }, total: 90 });
   });
 
   it('un paso menos tras dos devueltos y la mitad tras un retraso, sin llegar nunca a cero', () => {
     expect(topesDe('2027-01-12', { pasosMenos: 1 })!.total).toBe(5);
     expect(topesDe('2027-01-12', { pasosMenos: 9 })!.total).toBe(5);
-    expect(topesDe('2027-01-19', { mitad: true })).toEqual({ principal: { dia: 2, semana: 5 }, nuevo: { dia: 1, semana: 2 }, total: 7 });
+    expect(topesDe('2027-01-19', { mitad: true })).toEqual({ principal: { dia: 0, semana: 0 }, nuevo: { dia: 4, semana: 7 }, total: 7 });
+  });
+
+  it('el servidor principal no envía ninguno en ningún paso', () => {
+    for (let d = Date.parse('2027-01-04'); d < Date.parse('2028-06-01'); d += DIA) {
+      const t = topesDe(new Date(d).toISOString().slice(0, 10), {}, 90);
+      if (t) expect(t.principal).toEqual({ dia: 0, semana: 0 });
+    }
   });
 
   it('la mitad del día al mismo servicio de correo, y uno siempre cabe', () => {
@@ -320,7 +349,7 @@ describe('pedir permiso', () => {
     for (const [uso, buzon] of [['envio', 'hola'], ['captacion', 'respuestas'], ['soporte', 'soporte']]) {
       expect((await call('POST', `/api/captacion-admin/buzones/${uso}/conectar`, admin(), { buzon: `${buzon}@nubimio.test` })).status).toBe(200);
     }
-    expect((await permiso('bar-1')).json).toEqual({ ok: true, dia: '2027-01-12', quedan: 4, esperaMs: ENTRE_CORREOS_MS });
+    expect((await permiso('bar-1')).json).toEqual({ ok: true, dia: '2027-01-12', quedan: 4, esperaMs: ENTRE_CORREOS_MS, firma: firmaEnvio('bar-1') });
   });
 
   it('cuenta por día y por semana; repetir el mismo negocio no gasta otro', async () => {
@@ -390,7 +419,7 @@ describe('pedir permiso', () => {
     for (let i = 1; i <= 4; i++) presentada(`bar-${i}`);
     await permiso('bar-5');
     presentada('bar-5');
-    expect((await estado()).servidores.principal).toMatchObject({ puede: false, enviados: { dia: 5, semana: 5 }, quedan: 0 });
+    expect((await estado()).servidores.nuevo).toMatchObject({ puede: false, enviados: { dia: 5, semana: 5 }, quedan: 0 });
   });
 
   it('un solo correo por negocio, y a quien pidió la baja, ninguno', async () => {
@@ -438,13 +467,18 @@ describe('pedir permiso', () => {
     it.each([
       [RESPUESTAS, 'No me escribáis más. Menuda desfachatez la vuestra.'],
       [RESPUESTAS, 'Dadme de baja de esa página que habéis hecho con mis fotos'],
-      [HOLA, 'No me escribáis más. Menuda desfachatez la vuestra.'],
     ])('con la baja, %s: «%s»', async (buzon, texto) => {
       llega(buzon, { de: 'info@bar-1.es', texto });
       const r = await permiso('bar-2');
       expect(codigos(r)).toEqual(['sin_leer']);
       expect(r.json.error).toContain('un mensaje sin leer: puede ser una queja');
       // La baja no espera a que nadie la lea.
+      expect(deBaja('bar-1')).toBe(true);
+    });
+
+    it('al buzón de envío no llega la IA: la baja queda registrada y no detiene los demás envíos', async () => {
+      llega(HOLA, { de: 'info@bar-1.es', texto: 'No me escribáis más. Menuda desfachatez la vuestra.' });
+      expect((await permiso('bar-2')).status).toBe(200);
       expect(deBaja('bar-1')).toBe(true);
     });
 
@@ -482,24 +516,21 @@ describe('pedir permiso', () => {
       expect(deBaja('bar-1')).toBe(true);
     });
 
-    it('el negocio que escribe a soporte cuenta aunque lo tenga que leer una persona; lo de un cliente, solo hasta leerlo', async () => {
+    it('lo que se deja a una persona no detiene los envíos a los demás negocios', async () => {
       llega(SOPORTE, { de: 'info@bar-1.es', texto: 'Habéis usado mi web sin preguntar a nadie.' });
       llega(SOPORTE, { de: 'cliente@otro-sitio.es', texto: 'Necesito cambiar el horario.' });
       expect((await permiso('bar-2')).json.error).toContain('2 mensajes sin leer: pueden ser una queja');
       negocioRun("UPDATE captacion_respuestas SET ia_estado = 'a_mano', ia_motivo = 'delicada'");
-      expect((await permiso('bar-2')).json.error).toContain('un mensaje sin leer');
-      expect(negocioAll('SELECT slug FROM captacion_respuestas ORDER BY slug')).toEqual([{ slug: null }, { slug: 'bar-1' }]);
-      negocioRun("UPDATE captacion_respuestas SET atendida_at = 1 WHERE slug = 'bar-1'");
       expect((await permiso('bar-2')).status).toBe(200);
     });
 
-    it('al buzón de envío no llega la IA: espera a que una persona lo lea y cierre el aviso', async () => {
-      llega(HOLA, { de: 'info@bar-1.es', texto: 'Habéis usado mi web sin preguntar a nadie.' });
-      expect(codigos(await permiso('bar-2'))).toEqual(['sin_leer']);
-      const aviso = listAlerts({ openOnly: true }).find((a) => a.dedupe_key === 'captacion:envio:persona:bar-1')!;
-      expect(aviso.message).toContain('hasta entonces no sale ningún correo a negocios');
-      expect((await call('POST', `/api/alerts/${aviso.id}/resolve`, admin(), {})).status).toBe(200);
+    it('un mensaje al buzón de envío deja su aviso y no detiene los demás envíos; una queja, sí', async () => {
+      llega(HOLA, { de: 'info@bar-1.es', texto: 'He recibido el correo.' });
       expect((await permiso('bar-2')).status).toBe(200);
+      const aviso = listAlerts({ openOnly: true }).find((a) => a.dedupe_key === 'captacion:envio:persona:bar-1')!;
+      expect(aviso.message).toContain('Los envíos a los demás negocios continúan');
+      llega(HOLA, { de: 'info@bar-1.es', texto: 'Esto es spam, dejad de molestar.' });
+      expect(codigos(await permiso('bar-3'))).toContain('detenido');
     });
 
     it('un correo a un cliente que vuelve por la reputación del servidor también detiene', async () => {
@@ -510,25 +541,31 @@ describe('pedir permiso', () => {
   });
 
   it('el servidor aparte: sin su dirección no envía; con ella, sus topes, y la suya también se consulta', async () => {
-    vi.setSystemTime(MARTES + 7 * DIA);
-    expect(codigos(await permiso('bar-1', 'nuevo'))).toEqual(['sin_servidor']);
+    setSetting('envio_comercial.servidor_nuevo', null);
+    expect(codigos(await permiso('bar-1'))).toEqual(['sin_servidor']);
     expect((await call('PUT', '/api/captacion-admin/envio/servidor-nuevo', admin(), { ip: 'servidor.example' })).status).toBe(400);
-    expect((await call('PUT', '/api/captacion-admin/envio/servidor-nuevo', admin(), { ip: '198.51.100.7' })).status).toBe(200);
-    expect((await permiso('bar-1', 'nuevo')).json).toMatchObject({ ok: true, quedan: 0 });
-    expect(codigos(await permiso('bar-2', 'nuevo'))).toEqual(['tope']);
-    expect((await permiso('bar-2')).status).toBe(200);
+    expect((await call('PUT', '/api/captacion-admin/envio/servidor-nuevo', admin(), { ip: IP_APARTE })).status).toBe(200);
+    expect((await permiso('bar-1')).json).toMatchObject({ ok: true, quedan: 4 });
     dnsFalso.a.set(`7.100.51.198.${ZONAS[2]}`, ['127.0.0.2']);
-    vi.setSystemTime(MARTES + 7 * DIA + 20 * MIN);
+    vi.setSystemTime(MARTES + 20 * MIN);
     // La dirección de uno detiene a los dos.
-    expect(codigos(await permiso('bar-3', 'principal'))).toEqual(['detenido']);
+    expect(codigos(await permiso('bar-3', 'principal'))).toEqual(['detenido', 'solo_aparte']);
     expect(causas()).toEqual(['lista']);
+  });
+
+  it('desde el servidor principal no sale ninguno, y se dice por qué', async () => {
+    expect(codigos(await permiso('bar-1', 'principal'))).toEqual(['solo_aparte']);
+    const e = await estado();
+    expect(e.servidores.principal).toMatchObject({ puede: false, quedan: 0, tope: { dia: 0, semana: 0 } });
+    expect(e.servidores.principal.motivos).toEqual([{ code: 'solo_aparte', texto: 'Los correos a negocios salen solo del servidor de correos comerciales.' }]);
+    expect(e.servidores.nuevo).toMatchObject({ puede: true, quedan: 5 });
   });
 });
 
 describe('lo que no se puede comprobar es un «no»', () => {
   it('un buzón que no contesta, y se recupera al volver', async () => {
     caidos.add('soporte@nubimio.test');
-    expect((await estado()).servidores.principal.motivos).toEqual([expect.objectContaining({ code: 'sin_comprobar', texto: expect.stringContaining('buzón general') })]);
+    expect((await estado()).servidores.nuevo.motivos).toEqual([expect.objectContaining({ code: 'sin_comprobar', texto: expect.stringContaining('buzón general') })]);
     // No es una parada: nadie tiene que reanudar nada.
     expect(await publico()).toEqual({ estado: 'en_marcha' });
     caidos.clear();
@@ -576,8 +613,8 @@ describe('correos devueltos y retrasos', () => {
     const e = await estado();
     expect(e.detenido).toBe(false);
     // Esa semana tocaban quince; con un paso menos, diez.
-    expect(e.servidores.principal).toMatchObject({ puede: true, tope: { dia: 5, semana: 10 } });
-    expect(e.servidores.nuevo.tope).toEqual({ dia: 0, semana: 0 });
+    expect(e.servidores.nuevo).toMatchObject({ puede: true, tope: { dia: 5, semana: 10 } });
+    expect(e.servidores.principal.tope).toEqual({ dia: 0, semana: 0 });
     expect(listAlerts({ openOnly: true }).filter((a) => a.type === 'envio_comercial')).toEqual([]);
   });
 
@@ -599,15 +636,186 @@ describe('correos devueltos y retrasos', () => {
     vi.setSystemTime(MARTES + DIA);
     expect((await permiso('bar-2')).status).toBe(200);
     vi.setSystemTime(MARTES + 7 * DIA);
-    expect((await estado()).servidores.principal.tope).toEqual({ dia: 2, semana: 5 });
+    expect((await estado()).servidores.nuevo.tope).toEqual({ dia: 4, semana: 7 });
     retrasa('bar-3');
     expect((await estado()).paradas).toEqual([expect.objectContaining({ causa: 'retrasos', conforme: 'ciberseguridad', hasta: null })]);
+  });
+
+  it('la devolución de nuestro propio servidor, sin comprobación, no cuenta como correo nuestro: detiene igual', async () => {
+    presentada('bar-1');
+    vuelve('bar-1', { de: 'mailer-daemon@nubimio.test', texto: '<info@bar-1.es> 550 5.7.1 blocked using zen.spamhaus.org' });
+    expect((await estado()).paradas).toEqual([expect.objectContaining({ causa: 'reputacion' })]);
   });
 
   it('un rechazo por reputación detiene todo desde el primero', async () => {
     presentada('bar-1');
     vuelve('bar-1', { texto: '<info@bar-1.es> 550 5.7.1 blocked using zen.spamhaus.org' });
     expect((await estado()).paradas).toEqual([expect.objectContaining({ causa: 'reputacion', conforme: 'ciberseguridad' })]);
+  });
+});
+
+describe('informes de abuso (ARF)', () => {
+  const comprobado = (dominio: string) => `mail.example.com; dmarc=pass header.from=${dominio}`;
+  /** Como los de Microsoft: sin decir quién, con las cabeceras «X-» del original. */
+  /** La cabecera que conserva el proveedor: lleva la firma que dio el permiso. */
+  const ref = (slug: string, intento = slug) => `X-Envio-Ref: propuesta-${intento}.${firmaEnvio(slug)}`;
+  const informe = (cabeceras: string, c: Partial<Falso> = {}, buzon = 'soporte@nubimio.test') =>
+    llega(buzon, {
+      de: 'staff@hotmail.com',
+      autenticacion: comprobado('hotmail.com'),
+      asunto: 'Email Feedback Report',
+      texto: 'This is an email abuse report.',
+      tipo: 'multipart/report; report-type=feedback-report; boundary="x"',
+      adjuntos: [
+        { tipo: 'message/feedback-report', texto: 'Feedback-Type: abuse\r\nUser-Agent: JMRP\r\nVersion: 1\r\n' },
+        { tipo: 'message/rfc822', texto: `From: Nubimio <hola@web.nubimio.test>\r\nTo: Undisclosed Recipients <x>\r\n${cabeceras}\r\nSubject: Una web\r\n\r\nX-Envio-Ref: propuesta-bar-9` },
+      ],
+      ...c,
+    });
+  const deBaja = (slug: string) => !!getCaptacionOportunidad(slug)!.no_contactar;
+  const filas = () => negocioAll<{ slug: string | null; atendida_at: number | null }>("SELECT slug, atendida_at FROM captacion_respuestas WHERE uso = 'soporte'");
+
+  beforeAll(async () => {
+    // Ya los conecta «pedir permiso»; solo si se ejecuta este bloque por separado.
+    for (const [uso, buzon] of [['envio', 'hola'], ['captacion', 'respuestas'], ['soporte', 'soporte']]) {
+      if (getSetting(`captacion.buzon.${uso}`)) continue;
+      expect((await call('POST', `/api/captacion-admin/buzones/${uso}/conectar`, admin(), { buzon: `${buzon}@nubimio.test` })).status).toBe(200);
+    }
+  });
+  beforeEach(() => {
+    descargasRotas = 0;
+    descargas = 0;
+  });
+
+  it('detiene el envío y da de baja al negocio, también si llega a no deseados', async () => {
+    presentada('bar-1');
+    informe(ref('bar-1'), { carpeta: 'junk' });
+    await estado();
+    await estado();
+    expect(causas()).toEqual(['queja']);
+    expect(deBaja('bar-1')).toBe(true);
+    expect(filas()).toEqual([{ slug: 'bar-1', atendida_at: null }]);
+  });
+
+  it('el «-2» del segundo intento no confunde el negocio', async () => {
+    presentada('bar-12');
+    informe(ref('bar-12', 'bar-12-2'));
+    await estado();
+    expect(deBaja('bar-12')).toBe(true);
+    expect(deBaja('bar-1')).toBe(false);
+  });
+
+  it('solo con la dirección se une al negocio y la baja la decide una persona', async () => {
+    presentada('bar-4');
+    informe('X-HmXmrOriginalRecipient: info@bar-4.es');
+    await estado();
+    expect(deBaja('bar-4')).toBe(false);
+    expect(filas()).toEqual([{ slug: 'bar-4', atendida_at: null }]);
+  });
+
+  it.each([
+    ['sin firma', () => 'X-Envio-Ref: propuesta-bar-3'],
+    ['con la firma de otro negocio', () => `X-Envio-Ref: propuesta-bar-3.${firmaEnvio('bar-4')}`],
+  ])('un informe %s no da de baja a nadie', async (_, cabecera) => {
+    presentada('bar-3');
+    informe(cabecera());
+    await estado();
+    expect(causas()).toEqual(['queja']);
+    expect(deBaja('bar-3')).toBe(false);
+    expect(filas()).toEqual([{ slug: 'bar-3', atendida_at: null }]);
+  });
+
+  it('el permiso da la firma del negocio', async () => {
+    expect((await permiso('bar-1')).json.firma).toBe(firmaEnvio('bar-1'));
+    expect(firmaEnvio('bar-1')).toMatch(/^[0-9a-f]{16}$/);
+    expect(firmaEnvio('bar-2')).not.toBe(firmaEnvio('bar-1'));
+  });
+
+  it('en el buzón de captación conserva el negocio, queda pendiente y no cuenta como respuesta', async () => {
+    presentada('bar-3');
+    informe(ref('bar-3'), { de: 'abuse@otro.example', autenticacion: comprobado('otro.example'), auto: 'auto-generated' }, 'respuestas@nubimio.test');
+    await estado();
+    expect(negocioAll("SELECT slug, tipo, atendida_at FROM captacion_respuestas WHERE uso = 'captacion'")).toEqual([{ slug: 'bar-3', tipo: 'respuesta', atendida_at: null }]);
+    expect(getCaptacionOportunidad('bar-3')!.estado).toBe('presentada');
+  });
+
+  it('de un negocio al que no se ha escrito solo detiene, sin leer el cuerpo del original', async () => {
+    presentada('bar-9');
+    informe(ref('bar-2'));
+    await estado();
+    expect(causas()).toEqual(['queja']);
+    expect([deBaja('bar-2'), deBaja('bar-9')]).toEqual([false, false]);
+    expect(filas()).toEqual([{ slug: null, atendida_at: null }]);
+  });
+
+  it.each([
+    ['otro dominio, aunque esté comprobado', 'abuse@otro.example', comprobado('otro.example')],
+    ['una cuenta cualquiera de hotmail.com', 'alguien@hotmail.com', comprobado('hotmail.com')],
+    ['sin comprobar el remitente', 'staff@hotmail.com', undefined],
+  ])('un informe de %s detiene, pero la baja la decide una persona', async (_, de, autenticacion) => {
+    presentada('bar-3');
+    informe(ref('bar-3'), { de, autenticacion });
+    await estado();
+    expect(causas()).toEqual(['queja']);
+    expect(deBaja('bar-3')).toBe(false);
+    expect(filas()).toEqual([{ slug: 'bar-3', atendida_at: null }]);
+  });
+
+  it('a un cliente no se le da de baja por un informe', async () => {
+    presentada('bar-5');
+    negocioRun("UPDATE captacion_oportunidades SET estado = 'aceptada' WHERE slug = 'bar-5'");
+    presentada('bar-6');
+    createWorkspaceRow('Bar 6', { billing_email: 'info@bar-6.es' });
+    informe(ref('bar-5'));
+    informe(ref('bar-6'));
+    await estado();
+    expect([deBaja('bar-5'), deBaja('bar-6')]).toEqual([false, false]);
+    expect(filas().map((x) => x.slug).sort()).toEqual(['bar-5', 'bar-6']);
+  });
+
+  it('de cada informe se leen tres partes como mucho y el principio de cada una', async () => {
+    presentada('bar-3');
+    const relleno = `X-Relleno: ${'a'.repeat(70_000)}\r\n${ref('bar-3')}`;
+    informe('', { adjuntos: Array.from({ length: 40 }, () => ({ tipo: 'message/rfc822', texto: relleno })) });
+    await estado();
+    expect(descargas).toBe(3);
+    expect(causas()).toEqual(['queja']);
+    expect(deBaja('bar-3')).toBe(false);
+  });
+
+  it('una descarga que falla se repite en la misma pasada', async () => {
+    presentada('bar-3');
+    informe(ref('bar-3'));
+    descargasRotas = 1;
+    await estado();
+    expect(deBaja('bar-3')).toBe(true);
+  });
+
+  it('si no se puede descargar, detiene, lo deja a una persona y sigue con el correo siguiente', async () => {
+    presentada('bar-3');
+    informe(ref('bar-3'), { at: Date.now() - 2000 });
+    llega('soporte@nubimio.test', { de: 'ana@otro.example', asunto: 'Una pregunta', texto: '¿Tenéis horario de verano?' });
+    descargasRotas = 1000;
+    await estado();
+    expect(descargas).toBe(6);
+    expect(causas()).toEqual(['queja']);
+    expect(deBaja('bar-3')).toBe(false);
+    expect(filas()).toEqual([{ slug: null, atendida_at: null }, { slug: null, atendida_at: null }]);
+  });
+
+  it('con el remitente falso no da de baja a nadie', async () => {
+    const falso = 'mail.example.com; dmarc=fail header.from=hotmail.com';
+    presentada('bar-3');
+    presentada('bar-4');
+    informe(ref('bar-3'), { carpeta: 'junk', autenticacion: falso });
+    await estado();
+    expect(causas()).toEqual([]);
+    expect(deBaja('bar-3')).toBe(false);
+    // En la bandeja de entrada sí detiene, como cualquier queja, pero tampoco da de baja.
+    informe(ref('bar-4'), { autenticacion: falso });
+    await estado();
+    expect(causas()).toEqual(['queja']);
+    expect(deBaja('bar-4')).toBe(false);
   });
 });
 
@@ -626,6 +834,14 @@ describe('detener y reanudar', () => {
     expect(await publico()).toEqual({ estado: 'en_marcha' });
     expect((await reanudar(ids)).json.code).toBe('no_detenido');
     expect((await permiso('bar-1')).status).toBe(200);
+  });
+
+  it('se reanudan más de cien avisos a la vez', async () => {
+    for (let i = 0; i < 130; i++) detenerEnvio({ causa: 'queja', clave: `queja:soporte:r${i}` });
+    const ids = await vivas();
+    expect(ids).toHaveLength(130);
+    expect((await reanudar(ids)).status).toBe(200);
+    expect(await publico()).toEqual({ estado: 'en_marcha' });
   });
 
   it('con un aviso de un proveedor hace falta la conformidad de Legal, y una nota', async () => {
@@ -651,10 +867,10 @@ describe('detener y reanudar', () => {
     setSetting('envio_comercial.servidor_nuevo', '198.51.100.7');
     const e = await estado();
     expect(e.principalCerrado).toBe(true);
-    expect(e.servidores.principal.motivos.map((m: Json) => m.code)).toEqual(['cerrado']);
+    expect(e.servidores.principal.motivos.map((m: Json) => m.code)).toEqual(['cerrado', 'solo_aparte']);
     expect(e.servidores.nuevo.puede).toBe(true);
-    expect(codigos(await permiso('bar-1'))).toEqual(['cerrado']);
-    expect((await permiso('bar-1', 'nuevo')).status).toBe(200);
+    expect(codigos(await permiso('bar-1', 'principal'))).toEqual(['cerrado', 'solo_aparte']);
+    expect((await permiso('bar-1')).status).toBe(200);
   });
 
   it('una clave detiene por netcup, pero cerrar el principal para siempre es de una persona', async () => {

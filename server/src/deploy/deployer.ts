@@ -26,6 +26,7 @@ import {
   listDeployments,
   getSetting,
   takeInterruptedDeployments,
+  trasGuardar,
 } from '../db';
 import { limpiarCacheCompilacion } from '../cachecompilacion';
 import { corteDeServicio, marcarTratados, type MotivoCorte, RETENIDO_POR_CORTE, retenidosDeCuenta, TEXTOS_CORTE } from '../cortado';
@@ -98,12 +99,13 @@ import {
   graciaParada,
   llamadoPorOtros,
 } from './estrategia';
-import { effectiveDbVersion, getTemplate, volumePathFor } from '../templates';
+import { comandoDeBase, effectiveDbVersion, getTemplate, volumePathFor } from '../templates';
 import { reconcileOnDeploy } from '../integrations';
 import { adviseEnv, detectNeeds } from '../needs';
 import { availableReferences, resolveServiceEnv, systemVars } from '../variables';
 import { applyProjectAiEnv } from '../projectai';
-import { DatabaseConfig, DeploymentRow, GitConfig, ImageConfig, ProjectRow, ServiceRow } from '../types';
+import { DatabaseConfig, DeploymentRow, GitConfig, ImageConfig, ProjectRow, PuertoExtra, ServiceRow } from '../types';
+import { describirPuertos } from '../puertospublicos';
 import { now } from '../util';
 import { carpetaContenido, huellaSitio } from '../sitios';
 import { esWebSubida, huellaOpciones } from '../webestatica';
@@ -234,6 +236,12 @@ function publishFeed(deploymentId: string): void {
   emitDeployFeed(toDeployFeedItem(row, service.project_id));
 }
 
+/** El aviso SSE no debe invalidar ni dejar sin cola una reserva ya guardada. */
+function avisoReservado(tarea: () => void): void {
+  try { tarea(); }
+  catch { console.warn('No se pudo anunciar el despliegue reservado.'); }
+}
+
 /**
  * Cancela un despliegue: si está corriendo, mata sus procesos (git/build);
  * si sigue en cola, lo marca como cancelado antes de que arranque.
@@ -295,8 +303,10 @@ export async function cancelServiceDeployments(serviceIds: string[], graceMs = 1
  */
 function retener(deploymentId: string, motivo: MotivoCorte): void {
   updateDeployment(deploymentId, { status: 'canceled', error: TEXTOS_CORTE[motivo].retenido, finished_at: now(), interrupted: RETENIDO_POR_CORTE });
-  emitDeploy(deploymentId, { type: 'done', status: 'canceled', error: null });
-  publishFeed(deploymentId);
+  trasGuardar(() => {
+    avisoReservado(() => emitDeploy(deploymentId, { type: 'done', status: 'canceled', error: null }));
+    avisoReservado(() => publishFeed(deploymentId));
+  });
 }
 
 /**
@@ -418,8 +428,10 @@ function tailChars(text: string, max: number): string {
 /** Deja el despliegue recién creado sin ejecutar, con su motivo en el historial. */
 function anularSinEjecutar(deployment: DeploymentRow, motivo: string): DeploymentRow {
   updateDeployment(deployment.id, { status: 'canceled', error: motivo, finished_at: now() });
-  emitDeploy(deployment.id, { type: 'done', status: 'canceled', error: null });
-  publishFeed(deployment.id);
+  trasGuardar(() => {
+    avisoReservado(() => emitDeploy(deployment.id, { type: 'done', status: 'canceled', error: null }));
+    avisoReservado(() => publishFeed(deployment.id));
+  });
   return getDeployment(deployment.id) ?? deployment;
 }
 
@@ -449,8 +461,12 @@ export function triggerDeploy(
   // Se anuncia YA, en cola: el aviso de «versión nueva en camino» no puede
   // esperar a que haya un hueco de build libre.
   if (deletingServices.has(serviceId)) return anularSinEjecutar(deployment, DELETING_REASON);
-  publishFeed(deployment.id);
-  void enqueue(`deploy:${serviceId}`, () => runDeployment(deployment.id));
+  // Si el origen agrupó la configuración y la reserva en una transacción,
+  // no anunciar ni encolar una fila que todavía podría deshacerse.
+  trasGuardar(() => {
+    avisoReservado(() => publishFeed(deployment.id));
+    void enqueue(`deploy:${serviceId}`, () => runDeployment(deployment.id));
+  });
   return deployment;
 }
 
@@ -654,7 +670,8 @@ async function runDeployment(deploymentId: string): Promise<void> {
       throw new Error(`La cuenta «${workspace.name}» está suspendida: los despliegues están detenidos hasta reactivarla.`);
     }
     if (!(await dockerAvailable(true))) {
-      throw new Error('Docker no está disponible. Comprueba que el daemon está en ejecución y que Skyway tiene acceso a /var/run/docker.sock');
+      // Sin rutas ni órdenes: el registro lo lee también el cliente. El diagnóstico dice a la administración qué comprobar.
+      throw new Error('Docker no está disponible en el servidor.');
     }
 
     log(`Despliegue de "${service.name}" en el proyecto "${project.name}" (${deployment.trigger})`);
@@ -1641,6 +1658,7 @@ async function deployContainer(
   let entrypoint: string[] | null = null;
   let volumes: { name: string; containerPath: string }[] = [];
   let hostPort: number | null = null;
+  let extraPorts: PuertoExtra[] = [];
   let cpus: number | null = null;
   let memoryMb: number | null = null;
 
@@ -1648,7 +1666,7 @@ async function deployContainer(
     const cfg = service.config as DatabaseConfig;
     const template = getTemplate(cfg.template)!;
     internalPort = template.port;
-    cmd = template.cmd || null;
+    cmd = comandoDeBase(template, cfg.memoryMb ?? null);
     // La misma versión efectiva decide imagen y ruta de montaje: si divergieran,
     // un Postgres <18 escribiría los datos en un subdirectorio del volumen y ese
     // layout rompería cualquier cambio de versión posterior.
@@ -1665,6 +1683,7 @@ async function deployContainer(
     internalPort = cfg.port ?? null;
     domains = cfg.domains || [];
     hostPort = cfg.hostPort ?? null;
+    extraPorts = cfg.extraPorts ?? [];
     cpus = cfg.cpus ?? null;
     memoryMb = cfg.memoryMb ?? null;
     volumes = cfg.volumes || [];
@@ -1682,6 +1701,7 @@ async function deployContainer(
     internalPort = await resolveGitPort(service, cfg, image, log);
     domains = cfg.domains || [];
     hostPort = cfg.hostPort ?? null;
+    extraPorts = cfg.extraPorts ?? [];
     cpus = cfg.cpus ?? null;
     memoryMb = cfg.memoryMb ?? null;
     volumes = cfg.volumes || [];
@@ -1802,6 +1822,7 @@ async function deployContainer(
     domains,
     ...(redBorde ? { redBorde } : {}),
     hostPort,
+    extraPorts,
     cpus,
     memoryMb,
     cmd,
@@ -1885,7 +1906,7 @@ async function deployContainer(
   }
 
   const replicas = configuredReplicas(service);
-  if (replicas > 1 && (volumes.length > 0 || hostPort)) {
+  if (replicas > 1 && (volumes.length > 0 || hostPort || extraPorts.length > 0)) {
     throw new Error(
       'Las réplicas requieren un servicio sin volúmenes y sin puerto público: varias copias no pueden compartir el mismo volumen de escritura ni el mismo puerto del host. Elimina esas opciones o vuelve a 1 réplica.',
     );
@@ -2149,6 +2170,7 @@ async function deployContainer(
   if (hostPort && internalPort) {
     log(`Puerto publicado: ${hostPort} → ${internalPort}`);
   }
+  if (extraPorts.length > 0) log(`Puertos adicionales publicados: ${describirPuertos(extraPorts)}`);
 }
 
 /**

@@ -7,12 +7,14 @@ import { coincide } from '../busqueda';
 import { BarraLista, Buscador, CabeceraLista, ColumnaOrden, FiltroUnico, SelectorFiltro, SelectorOrden, useBusqueda, useOrden } from '../components/listas';
 import { Button, Chip, ConfirmModal, EmptyState, ErrorState, Field, PageHeader, Segmented, Skeleton, StatusBadge, useToast } from '../components/ui';
 import {
+  CambiosTienda,
   QuoteAdmin,
   REQUEST_KIND_LABEL,
-  REQUEST_SOURCE_LABEL,
+  REQUEST_CANAL_LABEL,
   REQUEST_STATUS_LABEL,
   REQUEST_STATUS_PLURAL,
   REQUEST_STATUS_TONE,
+  RequestCanal,
   RequestKind,
   RequestListResponse,
   RequestRow,
@@ -24,10 +26,12 @@ import {
 import { useMediaQuery } from '../hooks';
 import { productosDeSolicitud } from '../lanzamiento';
 import { Columna, ordenarPor } from '../orden';
-import { cx, timeAgo } from '../utils';
+import { cx, fmtMoney, fmtNum, timeAgo } from '../utils';
 
 const ESTADOS: RequestStatus[] = ['new', 'in_progress', 'done', 'archived'];
 const TIPOS: RequestKind[] = ['quote', 'change', 'support', 'other'];
+
+const CANALES: RequestCanal[] = ['web', 'area', 'nubi', 'whatsapp', 'panel'];
 
 const quien = (r: RequestRow) => r.company || r.name || r.email;
 const COLUMNAS: readonly Columna<RequestRow>[] = [
@@ -35,7 +39,7 @@ const COLUMNAS: readonly Columna<RequestRow>[] = [
   { clave: 'negocio', texto: 'Negocio', tipo: 'texto', valor: quien },
   { clave: 'tipo', texto: 'Tipo', tipo: 'texto', valor: (r) => REQUEST_KIND_LABEL[r.kind] },
 ];
-const REJILLA = 'lg:grid-cols-[minmax(0,1fr)_150px_170px_104px] lg:gap-x-4';
+const REJILLA = 'lg:grid-cols-[minmax(0,1fr)_9.375rem_10.625rem_6.5rem] lg:gap-x-4';
 
 /**
  * Una solicitud: columnas en el ordenador y tres datos en el móvil. Con una
@@ -51,7 +55,7 @@ function FilaSolicitud({ r, estrecha, elegida, onAbrir }: { r: RequestRow; estre
       aria-current={elegida}
       className={cx(
         'grid w-full grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 px-4 py-3 text-left text-sm transition-colors duration-[--dur-1] hover:bg-surface2/60 focus-visible:outline-offset-[-2px]',
-        ancha(`lg:min-h-[60px] lg:items-center lg:py-2 ${REJILLA}`),
+        ancha(`lg:min-h-[3.75rem] lg:items-center lg:py-2 ${REJILLA}`),
         elegida && 'bg-acc/[.10] shadow-[inset_2px_0_0_var(--color-cursor)]',
       )}
     >
@@ -62,11 +66,14 @@ function FilaSolicitud({ r, estrecha, elegida, onAbrir }: { r: RequestRow; estre
       <span className={cx('tnum whitespace-nowrap text-xs text-subtle', ancha('lg:order-last lg:text-sm lg:text-sub'))}>{timeAgo(r.createdAt)}</span>
       <span className={cx('col-span-2 flex flex-wrap items-center gap-x-2 text-xs text-subtle', ancha('lg:hidden'))}>
         {estado}
-        <span>{[REQUEST_KIND_LABEL[r.kind], r.quoteId && 'Con presupuesto'].filter(Boolean).join(' · ')}</span>
+        <span>{[REQUEST_KIND_LABEL[r.kind], REQUEST_CANAL_LABEL[r.canal], r.quoteId && 'Con presupuesto'].filter(Boolean).join(' · ')}</span>
       </span>
       {!estrecha && (
         <>
-          <span className="text-sub max-lg:hidden">{REQUEST_KIND_LABEL[r.kind]}</span>
+          <span className="min-w-0 text-sub max-lg:hidden">
+            {REQUEST_KIND_LABEL[r.kind]}
+            <span className="block truncate text-xs text-subtle">{REQUEST_CANAL_LABEL[r.canal]}</span>
+          </span>
           <span className="flex flex-col items-start max-lg:hidden">
             {estado}
             {r.quoteId && <span className="block text-xs text-subtle">Con presupuesto</span>}
@@ -81,6 +88,7 @@ export default function SolicitudesPage() {
   const [params, setParams] = useSearchParams();
   const estado = (params.get('estado') ?? '') as '' | RequestStatus;
   const tipo = (params.get('tipo') ?? '') as '' | RequestKind;
+  const canal = (params.get('canal') ?? '') as '' | RequestCanal;
   const seleccion = params.get('id');
   const ancho = useMediaQuery('(min-width: 1024px)');
 
@@ -103,15 +111,15 @@ export default function SolicitudesPage() {
   const [texto, setTexto] = useBusqueda();
   const [orden, setOrden] = useOrden(COLUMNAS, 'fecha');
   const requests = useMemo(
-    () => ordenarPor((lista.data?.requests ?? []).filter((r) => coincide([r.company, r.name, r.email, r.phone, r.subject, r.message], texto)), orden),
-    [lista.data, texto, orden],
+    () => ordenarPor((lista.data?.requests ?? []).filter((r) => (!canal || r.canal === canal) && coincide([r.numero, r.company, r.name, r.email, r.phone, r.subject, r.message], texto)), orden),
+    [lista.data, texto, orden, canal],
   );
-  const filtrada = !!(estado || tipo || texto.trim());
+  const filtrada = !!(estado || tipo || canal || texto.trim());
   const nuevas = lista.data?.counts.new ?? 0;
   const restablecer = () => {
     setTexto('');
     const p = new URLSearchParams(params);
-    for (const k of ['estado', 'tipo', 'q']) p.delete(k);
+    for (const k of ['estado', 'tipo', 'canal', 'q']) p.delete(k);
     setParams(p, { replace: true });
   };
 
@@ -119,15 +127,16 @@ export default function SolicitudesPage() {
   const detalleVisible = !!seleccion;
 
   return (
-    <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-8 sm:py-8">
       <PageHeader title="Solicitudes" className="mb-6" />
 
-      <div className={cx('grid grid-cols-[minmax(0,1fr)] gap-5', seleccion && ancho && 'lg:grid-cols-[minmax(0,400px)_minmax(0,1fr)]')}>
+      <div className={cx('grid grid-cols-[minmax(0,1fr)] gap-5', seleccion && ancho && 'lg:grid-cols-[minmax(0,25rem)_minmax(0,1fr)]')}>
         {listaVisible && (
           <section className="card min-w-0 self-start overflow-hidden">
             <BarraLista
               // Con una solicitud abierta la lista se estrecha: la barra vuelve a sus dos líneas.
-              className={cx('border-b border-line px-4 py-3', seleccion && 'lg:!flex-col lg:!items-stretch lg:!gap-2.5')}
+              // Con dos selectores, entre el móvil y el ordenador el buscador ocupa su propia línea.
+              className={cx('border-b border-line px-4 py-3 sm:[&>div:last-child]:flex-wrap', seleccion && 'lg:!flex-col lg:!items-stretch lg:!gap-2.5')}
               filtros={
                 <FiltroUnico
                   etiqueta="Filtrar por estado"
@@ -137,13 +146,20 @@ export default function SolicitudesPage() {
                 />
               }
             >
-              <Buscador valor={texto} onChange={setTexto} etiqueta="Buscar solicitudes" marcador="Negocio, correo o asunto" />
+              <Buscador valor={texto} onChange={setTexto} etiqueta="Buscar solicitudes" marcador="Negocio, correo o número" className={cx('sm:basis-full lg:basis-0', seleccion && 'lg:!max-w-none lg:!basis-full')} />
               <SelectorFiltro
                 nombre="Tipo"
                 todos="Todos los tipos"
                 valor={tipo}
                 opciones={TIPOS.map((k) => ({ valor: k, texto: REQUEST_KIND_LABEL[k] }))}
                 onChange={(v) => setParam('tipo', v)}
+              />
+              <SelectorFiltro
+                nombre="Canal"
+                todos="Todos los canales"
+                valor={canal}
+                opciones={CANALES.map((k) => ({ valor: k, texto: REQUEST_CANAL_LABEL[k] }))}
+                onChange={(v) => setParam('canal', v)}
               />
               <SelectorOrden orden={orden} onChange={setOrden} conCabecera soloIcono />
             </BarraLista>
@@ -160,7 +176,7 @@ export default function SolicitudesPage() {
                 compact
                 icon={<Inbox />}
                 title={filtrada ? 'Ninguna solicitud coincide' : 'No hay solicitudes'}
-                description={filtrada ? undefined : 'Las solicitudes del formulario de la web y del Área de clientes aparecerán aquí.'}
+                description={filtrada ? undefined : 'Las solicitudes de la web, el Área de clientes, Nubi y WhatsApp aparecerán aquí.'}
                 action={
                   filtrada && (
                     <Button variant="secondary" size="sm" onClick={restablecer}>
@@ -211,7 +227,7 @@ function Detalle({ id, fila, onVolver, mostrarVolver }: { id: string; fila: Requ
   const queryClient = useQueryClient();
   const q = useQuery({
     queryKey: ['request', id],
-    queryFn: () => api.get<{ request: RequestRow }>(`/requests/${id}`),
+    queryFn: () => api.get<{ request: RequestRow; tienda?: CambiosTienda | null }>(`/requests/${id}`),
     placeholderData: fila ? { request: fila } : undefined,
   });
   const r = q.data?.request;
@@ -227,11 +243,11 @@ function Detalle({ id, fila, onVolver, mostrarVolver }: { id: string; fila: Requ
   };
 
   const patch = useMutation({
-    mutationFn: (body: { status?: RequestStatus; notes?: string }) => api.patch<{ request: RequestRow }>(`/requests/${id}`, body),
+    mutationFn: (body: { status?: RequestStatus; notes?: string; tiendaCambios?: number }) => api.patch<{ request: RequestRow }>(`/requests/${id}`, body),
     onSuccess: (res, body) => {
-      if (res?.request) queryClient.setQueryData(['request', id], res);
+      if (res?.request) queryClient.setQueryData(['request', id], (antes: object | undefined) => ({ ...antes, ...res }));
       refrescar();
-      toast(body.notes !== undefined ? 'Notas guardadas' : 'Estado actualizado', 'ok');
+      toast(body.notes !== undefined ? 'Notas guardadas' : body.tiendaCambios !== undefined ? 'Número de cambios corregido' : 'Estado actualizado', 'ok');
     },
     onError: (err: Error) => toast(err.message, 'err'),
   });
@@ -295,7 +311,7 @@ function Detalle({ id, fila, onVolver, mostrarVolver }: { id: string; fila: Requ
   // Los productos pedidos (`meta.items`) tienen su propio bloque: como texto serían JSON crudo.
   const pedidos = productosDeSolicitud(r.meta);
   const meta = Object.entries(r.meta ?? {}).filter(
-    ([k, v]) => !(k === 'items' && pedidos.length > 0) && (Array.isArray(v) ? v.length > 0 : String(v).trim() !== ''),
+    ([k, v]) => !(k === 'items' && pedidos.length > 0) && k !== 'canal' && k !== 'tienda' && (Array.isArray(v) ? v.length > 0 : String(v).trim() !== ''),
   );
 
   return (
@@ -305,7 +321,7 @@ function Detalle({ id, fila, onVolver, mostrarVolver }: { id: string; fila: Requ
         <div className="min-w-0">
           <p className="flex flex-wrap items-center gap-2 text-xs text-subtle">
             <Chip size="sm">{REQUEST_KIND_LABEL[r.kind]}</Chip>
-            {REQUEST_SOURCE_LABEL[r.source] ?? r.source} · {fechaHora(r.createdAt)}
+            {[r.numero, REQUEST_CANAL_LABEL[r.canal], fechaHora(r.createdAt)].filter(Boolean).join(' · ')}
           </p>
           <h2 className="mt-1.5 break-words text-lg font-semibold">{r.subject || `Solicitud de ${r.name || r.email}`}</h2>
         </div>
@@ -327,7 +343,7 @@ function Detalle({ id, fila, onVolver, mostrarVolver }: { id: string; fila: Requ
         {r.presupuestoCorreoAuto && (
           <div className="rounded-lg border border-line p-3 text-sm">
             <p className="font-medium">{r.presupuestoCorreoAuto.estado === 'borrador' ? 'Borrador automático, sin enviar' : r.presupuestoCorreoAuto.estado === 'pendiente' ? 'Comprobando catálogo y capacidad' : 'Preparar presupuesto personalizado'}</p>
-            <p className="mt-1 text-subtle">{r.presupuestoCorreoAuto.estado === 'borrador' ? 'Revisa la identidad y las condiciones; puedes editar conceptos, cantidades, precios e IVA antes de enviar.' : r.presupuestoCorreoAuto.estado === 'pendiente' ? 'También puedes empezar un presupuesto manual; no se duplicará.' : 'La solicitud conserva todas las preferencias. Comprueba los datos y prepara o revisa el presupuesto libremente.'}</p>
+            <p className="mt-1 text-subtle">{r.presupuestoCorreoAuto.estado === 'borrador' ? 'Revisa la identidad y las condiciones; puedes editar conceptos, cantidades, precios e IVA antes de enviar.' : r.presupuestoCorreoAuto.estado === 'pendiente' ? 'También puedes empezar un presupuesto manual; no se duplicará.' : 'La solicitud conserva todas las preferencias. Comprueba los datos y prepara o revisa el presupuesto.'}</p>
           </div>
         )}
         <dl className="grid gap-3 sm:grid-cols-2">
@@ -342,7 +358,7 @@ function Detalle({ id, fila, onVolver, mostrarVolver }: { id: string; fila: Requ
           <div className="min-w-0">
             <dt className="text-xs text-subtle">Correo electrónico</dt>
             <dd className="mt-0.5 break-all text-sm">
-              {r.email}
+              {r.email || '—'}
             </dd>
           </div>
           <div className="min-w-0">
@@ -374,6 +390,8 @@ function Detalle({ id, fila, onVolver, mostrarVolver }: { id: string; fila: Requ
           <p className="eyebrow mb-1.5 text-subtle">Mensaje</p>
           <p className="whitespace-pre-wrap break-words rounded-lg border border-line bg-surface2/40 px-3 py-2.5 text-sm leading-6 text-txt">{r.message}</p>
         </div>
+
+        {q.data?.tienda && <CambiosDeTienda t={q.data.tienda} onCorregir={(n) => patch.mutate({ tiendaCambios: n })} guardando={patch.isPending && patch.variables?.tiendaCambios !== undefined} />}
 
         {pedidos.length > 0 && (
           <div>
@@ -456,6 +474,49 @@ function Detalle({ id, fila, onVolver, mostrarVolver }: { id: string; fila: Requ
         loading={borrar.isPending}
       />
     </section>
+  );
+}
+
+function CambiosDeTienda({ t, onCorregir, guardando }: { t: CambiosTienda; onCorregir: (n: number) => void; guardando: boolean }) {
+  const [valor, setValor] = useState(String(t.cambios));
+  useEffect(() => setValor(String(t.cambios)), [t.cambios]);
+  const n = Number(valor);
+  const valido = /^\d+$/.test(valor) && n <= 500;
+  return (
+    <div>
+      <p className="eyebrow mb-1.5 text-subtle">Cambios de la tienda</p>
+      <dl className="divide-y divide-line rounded-lg border border-line text-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-3 py-2">
+          <dt>Cambios de esta solicitud</dt>
+          <dd className="flex items-center gap-2">
+            {t.cargo ? (
+              <span className="tnum">{fmtNum(t.cambios)}</span>
+            ) : (
+              <>
+                <input className="input w-20 tnum" inputMode="numeric" aria-label="Cambios de esta solicitud" value={valor} onChange={(e) => setValor(e.target.value)} />
+                <Button size="sm" variant="secondary" onClick={() => onCorregir(n)} loading={guardando} disabled={!valido || n === t.cambios}>
+                  Corregir
+                </Button>
+              </>
+            )}
+          </dd>
+        </div>
+        <div className="flex justify-between gap-3 px-3 py-2">
+          <dt>Usados en su mes</dt>
+          <dd className="tnum">
+            {fmtNum(t.usadosMes)} de {fmtNum(t.incluidosMes)}
+          </dd>
+        </div>
+        {t.aceptados > 0 && (
+          <div className="flex flex-wrap justify-between gap-x-3 px-3 py-2">
+            <dt>{t.cargo === 'facturado' ? 'Adicionales facturados' : t.cargo ? 'Adicionales en su próxima factura' : 'Adicionales que se cobran al resolverla'}</dt>
+            <dd className="tnum">
+              {fmtNum(t.cobro)} × {fmtMoney(t.extraCents)} = {fmtMoney(t.cobro * t.extraCents)} + IVA
+            </dd>
+          </div>
+        )}
+      </dl>
+    </div>
   );
 }
 

@@ -210,15 +210,15 @@ export function DomainsTab({
         }}
       >
         <input
-          className="input min-w-0 font-mono text-xs max-sm:h-11 sm:flex-1"
-          placeholder="tuempresa.com"
+          className="input min-w-0 font-mono text-xs sm:flex-1"
+          placeholder="Ej.: tuempresa.com"
           value={domain}
           onChange={(e) => setDomain(e.target.value)}
           aria-label="Dominio de correo"
           autoCapitalize="none"
           spellCheck={false}
         />
-        <Button type="submit" variant="secondary" loading={ocupado} disabled={!domain.trim() || blocked} className="max-sm:h-11">
+        <Button type="submit" variant="secondary" loading={ocupado} disabled={!domain.trim() || blocked}>
           <Globe size={13} /> Añadir dominio
         </Button>
       </form>

@@ -7,9 +7,10 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { fireAlert } from './alerts';
 import { currentUser, requireSession } from './auth';
+import { subirAvisoRepetido } from './db';
 
-/** Avisos de lo que se ha hecho con un token: solo los cierra una persona. */
-export const AVISOS_DE_TOKEN: ReadonlySet<string> = new Set(['cambio_sin_sesion', 'ia_sin_sesion']);
+/** Avisos de lo que se ha hecho o preparado con un token: solo los cierra una persona. */
+export const AVISOS_DE_TOKEN: ReadonlySet<string> = new Set(['cambio_sin_sesion', 'ia_sin_sesion', 'por_aprobar']);
 
 export const conToken = (req: FastifyRequest): boolean => req.authMethod === 'token';
 
@@ -27,11 +28,13 @@ export function exigeSesion(reply: FastifyReply, que: string): FastifyReply {
 /** Con la sesión de una persona no avisa: ya lo sabe. `cambio` dice «antes → ahora»; vacío es que nada ha cambiado. */
 export function avisarSinSesion(req: FastifyRequest, que: string, cambio: string): void {
   if (!conToken(req) || !cambio) return;
+  const message = `${cambio}. Lo ha hecho ${req.authActor ?? 'un token de API'}.`;
+  if (subirAvisoRepetido('cambio_sin_sesion', que, message)) return;
   fireAlert({
     severity: 'info',
     type: 'cambio_sin_sesion',
     title: que,
-    message: `${cambio}. Lo ha hecho ${req.authActor ?? 'un token de API'}.`,
+    message,
     explanation: 'Si no lo reconoces, vuelve a poner el valor anterior y revoca el token.',
     dedupe: false,
   });

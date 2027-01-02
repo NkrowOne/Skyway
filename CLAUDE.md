@@ -31,6 +31,10 @@ límites, el exceso facturable y la medida «núcleo·h»), con su contrato de A
 para el panel de Nubimio, está en
 **[docs/CONSUMO-CUENTAS.md](docs/CONSUMO-CUENTAS.md)**.
 
+El diseño común a todos los productos de Nubimio (web, Área de clientes, paneles, correos y PDF)
+está en `docs/DISENO.md` del repositorio `NkrowOne/Nubimio`; lo propio de Skyway, en
+**[docs/DISENO.md](docs/DISENO.md)**.
+
 Skyway es el registro único del negocio de Nubimio. Qué pieza es dueña de cada
 dato, las uniones con la web de Nubimio y con Mailway y las reglas para
 cambiarlas (compatibles hacia atrás, lista cerrada, los dos lados en el mismo
@@ -94,6 +98,9 @@ identificador nuevo se apunta en `SEGMENTOS`.
 - **Acciones sin la sesión de una persona** (`sinsesion.ts`, `docs/FUNCIONALIDAD.md` §7.2.3): lo que
   se abre a un token se deshace, no lleva claves ni mueve dinero, y avisa con el valor anterior.
   Abrir algo más pasa por Ciberseguridad.
+- **Por aprobar** (`aprobaciones.ts`, `aprobacionesacciones.ts`, §7.2.3): lo que exige a una persona lo
+  prepara un token y lo aprueba ella con su sesión. La lista es cerrada, el texto lo escribe Skyway y nunca
+  el agente, y la acción va por la ruta que ya usa el panel. Una acción nueva pasa por Ciberseguridad.
 - **Idioma**: código, comentarios, mensajes de UI y de error en **español**.
   Los comentarios explican el *porqué*, no el *qué*.
 - **Registro de los textos de usuario**: profesional y neutro, como el software
@@ -158,6 +165,10 @@ identificador nuevo se apunta en `SEGMENTOS`.
 - **Registros de los contenedores** (`tools/recortar-registros.ts`): lo vencido
   se sobrescribe, el fichero nunca encoge (Docker se quedaría bloqueado). Si lo
   tocas, pasa `bash scripts/registros/prueba-real.sh` (la CI, `registros.yml`).
+- **Puertos públicos adicionales** (`puertospublicos.ts`, [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §5,
+  «Puertos adicionales»): solo un administrador y solo por IPv4. La lista de UDP que no se admite evita que el
+  servidor sirva para atacar a terceros: no retires ninguno. Quien lea `hostPort` para saber qué puertos abre un
+  servicio lee también `extraPorts`. Si lo tocas, pasa `node scripts/prueba-real-puertos.mjs`.
 - **Órdenes del servidor** (`ordenes.ts`, `scripts/ordenes/ordenes.sh`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §9.2): el panel nunca ejecuta
   nada en el host, deja una petición. La lista de órdenes está en los dos
@@ -179,8 +190,8 @@ identificador nuevo se apunta en `SEGMENTOS`.
   y el orden van en la dirección (`?orden=-fecha`, como en el panel de
   Nubimio). En el móvil, una fila son dos líneas y sus acciones van en el menú
   «…». Sin párrafos que expliquen la pantalla. Cómo se ve una fila (quién
-  primero, el estado normal en gris, nada repetido), en
-  [docs/DISENO.md](docs/DISENO.md), «Listas». Las cifras, con `fmtNum`, `fmtPct`,
+  primero, el estado siempre en cápsula, nada repetido), en
+  [docs/DISENO.md](docs/DISENO.md), «Listas» y «Estados». Las cifras, con `fmtNum`, `fmtPct`,
   `fmtBytes` y `fmtCores`; nunca `toFixed` en un texto.
 - **Ajustes y Área de clientes** (`web/src/components/ajustes/pestanas.ts`): una
   sección nueva se apunta en esa tabla, que dice en qué pestaña está; un enlace
@@ -199,6 +210,15 @@ identificador nuevo se apunta en `SEGMENTOS`.
   notas internas: el consumo de IA sale a precio de venta (`portalai.ts`) y los
   avisos internos se filtran con `esAvisoInterno`. Los saltos al panel
   (`sso.ts`) son de un solo uso y nunca para un administrador.
+- **Archivos de la web para el cliente** (`archivosweb.ts`, `routes/portalarchivos.ts`, `sftp.ts`,
+  [docs/AREA-CLIENTES.md](docs/AREA-CLIENTES.md), «Archivos de la web»): nada se cambia sin el aviso aceptado ni sin
+  copia previa, y toda vía del cliente pasa por `escribirComoCliente` (una nueva, también). `sftp.ts` da a Internet: no
+  importa nada de Skyway, no le des Docker, `/data` ni secretos, y todo pasa por el WebDAV, donde están las
+  comprobaciones. El gestor (`web/src/components/archivos/gestor.ts` y su CSS) se copia igual en Nubimio: un cambio,
+  en los dos; nombres solo con `textContent`.
+- **Ver como el cliente** (`vistacliente.ts`, [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.9.6):
+  solo `GET`, solo un administrador con la sesión del navegador, y nunca en nombre del cliente. Cada dato se copia
+  campo a campo; correo, mensajes, documentos, enlaces y claves no salen. Ampliarlo pasa por Ciberseguridad y Legal.
 - **Control del cliente** (`routes/portalcontrol.ts`, `alojamientocliente.ts`,
   `dnscliente.ts`, `codigotraslado.ts`, [docs/AREA-CLIENTES.md](docs/AREA-CLIENTES.md),
   «El control del cliente»): la clave `skl_` que crea un cliente solo abre
@@ -300,11 +320,21 @@ identificador nuevo se apunta en `SEGMENTOS`.
 - **WhatsApp** (`whatsappauth.ts`, `whatsapp.ts`, `routes/whatsapp.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.13): la clave `skw_` del
   bot solo abre `RUTAS_WHATSAPP`. Ningún cuerpo del bot lleva el id de la
-  cuenta: sale del `waId` verificado. Toda acción con dinero o buzón se guarda
+  cuenta: sale del `waId` verificado, que puede ser un identificador sin teléfono
+  (`whatsappidentidad.ts`). Toda acción con dinero o buzón se guarda
   en el servidor con un id de un solo uso (10 min) y comprueba la pertenencia
   antes de llamar a Mailway. Lo que se ofrece para contratar está en
-  `whatsappservicios.ts`, siempre con el precio del catálogo. Si tocas la lista, actualiza
-  `server/test/whatsapp.test.ts`.
+  `whatsappservicios.ts`, siempre con el precio del catálogo. A un negocio que contesta a
+  una propuesta le atiende una persona y el bot no le escribe (`whatsappnegocios.ts`): ante
+  la duda, una persona. Lo que se solicita por ahí (`whatsappgestiones.ts`) no ejecuta nada y se
+  avisa al correo de la cuenta. Si tocas la lista, actualiza `server/test/whatsapp.test.ts`.
+- **Bandeja de WhatsApp** (`whatsappbandeja.ts`, `routes/whatsappbandeja.ts`,
+  [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.13): solo con la sesión de una persona;
+  nunca la abras a un token, a `RUTAS_GESTION` ni a `RUTAS_AGENTES`. A quién no se le envía el
+  recordatorio, su texto y los de `PLANTILLAS_MENSAJE` son de Legal. Pasadas 24 horas solo sale una
+  plantilla que Meta tenga hoy como de servicio (`plantillaUtil`): su texto va cerrado, y uno nuevo es otro nombre.
+  Los archivos que llegan (`whatsapparchivos.ts`) se admiten por su contenido, caducan a los 30 días y
+  nunca van a la IA: un formato, un servidor de Meta o un tope nuevo pasa por Ciberseguridad.
 - **Contrato de encargo** (`legal.ts`, `routes/legal.ts`,
   [docs/AREA-CLIENTES.md](docs/AREA-CLIENTES.md), «Contrato de encargo»):
   ningún alta sin el contrato de encargo y las condiciones de dominios
@@ -352,6 +382,14 @@ identificador nuevo se apunta en `SEGMENTOS`.
   `trasGuardar`. Lo que siga en segundo plano se anota antes en la base y lo
   retoma una tarea periódica. Si añades un paso, añade su caso a
   `server/test/cobro-apagados.test.ts`, que apaga Skyway tras cada escritura.
+- **Tarjeta guardada** (`tarjetaguardada.ts`, `avisorenovacion.ts`, `cobrotarjeta.ts`,
+  [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.11.2): con tarjeta o por
+  domiciliación, solo cobra renovaciones anuales avisadas 30 días antes y facturas del mes
+  enviadas 5 días antes (`cargocuota.ts`), y nunca más de lo avisado. `cobroPrevisto()` es la única
+  comprobación: no cobres por otra vía. Los textos y los plazos son de Legal.
+- **Tienda del alta** (`altatienda.ts`, [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.11): un paso
+  nuevo tiene que poder repetirse y se prueba con cortes en `altatienda.test.ts`. El enlace de acceso
+  del cliente nunca sale de su tienda, y `TIENDA_MUESTRA` nunca se pone (aceptaría pedidos sin cobrar).
 - **Recuperación de la cuenta** (`recoverycodes.ts`, `routes/auth.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §4): códigos de recuperación
   para cualquier cuenta (se generan con la sesión del navegador y la

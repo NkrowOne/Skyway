@@ -163,10 +163,10 @@ export default function PresupuestoPage() {
 
   if (q.isLoading) {
     return (
-      <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-10" aria-busy>
+      <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-8 sm:py-8" aria-busy>
         <Skeleton className="h-8 w-72" />
         <Skeleton className="mt-6 h-28 w-full" />
-        <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,1fr)_21.25rem]">
           <Skeleton className="h-80 w-full" />
           <Skeleton className="h-80 w-full" />
         </div>
@@ -175,7 +175,7 @@ export default function PresupuestoPage() {
   }
   if (q.isError || !q.data || !quote) {
     return (
-      <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-10">
+      <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-8 sm:py-8">
         <Link to="/quotes" className="mb-4 inline-flex items-center gap-1.5 text-xs text-subtle hover:text-txt">
           <ArrowLeft size={13} /> Presupuestos
         </Link>
@@ -207,7 +207,7 @@ export default function PresupuestoPage() {
   if (s === 'draft' && nuncaEnviado) {
     paso = {
       tono: 'info',
-      texto: quote.email ? 'Borrador listo. Revísalo y envíalo al cliente.' : 'Borrador. Añade el correo electrónico del cliente para poder enviarlo.',
+      texto: quote.email ? 'Borrador preparado. Revísalo antes de enviarlo al cliente.' : 'Borrador. Añade el correo electrónico del cliente para poder enviarlo.',
       accion: quote.email ? (
         <Button onClick={() => setEnviando(true)}>
           <Send size={14} /> Enviar al cliente
@@ -224,8 +224,8 @@ export default function PresupuestoPage() {
       tono: 'info',
       texto: (
         <>
-          Esperando respuesta del cliente.{' '}
-          {quote.viewedAt ? `Visto ${timeAgo(quote.viewedAt)}.` : 'Todavía sin abrir.'}
+          Pendiente de respuesta del cliente.{' '}
+          {quote.viewedAt ? `Visto ${timeAgo(quote.viewedAt)}.` : 'Pendiente de consulta.'}
           {dias != null && dias >= 0 && ` Caduca ${dias === 0 ? 'hoy' : dias === 1 ? 'mañana' : `en ${dias} días`}.`}
         </>
       ),
@@ -238,7 +238,7 @@ export default function PresupuestoPage() {
   } else if (s === 'changes_requested') {
     paso = {
       tono: 'warn',
-      texto: 'El cliente ha solicitado cambios. Edita el presupuesto y reenvíalo: el cliente verá la versión nueva en el mismo enlace.',
+      texto: 'El cliente ha solicitado cambios. Edita el presupuesto y reenvíalo. La nueva versión estará disponible en el mismo enlace.',
       accion: (
         <Button onClick={() => navigate(`/quotes/${quote.id}/edit`)}>
           <Pencil size={14} /> Editar
@@ -252,7 +252,7 @@ export default function PresupuestoPage() {
         ? {
             tono: 'ok',
             texto: `Aceptado. Pendiente de cobrar ${dinero(quote.totals.dueOnAccept.totalCents, quote.currency)}.${
-              quote.awaitingPayment ? ' Los servicios y las cuotas empiezan al registrar el cobro.' : ''
+              quote.awaitingPayment ? ' Los servicios y las cuotas comienzan al registrar el cobro.' : ''
             }`,
             accion: (
               <Button onClick={() => setCobrando(true)}>
@@ -260,11 +260,11 @@ export default function PresupuestoPage() {
               </Button>
             ),
           }
-        : { tono: 'ok', texto: 'Aceptado. No hay pago único que cobrar al aceptar.' };
+        : { tono: 'ok', texto: 'Aceptado. No requiere un pago único al aceptar.' };
   } else if (s === 'rejected') {
-    paso = { tono: 'neutral', texto: 'El cliente ha rechazado el presupuesto. Puedes editarlo y enviarlo de nuevo con otra validez.' };
+    paso = { tono: 'neutral', texto: 'El cliente ha rechazado el presupuesto. Puedes editarlo y reenviarlo con una nueva fecha de validez.' };
   } else if (s === 'expired') {
-    paso = { tono: 'warn', texto: 'Ha caducado sin respuesta. Puedes reenviarlo con una validez nueva.' };
+    paso = { tono: 'warn', texto: 'Ha caducado sin respuesta. Puedes reenviarlo con una nueva fecha de validez.' };
   } else if (s === 'cancelled') {
     paso = { tono: 'neutral', texto: 'Cancelado. El enlace ya no muestra el presupuesto al cliente.' };
   }
@@ -275,7 +275,7 @@ export default function PresupuestoPage() {
   const titular = p?.accountHolder?.trim() || p?.companyName || '';
 
   return (
-    <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-[70rem] px-4 py-7 sm:px-8 sm:py-8">
       <Link to="/quotes" className="mb-4 inline-flex items-center gap-1.5 text-xs text-subtle hover:text-txt max-sm:py-2">
         <ArrowLeft size={13} /> Presupuestos
       </Link>
@@ -284,7 +284,7 @@ export default function PresupuestoPage() {
         <div className="min-w-0">
           <p className="flex flex-wrap items-center gap-2">
             <span className="font-mono text-xs text-subtle">{quote.number}</span>
-            <StatusBadge pill tone={QUOTE_STATUS_TONE[s]} label={QUOTE_STATUS_LABEL[s]} />
+            <StatusBadge tone={QUOTE_STATUS_TONE[s]} label={QUOTE_STATUS_LABEL[s]} />
             {quote.sentAt && <span className="text-xs text-subtle">Versión {quote.version}</span>}
           </p>
           <h1 className="mt-1.5 break-words text-2xl font-semibold">{quote.title}</h1>
@@ -311,7 +311,7 @@ export default function PresupuestoPage() {
             href={`/api/quotes/${quote.id}/pdf`}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-surface2 px-2.5 text-xs font-medium text-txt hover:border-line2 hover:bg-surface3"
+            className="inline-flex h-mini items-center gap-1.5 rounded-lg border border-line bg-surface2 px-2.5 text-xs font-medium text-txt hover:border-line2 hover:bg-surface3"
           >
             <Download size={13} /> PDF
           </a>
@@ -377,7 +377,7 @@ export default function PresupuestoPage() {
         </div>
       </section>
 
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_21.25rem] lg:items-start">
         <div className="flex min-w-0 flex-col gap-5">
           <ActivacionPresupuesto quote={quote} />
 
@@ -436,7 +436,7 @@ export default function PresupuestoPage() {
             <div className="border-t border-line px-4 py-4 sm:ml-auto sm:max-w-sm">
               {quote.discountPct > 0 && <p className="mb-2 text-xs text-sub">Descuento del {numero(quote.discountPct)} % aplicado a todas las líneas.</p>}
               {!!quote.descuentoRecomendacionCents && (
-                <p className="mb-2 text-xs text-sub">Descuento por recomendación: −{dinero(quote.descuentoRecomendacionCents, quote.currency)}, ya restado.</p>
+                <p className="mb-2 text-xs text-sub">Descuentos de invitación: −{dinero(quote.descuentoRecomendacionCents, quote.currency)}, ya restado.</p>
               )}
               <TotalesPresupuesto totals={quote.totals} currency={quote.currency} depositPct={quote.depositPct} />
             </div>
@@ -455,7 +455,7 @@ export default function PresupuestoPage() {
               <Dato label="Persona de contacto">{quote.contactName}</Dato>
               <Dato label="Correo electrónico">{quote.email}</Dato>
               <Dato label="Teléfono">{quote.phone}</Dato>
-              <Dato label="NIF / CIF">{quote.taxId}</Dato>
+              <Dato label="NIF/CIF">{quote.taxId}</Dato>
               <Dato label="País">{quote.country ? countryName(quote.country) : ''}</Dato>
               <div className="sm:col-span-2">
                 <Dato label="Domicilio fiscal">{quote.address}</Dato>
@@ -486,7 +486,7 @@ export default function PresupuestoPage() {
             <dl className="grid gap-3">
               <Dato label="Válido hasta">{quote.validUntil != null ? fecha(quote.validUntil) : 'Sin fecha'}</Dato>
               <Dato label="Enviado">{quote.sentAt ? fechaHora(quote.sentAt) : 'Todavía no'}</Dato>
-              <Dato label="Visto por el cliente">{quote.viewedAt ? fechaHora(quote.viewedAt) : 'Todavía no'}</Dato>
+              <Dato label="Consultado por el cliente">{quote.viewedAt ? fechaHora(quote.viewedAt) : 'Todavía no'}</Dato>
               <Dato label="Se cobra al aceptar">{`${numero(quote.depositPct)} % del pago único`}</Dato>
               <Dato label="Inicio de cuotas y servicios">{inicioServicios(quote.recurringStart).label}</Dato>
             </dl>
@@ -562,7 +562,7 @@ export default function PresupuestoPage() {
               {resultadoEnvio.emailError
                 ? `No se ha enviado el correo: ${resultadoEnvio.emailError}`
                 : 'No se ha enviado ningún correo.'}{' '}
-              Copia el enlace y envíaselo al cliente por otra vía.
+              Copia el enlace y compártelo con el cliente por otro medio.
             </p>
             {resultadoEnvio.url ? (
               <div className="flex items-center gap-1 rounded-lg border border-line bg-surface2/60 pl-3">
@@ -571,9 +571,9 @@ export default function PresupuestoPage() {
               </div>
             ) : (
               <p className="text-xs text-warn">
-                No hay enlace público porque falta la URL pública del Área de clientes.{' '}
+                Configura la dirección pública del Área de clientes para obtener el enlace.{' '}
                 <Link to="/client-area#portal" className="underline">
-                  Configurarla
+                  Configurar dirección
                 </Link>
               </p>
             )}
@@ -670,7 +670,7 @@ function Aceptado({
         {a ? (
           <dl className="mt-3 grid gap-3 sm:grid-cols-2">
             <Dato label="Aceptado por">{a.name}</Dato>
-            <Dato label="NIF / CIF">{a.taxId}</Dato>
+            <Dato label="NIF/CIF">{a.taxId}</Dato>
             <Dato label="Fecha">{fechaHora(a.at)}</Dato>
             <Dato label="Vía">{ACCEPT_VIA_LABEL[a.via] ?? a.via}</Dato>
             <Dato label="Versión aceptada">{`Versión ${a.version}`}</Dato>
@@ -708,7 +708,7 @@ function Aceptado({
             <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
               <p className="text-2xl font-semibold tnum">{dinero(debe, quote.currency)}</p>
               {quote.paidAt ? (
-                <StatusBadge pill tone="ok" label={`Cobrado el ${fecha(quote.paidAt)}`} />
+                <StatusBadge tone="ok" label={`Cobrado el ${fecha(quote.paidAt)}`} />
               ) : (
                 <Button onClick={onCobrar}>
                   <CheckCircle2 size={14} /> Registrar cobro
@@ -717,9 +717,7 @@ function Aceptado({
             </div>
             {quote.transferNotifiedAt && !quote.paidAt && (
               <p className="mt-2">
-                <Chip tone="info" dot>
-                  El cliente notificó la transferencia el {fecha(quote.transferNotifiedAt)}
-                </Chip>
+                <StatusBadge tone="info" label={<>El cliente notificó la transferencia el {fecha(quote.transferNotifiedAt)}</>} />
               </p>
             )}
             <p className="mt-4 text-xs text-subtle">Instrucciones de pago que ve el cliente</p>
@@ -853,7 +851,7 @@ function Historial({ events, versions }: { events: QuoteEvent[]; versions: { ver
               <span
                 aria-hidden
                 className={cx(
-                  'absolute -left-[21px] top-1.5 h-2 w-2 rounded-full border-2 border-surface',
+                  'absolute -left-[1.3125rem] top-1.5 h-2 w-2 rounded-full border-2 border-surface',
                   e.type === 'accepted' || e.type === 'paid' ? 'bg-ok' : e.type === 'rejected' || e.type === 'email_failed' ? 'bg-err' : e.type === 'comment' || e.type === 'changes_requested' ? 'bg-warn' : 'bg-subtle',
                 )}
               />

@@ -6,7 +6,7 @@ import { api } from '../api';
 import { MailAccountView, MailDomain, MailMailbox, MailWebmailAutoResult, ProjectMailView, Service } from '../types';
 import { safeHref } from '../utils';
 import BienvenidaDialog from './MailBienvenida';
-import { Button, Chip, ConfirmModal, EmptyState, ErrorState, Modal, Skeleton, Tabs, useToast } from './ui';
+import { Button, Chip, ConfirmModal, EmptyState, ErrorState, Modal, Skeleton, StatusBadge, Tabs, useToast } from './ui';
 import { ActivateForm } from './correo/ActivarCorreo';
 import { CloudflareDialog } from './correo/CloudflareCorreo';
 import { CredentialToRevoke, mailKey, SecretShown } from './correo/comun';
@@ -190,7 +190,7 @@ export default function MailModal({
         compact
         icon={<Mail />}
         title="El correo no está incluido en el plan"
-        description="El plan de la cuenta de este proyecto no incluye el módulo «Correo». Ponte en contacto con el administrador de la plataforma para activarlo."
+        description="Contacta con el administrador de la plataforma para activar el módulo «Correo» en esta cuenta."
       />
     );
   } else if (!data.configured) {
@@ -282,9 +282,7 @@ export default function MailModal({
               {summary.plan ? `/${summary.plan.maxMailboxes}` : ''}
             </Chip>
             {summary.client.suspended && (
-              <Chip size="sm" tone="err" dot>
-                Suspendido
-              </Chip>
+              <StatusBadge size="sm" tone="err" label="Suspendido" />
             )}
           </span>
         </div>

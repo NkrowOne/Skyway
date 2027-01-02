@@ -7,6 +7,7 @@
  */
 import { finDeContrato, contratoDesde } from './legal';
 import { MotivoAMano, motivoAMano } from './respuestasia';
+import { HAY_SECRETO, taparAccesos, taparClaves } from './textocorreo';
 import { WorkspaceRow } from './types';
 
 export const DATO_RETIRADO = '[dato retirado]';
@@ -64,9 +65,29 @@ export function retirarDatos(texto: string): string {
   );
 }
 
+const CLAVE = /(?<![\p{L}\d])(?:contrase[ñn]as?|contrasenyas?|contrasinal|(?<!palabras? )claves?|passwords?|passwd|pass|pwd|psw|pw|passcode|pin)(?![\p{L}\d])/iu;
+
+/**
+ * ¿Nombra una contraseña? «girasol» puede serlo y no hay forma de reconocerla: esa
+ * conversación ni se resume ni se cita en un aviso (Ciberseguridad, 27-12-2026).
+ */
+export const nombraClave = (textos: string[]): boolean => textos.some((t) => CLAVE.test(t));
+
+/** Una conversación sin códigos ni claves, para resumirla o citarla. Si algún mensaje habla de uno, se oculta en todos lo que lo parezca. */
+export const sinAccesos = (textos: string[]): string[] => textos.map(textos.some((t) => HAY_SECRETO.test(t)) ? taparAccesos : taparClaves);
+
+/**
+ * En el chat, «quiero hablar con una persona» solicita una, y la tiene; no es un
+ * rechazo de la IA. Si lo fuera, quien vuelve al asistente no tendría respuesta en
+ * un día. «No quiero hablar con un bot» sigue siendo un rechazo.
+ */
+const SOLICITA_PERSONA = /\b(?:que (?:lo|me|nos) (?:lea|atienda|conteste)|hablar con|prefiero|quiero) (?:una persona|un humano)\b/gi;
+
 /** Por qué ese mensaje no puede ir a la IA; null si puede. El nombre de la cuenta ayuda a reconocer un despacho. */
 export function motivoReservado(texto: string, ws: WorkspaceRow | undefined): MotivoAMano | null {
-  return motivoAMano({ asunto: '', texto, de: ws?.billing_email ?? '', para: [] }, ws ? [ws.name] : []);
+  const motivo = (t: string) => motivoAMano({ asunto: '', texto: t, de: ws?.billing_email ?? '', para: [] }, ws ? [ws.name] : []);
+  const m = motivo(texto);
+  return m === 'ia' ? motivo(texto.replace(SOLICITA_PERSONA, ' ')) : m;
 }
 
 /** El contrato que autoriza a Meta y a Anthropic a tratar las direcciones de los buzones de un cliente. */

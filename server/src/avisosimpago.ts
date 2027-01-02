@@ -17,7 +17,8 @@
 import { auditSystem } from './audit';
 import { fireWorkspaceAlert } from './alerts';
 import { brandName, fechaCorreo, portalPublicUrl, saludoCorreo, sendBrandMail, supportEmail } from './brandmail';
-import { getBillingProfile } from './company';
+import { cobrosRetiradosDe } from './cobroretirado';
+import { getBillingProfile, stripeDisponible } from './company';
 import { mailReady, ultimoEnvio } from './correo';
 import { getWorkspace, negocioGet, negocioRun, resolveAlertsByDedupe, transaction } from './db';
 import { corteDeCuenta } from './cortado';
@@ -420,7 +421,7 @@ export async function enviarAvisoDeImpago(a: AvisoImpago): Promise<boolean> {
         ? 'Los buzones de la cuenta están cerrados. Indica otra dirección como correo de facturación y el aviso se enviará, o avisa al cliente por otra vía y confírmalo en la ficha de la cuenta.'
         : a.recordatorio
         ? 'El cliente ya tiene el primer aviso, así que la fecha de la suspensión no cambia. Se reintenta cada 6 horas: revisa el correo de facturación de la cuenta y el correo saliente.'
-        : 'No se ha podido enviar el aviso al cliente. Mientras no salga, la cuenta no pasa a la etapa siguiente de impago. Se reintenta cada 6 horas: revisa el correo de facturación de la cuenta y el correo saliente.',
+        : 'No se ha podido enviar el aviso al cliente. Mientras no se envíe, la cuenta no avanza a la etapa siguiente de impago. Se reintenta cada 6 horas: revisa el correo de facturación de la cuenta y el correo saliente.',
       dedupeKey: a.recordatorio ? claveFalloRecordatorio(ws.id) : `ws:${ws.id}:overdue_notice_failed`,
       quiet: true,
     });
@@ -445,6 +446,8 @@ export async function enviarAvisoDeImpago(a: AvisoImpago): Promise<boolean> {
     const concepto = a.vencidas.map((i) => conceptoTransferencia(i.number ?? '')).filter(Boolean).slice(0, 3).join(' ');
     const iban = texto.pago ? profile.iban : '';
     const base = portalPublicUrl();
+    // Un pago que el banco devolvió se pide solo por transferencia, como en su factura.
+    const conTarjeta = texto.pago && !!base && stripeDisponible(ws.id) && !a.vencidas.some((i) => cobrosRetiradosDe(i.id).length > 0);
     const res = await sendBrandMail({
       to: destino,
       // `invoice_…`: el cliente lo ve en su actividad como un correo de facturación.
@@ -458,7 +461,9 @@ export async function enviarAvisoDeImpago(a: AvisoImpago): Promise<boolean> {
       paragraphs: [
         saludoCorreo(ws.contact_name || ws.name),
         ...texto.paragraphs,
-        ...(iban ? ['Puedes pagar por transferencia bancaria con los datos del resumen.'] : []),
+        ...(iban
+          ? [conTarjeta ? 'Puedes pagar con tarjeta desde tu Área de clientes o por transferencia bancaria con los datos del resumen.' : 'Puedes pagar por transferencia bancaria con los datos del resumen.']
+          : conTarjeta ? ['Puedes pagar con tarjeta desde tu Área de clientes.'] : []),
       ],
       // Con el titular de la cuenta junto al IBAN: el banco del cliente lo comprueba
       // (decisión del presidente, 21-12-2026).
@@ -469,7 +474,7 @@ export async function enviarAvisoDeImpago(a: AvisoImpago): Promise<boolean> {
         ...(iban && profile.bic ? [{ label: 'BIC', value: profile.bic }] : []),
         ...(iban && concepto ? [{ label: 'Concepto', value: concepto }] : []),
       ],
-      action: base ? { label: 'Ver las facturas', url: `${base}/clientes/facturas` } : undefined,
+      action: base ? { label: conTarjeta ? 'Pagar la factura' : 'Ver las facturas', url: `${base}/clientes/facturas` } : undefined,
       footnote: texto.footnote,
       idempotencyKey: `impago:${ws.id}:${a.recordatorio ? 'recordatorio' : a.etapa}:${a.vencidas[0].id}:${a.intentoMs}`,
     });

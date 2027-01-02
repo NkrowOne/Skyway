@@ -48,8 +48,13 @@ import { MAX_BYTES_ARCHIVO, leerArchivo, listarSitio } from './sitios';
 import { itemParaPortal, workspaceTimeline, TIMELINE_MAX_LIMIT } from './timeline';
 import { GitConfig, ImageConfig, ProjectRow, ServiceRow, WorkspaceRow } from './types';
 import { esWebDeRepositorio, esWebSubida } from './webestatica';
+import { ParteDeCuenta, mensajesDeParte, partesDeCuenta } from './whatsapptramos';
+import { usuarioDe } from './whatsappidentidad';
+import { leerForma, textosDeForma, type Forma } from './whatsappforma';
 import { ArchivoParaZip, escribirZip } from './zip';
 import { id as newId, safeParse } from './util';
+import { WhatsappError } from './whatsapp';
+import { archivosDeCuenta } from './whatsapparchivos';
 
 const DAY_MS = 86_400_000;
 /** Días que el ZIP está disponible (Legal, 21-12-2026: valen porque se puede volver a pedir). */
@@ -297,6 +302,12 @@ export function mensajeSinCodigos(texto: string): string {
   return /^\s*(?:\d\s*){6}$/.test(texto) || /^\s*pin\b[\s:]*[\d\s]{4,}$/i.test(texto) ? CODIGO_OMITIDO : texto;
 }
 
+/** Los botones, la lista o las tarjetas que acompañaban al mensaje, si los tenía. */
+function partesDeMensaje(guardada: string | null): { forma?: Forma } {
+  const forma = leerForma(guardada);
+  return forma ? { forma: textosDeForma(forma, mensajeSinCodigos) } : {};
+}
+
 /**
  * Una copia nueva de una base, leída a memoria. El fichero temporal se borra
  * siempre, también si es demasiado grande o falla la lectura, y antes de
@@ -307,7 +318,7 @@ async function copiaDeBase(proyecto: ProjectRow, s: ServiceRow, notas: string[])
     const copia = await createBackup(proyecto, s);
     try {
       if (copia.size > MAX_BYTES_COPIA_BASE) {
-        notas.push(`La base de datos «${s.name}» ocupa más de 500 MB: si la solicitas, se te entrega aparte.`);
+        notas.push(`La base de datos «${s.name}» ocupa más de 500 MB: puedes solicitarla por separado.`);
         return null;
       }
       const ruta = resolveBackupFile(s.id, copia.file);
@@ -317,7 +328,7 @@ async function copiaDeBase(proyecto: ProjectRow, s: ServiceRow, notas: string[])
       deleteBackup(s.id, copia.file);
     }
   } catch {
-    notas.push(`No se ha podido copiar la base de datos «${s.name}» (¿está parada?). Se entrega aparte.`);
+    notas.push(`No se ha podido copiar la base de datos «${s.name}» (¿está parada?). Se entrega por separado.`);
     return null;
   }
 }
@@ -368,10 +379,14 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
   // los de configuración de los buzones, ni los motivos internos de una parada.
   yield json('altas.json', altasDeLaCuenta(ws.id));
 
-  // Traslados de dominios a Nubimio que ha pedido.
+  // Traslados de dominios a Nubimio que ha pedido y los que ha empezado a preparar.
   yield json(
     'traslados.json',
-    negocioAll('SELECT dominio, estado, cuota_cents AS cuotaCents, created_at AS fecha FROM traslados_entrada WHERE workspace_id = ? ORDER BY created_at', ws.id),
+    negocioAll(
+      `SELECT dominio, estado, cuota_cents AS cuotaCents, created_at AS fecha FROM traslados_entrada WHERE workspace_id = ?
+       UNION ALL SELECT dominio, 'preparado', NULL, created_at FROM traslados_preparados WHERE workspace_id = ? ORDER BY fecha`,
+      ws.id, ws.id,
+    ),
   );
 
   // Recomendaciones: su código y sus descuentos, sin nada del negocio recomendado.
@@ -382,7 +397,7 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
       yield { nombre: `contenidos/${c.id}-${c.nombre}`, contenido: await leerContenido(c) };
     } catch (err) {
       if (!(err instanceof ContenidoError)) throw err;
-      notas.push(`No se ha podido incluir «${c.nombre}», de los archivos de tu web. Se entrega aparte.`);
+      notas.push(`No se ha podido incluir «${c.nombre}», de los archivos de tu web. Se entrega por separado.`);
     }
   }
 
@@ -399,7 +414,7 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
       } catch (err) {
         // Un fichero ilegible no deja al cliente sin el resto de sus datos.
         if (!(err instanceof DocumentoError)) throw err;
-        notas.push(`No se ha podido incluir un fichero de «${d.titulo}» (${d.referencia}). Se entrega aparte.`);
+        notas.push(`No se ha podido incluir un fichero de «${d.titulo}» (${d.referencia}). Se entrega por separado.`);
       }
     }
   }
@@ -429,22 +444,29 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
     'SELECT wa_id, method, verified_at FROM whatsapp_numbers WHERE workspace_id = ? ORDER BY created_at',
     ws.id,
   );
-  const conversaciones = negocioAll<{ id: string; wa_id: string; nombre_perfil: string | null; created_at: number }>(
-    'SELECT id, wa_id, nombre_perfil, created_at FROM whatsapp_conversations WHERE workspace_id = ? ORDER BY created_at',
-    ws.id,
-  ).map((c) => ({
-    numero: c.wa_id,
-    nombrePerfil: c.nombre_perfil,
-    inicio: c.created_at,
-    mensajes: negocioAll<{ direccion: string; autor: string; tipo: string; texto: string; fecha: number }>(
-      'SELECT direccion, autor, tipo, texto, created_at AS fecha FROM whatsapp_messages WHERE conversation_id = ? ORDER BY created_at',
-      c.id,
-    ).map((m) => ({ ...m, texto: mensajeSinCodigos(m.texto) })),
+  const recibidos = archivosDeCuenta(ws.id);
+  const archivos = new Map(recibidos.map((a) => [a.mensajeId, a.nombre]));
+  // También lo que habló desde un número que ha dejado de tener, y nada de lo que se habló con ese número antes o después.
+  const conversaciones = partesDeCuenta(ws.id).map((p) => ({
+    numero: p.waId,
+    nombrePerfil: p.nombrePerfil,
+    inicio: p.inicio,
+    ...(p.hasta ? { hasta: p.hasta } : {}),
+    mensajes: mensajesDeParte(p).map(({ id, forma, ...m }) => ({ ...m, texto: mensajeSinCodigos(m.texto), ...partesDeMensaje(forma), ...(archivos.has(id) ? { archivo: `whatsapp/${archivos.get(id)}` } : {}) })),
+    ...deLaBandeja(p, ws.id),
   }));
   yield json('whatsapp.json', {
-    numeros: numeros.map((n) => ({ numero: n.wa_id, verificadoPor: n.method, verificado: n.verified_at })),
+    numeros: numeros.map((n) => ({ numero: n.wa_id, verificadoPor: n.method, verificado: n.verified_at, usuario: usuarioDe(n.wa_id) })),
     conversaciones,
   });
+  for (const a of recibidos) {
+    try {
+      yield { nombre: `whatsapp/${a.nombre}`, contenido: await a.leer() };
+    } catch (err) {
+      if (!(err instanceof WhatsappError)) throw err;
+      notas.push(`No se ha podido incluir «${a.nombre}», de WhatsApp. Se entrega por separado.`);
+    }
+  }
 
   // Servicios: nombre, clase, estado y dominios. Nunca su configuración.
   yield json('servicios.json', serviciosDeProyectos(listWorkspaceProjects(ws.id)));
@@ -461,7 +483,7 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
       }
       const entregables = files.filter((f) => !esFicheroSensible(f.path));
       if (entregables.length < files.length) {
-        notas.push(`En la web «${s.name}» no van ${files.length - entregables.length} ficheros de claves o configuración privada (.env, claves o .git).`);
+        notas.push(`En la web «${s.name}» no se incluyen ${files.length - entregables.length} ficheros de claves o configuración privada (.env, claves o .git).`);
       }
       for (const f of entregables) {
         let contenido: Buffer;
@@ -494,10 +516,10 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
 
   // Correo: el contenido no pasa por Skyway (lo entrega Mailway en su panel).
   yield texto('correo/LEEME.txt', [
-    'El contenido de los buzones no va en este archivo.',
+    'Este archivo no incluye el contenido de los buzones.',
     '',
     'Por seguridad, el correo nunca sale del servidor de correo hacia el resto de la plataforma.',
-    'Si necesitas el contenido de tus buzones, solicítalo y se te entrega aparte, en formato estándar.',
+    'Puedes solicitar el contenido de tus buzones por separado, en formato estándar.',
   ]);
 
   yield texto('LEEME.txt', leeme(ws, ex, notas));
@@ -511,12 +533,13 @@ function altasDeLaCuenta(workspaceId: string) {
     municipio: string | null;
     dominio: string | null;
     buzones: string | null;
+    extra: string | null;
     creados: string;
     aviso_legal: string | null;
     created_at: number;
     hecha_at: number | null;
   }>(
-    'SELECT tipo, estado, negocio, municipio, dominio, buzones, buzones_creados AS creados, aviso_legal, created_at, hecha_at FROM altas_web WHERE workspace_id = ? ORDER BY created_at',
+    'SELECT tipo, estado, negocio, municipio, dominio, buzones, buzones_extra AS extra, buzones_creados AS creados, aviso_legal, created_at, hecha_at FROM altas_web WHERE workspace_id = ? ORDER BY created_at',
     workspaceId,
   ).map((a) => ({
     tipo: a.tipo,
@@ -525,6 +548,7 @@ function altasDeLaCuenta(workspaceId: string) {
     municipio: a.municipio,
     dominio: a.dominio,
     direccionesIndicadas: safeParse(a.buzones, null),
+    direccionesSinBuzon: safeParse(a.extra, null),
     buzonesCreados: safeParse<{ email: string }[]>(a.creados, []).map((b) => b.email),
     avisoLegal: safeParse(a.aviso_legal, null),
     fecha: a.created_at,
@@ -546,15 +570,15 @@ function leeme(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): string[] 
     '- aceptaciones.json: el contrato de encargo y las condiciones de dominios aceptados (fecha, IP y navegador).',
     '- encargos.json: las webs y aplicaciones a medida, con su estado y la fecha de la conformidad.',
     '- altas.json: las altas de web y correo, con las direcciones y los datos del aviso legal que se indicaron.',
-    '- traslados.json: los traslados de dominios que se han solicitado.',
+    '- traslados.json: los traslados de dominios que se han solicitado o empezado a preparar.',
     '- contenidos/: las fotografías y los textos subidos para la web que todavía se guardan.',
     '- documentos.json y documentos/: los contratos y documentos de la cuenta, con su PDF.',
     '- recomendaciones.json: el código para recomendar y los descuentos obtenidos.',
     '- solicitudes.json: las solicitudes enviadas.',
     '- actividad.json: la actividad de la cuenta, como en el Área de clientes.',
-    '- whatsapp.json: los números vinculados y las conversaciones por WhatsApp.',
+    '- whatsapp.json y whatsapp/: los números vinculados, las conversaciones por WhatsApp y las imágenes y los audios enviados que todavía se guardan.',
     '- servicios.json: proyectos, servicios y dominios.',
-    '- web/: los ficheros de cada web, o el repositorio del que sale.',
+    '- web/: los ficheros de cada web,o el repositorio de origen.',
     '- bases/: una copia de cada base de datos, hecha al preparar este archivo.',
     '- correo/LEEME.txt: cómo se entregan los buzones.',
     '',
@@ -700,4 +724,22 @@ export async function exportacionesTick(ahora = Date.now()): Promise<void> {
       e.id,
     );
   }
+}
+
+/** Lo que el equipo ha anotado en esa parte de una conversación de WhatsApp: también son datos de esa persona. */
+function deLaBandeja(p: ParteDeCuenta, workspaceId: string) {
+  // Se vacían cuando el número deja la cuenta: solo las hay de la que lo tiene hoy.
+  const b = p.hasta === null ? negocioGet<{ etiquetas: string; tema: string | null; resumen: string | null }>('SELECT etiquetas, tema, resumen FROM whatsapp_bandeja WHERE conversation_id = ?', p.conversacionId) : undefined;
+  return {
+    etiquetas: safeParse<string[]>(b?.etiquetas, []),
+    tema: b?.tema ?? null,
+    resumen: b?.resumen ?? null,
+    notas: negocioAll<{ texto: string; fecha: number }>(
+      'SELECT texto, created_at AS fecha FROM whatsapp_notas WHERE conversation_id = ? AND workspace_id = ? AND created_at >= ? AND created_at < ? ORDER BY created_at',
+      p.conversacionId,
+      workspaceId,
+      p.desde,
+      p.hasta ?? Number.MAX_SAFE_INTEGER,
+    ),
+  };
 }

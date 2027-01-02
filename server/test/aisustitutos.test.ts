@@ -4,6 +4,7 @@ import type { BrandMail } from '../src/brandmail';
 
 const correos: BrandMail[] = [];
 let correoFalla = false;
+let encoladoFalla = false;
 vi.mock('../src/brandmail', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/brandmail')>()),
   canSendMail: () => true,
@@ -15,7 +16,11 @@ vi.mock('../src/brandmail', async (importOriginal) => ({
 }));
 vi.mock('../src/deploy/deployer', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/deploy/deployer')>()),
-  triggerDeploy: (serviceId: string, trigger: string, opts: { imageTag?: string }) => createDeployment(serviceId, trigger, opts.imageTag),
+  triggerDeploy: (serviceId: string, trigger: string, opts: { imageTag?: string }) => {
+    const d = createDeployment(serviceId, trigger, opts.imageTag);
+    if (encoladoFalla) throw new Error('No se pudo completar la reserva');
+    return d;
+  },
 }));
 vi.mock('../src/notify', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/notify')>()), dispatchToChannelsDetailed: vi.fn(async () => []) }));
 
@@ -83,6 +88,7 @@ afterAll(async () => {
 beforeEach(async () => {
   correos.length = 0;
   correoFalla = false;
+  encoladoFalla = false;
   llamadas = [];
   responder = (_u, b) => (b ? chat(b.model) : json({}));
   vi.stubGlobal('fetch', async (url: string | URL, init?: RequestInit) => {
@@ -353,7 +359,7 @@ describe('los servicios que nombran el modelo', () => {
     const a = servicio(p.id, 'Uno', { OPENAI_MODEL: 'gpt-4.1' });
     const b = servicio(p.id, 'Dos', { AI_MODEL: 'gpt-4.1' });
     await pasada(hoy, [retirado()]);
-    expect(correos[0].paragraphs!.join(' ')).toContain('se paga directamente a OpenAI');
+    expect(correos[0].paragraphs!.join(' ')).toContain('El nuevo modelo es facturado según la tarifa del proveedor.');
     await serviciosSustitutosTick(Date.parse('2026-12-27T11:00:00Z'), existe);
     expect(getEnv(a.id).OPENAI_MODEL).toBe('gpt-4.1');
     await serviciosSustitutosTick(madrugada, existe);
@@ -397,6 +403,71 @@ describe('los servicios que nombran el modelo', () => {
     expect(getEnv(parado.id).OPENAI_MODEL).toBe('gpt-6-luna');
     expect(latestDeployment(parado.id)!.trigger).toBe('manual');
     expect(abiertas()).toHaveLength(1);
+  });
+
+  it.each(['variable', 'parada', 'despliegue', 'desactivado'] as const)('no pisa el cambio %s durante la consulta de imagen', async (cambio) => {
+    const s = servicio(proyecto().id, 'Concurrencia', { OPENAI_MODEL: 'gpt-4.1' });
+    const base = latestDeployment(s.id)!.id;
+    let manual: string | null = null;
+    await pasada(hoy, [retirado()]);
+    await serviciosSustitutosTick(madrugada, async () => {
+      if (cambio === 'variable') {
+        setEnv(s.id, { OPENAI_MODEL: 'gpt-6.2-sol' });
+        negocioRun('UPDATE services SET config_rev = config_rev + 1 WHERE id = ?', s.id);
+      } else if (cambio === 'parada') {
+        negocioRun('UPDATE services SET stopped_at = 1 WHERE id = ?', s.id);
+      } else if (cambio === 'despliegue') {
+        manual = createDeployment(s.id, 'manual').id;
+      } else setSustitucionAutomatica(false);
+      return true;
+    });
+    expect(getEnv(s.id).OPENAI_MODEL).toBe(cambio === 'variable' ? 'gpt-6.2-sol' : 'gpt-4.1');
+    expect(latestDeployment(s.id)!.id).toBe(manual ?? base);
+    expect(sustituciones()['gpt-4.1'].servicios).toHaveLength(0);
+  });
+
+  it('al fallar una variable heredada, vuelve a heredar en vez de dejar una variable local', async () => {
+    const p = proyecto();
+    setProjectVars(p.id, { OPENAI_MODEL: 'gpt-4.1' });
+    const s = servicio(p.id, 'Heredada');
+    await pasada(hoy, [retirado()]);
+    await serviciosSustitutosTick(madrugada, existe);
+    expect(getEnv(s.id).OPENAI_MODEL).toBe('gpt-6-luna');
+    const dep = latestDeployment(s.id)!;
+    updateDeployment(dep.id, { status: 'failed' });
+    await serviciosSustitutosTick(madrugada, existe);
+    expect(Object.hasOwn(getEnv(s.id), 'OPENAI_MODEL')).toBe(false);
+    expect(getProjectVars(p.id).OPENAI_MODEL).toBe('gpt-4.1');
+    expect(servicesWithPendingChanges([getService(s.id)!]).size).toBe(0);
+  });
+
+  it('si falla la reserva, no deja la variable cambiada ni un despliegue huérfano', async () => {
+    const s = servicio(proyecto().id, 'Reserva', { OPENAI_MODEL: 'gpt-4.1' });
+    const base = latestDeployment(s.id)!.id;
+    const rev = getService(s.id)!.config_rev;
+    await pasada(hoy, [retirado()]);
+    encoladoFalla = true;
+    await expect(serviciosSustitutosTick(madrugada, existe)).rejects.toThrow('No se pudo completar la reserva');
+    expect(getEnv(s.id).OPENAI_MODEL).toBe('gpt-4.1');
+    expect(getService(s.id)!.config_rev).toBe(rev);
+    expect(latestDeployment(s.id)!.id).toBe(base);
+    expect(sustituciones()['gpt-4.1'].servicios).toHaveLength(0);
+    encoladoFalla = false;
+    await serviciosSustitutosTick(madrugada, existe);
+    expect(getEnv(s.id).OPENAI_MODEL).toBe('gpt-6-luna');
+    expect(latestDeployment(s.id)!.trigger).toBe('modelo-ia');
+  });
+
+  it('restaura el valor propio literal si el sustituto cambia otra vez durante el despliegue', async () => {
+    const s = servicio(proyecto().id, 'Cambio de alias', { OPENAI_MODEL: ' gpt-4.1 ' });
+    await pasada(hoy, [retirado()]);
+    await serviciosSustitutosTick(madrugada, existe);
+    const dep = latestDeployment(s.id)!;
+    guardarSustitucion({ ...sustituciones()['gpt-4.1'], sustituto: 'gpt-6.2-sol' });
+    updateDeployment(dep.id, { status: 'failed' });
+    await serviciosSustitutosTick(madrugada, existe);
+    expect(getEnv(s.id).OPENAI_MODEL).toBe(' gpt-4.1 ');
+    expect(sustituciones()['gpt-4.1'].servicios[0].estado).toBe('fallido');
   });
 
   it('despliega siempre la imagen en marcha, también en una web subida; un servicio de imagen no se toca', async () => {
@@ -468,16 +539,16 @@ describe('los servicios que nombran el modelo', () => {
 describe('texto del aviso', () => {
   const base = { proveedor: 'OpenAI', antes: 'a', despues: 'b', aplicarAt: Date.parse('2027-01-07T00:00:00Z'), retirada: '2027-01-14', subeDesde: Date.parse('2027-01-25T12:00:00Z'), hecho: false };
   it('dice qué cambia, cuándo, cuánto sube y cómo darse de baja', () => {
-    expect(textoCambioDeModelo({ ...base, precio: 'igual' }).paragraphs!.join(' ')).toContain('El precio que pagas a Nubimio no sube.');
+    expect(textoCambioDeModelo({ ...base, precio: 'igual' }).paragraphs!.join(' ')).toContain('El precio que pagas a Nubimio no aumenta.');
     const t = textoCambioDeModelo({ ...base, precio: { pct: 16, antes: '1 €, + IVA', despues: '2 €, + IVA' } });
     const texto = t.paragraphs!.join(' ');
-    expect(texto).toContain('sube alrededor de un 16 % de media');
+    expect(texto).toContain('aumenta alrededor de un 16 % de media');
     expect(texto).toContain('25 de enero de 2027');
-    expect(texto).toContain('La baja cuenta desde el día de tu respuesta');
-    expect(t.details!.map((d) => d.label)).toEqual(expect.arrayContaining(['Precio actual', 'Precio nuevo']));
+    expect(texto).toContain('La baja será efectiva desde el día de tu respuesta');
+    expect(t.details!.map((d) => d.label)).toEqual(expect.arrayContaining(['Precio actual', 'Nuevo precio']));
   });
   it('si ya se ha cambiado, lo dice en pasado', () => {
-    expect(textoCambioDeModelo({ ...base, hecho: true, precio: 'igual' }).paragraphs![0]).toContain('Lo hemos cambiado');
+    expect(textoCambioDeModelo({ ...base, hecho: true, precio: 'igual' }).paragraphs![0]).toContain('Se ha sustituido por un modelo equivalente');
   });
 
   it('un modelo que Skyway no ofrece lo cobra el proveedor: se avisa aunque la cuenta tenga clave de Skyway', async () => {
@@ -490,7 +561,7 @@ describe('texto del aviso', () => {
     setEnv(s.id, { OPENAI_MODEL: 'gpt-4o-2024-05-13' });
     await pasada(hoy, [{ ...anuncio('gpt-4o-2024-05-13'), estado: 'redirigido', fecha: null }]);
     expect(correos.map((c) => c.workspaceId)).toEqual([id]);
-    expect(correos[0].paragraphs!.join(' ')).toContain('se paga directamente a OpenAI');
+    expect(correos[0].paragraphs!.join(' ')).toContain('El nuevo modelo es facturado según la tarifa del proveedor.');
   });
 
   it('a quien paga por modelo le llega cuánto sube; un correo devuelto no cuenta como aviso', async () => {
@@ -498,8 +569,8 @@ describe('texto del aviso', () => {
     updateWorkspaceAi(id, { ai_billing_mode: 'cost_plus' });
     const retirada = anuncio('gpt-5.1', '2027-01-14', ['gpt-6.2-sol']);
     await pasada(hoy, [retirada]);
-    expect(correos[0].paragraphs!.join(' ')).toMatch(/sube alrededor de un 1\d % de media/);
-    expect(correos[0].details!.find((d) => d.label === 'Precio nuevo')!.value).toContain('+ IVA');
+    expect(correos[0].paragraphs!.join(' ')).toMatch(/aumenta alrededor de un 1\d % de media/);
+    expect(correos[0].details!.find((d) => d.label === 'Nuevo precio')!.value).toContain('+ IVA');
     const destino = String(correos[0].to);
     negocioRun("INSERT INTO mail_log (id, ts, workspace_id, kind, to_addr, subject, transport, status, devuelto_at) VALUES ('m1', ?, ?, 'ai_model_change', ?, 's', 'smtp', 'sent', ?)", hoy, id, destino, hoy + 1);
     await pasada(hoy + DIA, [retirada]);

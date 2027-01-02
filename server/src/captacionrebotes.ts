@@ -51,7 +51,7 @@ function avisar(tipo: 'rebote' | 'persona', slug: string | null): void {
     message:
       tipo === 'rebote'
         ? 'No se ha podido entregar. Hoy no sale ninguna propuesta más hasta conocer la causa y revisar las direcciones que faltan.'
-        : 'Las respuestas llegan a otro buzón y este no aparece en el panel de Nubimio. Hay que leerlo en el correo web y cerrar después este aviso: hasta entonces no sale ningún correo a negocios.',
+        : 'Las respuestas llegan a otro buzón y este no aparece en el panel de Nubimio. Hay que leerlo en el correo web y cerrar después este aviso. Los envíos a los demás negocios continúan.',
     dedupe_key: `${tipo === 'rebote' ? 'captacion:envio:rebote:' : AVISO_PERSONA}${slug ?? '-'}`,
   });
 }

@@ -3,19 +3,32 @@ import { QUOTE_STATUS_LABEL, QUOTE_STATUS_TONE, QuoteStatus, QuoteSummary, diasH
 import { cx, timeAgo } from '../../utils';
 import { StatusBadge } from '../ui';
 
-/** Importes de un presupuesto: único, al mes y al año, solo los que tiene. */
-export function Importes({ q, className }: { q: Pick<QuoteSummary, 'onceTotalCents' | 'monthlyTotalCents' | 'yearlyTotalCents' | 'currency'>; className?: string }) {
-  const partes: { k: string; v: string; s: string }[] = [];
+type ImportesResumen = Pick<QuoteSummary, 'onceTotalCents' | 'monthlyTotalCents' | 'monthlyFirstYearCents' | 'monthlyFromSecondYear' | 'yearlyTotalCents' | 'yearlyFromSecondYear' | 'currency'>;
+
+/** Una renovación sustituye a la cuota del primer año. Mostrar ambas como sumandos infla el importe. */
+export function Importes({ q, className }: { q: ImportesResumen; className?: string }) {
+  const partes: { k: string; v: string; s: string; periodo?: string }[] = [];
+  const desdeSegundo = 'desde el 2.º';
   if (q.onceTotalCents > 0 || (q.monthlyTotalCents === 0 && q.yearlyTotalCents === 0)) partes.push({ k: 'u', v: dinero(q.onceTotalCents, q.currency), s: '' });
-  if (q.monthlyTotalCents > 0) partes.push({ k: 'm', v: dinero(q.monthlyTotalCents, q.currency), s: '/mes' });
-  if (q.yearlyTotalCents > 0) partes.push({ k: 'a', v: dinero(q.yearlyTotalCents, q.currency), s: '/año' });
+  if (q.monthlyFirstYearCents != null && q.monthlyFirstYearCents > 0) {
+    partes.push({ k: 'm1', v: dinero(q.monthlyFirstYearCents, q.currency), s: '/mes', periodo: 'el 1.er año' });
+  }
+  if (q.monthlyTotalCents > 0) {
+    const aplazada = q.monthlyFromSecondYear || q.monthlyFirstYearCents != null;
+    partes.push({ k: 'm', v: dinero(q.monthlyTotalCents, q.currency), s: '/mes', periodo: aplazada ? desdeSegundo : undefined });
+  }
+  if (q.yearlyTotalCents > 0) {
+    partes.push({ k: 'a', v: dinero(q.yearlyTotalCents, q.currency), s: '/año', periodo: q.yearlyFromSecondYear ? desdeSegundo : undefined });
+  }
   return (
     <span className={cx('flex flex-col items-end tnum', className)}>
       {partes.map((p, i) => (
         <span key={p.k} className={cx('whitespace-nowrap', i === 0 ? 'text-sm font-semibold text-txt' : 'text-xs text-sub')}>
-          {i > 0 && '+ '}
+          {i > 0 && !p.periodo && '+ '}
           {p.v}
           {p.s && <span className="text-subtle">{p.s}</span>}
+          {/* En la misma línea que su importe: debajo, no se sabía de cuál era. */}
+          {p.periodo && <span className="text-xs font-normal text-subtle"> {p.periodo}</span>}
         </span>
       ))}
     </span>
@@ -53,7 +66,7 @@ function detalleDe(q: QuoteSummary): { texto: string; aviso: boolean } | null {
 }
 
 /** Columnas de la lista en el ordenador; la cabecera y cada fila usan la misma rejilla. */
-export const REJILLA_PRESUPUESTOS = 'lg:grid-cols-[minmax(0,1fr)_128px_196px_124px_132px] lg:gap-x-4';
+export const REJILLA_PRESUPUESTOS = 'lg:grid-cols-[minmax(0,1fr)_8rem_12.25rem_7.75rem_8.25rem] lg:gap-x-4';
 
 /**
  * Un presupuesto en una lista: columnas en el ordenador y, en el móvil, quién y
@@ -68,7 +81,7 @@ export function QuoteRow({ q, showCustomer = true }: { q: QuoteSummary; showCust
     <Link
       to={`/quotes/${q.id}`}
       className={cx(
-        'grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 px-4 py-3 text-sm transition-colors duration-[--dur-1] hover:bg-surface2/60 focus-visible:bg-surface2/60 focus-visible:outline-offset-[-2px] lg:min-h-[60px] lg:items-center lg:py-2',
+        'grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 px-4 py-3 text-sm transition-colors duration-[--dur-1] hover:bg-surface2/60 focus-visible:bg-surface2/60 focus-visible:outline-offset-[-2px] lg:min-h-[3.75rem] lg:items-center lg:py-2',
         REJILLA_PRESUPUESTOS,
       )}
     >
@@ -80,12 +93,12 @@ export function QuoteRow({ q, showCustomer = true }: { q: QuoteSummary; showCust
       </div>
       <Importes q={q} className="lg:order-last" />
       <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-subtle max-lg:col-span-2 lg:hidden">
-        <span className="font-mono">{q.number}</span>
+        <span className="tnum">{q.number}</span>
         <StatusBadge tone={QUOTE_STATUS_TONE[q.status]} label={QUOTE_STATUS_LABEL[q.status]} />
         {detalle && <span className={detalle.aviso ? 'text-warn' : undefined}>{detalle.texto}</span>}
       </p>
       <div className="min-w-0 max-lg:hidden">
-        <p className="truncate font-mono text-xs text-sub">{q.number}</p>
+        <p className="tnum truncate text-xs text-sub">{q.number}</p>
         <p className="tnum text-xs text-subtle">{fecha(q.createdAt)}</p>
       </div>
       <div className="flex min-w-0 flex-col items-start max-lg:hidden">

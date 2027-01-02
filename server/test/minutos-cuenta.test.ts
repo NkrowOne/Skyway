@@ -7,8 +7,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { cancelPendingCharge, closeDb, createSubscription, createUser, createWorkspaceRow, initDb, insertApiToken, listPendingCharges, negocioGet, negocioRun, updateSubscription } from '../src/db';
-import { mesDe, mesesHasta, resumenMinutos } from '../src/minutoscuenta';
+import { mesDe, mesesHasta, resumenMinutos, tarifaCambios } from '../src/minutoscuenta';
 import { registrarMinutos, separarMinutosDeCuenta } from '../src/minutostrabajo';
+import { createQuote } from '../src/quotes';
+import { createRequest } from '../src/requests';
 import { hashPassword, randomToken } from '../src/util';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
@@ -159,6 +161,68 @@ describe('minutos de la cuenta', () => {
     expect((await call('DELETE', url)).json.code).toBe('minutes_charged');
     cancelPendingCharge(listPendingCharges(ws.id, 'pending')[0].id);
     expect((await call('DELETE', url)).json.meses[0].gastados).toBe(0);
+  });
+
+  it('un cambio que se cobra lleva a su presupuesto el tramo de 30 minutos y, aceptado, no se cobra otra vez', async () => {
+    const ws = cuenta();
+    createUser('cambio@taller.test', hashPassword('contraseña-larga'), 'owner', ws.id);
+    const cambio = () => createRequest({ kind: 'change', source: 'portal', name: 'Ana', email: 'ana@taller.test', message: 'Cambia el logotipo de la portada.', workspaceId: ws.id }).id;
+    expect(tarifaCambios(ws.id)).toMatchObject({ blockCents: 2250, included: null, billing: 'once', card: false });
+    const { json } = await call('POST', `/api/requests/${cambio()}/quote`, {});
+    expect(json.quote.lines).toHaveLength(1);
+    expect(json.quote.lines[0]).toMatchObject({ qty: 0.5, unitCents: 4500, period: 'once' });
+    await anotar(ws.id, 45);
+    expect(resumenMinutos(ws.id, [mesDe(Date.now())])[0]).toMatchObject({ tramosCobrados: 0, tramosPorCobrar: 2 });
+    negocioRun("UPDATE quotes SET status = 'accepted', accepted_at = ? WHERE id = ?", Date.now(), json.quote.id);
+    expect(resumenMinutos(ws.id, [mesDe(Date.now())])[0]).toMatchObject({ tramosCobrados: 1, tramosPorCobrar: 1 });
+  });
+
+  it('un cambio pagado en un mes y hecho en otro no se propone para cobrar otra vez', async () => {
+    const ws = cuenta();
+    createUser('otromes@taller.test', hashPassword('contraseña-larga'), 'owner', ws.id);
+    const id = createRequest({ kind: 'change', source: 'portal', name: 'Ana', email: 'ana@taller.test', message: 'Cambia el logotipo.', workspaceId: ws.id }).id;
+    const { json } = await call('POST', `/api/requests/${id}/quote`, {});
+    const [actual, , hace2] = mesesHasta(Date.now(), 3);
+    negocioRun("UPDATE quotes SET status = 'accepted', accepted_at = ? WHERE id = ?", Date.parse(`${hace2}-15T12:00:00Z`), json.quote.id);
+    await anotar(ws.id, 45);
+    expect(resumenMinutos(ws.id, [actual])[0]).toMatchObject({ tramosCobrados: 1, tramosPorCobrar: 1 });
+    expect(resumenMinutos(ws.id, [actual, hace2])[1]).toMatchObject({ tramosCobrados: 0, tramosPorCobrar: 0 });
+  });
+
+  it('nota interna: saldo de la cuenta y encargo pendiente no afirman cobertura del cambio', async () => {
+    const conMinutos = cuenta();
+    contratar(conMinutos.id);
+    expect((await anotar(conMinutos.id, 29)).status).toBe(201);
+    expect(tarifaCambios(conMinutos.id)).toMatchObject({ included: 'minutes', minutesLeft: 1, billing: 'invoice' });
+    const enObra = cuenta();
+    const q = createQuote({ workspaceId: enObra.id, customerName: 'Taller', email: 'ana@taller.test', title: 'Aplicación', lines: [{ label: 'Aplicación', qty: 1, unitCents: 90_000 }] }, 'admin', null);
+    // Fixture deliberadamente de otro tipo: el indicador actual solo conoce el encargo de cuenta, no esta web ni su cobertura.
+    negocioRun("INSERT INTO encargos_web (id, quote_id, titulo, tipo, etapa, created_at, updated_at) VALUES ('enc_obra', ?, 'Aplicación', 'aplicacion', 'construccion', 1, 1)", q.id);
+    expect(tarifaCambios(enObra.id)).toMatchObject({ included: 'build', minutesLeft: 0 });
+    const notas: string[] = [];
+    const esperadas: string[] = [];
+    for (const [ws, nota] of [
+      [conMinutos, 'Saldo de minutos incluidos disponible en la cuenta al preparar este borrador: 1 minuto este mes. Revisa el alcance y presupuesta cualquier exceso antes de empezar el trabajo.'],
+      [enObra, 'Consta un encargo pendiente de entrega en la cuenta. Revisa si esta solicitud corresponde a una ronda de ajustes incluida. Presupuesta cualquier exceso antes de empezar el trabajo.'],
+    ] as const) {
+      createUser(`${ws.id}@taller.test`, hashPassword('contraseña-larga'), 'owner', ws.id);
+      const id = createRequest({ kind: 'change', source: 'portal', name: 'Ana', email: 'ana@taller.test', message: 'Cambia el horario de otra web.', workspaceId: ws.id }).id;
+      const antes = resumenMinutos(ws.id, [mesDe(Date.now())]);
+      const { status, json } = await call('POST', `/api/requests/${id}/quote`, {});
+      expect(status).toBe(201);
+      expect(json.quote).toMatchObject({ status: 'draft', lines: [] });
+      notas.push(json.quote.notesInternal.split('\n\n')[0]!);
+      esperadas.push(nota);
+      expect(resumenMinutos(ws.id, [mesDe(Date.now())])).toEqual(antes);
+      expect(listPendingCharges(ws.id, 'pending')).toHaveLength(0);
+      const repetida = await call('POST', `/api/requests/${id}/quote`, {});
+      expect(repetida.json).toMatchObject({ created: false, quote: { id: json.quote.id, status: 'draft', lines: [] } });
+    }
+    expect(notas).toEqual(esperadas);
+    negocioRun("UPDATE encargos_web SET etapa = 'entregado' WHERE id = 'enc_obra'");
+    expect(tarifaCambios(enObra.id)!.included).toBeNull();
+    negocioRun('UPDATE workspaces SET billing_exempt = 1 WHERE id = ?', enObra.id);
+    expect(tarifaCambios(enObra.id)).toBeNull();
   });
 
   it('solo la administración: el propietario de la cuenta no entra', async () => {

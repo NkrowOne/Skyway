@@ -147,8 +147,9 @@ export function moduleKind(service: { type: Service['type']; config: Pick<Projec
 }
 
 /** Color de marca del módulo (para pintar ModuleLogo desnudo, sin chip). */
+/** Los tonos están aclarados para la noche: sobre blanco se mezclan con la tinta. */
 export function moduleFg(kind: ModuleKind): string {
-  return CHIP[kind].fg;
+  return `color-mix(in oklab, ${CHIP[kind].fg} var(--logo-propio), var(--color-txt))`;
 }
 
 /** Logo oficial del módulo, coloreado con currentColor. */
@@ -178,11 +179,10 @@ export function ModuleChip({
   radius?: number;
   className?: string;
 }) {
-  const { bg, fg } = CHIP[kind];
   return (
     <span
       className={cx('flex shrink-0 items-center justify-center', className)}
-      style={{ width: size, height: size, borderRadius: radius, background: bg, color: fg }}
+      style={{ width: size, height: size, borderRadius: radius, background: CHIP[kind].bg, color: moduleFg(kind) }}
     >
       <ModuleLogo kind={kind} size={iconSize ?? Math.round(size * 0.47)} />
     </span>
@@ -207,7 +207,7 @@ export function ModuleBadge({
   return (
     <span
       className={cx(
-        'inline-flex max-w-[140px] items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-md border border-line bg-surface2 px-1.5 py-0.5 text-xs font-medium text-sub',
+        'inline-flex max-w-[8.75rem] items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-md border border-line bg-surface2 px-1.5 py-0.5 text-xs font-medium text-sub',
         className,
       )}
       title={`${name} (${kind})`}

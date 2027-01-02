@@ -468,7 +468,7 @@ describe('recordatorio de pago al cliente', () => {
     await quotesTick(t0 + 3 * DIA + 1000);
     expect(recordatorios(q.id)).toBe(1);
     const [m] = enviadosA(email);
-    expect(String(m.msg.text)).toContain('Activaremos tus servicios en cuanto recibamos el pago.');
+    expect(String(m.msg.text)).toContain('Los servicios comienzan al recibir el pago inicial.');
     expect(String(m.msg.text)).toContain('ES0000000000000000000000');
     expect(String(m.msg.text)).toContain(q.number);
     await quotesTick(t0 + 4 * DIA);
@@ -652,7 +652,6 @@ describe('pedidos aceptados sin pagar', () => {
     const avisadaFactura = await nuevo();
     issueInvoice(getQuote(avisadaFactura)!.deposit_invoice_id!);
     negocioRun('UPDATE workspace_invoices SET transfer_notified_at = ? WHERE id = ?', Date.now(), getQuote(avisadaFactura)!.deposit_invoice_id);
-    const manual = await nuevo({ recurringStart: 'manual' });
     const alAceptar = await nuevo({ recurringStart: 'on_accept' });
     const descuadrado = await nuevo();
     negocioRun(
@@ -662,7 +661,19 @@ describe('pedidos aceptados sin pagar', () => {
       Date.now() + 1000,
     );
     pedidosImpagadosTick(Date.now() + 40 * DIA);
-    for (const id of [cobrado, avisado, avisadaFactura, manual, alAceptar, descuadrado]) expect(getQuote(id)!.status, id).toBe('accepted');
+    for (const id of [cobrado, avisado, avisadaFactura, alAceptar, descuadrado]) expect(getQuote(id)!.status, id).toBe('accepted');
+  });
+
+  it('con inicio manual y sin el primer pago, también se cancela; ya iniciado a mano, no', async () => {
+    const sinPagar = await presupuesto({ recurringStart: 'manual' });
+    await aceptarPorEnlace(sinPagar);
+    const iniciadoAMano = await presupuesto({ recurringStart: 'manual' });
+    await aceptarPorEnlace(iniciadoAMano);
+    const a = await call('POST', `/api/quotes/${iniciadoAMano.id}/activate-recurring`, admin, {});
+    expect(a.status, JSON.stringify(a.json)).toBe(200);
+    pedidosImpagadosTick(Date.now() + 40 * DIA);
+    expect(getQuote(sinPagar.id)!.status).toBe('cancelled');
+    expect(getQuote(iniciadoAMano.id)!.status).toBe('accepted');
   });
 
   it('con 0 días no se cancela', async () => {

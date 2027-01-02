@@ -197,6 +197,13 @@ beforeAll(async () => {
   negocioRun(
     "INSERT INTO whatsapp_messages (id, conversation_id, wa_id, direccion, autor, tipo, texto, created_at) VALUES ('wam_1', 'wac_1', '34600000000', 'in', 'cliente', 'text', 'Hola, ¿abrís mañana?', 2)",
   );
+  negocioRun(
+    "INSERT INTO whatsapp_messages (id, conversation_id, wa_id, direccion, autor, tipo, texto, forma, created_at) VALUES ('wam_4', 'wac_1', '34600000000', 'out', 'bot', 'botones', 'Elige', '{\"botones\":[\"Ver los servicios\"]}', 2)",
+  );
+  // Una nota de la cuenta y otra de cuando el número era de otra.
+  for (const [id, cuenta, texto] of [['wan_1', wsA.id, 'Prefiere las tardes'], ['wan_2', wsB.id, 'NOTA-DE-OTRA-CUENTA']]) {
+    negocioRun("INSERT INTO whatsapp_notas (id, conversation_id, workspace_id, texto, autor, created_at) VALUES (?, 'wac_1', ?, ?, 'admin@nubimio.test', 4)", id, cuenta, texto);
+  }
   // El código de verificación y un PIN que el cliente escribió en el chat.
   for (const [id, texto] of [['wam_2', '482 913'], ['wam_3', 'PIN: 77341']]) {
     negocioRun(
@@ -292,6 +299,7 @@ describe('exportación pedida por el propietario', () => {
     expect(zip.get('web/Web-de-la-panaderia/Tienda/REPOSITORIO.txt')!.toString()).toContain('https://github.com/ejemplo/tienda');
     expect(JSON.parse(zip.get('solicitudes.json')!.toString())[0]).toMatchObject({ asunto: 'Cambiar horario', mensaje: 'Abrimos a las 8' });
     expect(JSON.parse(zip.get('whatsapp.json')!.toString()).conversaciones[0].mensajes[0].texto).toBe('Hola, ¿abrís mañana?');
+    expect(JSON.parse(zip.get('whatsapp.json')!.toString()).conversaciones[0].notas).toEqual([{ texto: 'Prefiere las tardes', fecha: 4 }]);
     expect(JSON.parse(zip.get('aceptaciones.json')!.toString())[0]).toMatchObject({ documento: 'encargo', ip: '203.0.113.7' });
     const altas = zip.get('altas.json')!.toString();
     expect(JSON.parse(altas)).toMatchObject([{ negocio: 'Horno Ana', dominio: 'horno.test', direccionesIndicadas: ['info'], buzonesCreados: ['info@horno.test'], avisoLegal: { domicilio: 'Calle Mayor 1' } }]);
@@ -301,7 +309,7 @@ describe('exportación pedida por el propietario', () => {
     expect(zip.get(`documentos/${documentos[0].referencia}-acuerdo-firmado.pdf`)!.subarray(0, 5).toString()).toBe('%PDF-');
     expect(zip.has('servicios.json')).toBe(true);
     expect(zip.has('actividad.json')).toBe(true);
-    expect(zip.get('correo/LEEME.txt')!.toString()).toContain('se te entrega aparte');
+    expect(zip.get('correo/LEEME.txt')!.toString()).toContain('buzones por separado');
   });
 
   it('el LEEME explica para qué se usan los datos y enlaza la privacidad (art. 15.1)', () => {
@@ -315,6 +323,12 @@ describe('exportación pedida por el propietario', () => {
     for (const secreto of ['NOTA-INTERNA-SECRETA', 'BORRADOR-SECRETO', 'NOTA-DE-SOLICITUD-SECRETA', 'VALOR-DE-VARIABLE-SECRETO', 'dueno@b.test', 'password', '$scrypt']) {
       expect(todo, secreto).not.toContain(secreto);
     }
+  });
+
+  it('whatsapp.json lleva también los botones que acompañaban a un mensaje', () => {
+    const mensajes = JSON.parse(zip.get('whatsapp.json')!.toString()).conversaciones[0].mensajes;
+    expect(mensajes.find((m: Json) => m.tipo === 'botones')).toMatchObject({ texto: 'Elige', forma: { botones: ['Ver los servicios'] } });
+    expect(mensajes[0]).not.toHaveProperty('forma');
   });
 
   it('whatsapp.json no lleva códigos de verificación ni PIN', () => {
@@ -341,7 +355,7 @@ describe('exportación pedida por el propietario', () => {
     expect(nombres.filter((n) => n.startsWith('web/') && esFicheroSensible(n))).toEqual([]);
     const todo = [...zip.values()].map((b) => b.toString('latin1')).join('\n');
     expect(todo).not.toMatch(/SECRETO-(ENV|PEM|KEY|GIT)/);
-    expect(zip.get('LEEME.txt')!.toString()).toContain('no van 7 ficheros de claves');
+    expect(zip.get('LEEME.txt')!.toString()).toContain('no se incluyen 7 ficheros de claves');
   });
 
   it('la copia temporal de cada base va en el ZIP y se borra del servidor', () => {

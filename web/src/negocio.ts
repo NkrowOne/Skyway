@@ -46,6 +46,10 @@ export interface QuoteTotals {
   monthly: QuoteBucket;
   yearly: QuoteBucket;
   dueOnAccept: { baseCents: number; taxCents: number; irpfCents?: number; totalCents: number; firstYearCents?: number };
+  /** Total mensual del primer año, cuando el servidor distingue la cuota posterior. */
+  monthlyFirstYear?: QuoteBucket;
+  /** Las cuotas anuales no se vuelven a pagar hasta el segundo año. */
+  yearlyFromSecondYear?: true;
 }
 
 export interface QuoteInput {
@@ -83,7 +87,10 @@ export interface QuoteSummary {
   workspaceName: string | null;
   onceTotalCents: number;
   monthlyTotalCents: number;
+  monthlyFirstYearCents?: number;
+  monthlyFromSecondYear?: true;
   yearlyTotalCents: number;
+  yearlyFromSecondYear?: true;
   currency: string;
   validUntil: number | null;
   sentAt: number | null;
@@ -100,7 +107,7 @@ export interface QuoteSummary {
 /** Columnas por las que se ordena la lista de presupuestos, con las claves del panel de Nubimio. */
 export const COLUMNAS_PRESUPUESTOS: readonly Columna<QuoteSummary>[] = [
   { clave: 'fecha', texto: 'Fecha', tipo: 'fecha', valor: (q) => q.createdAt },
-  { clave: 'total', texto: 'Importe', tipo: 'numero', valor: (q) => q.onceTotalCents || q.monthlyTotalCents || q.yearlyTotalCents },
+  { clave: 'total', texto: 'Importe', tipo: 'numero', valor: (q) => q.onceTotalCents || q.monthlyFirstYearCents || q.monthlyTotalCents || q.yearlyTotalCents },
   { clave: 'cliente', texto: 'Cliente', tipo: 'texto', valor: (q) => q.customerName },
 ];
 
@@ -119,7 +126,7 @@ export interface QuoteAdmin extends QuoteSummary {
   depositPct: number;
   recurringStart: RecurringStart;
   planId: string | null;
-  /** Descuento por recomendación, sin IVA: ya restado en `totals`. */
+  /** Descuentos de invitación, sin IVA: ya restados en `totals`. */
   descuentoRecomendacionCents?: number;
   totals: QuoteTotals;
   acceptance: null | { name: string; taxId: string; ip: string; ua?: string; via: string; version: number; hash: string; at: number; offersNotice?: string | null };
@@ -183,6 +190,23 @@ export function inicioServicios(k: RecurringStart | undefined): { key: Recurring
   return INICIO_SERVICIOS.find((o) => o.key === k) ?? INICIO_SERVICIOS[0];
 }
 
+/** Las mismas webs que en el servidor (`nombrescatalogo.ts`): salen en dos pagos y sin cuota hasta publicar. */
+const WEBS_EN_DOS_PAGOS = ['Web Esencial', 'Web Profesional', 'Web a medida'];
+
+export const conAltaDeWebEnDosPagos = (lineas: readonly { label: string; period: string; precio: number | null }[]): boolean =>
+  lineas.some((l) => l.period === 'once' && (l.precio ?? 0) > 0 && WEBS_EN_DOS_PAGOS.some((n) => l.label.startsWith(n)));
+
+/**
+ * Al añadir el alta de una de esas webs, 50 % al aceptar y cuotas desde la publicación (inicio
+ * manual); al quitarla, como estaba. Solo cambia lo que nadie haya tocado.
+ */
+export function condicionesDeWeb<C extends { depositPct: string; recurringStart: RecurringStart }>(c: C, habia: boolean, hay: boolean, porDefecto: RecurringStart): C {
+  if (habia === hay) return c;
+  if (hay && c.depositPct === '100' && c.recurringStart === porDefecto) return { ...c, depositPct: '50', recurringStart: 'manual' };
+  if (!hay && c.depositPct === '50' && c.recurringStart === 'manual') return { ...c, depositPct: '100', recurringStart: porDefecto };
+  return c;
+}
+
 export interface QuoteSettings {
   validDays: number;
   defaultIntro: string;
@@ -223,8 +247,13 @@ export const TIPOS_CONDICIONES: { clave: ClaveCondiciones; label: string }[] = [
 export type RequestKind = 'quote' | 'change' | 'support' | 'other';
 export type RequestStatus = 'new' | 'in_progress' | 'done' | 'archived';
 
+export type RequestCanal = 'web' | 'area' | 'nubi' | 'whatsapp' | 'panel';
+
 export interface RequestRow {
   id: string;
+  /** «SOL-7K4Q»: el que ve el cliente. Las antiguas no tienen. */
+  numero: string | null;
+  canal: RequestCanal;
   kind: RequestKind;
   status: RequestStatus;
   source: 'web_form' | 'portal' | 'admin';
@@ -243,6 +272,19 @@ export interface RequestRow {
   notes: string;
   createdAt: number;
   updatedAt: number;
+}
+
+/** Los cambios de «Gestión de tienda» que lleva una solicitud. */
+export interface CambiosTienda {
+  cambios: number;
+  usadosMes: number;
+  incluidosMes: number;
+  /** Los de más que aceptó pagar, y a cuánto. */
+  aceptados: number;
+  extraCents: number;
+  /** Los que se cobran, o se han cobrado, al resolverla. */
+  cobro: number;
+  cargo: 'pendiente' | 'facturado' | null;
 }
 
 export interface RequestListResponse {
@@ -297,15 +339,42 @@ export interface PortalSettings {
   skywayUrlFromEnv?: boolean;
   /** Qué gestiona el propio cliente desde su área. */
   selfService?: PortalSelfService;
+  /** Dominios que se trasladan automáticamente con el general desactivado, cada uno para una cuenta. Un .es sale de la lista al solicitarse; un .com, al terminar. */
+  transferDomains?: { dominio: string; cuenta: string; nombre: string }[];
 }
+
+/** Un .com que una cuenta está preparando o trasladando. */
+export interface TrasladoCom {
+  dominio: string;
+  cuenta: string;
+  nombre: string;
+  situacion: keyof typeof TRASLADO_COM;
+  desde: number;
+}
+
+/** En ámbar, lo que espera a la administración. */
+export const TRASLADO_COM = {
+  preparando: { label: 'En preparación', tone: 'info' },
+  otra_cuenta: { label: 'Consta en otra cuenta', tone: 'warn' },
+  por_aceptar: { label: 'Presupuesto por aceptar', tone: 'info' },
+  por_pagar: { label: 'Por pagar', tone: 'info' },
+  por_autorizar: { label: 'Por autorizar', tone: 'warn' },
+  codigo: { label: 'Falta el código del cliente', tone: 'info' },
+  devuelto: { label: 'Pago devuelto', tone: 'warn' },
+  en_duda: { label: 'Pago por revisar', tone: 'warn' },
+  solicitado: { label: 'Solicitado a Cloudflare', tone: 'info' },
+} satisfies Record<string, { label: string; tone: Tone }>;
 
 export interface PortalSelfService {
   ai: boolean;
   mail: boolean;
   team: boolean;
   hosting: boolean;
+  files: boolean;
   domains: boolean;
   transfers: boolean;
+  /** Un Skyway anterior no lo da. */
+  transfersCom?: boolean;
 }
 
 export interface PortalKey {
@@ -334,11 +403,19 @@ export const QUOTE_STATUS_TONE: Record<QuoteStatus, Tone> = {
   sent: 'info',
   changes_requested: 'warn',
   accepted: 'ok',
-  // Cerrados: no hay nada que atender, así que no llaman la atención en la lista.
-  rejected: 'neutral',
-  expired: 'neutral',
+  rejected: 'err',
+  // Caducado pide decidir: volver a enviarlo o cerrarlo.
+  expired: 'warn',
   cancelled: 'neutral',
 };
+
+/** El color depende de quién lo lee: lo enviado, para el cliente, está por aprobar. */
+export function estadoPresupuesto(status: QuoteStatus, esAdmin: boolean): { label: string; tone: Tone } {
+  if (!esAdmin && status === 'sent') return { label: 'Por aprobar', tone: 'warn' };
+  if (!esAdmin && status === 'changes_requested') return { label: 'Cambios solicitados', tone: 'info' };
+  if (!esAdmin && status === 'expired') return { label: 'Caducado', tone: 'neutral' };
+  return { label: QUOTE_STATUS_LABEL[status] ?? status, tone: QUOTE_STATUS_TONE[status] ?? 'neutral' };
+}
 
 /** Los mismos estados como filtro de la lista. */
 export const QUOTE_STATUS_PLURAL: Record<QuoteStatus, string> = {
@@ -374,16 +451,18 @@ export const REQUEST_STATUS_LABEL: Record<RequestStatus, string> = {
 export const REQUEST_STATUS_PLURAL: Record<RequestStatus, string> = { new: 'Nuevas', in_progress: 'En curso', done: 'Resueltas', archived: 'Archivadas' };
 
 export const REQUEST_STATUS_TONE: Record<RequestStatus, Tone> = {
-  new: 'info',
-  in_progress: 'warn',
+  new: 'warn',
+  in_progress: 'info',
   done: 'ok',
   archived: 'neutral',
 };
 
-export const REQUEST_SOURCE_LABEL: Record<RequestRow['source'], string> = {
-  web_form: 'Formulario de la web',
-  portal: 'Área de clientes',
-  admin: 'Panel',
+export const REQUEST_CANAL_LABEL: Record<RequestCanal, string> = {
+  web: 'Formulario de la web',
+  area: 'Área de clientes',
+  nubi: 'Nubi',
+  whatsapp: 'WhatsApp',
+  panel: 'Panel',
 };
 
 /** Nombre legible de los campos de `meta` que manda el formulario de la web. */

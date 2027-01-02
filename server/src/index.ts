@@ -4,6 +4,7 @@ import { iniciarRepasoCuadreStripe } from './stripecuadre';
 import { iniciarRepasoPagosStripe } from './routes/billing';
 import { iniciarRepasoQonto } from './transferencias';
 import { iniciarLegalWeb } from './legalweb';
+import { iniciarTrasladosEntrada } from './trasladoentrada';
 import { iniciarIncidenciasCorreo } from './incidenciascorreo';
 import { iniciarMedicion } from './medicion/webs';
 import { iniciarTrasReinicio } from './trasreinicio';
@@ -15,6 +16,7 @@ import { avisarSecretosIlegibles } from './avisosecretos';
 import { fireAlert } from './alerts';
 import { auditSystem } from './audit';
 import { config, ensureDataDirs } from './config';
+import { estrenarWebsDePrueba } from './borradosintoken';
 import { estrenarCuentaPropia } from './cuentapropia';
 import { closeDb, initDb, markStaleDeploymentsFailed } from './db';
 import { abortActiveDeployments, limpiarIntercambiosAlArrancar, resumeInterruptedDeployments } from './deploy/deployer';
@@ -22,7 +24,7 @@ import { avisarServiciosQuePasanAUnaSolaCopia } from './deploy/avisoestrategia';
 import { marcarCambiosInterrumpidos } from './domainmigration';
 import { panelDomainWarning } from './paneldomain';
 import { refreshTraefikAcme } from './tls';
-import { iniciarVigilanciaProxy } from './proxyconfianza';
+import { iniciarVigilanciaProxy, vigilarPasarelaSftp } from './proxyconfianza';
 import { dockerAvailable } from './docker/client';
 import { comprobarIntegridad } from './hilobase';
 import { limpiarCopiasAMedias } from './sysbackup';
@@ -38,6 +40,7 @@ import { cuandoActivo, detenerVigilanciaEspera, iniciarVigilanciaEspera } from '
 import { startAutoDeploy, stopAutoDeploy } from './autodeploy';
 import { startServerWatch, stopServerWatch } from './servers';
 import { migrarVinculosACuentas } from './mailwaycuentas';
+import { limpiarCopiasDeWebsAMedias } from './archivosweb';
 import { limpiarTemporales } from './sitios';
 import { compactarBaseUnaVez } from './borradoreal';
 import { importarSupresionesTrasRestaurar, revisarSupresiones } from './supresion';
@@ -47,6 +50,7 @@ async function main(): Promise<void> {
   ensureDataDirs();
   initDb();
   estrenarCuentaPropia();
+  estrenarWebsDePrueba();
   const informesPendientes = migrarInformesImportacion();
   if (informesPendientes) console.warn(`No se han podido proteger ${informesPendientes} informes de importación; se reintentará en el siguiente arranque.`);
   // Antes de escuchar: bloquea la base mientras dura. Una sola vez.
@@ -56,6 +60,7 @@ async function main(): Promise<void> {
   revisarSupresiones();
   // Subidas de webs estáticas que cortó el apagado anterior.
   limpiarTemporales();
+  limpiarCopiasDeWebsAMedias();
   // Copias del panel que cortó el apagado anterior.
   limpiarCopiasAMedias();
 
@@ -100,6 +105,7 @@ async function main(): Promise<void> {
   // Sin TRUST_PROXY, X-Forwarded-For solo cuenta desde loopback y desde las IP
   // de Traefik, que se leen de Docker y se refrescan (proxyconfianza.ts).
   if (config.trustProxyAuto) iniciarVigilanciaProxy((msg) => app.log.warn(msg));
+  else vigilarPasarelaSftp();
   // Restos de un intercambio que el reinicio cortó a mitad («--next», «--prev»):
   // un bot podía quedarse con dos copias vivas hasta su siguiente despliegue.
   // Solo se encola su limpieza (por la cola de cada servicio) y va ANTES del
@@ -159,6 +165,8 @@ async function main(): Promise<void> {
   iniciarRepasoQonto();
   // Versión de los documentos legales: se lee de la web al arrancar y cada 15 minutos.
   iniciarLegalWeb();
+  // Dominios que traen los clientes: qué ha sido de su código y cuáles han llegado ya.
+  iniciarTrasladosEntrada();
   // Lo que cayó con un reinicio y Docker no vuelve a encender; y Traefik, siempre en marcha.
   if (conDocker) iniciarTrasReinicio((msg) => app.log.warn(msg));
   // Visitas de las webs: el registro de Traefik se lee y se cuenta cada minuto.

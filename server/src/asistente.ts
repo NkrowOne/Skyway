@@ -402,15 +402,15 @@ export function textoAvisoAsistente(a: Pick<AsistenteRow, 'nombre' | 'incluidas'
     { label: 'Incluidas en la cuota', value: num(a.incluidas) },
     { label: 'Máximo elegido', value: num(a.tope) },
   ];
-  const alLlegar = `Al llegar a tu máximo de ${num(a.tope)}, el asistente dejará de contestar hasta el ${reinicio} y mostrará el contacto de tu negocio.`;
+  const alLlegar = `Cuando alcance el máximo de ${num(a.tope)} conversaciones, el asistente dejará de responder hasta el ${reinicio} y mostrará el contacto de tu negocio.`;
   if (clase === 'incluidas80') {
     return {
       subject: `Asistente con IA: 80 % de las conversaciones incluidas · ${marca}`,
       preheader: 'Tu asistente ha usado el 80 % de las conversaciones incluidas este mes.',
       heading: 'Tu asistente ha usado el 80 % de las conversaciones incluidas',
       paragraphs: conAdicionales
-        ? [`Tu cuota incluye ${num(a.incluidas)} conversaciones al mes. A partir de ahí, cada conversación adicional cuesta ${precio}, hasta tu máximo de ${num(a.tope)} al mes.`]
-        : [alLlegar, 'No se cobrará ninguna conversación adicional. Si quieres que siga contestando, elige un máximo mayor en tu Área de clientes.'],
+        ? [`Tu cuota incluye ${num(a.incluidas)} conversaciones al mes. Una vez consumidas, cada conversación adicional cuesta ${precio}, hasta tu máximo de ${num(a.tope)} al mes.`]
+        : [alLlegar, 'No se cobrará ninguna conversación adicional. Aumenta el máximo en tu Área de clientes si necesitas más conversaciones.'],
       details,
     };
   }
@@ -423,16 +423,16 @@ export function textoAvisoAsistente(a: Pick<AsistenteRow, 'nombre' | 'incluidas'
         ? [`Desde ahora, cada conversación adicional cuesta ${precio} y se cobra en la factura del mes siguiente. ${alLlegar}`]
         : [
             `El asistente deja de atender conversaciones nuevas hasta el ${reinicio} y muestra el contacto de tu negocio. No se cobra ninguna conversación adicional.`,
-            `Si quieres que vuelva a contestar antes, elige un máximo mayor en tu Área de clientes. Cada conversación adicional cuesta ${precio}.`,
+            `Para reanudar las respuestas antes de esa fecha, aumenta el máximo en tu Área de clientes. Cada conversación adicional cuesta ${precio}.`,
           ],
       details,
     };
   }
   return {
     subject: `Asistente con IA: 80 % de tu máximo del mes · ${marca}`,
-    preheader: 'Tu asistente ha llegado al 80 % del máximo de conversaciones que elegiste.',
-    heading: 'Tu asistente ha llegado al 80 % de tu máximo',
-    paragraphs: [`${alLlegar} Puedes cambiar el máximo cuando quieras en tu Área de clientes.`],
+    preheader: 'Tu asistente ha alcanzado el 80 % del máximo de conversaciones que elegiste.',
+    heading: 'Tu asistente ha alcanzado el 80 % del máximo',
+    paragraphs: [`${alLlegar} Puedes ajustar el máximo en cualquier momento desde tu Área de clientes.`],
     details: [...details, { label: 'Coste adicional máximo', value: `${euros((a.tope - a.incluidas) * a.precio_cents)} + IVA` }],
   };
 }
@@ -602,6 +602,7 @@ export function cerrarMeses(ahora = Date.now()): number {
               unit_cents: m.precio_cents,
               tax_rate: getBillingProfile().vatRate,
               irpf_rate: 0,
+              aceptado: 1,
             })
           : null;
       negocioRun(

@@ -23,7 +23,7 @@ vi.mock('../src/mailer', async (importOriginal) => {
 
 import { _reiniciarAvisos } from '../src/avisoseguro';
 import { notifyAdmin, sendBrandMail } from '../src/brandmail';
-import { FilaRespuesta, atenderRespuesta, pideDerechosDeDatos, respuestasCaptacionTick } from '../src/captacionrespuestas';
+import { FilaRespuesta, atenderRespuesta, pideDerechosDeDatos, respuestasCaptacionTick, solicitudesDeDatos } from '../src/captacionrespuestas';
 import { DEFAULT_PROFILE, setBillingProfile, setSmtpSettings } from '../src/company';
 import { closeDb, guardarCaptacionOportunidad, initDb, listAlerts, negocioAll, negocioGet, negocioRun, setSetting } from '../src/db';
 import { listarPendientes } from '../src/pendientes';
@@ -118,7 +118,7 @@ describe('una petición nueva', () => {
   it('llega dos veces: una petición y un correo', async () => {
     const a = createRequest({ ...base, externalId: 'pet-doble-01' });
     const b = createRequest({ ...base, externalId: 'pet-doble-01' });
-    expect(b).toEqual({ id: a.id, created: false });
+    expect(b).toEqual({ id: a.id, created: false, numero: a.numero });
     await respira();
     expect(correo.enviados).toHaveLength(1);
   });
@@ -248,7 +248,8 @@ describe('las respuestas por correo', () => {
   });
 
   it('lo que ya está en el buzón general no se avisa: ni lo suyo ni lo de captación que también ha llegado allí', async () => {
-    const correoDe = (id: string, en: Uso, de: string, at: number, para: string, mensaje = id) => buzon.push({ id, en, de, at, jmap: { to: [{ email: para }], messageId: [`${mensaje}@negocio.test`] } });
+    const correoDe = (id: string, en: Uso, de: string, at: number, para: string, mensaje = id) =>
+      buzon.push({ id, en, de, at, jmap: { subject: 'Re: ASUNTO PRIVADO', to: [{ email: para }], messageId: [`${mensaje}@negocio.test`] } });
     const [HOLA, ALIAS, DIRECTA] = ['hola@nubimio.test', 'propuestas@web.nubimio.test', 'respuestas@web.nubimio.test'];
     const esperan = () => negocioAll<{ jmap_id: string }>('SELECT jmap_id FROM captacion_respuestas WHERE atendida_at IS NULL ORDER BY recibida_at').map((f) => f.jmap_id);
     conectar('captacion', DIRECTA);
@@ -288,7 +289,8 @@ describe('las respuestas por correo', () => {
     buzon.push({ id: 'c1', de: 'sur@taller-prueba.es', at: Date.now() - 3000 });
     await respuestasCaptacionTick();
     expect(correo.enviados[0].subject).toContain('PRUEBA Taller Sur');
-    buzon.push({ id: 'c2', de: 'otro@desconocido.test', at: Date.now() - 2000 }, { id: 'c3', de: 'mas@desconocido.test', at: Date.now() - 1000 });
+    const contesta = { subject: 'Re: ASUNTO PRIVADO' };
+    buzon.push({ id: 'c2', de: 'otro@desconocido.test', at: Date.now() - 2000, jmap: contesta }, { id: 'c3', de: 'mas@desconocido.test', at: Date.now() - 1000, jmap: contesta });
     await respuestasCaptacionTick();
     expect(correo.enviados).toHaveLength(2);
   });
@@ -393,7 +395,7 @@ describe('los avisos de Skyway que llegan a un buzón que él mismo lee', () => 
     expect(negocioAll('SELECT id FROM captacion_respuestas WHERE atendida_at IS NULL')).toHaveLength(1);
   });
 
-  it('tampoco si la marca se pierde por el camino: queda pendiente, sin otro correo', async () => {
+  it('si la marca se pierde por el camino, sigue siendo nuestro: nace atendido y sin otro correo', async () => {
     buzon.push({ id: 'cliente', de: 'ana@cliente.test', en: 'clientes', at: Date.now() - 60_000 });
     for (let i = 0; i < 5; i++) {
       const antes = correo.enviados.length;
@@ -401,7 +403,7 @@ describe('los avisos de Skyway que llegan a un buzón que él mismo lee', () => 
       for (const c of correo.enviados.slice(antes)) entregar(c, { 'header:X-Skyway-Aviso:asText': null });
     }
     expect(correo.enviados).toHaveLength(1);
-    expect(negocioAll('SELECT id FROM captacion_respuestas WHERE atendida_at IS NULL')).toHaveLength(2);
+    expect(negocioAll('SELECT id FROM captacion_respuestas WHERE atendida_at IS NULL')).toHaveLength(1);
   });
 
   it('el aviso propio nace atendido, sin alerta y sin contar como petición de datos', async () => {
@@ -418,38 +420,29 @@ describe('los avisos de Skyway que llegan a un buzón que él mismo lee', () => 
     expect(correo.enviados).toHaveLength(0);
   });
 
-  it('el mismo texto queda pendiente si algo no cuadra', async () => {
+  it('queda pendiente lo que no se puede asegurar que sea nuestro', async () => {
     const PETICION = 'Quiero que borréis mis datos personales.';
     const casos: Record<string, (c: Correo) => string> = {
-      'sin la marca': (c) => entregar(c, { 'header:X-Skyway-Aviso:asText': null }),
-      'marca inventada': (c) => entregar(c, { 'header:X-Skyway-Aviso:asText': 'a'.repeat(32) }),
       'remitente que no pasa la comprobación': (c) => entregar(c, { 'header:Authentication-Results:asText:all': ['mail.example.com; dmarc=fail'] }),
       'resultado puesto por otro servidor': (c) => entregar(c, { 'header:Authentication-Results:asText:all': ['otro.example.com; dmarc=pass'] }),
-      'otra dirección': (c) => entregar(c, {}, 'ana@cliente.test'),
-      'otro asunto': (c) => entregar({ ...c, subject: PETICION }),
-      'texto cambiado': (c) => entregar({ ...c, text: `${PETICION}\n${c.text}` }),
-      'HTML cambiado': (c) => entregar({ ...c, html: c.html.replace('</body>', `${PETICION}</body>`) }),
-      'cuerpo a medias': (c) => entregar(c, { bodyValues: { 1: { value: c.text }, 2: { value: c.html, isTruncated: true } } }),
-      'con un documento adjunto': (c) => entregar(c, { attachments: [{ type: 'application/pdf', name: 'peticion.pdf' }] }),
-      'recibido semanas después': (c) => entregar(c, { receivedAt: new Date(Date.now() + 20 * 24 * HORA).toISOString() }),
+      'otra dirección': (c) => entregar({ ...c, subject: PETICION }, {}, 'ana@cliente.test'),
     };
     for (const [caso, llega] of Object.entries(casos)) {
       const id = llega(await avisoPropio());
       await respuestasCaptacionTick();
       expect(fila(id).atendida_at, caso).toBeNull();
     }
-    expect(abiertas('captacion_respuesta')).toHaveLength(1);
   });
 
-  it('cada marca vale una vez: una copia reenviada queda pendiente', async () => {
-    const c = await avisoPropio();
-    const [a, b] = [entregar(c), entregar(c)];
+  it('un correo nuestro que no es un aviso reconocido también nace atendido, sin alerta y sin plazo', async () => {
+    const id = entregar({ to: PROPIA, subject: 'Prueba', text: 'Quiero que borréis mis datos personales.', html: '' }, { htmlBody: [] });
     await respuestasCaptacionTick();
-    expect(fila(a).atendida_at).not.toBeNull();
-    expect(fila(b).atendida_at).toBeNull();
+    expect(fila(id)).toMatchObject({ tipo: 'automatica', ia_motivo: null });
+    expect(fila(id).atendida_at).not.toBeNull();
+    expect(abiertas('captacion_respuesta')).toHaveLength(0);
   });
 
-  it('una «Solicitud nueva» que pide borrar datos queda pendiente, con su plazo', async () => {
+  it('la copia por correo de una «Solicitud nueva» nace atendida: el plazo lo lleva la solicitud', async () => {
     createRequest({ ...base, message: 'Quiero que borréis mis datos personales.' });
     await respira();
     const c = correo.enviados[0];
@@ -457,7 +450,8 @@ describe('los avisos de Skyway que llegan a un buzón que él mismo lee', () => 
     expect(c.headers).toBeUndefined();
     const id = entregar(c);
     await respuestasCaptacionTick();
-    expect(fila(id)).toMatchObject({ atendida_at: null, ia_motivo: 'datos' });
+    expect(fila(id).atendida_at).not.toBeNull();
+    expect(solicitudesDeDatos().n).toBeGreaterThan(0);
   });
 
   it('un correo que reenvía el propietario con esa petición queda pendiente, con su plazo', async () => {

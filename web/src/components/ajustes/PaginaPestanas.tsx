@@ -1,13 +1,32 @@
-import { createContext, useCallback, useContext, useDeferredValue, useEffect, useId, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { cx } from '../../utils';
-import { idsPestana, PageHeader, PanelVisible, Tabs } from '../ui';
+import { EditorBar, idsPestana, PageHeader, PanelVisible, Tabs } from '../ui';
 import { PestanaAjustes, pestanaDe } from './pestanas';
 
 interface Pagina {
   abierta: string;
   /** Anota la pestaña de una sección que tiene algo sin guardar; con `null`, la retira. */
   anotar: (seccion: string, pestana: string | null) => void;
+  /** Apunta un formulario que se guarda desde la barra flotante; con `null`, lo retira. */
+  enLaBarra: (seccion: string, formulario: EnLaBarra | null) => void;
+}
+
+/** Lo que un formulario pide a la barra «Guardar» de la página. */
+export interface FormularioDeBarra {
+  pendiente: boolean;
+  valido?: boolean;
+  guardando: boolean;
+  guardar: () => void;
+  descartar: () => void;
+}
+
+interface EnLaBarra {
+  pestana: string;
+  valido: boolean;
+  guardando: boolean;
+  /** Por referencia: las funciones cambian en cada pintado y no deben volver a apuntar el formulario. */
+  actual: { current: FormularioDeBarra };
 }
 
 const PaginaContexto = createContext<Pagina | null>(null);
@@ -37,11 +56,22 @@ export function PaginaPestanas({
       return ahora;
     });
   }, []);
-  const pagina = useMemo(() => ({ abierta, anotar }), [abierta, anotar]);
+  const [formularios, setFormularios] = useState<ReadonlyMap<string, EnLaBarra>>(new Map());
+  const enLaBarra = useCallback((seccion: string, formulario: EnLaBarra | null) => {
+    setFormularios((antes) => {
+      const ahora = new Map(antes);
+      if (formulario) ahora.set(seccion, formulario);
+      else ahora.delete(seccion);
+      return ahora;
+    });
+  }, []);
+  const pagina = useMemo(() => ({ abierta, anotar, enLaBarra }), [abierta, anotar, enLaBarra]);
+  // La barra solo guarda lo de la pestaña que se ve.
+  const aqui = [...formularios.values()].filter((f) => f.pestana === abierta);
   const conAlgo = new Set(sinGuardar.values());
   return (
     <PaginaContexto.Provider value={pagina}>
-      <div className="mx-auto flex max-w-[880px] flex-col px-4 py-7 sm:px-6 sm:py-10">
+      <div className="mx-auto flex max-w-[55rem] flex-col px-4 py-7 sm:px-6 sm:py-10">
         <PageHeader title={titulo} actions={acciones} className="mb-5" />
         <Tabs
           enPagina
@@ -52,6 +82,14 @@ export function PaginaPestanas({
           className="mb-6"
         />
         {children}
+        <EditorBar
+          dirty={aqui.length > 0}
+          saving={aqui.some((f) => f.guardando)}
+          dirtyLabel={aqui.some((f) => !f.valido) ? 'Revisa los campos marcados' : undefined}
+          saveLabel="Guardar"
+          onSave={() => aqui.filter((f) => f.valido && !f.guardando).forEach((f) => f.actual.current.guardar())}
+          onDiscard={() => aqui.forEach((f) => f.actual.current.descartar())}
+        />
       </div>
     </PaginaContexto.Provider>
   );
@@ -93,4 +131,24 @@ export function useSinGuardar(pendiente: boolean) {
     anotar(seccion, pestana);
     return () => anotar(seccion, null);
   }, [conAlgo, anotar, pestana, seccion]);
+}
+
+/**
+ * Como `useSinGuardar`, y además el formulario se guarda y se descarta con la barra flotante
+ * de la página: ninguna tarjeta lleva su propio botón.
+ */
+export function useGuardarEnBarra(formulario: FormularioDeBarra) {
+  const enLaBarra = useContext(PaginaContexto)?.enLaBarra;
+  const pestana = useContext(PanelContexto);
+  const seccion = useId();
+  const actual = useRef(formulario);
+  actual.current = formulario;
+  const { pendiente, guardando } = formulario;
+  const valido = formulario.valido !== false;
+  useSinGuardar(pendiente);
+  useEffect(() => {
+    if (!pendiente || !enLaBarra || !pestana) return;
+    enLaBarra(seccion, { pestana, valido, guardando, actual });
+    return () => enLaBarra(seccion, null);
+  }, [pendiente, valido, guardando, enLaBarra, pestana, seccion]);
 }

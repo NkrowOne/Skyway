@@ -34,6 +34,18 @@
  *   `auto_renew` y `status`.
  * `renovaciones.ts` la enciende al cobrar y la vuelve a apagar al renovarse.
  *
+ * Traslados de entrada (en la API desde el 30-9-2026, beta; consultada el 27-12-2026):
+ * - `POST /accounts/{id}/registrar/domain-transfer-check` `{domains: [{domain_name, auth_code?}]}`
+ *   → `result.domains`, un objeto por nombre de dominio, con `transferable`,
+ *   `reasons[].code` y `pricing.{currency, transfer_cost}`. Solo lee: sin el
+ *   código dice lo demás que lo impide.
+ * - `POST …/registrations/{dominio}/transfer-in` → 202. La zona tiene que estar
+ *   activa. Se cobra al terminar y suma un año.
+ * - `GET …/registrations/{dominio}/transfer-in-status` → `state`: pending |
+ *   in_progress | action_required | blocked | succeeded | failed. `blocked` es lo
+ *   normal: espera a la empresa actual, hasta 5 días.
+ * El código de traslado viaja en base64.
+ *
  * El token solo viaja en la cabecera Authorization: nunca en un mensaje.
  */
 import { CLOUDFLARE_API } from '../cloudflare';
@@ -192,20 +204,84 @@ export async function dominioEnCuentaCf(cred: CfCredenciales, dominio: string): 
   return { estado: String(r?.status ?? ''), expiraMs: Number.isFinite(expira) ? expira : null };
 }
 
-/** Enciende o apaga la renovación automática. Un 202 es una orden admitida que Cloudflare termina después. */
-export async function renovacionAutomaticaCf(cred: CfCredenciales, dominio: string, activa: boolean): Promise<void> {
-  const { status, sobre } = await llamar<Record<string, any>>(cred, 'PATCH', rutaRegistro(cred, dominio), { auto_renew: activa });
-  const estado = estadoDe(sobre.result);
-  if (status >= 400 || sobre.success === false || estado === 'failed' || estado === 'blocked' || estado === 'action_required') {
-    throw new CfRegistrarError(mensajeDe(sobre, status), 'proveedor', status);
+/** La consulta canónica es necesaria: la orden por sí sola no prueba el ajuste. */
+export async function consultarRenovacionAutomaticaCf(cred: CfCredenciales, dominio: string, requiereActivo = false): Promise<boolean> {
+  const { status, sobre } = await llamar<Record<string, any>>(cred, 'GET', rutaRegistro(cred, dominio));
+  if (status === 429) throw new CfRegistrarError('Cloudflare ha limitado temporalmente las consultas.', 'red', status);
+  if (status >= 400) throw new CfRegistrarError(mensajeDe(sobre, status), 'proveedor', status);
+  const r = sobre.result;
+  if (status !== 200 || sobre.success !== true || typeof r?.domain_name !== 'string' || r.domain_name.toLowerCase() !== dominio.toLowerCase() || typeof r.auto_renew !== 'boolean') {
+    throw new CfRegistrarError('Cloudflare no ha confirmado el ajuste de renovación del dominio.', 'red', status);
   }
+  if (requiereActivo && r.status !== 'active') throw new CfRegistrarError('Cloudflare no confirma que el dominio esté activo para renovar.', 'red', status);
+  return r.auto_renew;
+}
+
+type EstadoActualizacion = 'sin_orden' | 'succeeded' | 'failed';
+
+/** No se sigue una URL devuelta por el proveedor: se construye la ruta documentada de la misma cuenta y dominio. */
+async function estadoActualizacionCf(cred: CfCredenciales, dominio: string): Promise<EstadoActualizacion> {
+  const { status, sobre } = await llamar<Record<string, any>>(cred, 'GET', `${rutaRegistro(cred, dominio)}/update-status`);
+  // La API documenta una respuesta 4xx con el error «No workflow found for …» cuando no hay orden.
+  if (status >= 400 && status < 500 && ![401, 403, 429].includes(status) && sobre.success === false && sobre.errors?.some((e) => e.code === 10000 && e.message?.toLowerCase() === `no workflow found for ${dominio.toLowerCase()}`)) return 'sin_orden';
+  if (status === 429) throw new CfRegistrarError('Cloudflare ha limitado temporalmente las consultas.', 'red', status);
+  if (status !== 200 || sobre.success !== true) throw new CfRegistrarError('Cloudflare no ha confirmado el estado de la actualización.', 'red', status);
+  return comprobarActualizacion(sobre.result, dominio, status);
+}
+
+/** Una orden en curso, bloqueada o con respuesta dudosa nunca habilita un segundo PATCH. */
+function comprobarActualizacion(r: Record<string, any> | undefined, dominio: string, status: number): 'succeeded' | 'failed' {
+  if (r?.context?.domain_name !== undefined && (typeof r.context.domain_name !== 'string' || r.context.domain_name.toLowerCase() !== dominio.toLowerCase())) {
+    throw new CfRegistrarError('Cloudflare ha devuelto el estado de otro dominio.', 'red', status);
+  }
+  if (r?.completed === true && (r.state === 'succeeded' || r.state === 'failed')) return r.state;
+  if (r?.completed === false && r.state === 'action_required') throw new CfRegistrarError('La actualización de Cloudflare requiere revisión en su panel.', 'proveedor', status);
+  throw new CfRegistrarError('La actualización de Cloudflare sigue pendiente o sin confirmar.', 'red', status);
+}
+
+/**
+ * Cambia auto-renew solo cuando difiere del recurso canónico y no hay otro cambio pendiente.
+ * El PATCH puede terminar con 200 o admitir una tarea con 202; tras ella se verifica el recurso.
+ * Un rechazo terminal requiere revisión cuando el ajuste aún difiere. El planificador puede
+ * consultar de nuevo en el siguiente ciclo, sin repetir una orden pendiente.
+ * https://developers.cloudflare.com/api/registrar/registrations/methods/update/
+ * https://developers.cloudflare.com/api/registrar/registrations/methods/get-update-status/
+ */
+export async function renovacionAutomaticaCf(cred: CfCredenciales, dominio: string, activa: boolean): Promise<void> {
+  const previo = await estadoActualizacionCf(cred, dominio);
+  if (await consultarRenovacionAutomaticaCf(cred, dominio, activa) === activa) return;
+  if (previo === 'failed') throw new CfRegistrarError('La actualización previa de Cloudflare ha fallado; requiere revisión en su panel.', 'proveedor');
+  const { status, sobre } = await llamar<Record<string, any>>(cred, 'PATCH', rutaRegistro(cred, dominio), { auto_renew: activa });
+  if (status === 429) throw new CfRegistrarError('Cloudflare ha limitado temporalmente las actualizaciones.', 'red', status);
+  if (status >= 400 || sobre.success === false) throw new CfRegistrarError(mensajeDe(sobre, status), 'proveedor', status);
+  // No se considera confirmada ni siquiera una respuesta 200 sin workflow válido.
+  if (sobre.success !== true || (status !== 200 && status !== 202)) throw new CfRegistrarError('Cloudflare no ha confirmado la actualización.', 'red', status);
+  // Un 202 exige consultar el estado, no repetir la petición. El próximo ciclo sigue consultando.
+  // La identidad, cuando está presente, también debe coincidir en la orden aceptada.
+  const r = sobre.result;
+  if (status === 202 && r?.completed === false && (r.state === 'pending' || r.state === 'in_progress' || r.state === 'blocked')) {
+    if (r.context?.domain_name !== undefined && (typeof r.context.domain_name !== 'string' || r.context.domain_name.toLowerCase() !== dominio.toLowerCase())) {
+      throw new CfRegistrarError('Cloudflare ha devuelto el estado de otro dominio.', 'red', status);
+    }
+    const final = await estadoActualizacionCf(cred, dominio);
+    if (final === 'failed') throw new CfRegistrarError('Cloudflare ha rechazado el cambio de renovación.', 'proveedor', status);
+    if (final !== 'succeeded') throw new CfRegistrarError('La actualización de Cloudflare sigue pendiente o sin confirmar.', 'red', status);
+  } else if (comprobarActualizacion(r, dominio, status) !== 'succeeded') {
+    throw new CfRegistrarError('Cloudflare ha rechazado el cambio de renovación.', 'proveedor', status);
+  }
+  if (await consultarRenovacionAutomaticaCf(cred, dominio, activa) !== activa) throw new CfRegistrarError('Cloudflare todavía no refleja el ajuste de renovación solicitado.', 'red', status);
 }
 
 /** Caducidad actual del dominio, o null si Cloudflare no la da. */
 export async function caducidadCf(cred: CfCredenciales, dominio: string): Promise<number | null> {
   const { status, sobre } = await llamar<Record<string, any>>(cred, 'GET', rutaRegistro(cred, dominio));
   if (status >= 400 || sobre.success === false) throw new CfRegistrarError(mensajeDe(sobre, status), 'proveedor', status);
-  const ms = Date.parse(String(sobre.result?.expires_at ?? ''));
+  const r = sobre.result;
+  if (status !== 200 || sobre.success !== true || typeof r?.domain_name !== 'string' || r.domain_name.toLowerCase() !== dominio.toLowerCase()) {
+    throw new CfRegistrarError('Cloudflare no ha confirmado la identidad del dominio.', 'red', status);
+  }
+  if (r.status !== 'active') return null;
+  const ms = Date.parse(String(r.expires_at ?? ''));
   return Number.isFinite(ms) ? ms : null;
 }
 
@@ -299,4 +375,58 @@ export async function cambiarDnssecCf(cred: CfCredenciales, zonaId: string, acti
   const { status, sobre } = await llamar<Record<string, any>>(cred, 'PATCH', `/zones/${encodeURIComponent(zonaId)}/dnssec`, { status: activo ? 'active' : 'disabled' });
   if (status >= 400 || sobre.success === false) throw new CfRegistrarError(mensajeDe(sobre, status), 'proveedor', status);
   return aDnssec(sobre.result);
+}
+
+export interface CfTrasladable {
+  trasladable: boolean;
+  /** Los códigos de Cloudflare de lo que lo impide (`domain_locked`, `invalid_auth_code`…). */
+  motivos: string[];
+  /** Lo que cuesta, en céntimos de USD. null si no lo da. */
+  precioUsdCents: number | null;
+}
+
+const codigoCf = (codigo: string): string => Buffer.from(codigo, 'utf8').toString('base64');
+const SOLO_CODIGO = /^[a-z0-9_]{1,60}$/;
+
+/** ¿Se puede trasladar aquí? Solo lee. Los mensajes de Cloudflare no salen de aquí: podrían repetir el código. */
+export async function comprobarTrasladoCf(cred: CfCredenciales, dominio: string, codigo?: string): Promise<CfTrasladable> {
+  const { status, sobre } = await llamar<{ domains?: Record<string, any> }>(cred, 'POST', `${cuenta(cred)}/registrar/domain-transfer-check`, {
+    domains: [{ domain_name: dominio, ...(codigo === undefined ? {} : { auth_code: codigoCf(codigo) }) }],
+  });
+  if (status >= 400) throw new CfRegistrarError(`Cloudflare no ha podido comprobar el traslado (${numeros(sobre, status)}).`, 'proveedor', status);
+  const d = sobre.result?.domains?.[dominio];
+  // Si falla solo ese dominio, la respuesta es correcta y no lo trae.
+  if (typeof d?.transferable !== 'boolean') throw new CfRegistrarError(`Cloudflare no ha contestado por este dominio (${numeros(sobre, status)}).`, 'red', status);
+  const motivos = (Array.isArray(d.reasons) ? d.reasons : []).map((r: any) => String(r?.code ?? '')).filter((c: string) => SOLO_CODIGO.test(c));
+  const enDolares = typeof d.pricing?.currency === 'string' && d.pricing.currency.toUpperCase() === 'USD';
+  return { trasladable: d.transferable, motivos, precioUsdCents: enDolares ? aCentimos(d.pricing.transfer_cost) : null };
+}
+
+const numeros = (sobre: Sobre<unknown>, status: number): string => {
+  const n = (sobre.errors ?? []).flatMap((e) => (typeof e.code === 'number' ? [e.code] : []));
+  return n.length > 0 ? `error ${n.slice(0, 3).join(', ')}` : `HTTP ${status}`;
+};
+
+/** Solicita el traslado a nombre del cliente. Un fallo de red no dice si ha llegado: se pregunta con `estadoTrasladoCf`. */
+export async function trasladarCf(cred: CfCredenciales, dominio: string, codigo: string, contacto: CfContacto): Promise<void> {
+  const { status, sobre } = await llamar(cred, 'POST', `${rutaRegistro(cred, dominio)}/transfer-in`, {
+    auth_code: codigoCf(codigo),
+    auto_renew: false,
+    privacy_mode: 'redaction',
+    contacts: { registrant: contacto },
+  });
+  if (status >= 400 || sobre.success === false) throw new CfRegistrarError(`Cloudflare no ha admitido el traslado (${numeros(sobre, status)}).`, 'proveedor', status);
+}
+
+export type CfEstadoTraslado = 'pending' | 'in_progress' | 'action_required' | 'blocked' | 'succeeded' | 'failed' | 'desconocido';
+const ESTADOS_TRASLADO = ['pending', 'in_progress', 'action_required', 'blocked', 'succeeded', 'failed'] as const;
+
+/** En qué punto está el traslado. null: Cloudflare no tiene ninguno de ese dominio. */
+export async function estadoTrasladoCf(cred: CfCredenciales, dominio: string): Promise<{ estado: CfEstadoTraslado; detalle: string } | null> {
+  const { status, sobre } = await llamar<Record<string, any>>(cred, 'GET', `${rutaRegistro(cred, dominio)}/transfer-in-status`);
+  if (status === 404) return null;
+  if (status >= 400 || sobre.success === false) throw new CfRegistrarError(`Cloudflare no ha dado el estado del traslado (${numeros(sobre, status)}).`, 'proveedor', status);
+  const r = sobre.result;
+  const detalle = [r?.error?.code, r?.context?.transfer_status].map((x) => String(x ?? '')).find((x) => SOLO_CODIGO.test(x)) ?? '';
+  return { estado: ESTADOS_TRASLADO.find((e) => e === r?.state) ?? 'desconocido', detalle };
 }

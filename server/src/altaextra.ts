@@ -50,10 +50,12 @@ export function liberarPagosExtra(now = Date.now()): number {
       // El alta vuelve a escribir al cliente (`recordatorio_at` vacío) y, si no
       // contesta, manda un solo recordatorio antes de avisar a una persona.
       const n = negocioRun(
-        `UPDATE altas_web SET estado = 'esperando_dominio', modo = ?, dominio = NULL, extra_quote_id = NULL,
+        `UPDATE altas_web SET estado = 'esperando_dominio', modo = ?, dominio = NULL, dominio_pedido = NULL, extra_quote_id = NULL, extension = CASE WHEN ? THEN extension END,
                 siguiente_at = ?, recordatorio_at = NULL, recordatorios = 1, intentos = 0, ultimo_error = NULL, updated_at = ?
           WHERE id = ? AND estado = 'esperando_pago_extra' AND extra_quote_id IS ?`,
         eraSobrecoste ? 'nuevo' : 'pendiente',
+        // La terminación era la de ese presupuesto: sin pagarlo, puede solicitar otra.
+        eraSobrecoste ? 1 : 0,
         now,
         now,
         a.id,
@@ -86,7 +88,7 @@ export function avisarExtraTardio(quoteId: string): boolean {
   if (!q?.workspace_id) return false;
   if (negocioGet("SELECT 1 FROM altas_web WHERE quote_id = ? AND estado <> 'cancelada'", quoteId)) return false;
   // Va en el presupuesto de un alta que todavía no ha empezado.
-  if (negocioGet("SELECT 1 FROM provision_jobs WHERE quote_id = ? AND kind IN ('web', 'mailboxes') AND status = 'pending'", quoteId)) return false;
+  if (negocioGet("SELECT 1 FROM provision_jobs WHERE quote_id = ? AND kind IN ('web', 'tienda', 'mailboxes') AND status = 'pending'", quoteId)) return false;
   const a = negocioGet<{ id: string }>('SELECT id FROM altas_web WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 1', q.workspace_id);
   fireWorkspaceAlert({
     severity: 'critical',

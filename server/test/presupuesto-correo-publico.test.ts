@@ -43,6 +43,17 @@ describe('Presupuesto público de correo',()=>{
     await tick();
     expect(count(id)).toBe(1);expect(JSON.parse(getQuote(q.id)!.lines)[0].label).toBe('Concepto personalizado');
   });
+  it('sin dominio, añade su línea del catálogo y sus condiciones',async()=>{
+    const dom=createProduct({name:'Dominio de prueba .es',category:'dominio',billing_model:'subscription',interval:'yearly',price_cents:700,currency:'EUR',tax_rate:21}).id;
+    updateProduct(dom,{provision:JSON.stringify({kind:'domain',extension:'es'})});
+    const id=nueva({...meta,dominio:'No, quiere un .es'});await tick();
+    const q=getQuote(getRequest(id)!.quoteId!)!;
+    expect(JSON.parse(q.lines).map((x:any)=>x.productId)).toEqual([alta,cuota,dom]);
+    expect(q.notes_internal).toContain('dominio .es nuevo');
+    const com=nueva({...meta,dominio:'No, quiere un .com'});await tick();
+    expect(status(com)?.motivo).toBe('catalogo_no_verificado');
+    updateProduct(dom,{active:0});
+  });
   it('no presume buzones, plan o combinaciones mixtas; conserva solicitud',async()=>{
     for(const m of [{servicios:meta.servicios,plan:meta.plan},{...meta,buzones:'01'},{...meta,servicios:['Correo (Mailway)','Web']},{...meta,extras:['dominio']}]) {
       const id=nueva(m);expect(status(id)?.estado).toBe('revision');expect(count(id)).toBe(0);
@@ -71,5 +82,27 @@ describe('Presupuesto público de correo',()=>{
     const id=nueva();await tick();expect(status(id)?.motivo).toBe('catalogo_no_verificado');expect(count(id)).toBe(0);
     updateProduct(duplicado,{active:0});
     const manual=nueva();updateRequest(manual,{notes:'Aclarar contrato'});await tick();expect(status(manual)?.motivo).toBe('ya_atendida');expect(count(manual)).toBe(0);
+  });
+  it('un fallo aislado al revisar una solicitud no detiene los borradores siguientes',async()=>{
+    const fallo=nueva(meta,'cola-fallo@example.test');
+    const siguiente=nueva(meta,'cola-siguiente@example.test');
+    updateRequest(fallo,{notes:'Revisión humana'});
+    negocioRun("UPDATE requests SET created_at=1 WHERE id=?",fallo);
+    negocioRun("UPDATE requests SET created_at=2 WHERE id=?",siguiente);
+    negocioRun(`CREATE TRIGGER prueba_fallo_revision BEFORE UPDATE OF auto_quote_estado ON requests
+      WHEN OLD.email='cola-fallo@example.test' BEGIN SELECT RAISE(FAIL,'fallo de revisión simulado'); END`);
+    try {
+      await tick();
+      expect(status(fallo)?.estado).toBe('pendiente');
+      expect(count(fallo)).toBe(0);
+      expect(status(siguiente)?.estado).toBe('borrador');
+      expect(count(siguiente)).toBe(1);
+    } finally {
+      negocioRun('DROP TRIGGER prueba_fallo_revision');
+    }
+    await tick();
+    expect(status(fallo)?.motivo).toBe('ya_atendida');
+    expect(count(fallo)).toBe(0);
+    expect(count(siguiente)).toBe(1);
   });
 });

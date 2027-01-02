@@ -36,14 +36,15 @@ const HORA = new Intl.DateTimeFormat('es-ES', { hour: '2-digit', minute: '2-digi
 /**
  * Pestaña «Actividad»: todo lo que ha pasado en la cuenta, por días. La
  * administración ve también lo interno (marcado); el propietario recibe del
- * servidor solo lo suyo, con sus textos.
+ * servidor solo lo suyo, con sus textos. `ruta`: de dónde sale, si no es de la
+ * ficha de la cuenta («Ver como el cliente»).
  */
-export function ActividadTab({ workspaceId, isAdmin, onOpenTab }: { workspaceId: string; isAdmin: boolean; onOpenTab?: (tab: string) => void }) {
+export function ActividadTab({ workspaceId, isAdmin, onOpenTab, ruta }: { workspaceId: string; isAdmin: boolean; onOpenTab?: (tab: string) => void; ruta?: string }) {
   const [filtro, setFiltro] = useState<CategoriaActividad | 'todo'>('todo');
   const q = useInfiniteQuery({
-    queryKey: ['ws-timeline', workspaceId],
+    queryKey: ['ws-timeline', workspaceId, ruta ?? ''],
     queryFn: ({ pageParam }) =>
-      api.get<PaginaActividad>(`/workspaces/${workspaceId}/timeline?limit=${PAGINA}${pageParam ? `&before=${encodeURIComponent(pageParam)}` : ''}`),
+      api.get<PaginaActividad>(ruta ? `${ruta}${pageParam ? `?before=${encodeURIComponent(pageParam)}` : ''}` : `/workspaces/${workspaceId}/timeline?limit=${PAGINA}${pageParam ? `&before=${encodeURIComponent(pageParam)}` : ''}`),
     initialPageParam: '' as string,
     getNextPageParam: (ultima) => ultima.nextBefore ?? undefined,
   });
@@ -99,8 +100,8 @@ export function ActividadTab({ workspaceId, isAdmin, onOpenTab }: { workspaceId:
           <EmptyState
             compact
             icon={ICONO[filtro as CategoriaActividad]}
-            title={`Sin actividad de «${CATEGORIA_LABEL[filtro as CategoriaActividad]}»`}
-            description={q.hasNextPage ? 'No hay elementos de esta categoría en los resultados cargados. Carga más para buscar en fechas anteriores.' : 'No hay elementos de esta categoría en la cuenta.'}
+            title={q.hasNextPage ? `Sin resultados de «${CATEGORIA_LABEL[filtro as CategoriaActividad]}» en la actividad cargada` : `Sin actividad de «${CATEGORIA_LABEL[filtro as CategoriaActividad]}» en la cuenta`}
+            description={q.hasNextPage ? 'Pulsa «Cargar más» para buscar en fechas anteriores.' : undefined}
           />
         </div>
       ) : (
