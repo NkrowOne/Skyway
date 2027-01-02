@@ -3189,10 +3189,10 @@ async function correoRegistros(a: AltaRow, dns: EstadoDns, recordatorio: boolean
       : !enlace
         ? `${paso} Añade los datos que aparecen abajo en la empresa donde contrataste el dominio. No afectan a tu correo.`
         : conWeb && !webLista(a)
-          ? `${paso} Revisa el aviso legal de tu web: contiene tus datos como titular y se publica en tu nombre. En la misma página verás el dato que hay que añadir en la empresa donde contrataste el dominio. No afecta a tu web ni a tu correo. Cuando lo confirmemos, te daremos lo necesario para publicar la web nueva.`
+          ? `${paso} Revisa el aviso legal de tu web: contiene tus datos como titular y se publica en tu nombre. En la misma página verás el dato que debes añadir en la empresa donde contrataste el dominio. No afecta a tu web ni a tu correo. Cuando lo confirmemos, te daremos lo necesario para publicar la web nueva.`
           : conWeb
-            ? `${paso} Pulsa el botón y verás qué añadir en la empresa donde contrataste el dominio. Así se publica la web nueva en lugar de la que tengas ahora. No afecta a tu correo.`
-            : `${paso} Pulsa el botón y verás qué añadir en la empresa donde contrataste el dominio. No afecta a tu web ni a tu correo.`;
+            ? `${paso} Pulsa el botón y verás los datos que debes añadir en la empresa donde contrataste el dominio. Así se publicará la web nueva en lugar de la actual. No afecta a tu correo.`
+            : `${paso} Pulsa el botón y verás los datos que debes añadir en la empresa donde contrataste el dominio. No afecta a tu web ni a tu correo.`;
     await enviarImprescindible(
       a,
       {
@@ -3205,7 +3205,7 @@ async function correoRegistros(a: AltaRow, dns: EstadoDns, recordatorio: boolean
           conectar,
           // Solo a quien puede tener correo: a los demás les hablaría de algo que no tienen.
           ...(a.correo_previo === 'no' ? [] : ['Si ya recibes correo en este dominio, seguirás recibiéndolo en tu proveedor actual hasta que confirmes el cambio.']),
-          'Si de tu dominio se encarga otra persona, en la página tienes un mensaje preparado para enviárselo. No le reenvíes este correo: el botón es personal y da acceso a los datos de tu alta.',
+          'Si otra persona gestiona tu dominio, en la página encontrarás un mensaje preparado para esa persona. No le reenvíes este correo: el botón es personal y da acceso a los datos de tu alta.',
           LO_CONFIGURAMOS,
         ],
         details: [{ label: 'Dominio', value: a.dominio ?? '' }, ...(servidores ? servidores.nameServers.map((n, k) => ({ label: `Servidor DNS ${k + 1}`, value: n })) : enlace ? [] : filasDeRegistros(dns))],
@@ -3261,7 +3261,7 @@ function preparados(a: AltaRow): string {
   return buzones.length === 1 ? `Tu buzón ${buzones[0]} ya está creado.` : `Tus buzones ya están creados: ${buzones.join(', ')}.`;
 }
 
-const LO_CONFIGURAMOS = 'Si prefieres que lo configuremos contigo, responde a este correo.';
+const LO_CONFIGURAMOS = 'Si prefieres que hagamos la configuración contigo, responde a este correo.';
 
 /** Lo que supone el cambio se le explica en la página, justo antes de confirmarlo (texto de Legal). */
 const HASTA_EL_CAMBIO = 'Mientras no hagas el cambio, seguirás recibiendo el correo en tu proveedor actual.';
