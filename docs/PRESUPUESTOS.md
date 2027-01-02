@@ -364,6 +364,11 @@ llamada» y `meta.respuesta` = «Llamada». Es la única que entra sin correo, c
 8 a 15 cifras: no recibe acuse ni se contesta por correo, y el presupuesto que se cree desde
 ella pide la dirección antes de enviarlo.
 
+**Correo al recibirla** (`acusesolicitud.ts`, `acuseDelArea`): un cambio, una consulta o una
+gestión del contrato enviada desde el Área (o por Nubi) llega también al correo de quien la envía,
+con el número, la fecha y el enlace a su Área, sin repetir el mensaje. Sale siempre (tipo
+`request_area`). Un presupuesto no lo lleva, porque ya tiene su correo.
+
 **Correo al terminar** (`cierresolicitud.ts`): al marcar «Hecha» una solicitud del Área, de
 Nubi o de WhatsApp, el cliente recibe un correo con el número y el enlace a su Área. Sale
 a los 10 minutos, por si se marcó por error, una sola vez por solicitud. No se envía en
