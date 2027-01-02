@@ -113,7 +113,7 @@ describe('POST /api/clients/onboard', () => {
     expect(p.statusCode, p.body).toBe(200);
     expect(p.json().workspace.contact_name).toBe('Marta');
     expect(p.json().workspace.contact_phone).toBe('911111111');
-    const b = await app.inject({ method: 'PUT', url: '/api/billing/profile', headers: { ...tokenHeaders, 'content-type': 'application/json' }, payload: JSON.stringify({ companyName: 'Emisor SL', accountHolder: 'Emisor Sociedad Limitada' }) });
+    const b = await app.inject({ method: 'PUT', url: '/api/billing/profile', headers: { ...cookieHeaders, 'content-type': 'application/json' }, payload: JSON.stringify({ companyName: 'Emisor SL', accountHolder: 'Emisor Sociedad Limitada' }) });
     expect(b.statusCode, b.body).toBe(200);
     const g = await app.inject({ method: 'GET', url: '/api/billing/profile', headers: tokenHeaders });
     expect(JSON.stringify(g.json())).toContain('Emisor Sociedad Limitada');

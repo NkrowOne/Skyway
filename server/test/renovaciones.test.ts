@@ -42,7 +42,7 @@ vi.mock('../src/routes/services', async (importOriginal) => {
 });
 
 import { buildApp } from '../src/app';
-import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
+import { API_TOKEN_PREFIX, hashApiToken, signToken } from '../src/auth';
 import { reactivateWorkspaceIfCurrent, dunningTick } from '../src/billingauto';
 import { setBillingAutomation } from '../src/billingsettings';
 import { cortesImpagoTick } from '../src/corteimpago';
@@ -166,11 +166,11 @@ async function fetchDoble(input: string | URL | Request, init: RequestInit = {})
   return fakeFetch(input, init);
 }
 
-async function call(method: 'GET' | 'PUT', url: string, body?: unknown): Promise<{ status: number; json: Json }> {
+async function call(method: 'GET' | 'PUT', url: string, body?: unknown, h = headers): Promise<{ status: number; json: Json }> {
   const r = await app.inject({
     method,
     url,
-    headers: body === undefined ? headers : { ...headers, 'content-type': 'application/json' },
+    headers: body === undefined ? h : { ...h, 'content-type': 'application/json' },
     payload: body === undefined ? undefined : JSON.stringify(body),
   });
   return { status: r.statusCode, json: r.json() };
@@ -226,7 +226,8 @@ beforeAll(async () => {
     smtpHost: 'smtp.ejemplo.test',
     smtpPort: 587,
     smtpFrom: 'facturas@ejemplo.test',
-  });
+    // El correo saliente solo se cambia con la sesión del navegador.
+  }, { cookie: `skyway_token=${signToken(admin.id)}`, 'sec-fetch-site': 'same-origin' });
   expect(r.status, JSON.stringify(r.json)).toBe(200);
   setSetting(MAILWAY_SETTING.baseUrl, MW_BASE);
   setSetting(MAILWAY_SETTING.token, MW_TOKEN);
