@@ -11,7 +11,7 @@
  * y Traefik reales está en `scripts/prueba-real-redes.mjs`.
  */
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { copiaPendiente, proyectosDePlataforma } from '../src/aislamientored';
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken, signToken } from '../src/auth';
@@ -30,10 +30,13 @@ import {
   setSetting,
 } from '../src/db';
 import { traefikLabels } from '../src/docker/containers';
-import { EDGE_NETWORK, esRedDeBordeDeProyecto, projectEdgeNetworkName, projectNetworkName } from '../src/docker/networks';
+import { docker, dockerQuery } from '../src/docker/client';
+import { ensureNetwork, EDGE_NETWORK, esRedDeBordeDeProyecto, esRedPrivadaDeProyecto, projectEdgeNetworkName, projectNetworkName } from '../src/docker/networks';
+import { bitsDeSubredPrivada } from '../src/docker/subredes';
 import { MAILWAY_SETTING } from '../src/mailway';
 import {
   aislamientoActivo,
+  asegurarRedDeBorde,
   bitsDeSubred,
   cidrTexto,
   fijarAislamiento,
@@ -42,7 +45,10 @@ import {
   parseCidr,
   primerBloqueLibre,
   proyectosElegidos,
+  quedaSitio,
+  redDeAmpliacion,
   redDeBordeDeseada,
+  retirarRedDeBorde,
   seSolapan,
 } from '../src/redesborde';
 import type { ProjectRow, ServiceRow, UserRow } from '../src/types';
@@ -193,6 +199,79 @@ describe('subredes', () => {
     expect(bitsDeSubred('24')).toBe(24);
     expect(bitsDeSubred('28')).toBe(28);
     for (const malo of ['', '16', '30', 'abc', '24.5']) expect(bitsDeSubred(malo)).toBe(25);
+  });
+});
+
+/** Docker de mentira: lo justo para ver qué redes se crean, se eligen y se retiran. */
+function dockerFalso(redes: Record<string, { subred: string; ocupadas: number; labels?: Record<string, string> }>) {
+  const noExiste = Object.assign(new Error('no such network'), { statusCode: 404 });
+  const creadas: Json[] = [];
+  const retiradas: string[] = [];
+  const red = (n: string) => ({
+    inspect: async () => {
+      if (!redes[n]) throw noExiste;
+      return { IPAM: { Config: [{ Subnet: redes[n].subred }] }, Containers: {} };
+    },
+    remove: async () => {
+      retiradas.push(n);
+      delete redes[n];
+    },
+  });
+  vi.spyOn(dockerQuery, 'getNetwork').mockImplementation(red as never);
+  vi.spyOn(docker, 'getNetwork').mockImplementation(red as never);
+  vi.spyOn(dockerQuery, 'listContainers').mockImplementation((async (o: Json) =>
+    Array.from({ length: redes[o.filters.network[0]]?.ocupadas ?? 0 }, () => ({}))) as never);
+  vi.spyOn(dockerQuery, 'listNetworks').mockImplementation((async () =>
+    Object.entries(redes).map(([Name, r]) => ({ Name, Labels: r.labels ?? {}, IPAM: { Config: [{ Subnet: r.subred }] } }))) as never);
+  vi.spyOn(docker, 'createNetwork').mockImplementation((async (o: Json) => {
+    creadas.push(o);
+    redes[o.Name] = { subred: o.IPAM?.Config?.[0]?.Subnet ?? '172.30.0.0/16', ocupadas: 0, labels: o.Labels };
+    return red(o.Name);
+  }) as never);
+  return { creadas, retiradas };
+}
+
+describe('redes que se llenan y redes que se acaban', () => {
+  afterEach(() => void vi.restoreAllMocks());
+  const trozo = { 'skyway.edge.pool': '172.20.0.0/16' };
+
+  it('una red /25 admite hasta dejar cuatro direcciones libres', () => {
+    expect(quedaSitio('172.20.0.0/25', 121)).toBe(true);
+    expect(quedaSitio('172.20.0.0/25', 122)).toBe(false);
+    expect(quedaSitio(undefined, 500)).toBe(true);
+  });
+
+  it('con sitio usa la red de siempre; llena, crea la de ampliación y después la reutiliza', async () => {
+    const redes: Parameters<typeof dockerFalso>[0] = { skyway_edge_tienda: { subred: '172.20.0.0/25', ocupadas: 10, labels: trozo } };
+    const { creadas } = dockerFalso(redes);
+    expect(await asegurarRedDeBorde(tienda)).toBe('skyway_edge_tienda');
+    redes.skyway_edge_tienda.ocupadas = 124;
+    expect(await asegurarRedDeBorde(tienda)).toBe('skyway_edge_tienda__2');
+    expect(creadas).toHaveLength(1);
+    expect(creadas[0].Labels).toMatchObject({ 'skyway.edge': 'true', 'skyway.project': tienda.id });
+    expect(creadas[0].IPAM.Config[0].Subnet).toBe('172.20.0.128/25');
+    expect(await asegurarRedDeBorde(tienda)).toBe('skyway_edge_tienda__2');
+    expect(creadas).toHaveLength(1);
+    expect(redDeAmpliacion(tienda, 1)).toBe('skyway_edge_tienda');
+    expect(esRedDeBordeDeProyecto('skyway_edge_tienda__2')).toBe(true);
+  });
+
+  it('la red privada de un proyecto sale de un trozo, no se lleva un bloque entero', async () => {
+    const { creadas } = dockerFalso({ skyway_edge_otra: { subred: '172.20.0.0/25', ocupadas: 1, labels: trozo } });
+    await ensureNetwork(projectNetworkName(tienda));
+    expect(creadas).toHaveLength(1);
+    expect(creadas[0].IPAM.Config[0].Subnet).toBe('172.20.2.0/23');
+    expect(esRedPrivadaDeProyecto(EDGE_NETWORK)).toBe(false);
+    expect(esRedPrivadaDeProyecto('skyway-tienda')).toBe(true);
+    expect(bitsDeSubredPrivada('')).toBe(23);
+    expect(bitsDeSubredPrivada('24')).toBe(24);
+  });
+
+  it('al borrar un proyecto se retiran también sus redes de ampliación, y solo las suyas', async () => {
+    const red = { subred: '172.20.0.0/25', ocupadas: 0 };
+    const { retiradas } = dockerFalso({ skyway_edge_tienda: red, skyway_edge_tienda__2: red, 'skyway_edge_tienda-b': red, skyway_edge_otra: red });
+    await retirarRedDeBorde(tienda);
+    expect(retiradas.sort()).toEqual(['skyway_edge_tienda', 'skyway_edge_tienda__2']);
   });
 });
 
