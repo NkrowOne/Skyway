@@ -17,6 +17,7 @@ interface ClaveAgentes {
   id: string;
   name: string;
   prefix: string;
+  perfil?: Perfil;
   status: 'active' | 'expired' | 'revoked';
   projectId: string | null;
   dominio: string | null;
@@ -24,13 +25,15 @@ interface ClaveAgentes {
   lastUsedAt: number | null;
 }
 
-type Clase = 'nadie' | 'propias' | 'clientes' | 'captacion' | 'encargos';
+type Perfil = 'operacion' | 'consulta';
+type Clase = 'nadie' | 'propias' | 'clientes' | 'correo' | 'captacion' | 'encargos';
 
 interface DatosAgentes {
   keys: ClaveAgentes[];
   dias: number;
   proyectos: { id: string; nombre: string; webs: number; dominio: string | null }[];
   rutas: { ruta: string; clase: Clase }[];
+  rutasConsulta?: { ruta: string; clase: Clase }[];
   convivenciaDias: number;
   tokens: { id: string; nombre: string; prefijo: string; caduca: number | null; ultimoUso: number | null }[];
   usoDeTokens: { token: string; ruta: string; ultima: number }[];
@@ -46,6 +49,7 @@ const CLASE: Record<Clase, { titulo: string; detalle: string }> = {
   nadie: { titulo: 'Sin datos de clientes', detalle: 'Estado del servidor, métricas, copias, ajustes, planes, catálogo, órdenes del servidor y vídeos para redes sociales.' },
   propias: { titulo: 'Webs propias', detalle: 'Crear, publicar, detener y eliminar webs del proyecto elegido, en su dominio.' },
   clientes: { titulo: 'Servicios y documentos de clientes', detalle: 'Códigos, estados, fechas e importes. Desplegar la rama configurada, volver a una versión anterior y reiniciar.' },
+  correo: { titulo: 'Correo y solicitudes de cambio', detalle: 'Correo propio y material de los cambios; no abre los buzones de los clientes.' },
   captacion: { titulo: 'Captación', detalle: 'Los negocios a los que se escribe, las bajas (solo añadirlas y consultarlas) y un resumen sin datos personales de lo que contestan.' },
   encargos: { titulo: 'Encargos web', detalle: 'Avanzar las etapas y anotar los controles, sin ver al cliente. No aprueba publicaciones ni anota los controles de Ciberseguridad y Legal.' },
 };
@@ -93,9 +97,10 @@ export default function ClavesAgentes() {
                     <span className="min-w-0 break-words font-medium">{k.name}</span>
                     <span className="font-mono text-xs text-subtle">{k.prefix}…</span>
                     <StatusBadge tone={ESTADO[k.status].tone} label={ESTADO[k.status].label} />
+                    <StatusBadge tone="neutral" label={k.perfil === 'consulta' ? 'Solo consulta' : 'Operación'} />
                   </p>
                   <p className="break-words text-xs text-subtle">
-                    {k.projectId
+                    {k.perfil === 'consulta' ? `${q.data?.rutasConsulta?.length ?? 0} consultas autorizadas; sin escritura` : k.projectId
                       ? `Webs: ${proyectos.find((p) => p.id === k.projectId)?.nombre ?? 'proyecto no disponible'} (${k.dominio})`
                       : 'Sin proyecto de webs'}
                   </p>
@@ -122,7 +127,7 @@ export default function ClavesAgentes() {
       <details className="group text-sm">
         <summary className="flex min-h-9 cursor-pointer list-none items-center gap-1.5 font-medium">
           <ChevronDown size={14} className="shrink-0 transition-transform duration-200 ease-out group-open:rotate-180" aria-hidden />
-          Accesos de la clave
+          Accesos del perfil de operación
         </summary>
         <div className="mt-2 flex flex-col gap-4">
           {(Object.keys(CLASE) as Clase[]).map((c) => (
@@ -142,6 +147,19 @@ export default function ClavesAgentes() {
           ))}
         </div>
       </details>
+
+      {q.data.rutasConsulta && (
+        <details className="group text-sm">
+          <summary className="flex min-h-9 cursor-pointer list-none items-center gap-1.5 font-medium">
+            <ChevronDown size={14} className="shrink-0 transition-transform duration-200 ease-out group-open:rotate-180" aria-hidden />
+            Accesos del perfil de solo consulta
+          </summary>
+          <p className="text-xs text-subtle">Solo los GET de esta lista cerrada. Sin operaciones, registros de despliegue, cuerpos de correo, imágenes o secretos.</p>
+          <ul className="mt-1.5 flex flex-col gap-0.5">
+            {q.data.rutasConsulta.map((r) => <li key={r.ruta} className="break-all font-mono text-xs text-subtle">{r.ruta}</li>)}
+          </ul>
+        </details>
+      )}
 
       {usoDeTokens.length > 0 && (
         <div>
@@ -204,7 +222,7 @@ export default function ClavesAgentes() {
 }
 
 function CrearClave({
-  datos: { proyectos, dias, tokens, convivenciaDias },
+  datos: { proyectos, dias, tokens, convivenciaDias, rutasConsulta },
   onClose,
   onCreada,
 }: {
@@ -215,16 +233,25 @@ function CrearClave({
   // Con webs ya publicadas, el proyecto y su dominio vienen propuestos.
   const propuesto = proyectos.find((p) => p.webs > 0 && p.dominio) ?? null;
   const [nombre, setNombre] = useState('Agentes');
+  const [perfil, setPerfil] = useState<Perfil>('operacion');
   const [proyecto, setProyecto] = useState(propuesto?.id ?? '');
   const [dominio, setDominio] = useState(propuesto?.dominio ?? '');
   // Con varios tokens no se propone ninguno: uno puede ser de otra herramienta.
   const [sustituye, setSustituye] = useState(tokens.length === 1 ? tokens[0].id : '');
   const crear = useMutation({
-    mutationFn: () =>
-      api.post<{ secret: string }>('/agentes-admin/keys', { name: nombre.trim(), projectId: proyecto || null, dominio: proyecto ? dominio.trim() : null, sustituye: sustituye || null }),
+    mutationFn: async () => {
+      const r = await api.post<{ secret: string; key: ClaveAgentes }>('/agentes-admin/keys', { name: nombre.trim(), perfil, projectId: perfil === 'operacion' ? proyecto || null : null, dominio: perfil === 'operacion' && proyecto ? dominio.trim() : null, sustituye: perfil === 'operacion' ? sustituye || null : null });
+      // Si una versión anterior ignoró el perfil pedido, nunca se entrega al
+      // operador una credencial más amplia. Se revoca solo la recién creada.
+      if (perfil === 'consulta' && r.key?.perfil !== 'consulta') {
+        if (r.key?.id) await api.del(`/agentes-admin/keys/${r.key.id}`);
+        throw new Error('Skyway no ha confirmado el perfil de solo consulta. No se entrega la clave.');
+      }
+      return r;
+    },
     onSuccess: (r) => onCreada(r.secret),
   });
-  const valida = nombre.trim() !== '' && (!proyecto || dominio.trim() !== '');
+  const valida = nombre.trim() !== '' && (perfil === 'consulta' || !proyecto || dominio.trim() !== '');
 
   return (
     <Modal open onClose={onClose} title="Crear clave de agentes">
@@ -238,7 +265,13 @@ function CrearClave({
         <Field label="Nombre" hint={`Aparece en la actividad. La clave caduca a los ${dias} días.`}>
           <input className="input" value={nombre} onChange={(e) => setNombre(e.target.value)} maxLength={80} />
         </Field>
-        <Field label="Proyecto de webs" hint="Solo figuran los proyectos sin cuenta de cliente cuyo contenido son webs subidas.">
+        {rutasConsulta && <Field label="Perfil de acceso" hint="Para conectar una integración que solo debe observar, elige Solo consulta. No permite cambiar nada de la plataforma.">
+          <select className="input" value={perfil} onChange={(e) => setPerfil(e.target.value as Perfil)}>
+            <option value="operacion">Operación (acceso anterior)</option>
+            <option value="consulta">Solo consulta</option>
+          </select>
+        </Field>}
+        {perfil === 'operacion' && <Field label="Proyecto de webs" hint="Solo figuran los proyectos sin cuenta de cliente cuyo contenido son webs subidas.">
           <select
             className="input"
             value={proyecto}
@@ -254,13 +287,13 @@ function CrearClave({
               </option>
             ))}
           </select>
-        </Field>
-        {proyecto && (
+        </Field>}
+        {perfil === 'operacion' && proyecto && (
           <Field label="Dominio de las webs" hint="Las webs nuevas serán subdominios de este dominio.">
             <input className="input" value={dominio} onChange={(e) => setDominio(e.target.value)} maxLength={190} autoCapitalize="none" spellCheck={false} />
           </Field>
         )}
-        {tokens.length > 0 && (
+        {perfil === 'operacion' && tokens.length > 0 && (
           <Field label="Token anterior que sustituye" hint={`El token elegido caducará en ${convivenciaDias} días. Mientras tanto funcionan los dos.`}>
             <select className="input" value={sustituye} onChange={(e) => setSustituye(e.target.value)}>
               <option value="">Ninguno</option>
