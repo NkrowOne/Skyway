@@ -67,6 +67,7 @@ import { ImagenError, MAX_PETICION_IMAGEN, pedirTurno, permisoImagenes, subirIma
 import { CANAL_NUBI, portalRequestSummaries, createRequest } from '../requests';
 import { META_TIENDA, cambiosDeMensaje, tiendaDeCuenta } from '../gestiontienda';
 import { tarifaCambios } from '../minutoscuenta';
+import { acuseDelArea } from '../acusesolicitud';
 import { leerGestion } from '../gestioncontrato';
 import { leerCambioWeb } from '../cambiowebportal';
 import {
@@ -898,6 +899,7 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
     if (r.created) {
       const owner = workspaceId ? portalOwner(body.userId ?? '', workspaceId) : null;
       portalAudit(req, 'portal_request_created', { type: 'request', id: r.id, detail: body.kind }, owner?.user ?? null);
+      if (workspaceId) void acuseDelArea(r.id);
     }
     // Una solicitud de web y el cambio de un cliente admiten imágenes durante una hora: la web las reenvía con este permiso.
     const conImagenes = workspaceId ? body.kind === 'change' : body.kind === 'quote' && !!body.meta?.vistaPrevia;
@@ -922,7 +924,7 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/portal/access/request', async (req, reply) => {
     const body = parseBody(accessRequestSchema, req.body, reply);
     if (!body) return reply;
-    const r = requestPortalAccess(body.email, req.portalKey!.id, body.next);
+    const r = requestPortalAccess(body.email, req.portalKey!.id, body.next, portalClient(req).ip);
     if (!r.ok) return portalError(reply, r.status, r.code, r.error);
     // Misma respuesta exista o no el correo (sin enumeración).
     return reply.code(202).send({ ok: true });

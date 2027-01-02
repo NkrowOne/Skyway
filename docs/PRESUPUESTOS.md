@@ -49,7 +49,8 @@ pantalla y en el PDF, y debajo, en una línea pequeña, va «Titular: nombre · 
 de las facturas emitidas desde este cambio (las anteriores siguen con la
 cabecera con la que se emitieron).
 
-Cada línea lleva `label`, `description` opcional, `qty` (hasta 3 decimales),
+Cada línea lleva `label`, `description` opcional (sin ella, se copia la del
+producto del catálogo; enviada vacía, la línea se queda sin ninguna), `qty` (hasta 3 decimales),
 `unitCents`, `taxRate` (el indicado, el del producto o el del perfil),
 `period` (`once`, `monthly` o `yearly`) y `productId` opcional. La retención
 de IRPF de la línea sale del producto o de la retención por defecto del perfil.
@@ -57,6 +58,9 @@ Si la línea viene de un producto del catálogo, guarda también `provision`: lo
 ese producto activa al contratarse (`hosting_plan`, `resources`, `mail` o `ai`).
 La copia se hace al guardar, desde el catálogo (lo que llegue en la petición se
 ignora), y queda congelada en la versión enviada. El cliente no la ve nunca.
+La línea de alta de «Web de una página», «Tienda online», «Web Esencial» y
+«Web Profesional» lleva además el plazo del primer borrador, el mismo que dice
+la web de Nubimio (`DIAS_BORRADOR`, en `nombrescatalogo.ts`).
 Con la misma regla, una línea `monthly` o `yearly` de un producto con la primera
 cuota aplazada guarda `firstChargeMonths` (ver «Cuota con la primera aplazada»).
 
@@ -360,6 +364,16 @@ llamada» y `meta.respuesta` = «Llamada». Es la única que entra sin correo, c
 8 a 15 cifras: no recibe acuse ni se contesta por correo, y el presupuesto que se cree desde
 ella pide la dirección antes de enviarlo.
 
+**Correo al recibirla** (`acusesolicitud.ts`, `acuseDelArea`): un cambio, una consulta o una
+gestión del contrato enviada desde el Área (o por Nubi) llega también al correo de quien la envía,
+con el número, la fecha y el enlace a su Área, sin repetir el mensaje. Sale siempre (tipo
+`request_area`). Un presupuesto no lo lleva, porque ya tiene su correo.
+
+**El dominio, en el mismo presupuesto**: el formulario de la web pregunta «¿Tienes dominio?» y lo
+manda en `meta.dominio` («Ya tiene dominio», «No, quiere un .es» o «No, quiere un .com»). El borrador
+de solo correo añade la línea del dominio y usa sus condiciones. «Crear presupuesto» desde una
+solicitud de «Web de una página» monta la web, el dominio si hay que comprarlo y la renovación.
+
 **Correo al terminar** (`cierresolicitud.ts`): al marcar «Hecha» una solicitud del Área, de
 Nubi o de WhatsApp, el cliente recibe un correo con el número y el enlace a su Área. Sale
 a los 10 minutos, por si se marcó por error, una sola vez por solicitud. No se envía en
@@ -406,7 +420,7 @@ sin error ([RECOMENDACIONES.md](RECOMENDACIONES.md)).
 
 ### Vista previa e imágenes
 
-Quien solicita una web en el formulario de Nubimio recibe siempre una vista previa
+Quien solicita una web o una tienda en el formulario de Nubimio recibe siempre una vista previa
 de la suya con el presupuesto (decisión del usuario, 25-12-2026). La web lo indica
 con `meta.vistaPrevia` y de ahí salen dos cosas:
 
@@ -414,6 +428,7 @@ con `meta.vistaPrevia` y de ahí salen dos cosas:
   `quotes.preview_url`) forma parte del contenido: cambiarla crea otra versión. Sin
   ella vale la maqueta publicada de `propuestaSlug`; sin ninguna de las dos,
   `409 falta_vista_previa`. No se exige si solo se presupuesta correo o un dominio.
+  La de una tienda se prepara con `scripts/previa-tienda.mjs` de `skyway-tools` (`tienda/README.md`).
   La ven el cliente (`previewUrl` en su presupuesto) y el correo de envío, y
   `previewRequired` dice al panel si hace falta.
 - **Admite imágenes durante una hora** (`imagenessolicitud.ts`). La respuesta de
@@ -436,6 +451,8 @@ La cuota de la tienda online incluye 5 cambios al mes (`CAMBIOS_TIENDA`) y «Ges
 precios, retiradas, promociones u ofertas. Un cambio es una línea del mensaje. El precio de
 cada uno de más es el del producto de pago único a la venta con el servicio «Gestión de
 tienda»; sin él no se admiten de más.
+
+**Criterio comercial de nuevas contrataciones (Eduardo, 27-12-2026):** cada tienda tiene su propio límite mensual, no una bolsa por cuenta. La tienda independiente incluye 5 cambios, el módulo de tienda ninguno y «Gestión de tienda» eleva el límite de esa tienda a 30 (no suma 5 + 30). Los cupos no se acumulan ni se transfieren entre tiendas. No se modifican los contratos existentes. La aplicación por tienda requiere la vinculación persistente entre la tienda, sus cuotas y proyecto; el cálculo actual por cuenta no acredita todavía esa separación.
 
 - **Al enviarla.** Si supera los que quedan, la web manda `store: { extra, extraCents }` con lo
   que el cliente ha aceptado. Si no coincide con lo que cuenta Skyway, `409 store_extra`
@@ -508,6 +525,7 @@ Qué activa cada tipo de producto lo fija el catálogo (`provision` del producto
 | `ai` | Activa la IA de la cuenta y suma `cantidad × presupuesto` a su tope mensual. |
 | `mail` | Crea el cliente de correo de la cuenta en Mailway y le pone el plan indicado (o el predeterminado). |
 | `web` | Empieza el alta automática de la web (FUNCIONALIDAD §6.11): dominio, publicación de la maqueta del presupuesto (`propuestaSlug`) y buzón. |
+| `tienda` | Empieza el alta automática de la tienda online (FUNCIONALIDAD §6.11, «Tienda online»): dominio, tienda montada, buzón y correo de acceso para el cliente. No necesita maqueta. |
 | `domain` | Añade la compra de un dominio nuevo al alta de la cuenta (un producto anual por terminación; a 0 € si va incluido en un plan) o la compra con el sobrecoste cobrado. |
 | `mailboxes` | Buzones contratados: la cantidad de la línea. Con una línea `web`, se suman al buzón que ya incluye. Sin ella, empieza el alta de «Solo correo» (FUNCIONALIDAD §6.11) en el dominio que ya tiene el cliente. Si la cuenta tiene un alta abierta, se añaden a ella; si ya tiene correo, falla con el motivo y los buzones se crean en su ficha. |
 

@@ -77,6 +77,16 @@ export const CONDICIONES_DOMINIO = `1. Precio. El dominio cuesta 12 € + IVA al
 
 9. Contacto y facturas. Para cualquier consulta puede escribirnos a hola@nubimio.com. Usted acepta recibir las facturas en formato electrónico, por correo y en su Área de clientes.`;
 
+/**
+ * Las del dominio para el .com que sustituye al .es incluido en un plan. Solo cambia
+ * su precio, que sale del presupuesto. Las demás cláusulas son las de Legal, sin tocar.
+ */
+export function condicionesComEnLugarDeEs(condiciones: string, importe: string): string {
+  const precio = `Su plan incluye un dominio .es. Si elige un .com en su lugar, cuesta ${importe} + IVA al año.`;
+  const general = /^1\. Precio\. El dominio cuesta [^\n]*? si es \.com\./;
+  return general.test(condiciones) ? condiciones.replace(general, () => `1. Precio. ${precio}`) : `${precio}\n\n${condiciones}`;
+}
+
 /** El traslado a Nubimio de un dominio que el cliente ya tiene, sin nada más. */
 export const CONDICIONES_TRASLADO = `1. Precio. El dominio cuesta 12 € + IVA al año si es .es o 20 € + IVA al año si es .com. Ese precio se aplica a los dominios que cuestan a Nubimio hasta 15 € + IVA al año. Si el suyo cuesta más, la diferencia se suma cada año, y verá el importe exacto antes de aceptar. El presupuesto es válido durante el plazo indicado en él.
 

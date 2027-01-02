@@ -103,7 +103,7 @@ export const CLAUSULA_JURIDICA =
 export const PLANTILLAS: readonly Plantilla[] = [
   {
     tipo: 'encargo',
-    version: '1.2',
+    version: '1.3',
     clase: 'este contrato',
     subtitulo: 'Encargo del tratamiento, artículo 28 del RGPD',
     entrada: `Este contrato regula el tratamiento de datos personales que Nubimio realiza por cuenta del Cliente al prestarle el alojamiento de su sitio web y de su correo profesional, conforme al artículo 28 del Reglamento (UE) 2016/679 (en adelante, «RGPD») y a la Ley Orgánica 3/2018 (en adelante, «LOPDGDD»). Cualquier cambio se comunica por correo electrónico con treinta (30) días de antelación.{{#retroactivo}} Se aplica también a los datos tratados desde el inicio de los servicios, aunque sea anterior a la firma.{{/retroactivo}}
@@ -132,7 +132,7 @@ Estadísticas detalladas. Solo si el Cliente las activa, y solo de los visitante
 
 ## 4. Datos y personas afectadas
 
-Datos identificativos y de contacto, contenido de los correos electrónicos y de sus adjuntos, mensajes enviados a través de los formularios del sitio web, textos e imágenes entregados para publicarlos y datos técnicos de conexión de quienes lo visitan. Personas afectadas: empleados, clientes, proveedores y contactos del Cliente y visitantes de su sitio web. El Cliente no alojará categorías especiales de datos (artículo 9 del RGPD) sin comunicarlo antes a Nubimio.{{#juridico}}
+Datos identificativos y de contacto, contenido de los correos electrónicos y de sus adjuntos, mensajes enviados a través de los formularios del sitio web y al asistente con inteligencia artificial, textos e imágenes entregados para publicarlos y datos técnicos de conexión de quienes lo visitan. Personas afectadas: empleados, clientes, proveedores y contactos del Cliente y visitantes de su sitio web. El Cliente no alojará categorías especiales de datos (artículo 9 del RGPD) sin comunicarlo antes a Nubimio.{{#juridico}}
 
 ${CLAUSULA_JURIDICA}{{/juridico}}
 
@@ -170,11 +170,13 @@ Nubimio ayudará al Cliente en las evaluaciones de impacto y en las consultas pr
 
 ## 13. Fin de los servicios y cambio de proveedor
 
-El Cliente puede dejar los servicios en cualquier momento, para pasar a otro proveedor o a sus propios sistemas, sin preaviso mínimo. Nubimio le ayudará en el traslado, mantendrá los servicios y su seguridad mientras dure y lo completará en un plazo máximo de treinta (30) días naturales. No cobra nada por el traslado ni por la entrega de los datos.
+El Cliente puede dejar los servicios en cualquier momento, para pasar a otro proveedor o a sus propios sistemas, sin preaviso mínimo. Nubimio le ayudará en el traslado, mantendrá los servicios y su seguridad mientras dure y lo completará en un plazo máximo de treinta (30) días naturales. No cobra nada por el traslado ni por la entrega de los datos. El Cliente puede ampliar ese plazo una vez, por el tiempo que considere necesario; durante la ampliación, los servicios se cobran a su precio normal.
 
 Nubimio entregará al Cliente una copia de sus datos: los buzones en un formato estándar, los ficheros publicados de su sitio web, sus bases de datos y los datos de su cuenta. No se incluyen las contraseñas, las claves ni el código interno de las herramientas de Nubimio. El Cliente podrá descargarlos durante al menos treinta (30) días naturales desde que termine el traslado o, si no lo hay, desde el fin de los servicios.
 
 Pasado ese plazo, o antes si el Cliente lo pide por escrito, Nubimio suprimirá los datos en los treinta (30) días siguientes y le enviará un certificado de supresión. En las copias de seguridad se suprimen cuando caducan, en siete (7) meses como máximo; si antes se restaura una copia, los datos se vuelven a suprimir. Nubimio podrá conservar datos bloqueados mientras puedan derivarse responsabilidades de la relación (artículo 33.4 de la LOPDGDD) y los que la ley le obligue a conservar.
+
+El procedimiento, los formatos de entrega, el país en el que están los servidores y las medidas frente al acceso de autoridades de otros países se publican en la página «Cambio de proveedor» del sitio web de Nubimio.
 
 ## 14. Demostración del cumplimiento y auditorías
 

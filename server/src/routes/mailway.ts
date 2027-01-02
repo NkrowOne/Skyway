@@ -1444,7 +1444,8 @@ export async function mailwayRoutes(app: FastifyInstance): Promise<void> {
       { preHandler: requireAdmin },
       guarded(async () => {
         if (!mailwayConfigured()) throw httpError(409, NO_CONFIGURADO);
-        const plans = (await listPlans()).map(publicPlan);
+        // Los límites de envío, solo aquí (administración): hacen falta para publicarlos en la web.
+        const plans = (await listPlans()).map((p) => ({ ...publicPlan(p), smtpDailyLimit: p.smtpDailyLimit, apiDailyLimit: p.apiDailyLimit }));
         return { plans, defaultPlanId: getSetting(MAILWAY_SETTING.defaultPlanId) || null };
       }),
     );

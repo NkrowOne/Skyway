@@ -108,7 +108,8 @@ describe('gestión de tienda', () => {
     const q = await call('POST', `/api/requests/${r.json.id}/quote`, admin);
     expect(q.status, JSON.stringify(q.json)).toBe(201);
     expect(q.json.quote.lines).toHaveLength(0);
-    expect(JSON.stringify(q.json.quote)).toContain('Cambios de su tienda, incluidos en su contrato');
+    expect(q.json.quote.notesInternal).toContain('Revisa en la ficha de la solicitud los cambios incluidos, los adicionales aceptados y el estado del cargo.');
+    expect(q.json.quote.notesInternal).not.toContain('incluidos en su contrato');
   });
 
   it('la cuota de la tienda online incluye 5 cambios; el sexto se cobra', async () => {
@@ -136,12 +137,47 @@ describe('gestión de tienda', () => {
     }
   });
 
+  it('no atribuye un enlace de tienda a un WordPress de otro proyecto de la misma cuenta', async () => {
+    const c = cuenta(tienda, gestion);
+    const primero = createProject('Tienda', `tienda-ambigua-${n}`, null, c.ws);
+    const segundo = createProject('Otro sitio WordPress', `otro-wordpress-${n}`, null, c.ws);
+    // El sitio que no corresponde a la tienda es el proyecto más reciente.
+    negocioRun('UPDATE projects SET created_at = ? WHERE id = ?', 1, primero.id);
+    negocioRun('UPDATE projects SET created_at = ? WHERE id = ?', 2, segundo.id);
+    const s = createService(primero.id, 'tienda', `tienda-${n}`, 'image', { image: 'x', domains: ['tienda.cliente.test'] } as never);
+    const otro = createService(segundo.id, 'web', `otro-${n}`, 'image', { image: 'x', domains: ['otro.cliente.test'] } as never);
+    setEnv(s.id, { WORDPRESS_DB_HOST: 'base' });
+    setEnv(otro.id, { WORDPRESS_DB_HOST: 'base' });
+
+    // Los derechos y el registro de la solicitud para el equipo no dependen de la dirección.
+    const r = await solicitar(c);
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(getRequest(r.json.id)!.meta.tienda).toBeDefined();
+    expect((await resumen(c)).store).toMatchObject({
+      managed: true, gestion: true, url: null, changes: { included: 30, used: 1, left: 29, extraCents: 599 },
+    });
+  });
+
+  it('no da por identificada la tienda porque solo uno de varios WordPress tenga dominio', async () => {
+    const c = cuenta(tienda);
+    const p = createProject('Tiendas en preparación', `tiendas-preparacion-${n}`, null, c.ws);
+    const visible = createService(p.id, 'visible', `visible-${n}`, 'image', { image: 'x', domains: ['visible.cliente.test'] } as never);
+    const sinDominio = createService(p.id, 'preparacion', `preparacion-${n}`, 'image', { image: 'x' } as never);
+    setEnv(visible.id, { WORDPRESS_DB_HOST: 'base' });
+    setEnv(sinDominio.id, { WORDPRESS_DB_HOST: 'base' });
+    expect((await resumen(c)).store).toMatchObject({ managed: true, url: null, changes: { included: 5 } });
+  });
+
   it('enlaza con «Mi tienda» en la dirección de su tienda', async () => {
     const c = cuenta(tienda);
     const p = createProject('Tienda', `tienda-prj-${n}`, null, c.ws);
     createService(p.id, 'web', `web-${n}`, 'image', { image: 'x', domains: ['www.otra.test'] } as never);
     const s = createService(p.id, 'tienda', `tienda-${n}`, 'image', { image: 'x', domains: ['tienda.cliente.test'] } as never);
     setEnv(s.id, { WORDPRESS_DB_HOST: 'base' });
+    const ajena = cuenta(tienda);
+    const pAjeno = createProject('Tienda ajena', `tienda-ajena-${n}`, null, ajena.ws);
+    const sAjeno = createService(pAjeno.id, 'tienda', `tienda-ajena-${n}`, 'image', { image: 'x', domains: ['tienda.ajena.test'] } as never);
+    setEnv(sAjeno.id, { WORDPRESS_DB_HOST: 'base' });
     expect((await resumen(c)).store.url).toBe('https://tienda.cliente.test/wp-admin/admin.php?page=mi-tienda&ver=productos');
   });
 });
@@ -159,6 +195,51 @@ describe('los 30 cambios del mes', () => {
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     return { c, id: r.json.id as string };
   }
+
+  it('nota interna de tienda: los extras aceptados conservan su circuito sin duplicar líneas ni cargos', async () => {
+    const { c, id } = await conExtra(3);
+    expect(await ficha(id)).toMatchObject({ aceptados: 3, extraCents: 599, cargo: null });
+    const q = await call('POST', `/api/requests/${id}/quote`, admin);
+    expect(q.status, JSON.stringify(q.json)).toBe(201);
+    expect(q.json.quote).toMatchObject({ status: 'draft', lines: [] });
+    expect(q.json.quote.notesInternal).toContain('Los posibles cargos adicionales siguen el circuito de la solicitud; no añadas los mismos conceptos a este presupuesto.');
+    expect(q.json.quote.notesInternal).not.toContain('incluidos en su contrato');
+    expect(cargos(c)).toEqual([]);
+    expect((await call('POST', `/api/requests/${id}/quote`, admin)).json).toMatchObject({ created: false, quote: { id: q.json.quote.id, lines: [] } });
+    // El circuito existente conserva al resolver exactamente el importe y cantidad aceptados.
+    await estado(id, 'done');
+    expect(cargos(c)).toEqual([[3, 599, 1]]);
+    await estado(id, 'done');
+    expect(cargos(c)).toEqual([[3, 599, 1]]);
+  });
+
+  it.each([3800, 5000])('presupuesto con mensaje de %i caracteres: aviso completo y referencia original', async (longitud) => {
+    const c = cuenta(tienda, gestion);
+    expect((await solicitar(c, { message: lineas(CAMBIOS_MES) })).status).toBe(200);
+    const mensaje = ('Producto adicional, descripción: ' + 'x'.repeat(longitud)).slice(0, longitud);
+    const s = await solicitar(c, { message: mensaje, store: { extra: 1, extraCents: 599 } });
+    expect(s.status, JSON.stringify(s.json)).toBe(200);
+    const id = s.json.id as string;
+    expect(await ficha(id)).toMatchObject({ aceptados: 1, extraCents: 599, cargo: null });
+    const q = await call('POST', `/api/requests/${id}/quote`, admin);
+    expect(q.status, JSON.stringify(q.json)).toBe(201);
+    expect(q.json.quote).toMatchObject({ requestId: id, status: 'draft', lines: [] });
+    const notas = q.json.quote.notesInternal as string;
+    expect(notas.length).toBeLessThanOrEqual(4000);
+    expect(notas).toMatch(/^Revisa en la ficha de la solicitud los cambios incluidos, los adicionales aceptados y el estado del cargo\. Los posibles cargos adicionales siguen el circuito de la solicitud; no añadas los mismos conceptos a este presupuesto\./);
+    expect(notas).toContain(`Solicitud original ${s.json.numero ?? id}`);
+    expect(notas).toContain(mensaje.slice(0, 100));
+    expect(notas).toContain('[Texto abreviado. Consulta la solicitud original para ver el mensaje completo.]');
+    const original = await call('GET', `/api/requests/${id}`, admin);
+    expect(original.status).toBe(200);
+    expect(original.json.request.message).toBe(mensaje);
+    expect(cargos(c)).toEqual([]);
+    expect((await call('POST', `/api/requests/${id}/quote`, admin)).json).toMatchObject({ created: false, quote: { id: q.json.quote.id, lines: [] } });
+    await estado(id, 'done');
+    expect(cargos(c)).toEqual([[1, 599, 1]]);
+    await estado(id, 'done');
+    expect(cargos(c)).toEqual([[1, 599, 1]]);
+  });
 
   it('cuenta uno por línea y dice los que quedan', async () => {
     expect(contarCambios('Camiseta, 10 €\n\n - \nGorra, 5 €\n')).toBe(2);

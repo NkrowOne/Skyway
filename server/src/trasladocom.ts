@@ -390,7 +390,7 @@ export async function cerrarTrasladoCom(ws: WorkspaceRow, dominio: string): Prom
 
 // ---------- los correos ----------
 
-const SIGUE_IGUAL = 'Tu web y tu correo siguen funcionando igual.';
+const COMPROBAR_SERVICIOS = 'Comprueba que tu web y tu correo funcionan tras el cambio de servidores DNS. Si algo no funciona, escríbenos desde «Ayuda».';
 const boton = (dominio: string, label: string) => {
   const url = enlaceGuia(dominio);
   return url ? { label, url } : undefined;
@@ -421,7 +421,7 @@ const avisarSolicitado = (f: Fila, ws: WorkspaceRow, ahora: number): Promise<voi
     heading: 'El traslado está en curso',
     paragraphs: [
       saludoCorreo(ws.contact_name?.trim() || ws.name),
-      `El código de ${f.dominio} es válido y ya hemos solicitado el traslado. **Puede tardar hasta 7 días.** ${SIGUE_IGUAL}`,
+      `El código de ${f.dominio} es válido y ya hemos solicitado el traslado. **Puede tardar hasta 7 días.** ${COMPROBAR_SERVICIOS}`,
       `Es posible que ${enEmpresa(f)} te escriba para confirmarlo. Si lo apruebas, terminará antes. Si no respondes, continuará igualmente. **No lo rechaces ni lo canceles.**`,
     ],
     details: [{ label: 'Dominio', value: f.dominio }],
@@ -456,7 +456,7 @@ function avisarOtroCodigo(f: Fila, ws: WorkspaceRow, ahora: number): Promise<voi
       rechazado
         ? `El traslado de ${f.dominio} se ha rechazado desde ${enEmpresa(f)}. Si no lo has hecho tú, consulta con esa empresa antes de continuar.`
         : `El traslado de ${f.dominio} no se ha completado.`,
-      `El dominio permanece en ${enEmpresa(f)}. ${SIGUE_IGUAL} **Para continuar, escribe un código nuevo. No es necesario pagar de nuevo.**`,
+      `El dominio permanece en ${enEmpresa(f)}. ${COMPROBAR_SERVICIOS} **Para continuar, escribe un código nuevo. No es necesario pagar de nuevo.**`,
     ],
     pasos: pasosCodigo(f),
     details: [{ label: 'Dominio', value: f.dominio }],
@@ -477,7 +477,7 @@ async function avisarTerminado(f: Fila, ws: WorkspaceRow, expiraMs: number, mone
     heading: 'El traslado de tu dominio ha terminado',
     paragraphs: [
       saludoCorreo(ws.contact_name?.trim() || ws.name),
-      `El dominio ya está en ${brandName()}, a tu nombre, y se ha renovado un año. ${SIGUE_IGUAL}`,
+      `El dominio ya está en ${brandName()}, a tu nombre, y se ha renovado un año. ${COMPROBAR_SERVICIOS}`,
       `Si tienes la web o el correo en ${enEmpresa(f)}, **no canceles esos servicios**: el traslado solo incluye el dominio.`,
       'La factura de cada año se emite 30 días antes de la caducidad. El dominio se renueva cuando está pagada.',
     ],

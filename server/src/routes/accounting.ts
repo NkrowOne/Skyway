@@ -3,6 +3,7 @@ import { guardarSecreto, leerSecreto } from '../ajustessecretos';
 import crypto from 'crypto';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { fireAlert } from '../alerts';
 import { currentUser, requireAdmin, requireAuth, requireSession } from '../auth';
 import { audit } from '../audit';
 import { anotarRebaja, rebajaDeAutomatizacion } from '../avisoprecios';
@@ -114,29 +115,54 @@ function mismoSecreto(a: string, b: string): boolean {
 }
 
 /**
- * El cuerpo cambia a dónde va el dinero o por dónde sale el correo: la cuenta
- * bancaria que se imprime en facturas y presupuestos, las claves de Stripe o el
- * servidor de correo saliente. Solo cuenta un valor DISTINTO del guardado: un
+ * Lo que el cuerpo cambia de a dónde va el dinero o por dónde sale el correo: la
+ * cuenta bancaria que se imprime en facturas y presupuestos, las claves de Stripe
+ * o el servidor de correo saliente. Solo cuenta un valor DISTINTO del guardado: un
  * formulario que reenvía el perfil entero tal como lo leyó no cambia nada.
+ * Devuelve los nombres de los campos, nunca sus valores.
  */
-function cambiaCobroOCorreo(body: z.infer<typeof profileSchema>, current: BillingProfile): boolean {
+function cambiosDeCobroOCorreo(body: z.infer<typeof profileSchema>, current: BillingProfile): string[] {
   const distinto = (nuevo: string | undefined, guardado: string | null | undefined): boolean => nuevo !== undefined && nuevo !== (guardado ?? '');
   const secretoDistinto = (nuevo: string | undefined, guardado: string | null): boolean => nuevo !== undefined && !mismoSecreto(nuevo, guardado ?? '');
-  if (distinto(body.iban, current.iban) || distinto(body.bic, current.bic)) return true;
-  if (distinto(body.bankName, current.bankName) || distinto(body.accountHolder, current.accountHolder)) return true;
-  if (secretoDistinto(body.stripeSecretKey, getStripeSecretKey()) || secretoDistinto(body.stripeWebhookSecret, getStripeWebhookSecret())) return true;
-  if (distinto(body.stripePublishableKey, getStripePublishableKey())) return true;
-  if (body.stripeTestAccounts && body.stripeTestAccounts.join() !== getStripeTestAccounts().join()) return true;
+  const cambios: string[] = [];
+  if (distinto(body.iban, current.iban)) cambios.push('IBAN');
+  if (distinto(body.bic, current.bic)) cambios.push('BIC');
+  if (distinto(body.bankName, current.bankName)) cambios.push('banco');
+  if (distinto(body.accountHolder, current.accountHolder)) cambios.push('titular de la cuenta');
+  if (secretoDistinto(body.stripeSecretKey, getStripeSecretKey())) cambios.push('clave secreta de Stripe');
+  if (secretoDistinto(body.stripeWebhookSecret, getStripeWebhookSecret())) cambios.push('secreto de los avisos de Stripe');
+  if (distinto(body.stripePublishableKey, getStripePublishableKey())) cambios.push('clave pública de Stripe');
+  if (body.stripeTestAccounts && body.stripeTestAccounts.join() !== getStripeTestAccounts().join()) cambios.push('cuentas de prueba de Stripe');
   // Se compara con los ajustes tal como están guardados, no con
   // `getSmtpSettings()`, que da null en cuanto falta el servidor o el remitente.
-  if (distinto(body.smtpHost, getSetting('smtpHost')) || distinto(body.smtpUser, getSetting('smtpUser'))) return true;
-  if (distinto(body.smtpFrom, getSetting('smtpFrom')) || distinto(body.smtpFromName, getSetting('smtpFromName'))) return true;
-  if (secretoDistinto(body.smtpPass, leerSecreto('smtpPass'))) return true;
-  if (body.smtpPort !== undefined) {
-    const guardado = parseInt(getSetting('smtpPort') ?? '', 10);
-    if (body.smtpPort !== (Number.isFinite(guardado) && guardado > 0 ? guardado : 587)) return true;
+  const puerto = parseInt(getSetting('smtpPort') ?? '', 10);
+  if (
+    distinto(body.smtpHost, getSetting('smtpHost')) ||
+    distinto(body.smtpUser, getSetting('smtpUser')) ||
+    distinto(body.smtpFrom, getSetting('smtpFrom')) ||
+    distinto(body.smtpFromName, getSetting('smtpFromName')) ||
+    secretoDistinto(body.smtpPass, leerSecreto('smtpPass')) ||
+    (body.smtpPort !== undefined && body.smtpPort !== (Number.isFinite(puerto) && puerto > 0 ? puerto : 587)) ||
+    (body.smtpSecure !== undefined && body.smtpSecure !== (getSetting('smtpSecure') === '1'))
+  ) {
+    cambios.push('correo saliente');
   }
-  return body.smtpSecure !== undefined && body.smtpSecure !== (getSetting('smtpSecure') === '1');
+  return cambios;
+}
+
+/**
+ * Aviso de que ha cambiado a dónde va el dinero o por dónde sale el correo. Sin
+ * `dedupeKey`: cada cambio avisa, aunque el anterior siga abierto.
+ */
+function avisarCambioDeCobro(quien: string, cambios: string[], iban: string): void {
+  const cuenta = cambios.includes('IBAN') ? (iban ? ` La cuenta nueva termina en ${iban.replace(/\s+/g, '').slice(-4)}.` : ' Se ha quitado la cuenta.') : '';
+  fireAlert({
+    severity: 'warning',
+    type: 'cobro_destino',
+    title: 'Han cambiado los datos de cobro o del correo saliente',
+    message: `${quien} ha cambiado: ${cambios.join(', ')}.${cuenta}`,
+    explanation: 'Si nadie del equipo ha hecho el cambio, corrígelo en Contabilidad → Ajustes, cambia la contraseña y revisa las sesiones y los tokens.',
+  });
 }
 
 /** Agrupa las facturas por mes de su periodo, sumando facturado y cobrado. */
@@ -223,15 +249,17 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
   app.put('/api/billing/profile', async (req, reply) => {
     const body = profileSchema.parse(req.body ?? {});
     const current = getBillingProfile();
-    // Con la clave de gestión (panel de Nubimio) se llevan los datos fiscales,
-    // pero no lo que decide a dónde va el dinero ni por dónde sale el correo:
-    // una clave robada de la web pública no debe poder desviar los cobros a
-    // otra cuenta ni hacerse con el correo de las facturas.
+    // A dónde va el dinero y por dónde sale el correo solo se cambia con la
+    // sesión del navegador. Ni la clave de gestión (vive en la web pública) ni un
+    // token `sky_` (lo usan agentes y programas): robados, desviarían los cobros
+    // a otra cuenta o se harían con el correo de las facturas.
     // Los secretos ni siquiera se comparan: responder distinto según coincidan
     // con el guardado dejaría adivinarlos a base de probar.
     const traeSecreto = body.smtpPass !== undefined || body.stripeSecretKey !== undefined || body.stripeWebhookSecret !== undefined;
-    if (req.authMethod === 'gestion' && (traeSecreto || cambiaCobroOCorreo(body, current))) {
-      return exigirSesionDeSkyway(reply, 'La cuenta bancaria, Stripe y el correo saliente se cambian en Skyway, con la sesión iniciada.');
+    const cambios = cambiosDeCobroOCorreo(body, current);
+    if (req.authMethod !== 'cookie' && (traeSecreto || cambios.length > 0)) {
+      const texto = 'La cuenta bancaria, Stripe y el correo saliente se cambian en Skyway, con la sesión iniciada.';
+      return req.authMethod === 'gestion' ? exigirSesionDeSkyway(reply, texto) : exigeSesion(reply, 'Cambiar la cuenta bancaria, Stripe o el correo saliente');
     }
     // La moneda es también la de las tarifas de IA que no tienen otra: de ella depende cuánto cuenta cada petición.
     if (req.authMethod === 'token' && body.currency !== undefined && body.currency !== current.currency) {
@@ -287,7 +315,8 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
         audit(req, 'billing_email_on_issue_off', { type: 'system', id: 'billing', detail: 'sin correo saliente' });
       }
     }
-    audit(req, 'billing_profile_updated', { type: 'system', id: 'billing' });
+    audit(req, 'billing_profile_updated', { type: 'system', id: 'billing', detail: cambios.length ? `cambia: ${cambios.join(', ')}` : undefined });
+    if (cambios.length > 0) avisarCambioDeCobro(req.authActor ?? 'Un administrador', cambios, next.iban);
     return { ok: true, profile: next };
   });
 

@@ -30,14 +30,19 @@ import {
   deleteWorkspace,
   getWorkspace,
   initDb,
+  listPendingCharges,
   negocioAll,
   negocioGet,
   negocioRun,
+  setEnv,
   setServiceStopped,
   updateProduct,
   updateWorkspace,
 } from '../src/db';
 import type { WorkspaceRow } from '../src/types';
+import { mesDe, resumenMinutos } from '../src/minutoscuenta';
+import { registrarMinutos } from '../src/minutostrabajo';
+import { createQuote } from '../src/quotes';
 import { hashPassword } from '../src/util';
 import { IA_SIN_CUENTA_AL_DIA, IA_SIN_CUENTA_POR_NUMERO, SOLICITUDES_POR_CUENTA_Y_DIA, confirmarAccion, cuentaDeNumero, numerosDeCuenta, proponerAccion, purgarWhatsapp, quitarNumero, registrarEntrada, usarIa, verificarNumero, whatsappTick } from '../src/whatsapp';
 import { AJUSTES_POR_DEFECTO, encolarSalida, guardarAjustesWhatsapp } from '../src/whatsappavisos';
@@ -156,6 +161,20 @@ describe('lo que se solicita', () => {
     await expect(propia).rejects.toMatchObject({ code: 'tienda_sin_gestion', message: expect.stringContaining('Mi tienda') });
   });
 
+  it('tienda: ante varios WordPress no ofrece un panel ambiguo, pero registra el cambio para revisión', async () => {
+    const { ws, wa } = cuenta({ productos: [tienda, gestion] });
+    for (const nombre of ['tienda', 'otro-wordpress']) {
+      const p = createProject(nombre, `${nombre}-${n}`, null, ws.id);
+      const s = createService(p.id, nombre, nombre, 'image', { image: 'x', domains: [`${nombre}.cliente.test`] } as never);
+      setEnv(s.id, { WORDPRESS_DB_HOST: 'base' });
+    }
+    const p = await proponerAccion(wa, 'cambio_tienda', { texto: 'Camiseta azul, 19,90 €' });
+    const { resultado } = await confirmarAccion(p.id, wa);
+    expect(resultado).toMatchObject({ resultado: 'hecho', texto: expect.stringContaining('los revisará') });
+    expect(solicitudes(ws)).toHaveLength(1);
+    expect(gestionDeCuenta(ws).tienda).toMatchObject({ panel: null, gestionContratada: true, cambios: { incluidos: 30, usados: 1, quedan: 29 } });
+  });
+
   it('tienda: los cambios incluidos no cuestan, y los de más se aceptan con su precio', async () => {
     const { ws, wa } = cuenta({ productos: [tienda, gestion] });
     const p = await proponerAccion(wa, 'cambio_tienda', { texto: 'Camiseta azul, 19,90 €\nCamiseta roja, 21 €' });
@@ -168,7 +187,7 @@ describe('lo que se solicita', () => {
     // Lo que diga el bot sobre el precio no vale: lo pone Skyway.
     const treinta = Array.from({ length: 30 }, (_, i) => `Producto ${i + 1}, 5 €`).join('\n');
     const dos = await proponerAccion(wa, 'cambio_tienda', { texto: treinta, aceptado: { extra: 0, extraCents: 0 } });
-    expect(dos.resumen).toMatch(/2 cambios superan los incluidos este mes: cada uno cuesta 5,99\s€, más IVA, y se incluirán en tu próxima factura\./);
+    expect(dos.resumen).toMatch(/2 cambios superan los incluidos este mes: cada uno cuesta 5,99\s€, más IVA\. Tu próxima factura incluirá los cambios adicionales\./);
     // Entre el resumen y el botón se han gastado más: no se cobra otra cosa.
     negocioRun('UPDATE requests SET tienda_cambios = 10 WHERE workspace_id = ?', ws.id);
     const cambiada = await confirmarAccion(dos.id, wa);
@@ -424,5 +443,97 @@ describe('quien todavía no es cliente', () => {
     expect(fila('34655000021')).toMatchObject({ persona_fija: 1, nombre_perfil: null, motivo: null });
     expect(negocioGet<{ n: number }>("SELECT COUNT(*) AS n FROM whatsapp_messages WHERE wa_id IN ('34655000020', '34655000021')")!.n).toBe(0);
     for (const c of citas) expect(negocioGet('SELECT id FROM whatsapp_salida WHERE id = ?', c)).toBeUndefined();
+  });
+});
+
+
+describe('saldo orientativo de los cambios en la web', () => {
+  const texto = 'Cambiar el horario de viernes';
+  const condiciones = (resumen: string) => {
+    expect(resumen).toMatch(/antes de empezar te indicaremos el importe y solo continuaremos si lo aceptas/i);
+    expect(resumen.endsWith(DECLARACION_CAMBIO.texto)).toBe(true);
+    expect(resumen.length).toBeLessThanOrEqual(1024);
+  };
+  let cuota = '';
+  let horaId = '';
+  beforeAll(() => {
+    const hora = createProduct({ name: 'Hora de cambios de prueba', category: 'custom', billing_model: 'flat_one_off', price_cents: 3900, tax_rate: 21, currency: 'EUR' });
+    horaId = hora.id;
+    updateProduct(hora.id, { change_minutes: 60 });
+    cuota = createProduct({ name: 'Cuota web de prueba', category: 'web', billing_model: 'subscription', interval: 'monthly', price_cents: 5900, currency: 'EUR' }).id;
+    updateProduct(cuota, { change_minutes: 30 });
+  });
+  it('sin tarifa no afirma saldo ni coste; un número no vinculado no accede a la propuesta', async () => {
+    const { ws, wa } = cuenta({ productos: [cuota] });
+    updateProduct(horaId, { active: 0 });
+    try {
+      expect(resumenMinutos(ws.id, [mesDe(Date.now())])[0].incluidos).toBe(30);
+      expect(gestionDeCuenta(ws).cambiosWeb).toBeNull();
+      const p = await proponerAccion(wa, 'cambio_web', { texto });
+      expect(p.resumen).toContain('La tarifa está pendiente de confirmación.');
+      expect(p.resumen).not.toMatch(/0 minutos|0\s*€|ronda de ajustes|30 minutos/);
+      condiciones(p.resumen);
+      expect(await codigoDe(proponerAccion('34655501234', 'cambio_web', { texto }))).toBe('no_verificado');
+      expect(solicitudes(ws)).toHaveLength(0);
+    } finally { updateProduct(horaId, { active: 1 }); }
+  });
+  it('saldo de 30, 1 y 0 minutos: información, no consumo, presupuesto ni cargo al confirmar', async () => {
+    for (const gastados of [0, 29, 30]) {
+      const { ws, wa } = cuenta({ productos: [cuota] });
+      if (gastados) registrarMinutos({ workspaceId: ws.id, concepto: 'cambio', quien: 'persona', minutos: gastados, referencia: `saldo-${ws.id}`, actor: 'prueba' });
+      const antes = resumenMinutos(ws.id, [mesDe(Date.now())]);
+      const p = await proponerAccion(wa, 'cambio_web', { texto });
+      condiciones(p.resumen);
+      if (gastados < 30) {
+        expect(p.resumen).toContain(gastados === 0 ? 'Te quedan 30 minutos incluidos este mes.' : 'Te queda 1 minuto incluido este mes.');
+        expect(p.resumen).not.toMatch(/€|IVA/);
+      } else {
+        expect(p.resumen).toContain('Este mes no te quedan minutos incluidos.');
+        expect(p.resumen).toMatch(/19,50\s*€ \+ IVA cada 30 minutos/);
+        expect(p.resumen).toContain('Enviar la solicitud no genera ningún cargo.');
+      }
+      expect(solicitudes(ws)).toHaveLength(0);
+      expect((await confirmarAccion(p.id, wa)).resultado.resultado).toBe('hecho');
+      expect(solicitudes(ws)).toHaveLength(1);
+      expect(resumenMinutos(ws.id, [mesDe(Date.now())])).toEqual(antes);
+      expect(listPendingCharges(ws.id, 'pending')).toHaveLength(0);
+      expect(negocioGet<{n:number}>('SELECT COUNT(*) AS n FROM quotes WHERE workspace_id=?', ws.id)!.n).toBe(0);
+      expect(negocioGet<{n:number}>('SELECT COUNT(*) AS n FROM workspace_invoices WHERE workspace_id=?', ws.id)!.n).toBe(0);
+    }
+  });
+  it('un texto largo y un dato retirado no recortan las condiciones ni la declaración', async () => {
+    const { ws, wa } = cuenta({ productos: [cuota] });
+    const antes = resumenMinutos(ws.id, [mesDe(Date.now())]);
+    const largo = (`${texto}. Mi DNI es 12345678Z. ` + 'detalle '.repeat(280)).slice(0, 2000);
+    const p = await proponerAccion(wa, 'cambio_web', { texto: largo });
+    condiciones(p.resumen);
+    expect(p.resumen).toContain('…»');
+    expect(p.resumen).toContain('Por seguridad, he retirado del texto');
+    expect(p.resumen).not.toContain('12345678Z');
+    expect((await confirmarAccion(p.id, wa)).resultado.resultado).toBe('hecho');
+    expect(solicitudes(ws)).toHaveLength(1);
+    expect(solicitudes(ws)[0]!.message).not.toContain('12345678Z');
+    expect(resumenMinutos(ws.id, [mesDe(Date.now())])).toEqual(antes);
+    expect(listPendingCharges(ws.id, 'pending')).toHaveLength(0);
+  });
+  it('no anuncia una tarifa de otra moneda como coste de esta cuenta', async () => {
+    const { ws, wa } = cuenta();
+    updateProduct(horaId, { currency: 'USD' });
+    try {
+      const p = await proponerAccion(wa, 'cambio_web', { texto });
+      condiciones(p.resumen);
+      expect(p.resumen).toContain('La tarifa está pendiente de confirmación.');
+      expect(p.resumen).not.toMatch(/19,50|USD|\$/);
+      expect(solicitudes(ws)).toHaveLength(0);
+    } finally { updateProduct(horaId, { currency: 'EUR' }); }
+  });
+  it('construcción: ronda de ajustes sin anunciar cobertura ilimitada ni precio', async () => {
+    const { ws, wa } = cuenta();
+    const q = createQuote({ workspaceId: ws.id, customerName: 'Taller ficticio', email: CORREO, title: 'Web', lines: [{ label: 'Web', qty: 1, unitCents: 90000 }] }, 'admin', null);
+    negocioRun("INSERT INTO encargos_web (id, quote_id, titulo, tipo, etapa, created_at, updated_at) VALUES ('enc_obra_saldo', ?, 'Web', 'web', 'construccion', 1, 1)", q.id);
+    const p = await proponerAccion(wa, 'cambio_web', { texto });
+    expect(p.resumen).toContain('Tienes un encargo pendiente de entrega. Revisaremos si esta solicitud está incluida en su ronda de ajustes;');
+    condiciones(p.resumen);
+    expect(p.resumen).not.toMatch(/€|IVA|ilimitad/);
   });
 });

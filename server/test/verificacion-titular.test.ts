@@ -35,7 +35,7 @@ const json = (c: unknown) => new Response(JSON.stringify(c));
 async function fetchDoble(entrada: string | URL | Request, init: RequestInit = {}): Promise<Response> {
   const url = new URL(String(entrada));
   if (sinRed) throw new TypeError('fetch failed');
-  if (url.pathname.includes('/registrar/')) return enCuenta ? json({ success: true, result: { expires_at: new Date(ahora + 300 * DAY).toISOString() } }) : new Response(JSON.stringify({ success: false, errors: [{ code: 1, message: 'not found' }] }), { status: 404 });
+  if (url.pathname.includes('/registrar/')) return enCuenta ? json({ success: true, result: { domain_name: url.pathname.split('/').pop(), status: 'active', expires_at: new Date(ahora + 300 * DAY).toISOString() } }) : new Response(JSON.stringify({ success: false, errors: [{ code: 1, message: 'not found' }] }), { status: 404 });
   if (url.host === 'api.cloudflare.com') return json({ success: true, result: [{ id: 'z', name: url.searchParams.get('name'), name_servers: NS }] });
   const p = Object.fromEntries(new URLSearchParams(String(init.body)));
   if (url.pathname.includes('resendverificationmail')) reenvios.push(p.domain);

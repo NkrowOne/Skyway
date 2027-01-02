@@ -17,7 +17,9 @@ import { skywayPublicUrl } from './sso';
 import { ALFABETO_CODIGO_CLIENTE, getWorkspace, negocioAll, negocioGet, negocioRun, transaction } from './db';
 import { QuoteError } from './quotes';
 import { asuntoConPrioridad, MARCA_PRIORITARIO, tieneSoportePrioritario } from './soporteprioritario';
-import { huellaGestion, identidadGestion, leerGestion, prepararRegistroGestion } from './gestioncontrato';
+import type { ExtensionDominio } from './provision';
+import { esNoRenovacionDominio, huellaGestion, identidadGestion, leerGestion, prepararRegistroGestion } from './gestioncontrato';
+import { intencionDominioPrevia, leerIntencionDominio } from './intenciondominio';
 import { esMetaCambioWeb, huellaCambioWeb, leerCambioWeb, prepararCambioWeb } from './cambiowebportal';
 import { borrarImagenesDeSolicitud } from './imagenessolicitud';
 import { id as newId, safeParse } from './util';
@@ -284,6 +286,12 @@ function previaDe(externalId: string, workspaceId: string | null): string | null
   return previa.id;
 }
 
+/** El dominio que el formulario de la web dice que hay que comprar (`meta.dominio`), o null. */
+export function dominioSolicitado(meta: unknown): ExtensionDominio | null {
+  const d = meta && typeof meta === 'object' ? (meta as Record<string, unknown>).dominio : undefined;
+  return d === 'No, quiere un .es' ? 'es' : d === 'No, quiere un .com' ? 'com' : null;
+}
+
 /** Un teléfono al que se puede llamar: de 8 a 15 cifras, con espacios, guiones, paréntesis o prefijo. */
 const esTelefonoContacto = (phone: string): boolean => /^\+?[\d\s().-]+$/.test(phone) && /^\d{8,15}$/.test(phone.replace(/\D/g, ''));
 
@@ -309,6 +317,9 @@ export function createRequest(input: {
   /** Solo desde la ruta del portal, tras comprobar propietario. */
   gestionOwnerId?: string;
   gestionCorreoComprobado?: boolean;
+  /** Solo interno, reservado para la futura ruta de confirmación separada.
+   * NO procede del cuerpo de /api/portal/requests. El cliente no puede activarlo. */
+  gestionDominioVista?: string;
   /** El código para el asunto del correo (`referenciaNueva`). Se añade al asunto de la solicitud. */
   referencia?: string;
   /** Los cambios de su tienda, ya comprobados con su cuota (`gestiontienda.ts`). */
@@ -350,11 +361,15 @@ export function createRequest(input: {
     if (input.source !== 'portal') throw new QuoteError(403, 'forbidden', 'No tienes acceso a esta cuenta.');
     identidadGestion(workspaceId, input.gestionOwnerId);
   }
+  const dominioIndividual = !!gestion && esNoRenovacionDominio(gestion);
+  if (dominioIndividual && (!/^[a-f0-9]{64}$/.test(input.gestionDominioVista ?? '') || !!input.referencia || !!input.tienda)) {
+    throw new QuoteError(409,'gestion_no_disponible','Esta gestión requiere una revisión individual del dominio.');
+  }
   const comprobarPrevia = (id: string): string => {
     if (gestion) {
       const previa = getRequest(id);
-      const huella = huellaGestion(gestion, workspaceId!, input.gestionOwnerId!, message);
-      if (previa?.meta.gestionInternaVersion !== '1' || previa.meta.gestionInternaHuella !== huella) {
+      const huella = huellaGestion(gestion, workspaceId!, input.gestionOwnerId!, message, input.gestionDominioVista);
+      if (previa?.meta.gestionInternaVersion !== (dominioIndividual?'2':'1') || previa.meta.gestionInternaHuella !== huella) {
         throw new QuoteError(409, 'conflict', 'Ese identificador ya se ha usado en otra solicitud. Comprueba el historial.');
       }
     }
@@ -372,7 +387,7 @@ export function createRequest(input: {
     if (previa) return { id: comprobarPrevia(previa), created: false, numero: numeroDe(previa) };
   }
   if (gestion) {
-    const preparada = prepararRegistroGestion(gestion, workspaceId!, input.gestionOwnerId!, message, input.gestionCorreoComprobado);
+    const preparada = prepararRegistroGestion(gestion, workspaceId!, input.gestionOwnerId!, message, input.gestionCorreoComprobado, input.gestionDominioVista);
     ({ name, company, phone, subject, email, meta } = preparada);
     userEmail = preparada.email;
   }
@@ -390,33 +405,44 @@ export function createRequest(input: {
   const numero = referencia ?? codigoLibre('SOL');
   const t = Date.now();
   try {
-    negocioRun(
-      `INSERT INTO requests (id, external_id, kind, status, source, workspace_id, user_email, name, company, email, phone, subject, message, meta, quote_id, notes, created_at, updated_at, referencia, auto_quote_estado, auto_quote_motivo, numero, tienda_cambios, tienda_incluidos, tienda_extra, tienda_extra_cents)
-       VALUES (?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      id,
-      externalId,
-      input.kind,
-      input.source,
-      workspaceId,
-      userEmail,
-      name,
-      company,
-      email,
-      phone,
-      referencia ? `${subject} (${referencia})` : subject,
-      message,
-      JSON.stringify(meta),
-      t,
-      t,
-      referencia,
-      auto.estado==='no_aplica'?null:auto.estado,
-      auto.estado==='revision'?auto.motivo:null,
-      numero,
-      input.tienda?.cambios ?? null,
-      input.tienda?.incluidosMes ?? null,
-      input.tienda?.extra ?? 0,
-      input.tienda?.extraCents ?? 0,
-    );
+    const guardar = () => {
+      if (dominioIndividual) {
+        // La confirmación, el control de duplicado de periodo y el alta se
+        // comprueban en la misma transacción; no se avisa antes de registrarla.
+        prepararRegistroGestion(gestion!, workspaceId!, input.gestionOwnerId!, message, input.gestionCorreoComprobado, input.gestionDominioVista);
+        const i = leerIntencionDominio(meta);
+        if (!i) throw new QuoteError(409,'gestion_no_disponible','Esta gestión requiere una revisión individual del dominio.');
+        if (intencionDominioPrevia(workspaceId!,i.cuotaId,i.anualidad)) throw new QuoteError(409,'conflict','Ya existe una solicitud de no renovación para este dominio y periodo. Comprueba el historial.');
+      }
+      negocioRun(
+        `INSERT INTO requests (id, external_id, kind, status, source, workspace_id, user_email, name, company, email, phone, subject, message, meta, quote_id, notes, created_at, updated_at, referencia, auto_quote_estado, auto_quote_motivo, numero, tienda_cambios, tienda_incluidos, tienda_extra, tienda_extra_cents)
+         VALUES (?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        id,
+        externalId,
+        input.kind,
+        input.source,
+        workspaceId,
+        userEmail,
+        name,
+        company,
+        email,
+        phone,
+        referencia ? `${subject} (${referencia})` : subject,
+        message,
+        JSON.stringify(meta),
+        t,
+        t,
+        referencia,
+        auto.estado==='no_aplica'?null:auto.estado,
+        auto.estado==='revision'?auto.motivo:null,
+        numero,
+        input.tienda?.cambios ?? null,
+        input.tienda?.incluidosMes ?? null,
+        input.tienda?.extra ?? 0,
+        input.tienda?.extraCents ?? 0,
+      );
+    };
+    if (dominioIndividual) transaction(guardar); else guardar();
   } catch (err) {
     // Dos entregas simultáneas del mismo `externalId`: gana la primera.
     const previa = externalId ? previaDe(externalId, workspaceId) : null;
@@ -463,6 +489,8 @@ export function marcarRespondida(requestId: string, ahora = Date.now()): void {
 }
 
 export function deleteRequest(requestId: string): boolean {
+  const actual = getRequest(requestId);
+  if (actual?.source === 'portal' && leerIntencionDominio(actual.meta)) throw new QuoteError(409,'gestion_no_disponible','Conserva la solicitud de no renovación hasta completar su conciliación.');
   const borradas = transaction(() => {
     alEliminar(requestId);
     return negocioRun('DELETE FROM requests WHERE id = ?', requestId);

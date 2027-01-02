@@ -1,4 +1,5 @@
 import { docker } from './client';
+import { bitsDeSubredPrivada, crearRedAcotada } from './subredes';
 import { ProjectRow } from '../types';
 
 /**
@@ -33,16 +34,20 @@ export function esRedDeBordeDeProyecto(name: string): boolean {
   return name.startsWith(PROJECT_EDGE_PREFIX) && name.length > PROJECT_EDGE_PREFIX.length;
 }
 
+/** La red privada de un proyecto (`skyway-<slug>`), que no es la de plataforma. */
+export function esRedPrivadaDeProyecto(name: string): boolean {
+  return name.startsWith('skyway-') && name !== EDGE_NETWORK;
+}
+
 export async function ensureNetwork(name: string): Promise<void> {
   try {
     await docker.getNetwork(name).inspect();
   } catch {
+    const etiquetas = { 'skyway.managed': 'true' };
+    // Con subred pequeña: un bloque entero por proyecto agota el espacio de Docker.
+    if (esRedPrivadaDeProyecto(name)) return crearRedAcotada(name, etiquetas, bitsDeSubredPrivada());
     try {
-      await docker.createNetwork({
-        Name: name,
-        Driver: 'bridge',
-        Labels: { 'skyway.managed': 'true' },
-      });
+      await docker.createNetwork({ Name: name, Driver: 'bridge', Labels: etiquetas });
     } catch (err: any) {
       // Carrera benigna: otro proceso la creó a la vez.
       if (!String(err?.message || '').includes('already exists')) throw err;

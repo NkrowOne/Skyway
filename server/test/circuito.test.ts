@@ -145,12 +145,12 @@ function dondominioFalso(url: URL, init: RequestInit): Response {
     case 'domain/getinfo':
       return p.infoType === 'nameservers'
         ? ok({ name: p.domain, nameservers: (dd.ns.get(p.domain) ?? '').split(',') })
-        : ok({ name: p.domain, tsExpir: dd.caducidad.get(p.domain) });
+        : ok({ name: p.domain, tsExpir: dd.caducidad.get(p.domain), status: 'active', renewable: true, renewalMode: dd.auto.get(p.domain) ?? 'autorenew', domainID: 4242 });
     case 'domain/renew': {
       dd.renovados.push(p);
       const nueva = `${Number(p.curExpDate.slice(0, 4)) + 1}-${p.curExpDate.slice(4, 6)}-${p.curExpDate.slice(6, 8)}`;
       dd.caducidad.set(p.domain, nueva);
-      return ok({ domains: [{ name: p.domain, tsExpir: nueva }] });
+      return ok({ domains: [{ name: p.domain, tsExpir: nueva, status: 'active' }] });
     }
     default:
       return json(200, { success: false, errorCode: 9999, errorCodeMsg: 'orden' });

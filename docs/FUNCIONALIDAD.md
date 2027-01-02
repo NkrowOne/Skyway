@@ -103,12 +103,14 @@ server/src/
   pagorecibido.ts       qué se cuenta al llegar un pago: aviso a la administración, trabajo por hacer en «Pendiente» y
                         confirmación al cliente (opt-in `emailOnPaid`)
   pedidosimpagados.ts   cancela los pedidos aceptados sin pagar a los `cancelUnpaidDays` días y avisa a la administración
+  altatienda.ts         la tienda online que se monta con el alta: proyecto, base de datos, correo y acceso del cliente (§6.11)
   corteimpago.ts        corte de la web y el correo por impago o por fin de contrato: para los servicios y suspende el
                         cliente de Mailway, y deshace solo eso al pagar o al anular el fin (en segundo plano y con reintentos)
   cuentapropia.ts       qué cuenta y qué proyectos son de la empresa y no de un cliente
   cortado.ts            «este servicio está cortado» y por qué: la comprobación única de despliegues, Iniciar y Reiniciar
   direccionaviso.ts     a qué dirección se escribe a un cliente cuyos buzones están cerrados o se van a cerrar (§3.3)
   fincontrato.ts        fin del contrato: con fecha o en el momento, qué retira, sus avisos y cómo se deshace (§3.3)
+  dominioincluido.ts    cuándo se renueva el dominio que va incluido en un plan, sin factura propia (§6.11.1)
   cuotadominio.ts       cuota anual del dominio: su factura, 30 días antes y aparte, y qué cuota paga qué dominio
   cuotaanual.ts         cuándo toca cobrar cada anualidad de una cuota de catálogo (también tras una pausa, y nunca dos veces)
   catalogoesquema.ts    catálogo por servicios: añade el tipo «Correo» a una base anterior (rehace la tabla una sola vez)
@@ -553,14 +555,21 @@ tiene su red de borde y `skyway-edge` es solo de la plataforma.
   sin red de borde propia»): un despliegue no deja un dominio sin servicio por
   esto, y el siguiente lo reintenta.
 - **Subredes**: Docker reparte de fábrica un /16 o un /20 por red y solo tiene
-  unas 30; una red más por proyecto las habría agotado. Cada red de borde usa un
-  /25 (Traefik y 124 contenedores; `SKYWAY_EDGE_SUBNET_BITS`, de 22 a 28). El
+  unas 30, así que Skyway pide subredes pequeñas: /25 para cada red de borde
+  (`SKYWAY_EDGE_SUBNET_BITS`, de 22 a 28) y /23 para la red privada de cada
+  proyecto (`SKYWAY_PROJECT_SUBNET_BITS`, de 20 a 28; 509 contenedores). El
   bloque sale de un trozo que Docker ha dado por libre: Skyway se lo pide con
   una red de un momento (`skyway_edge__sonda_…`), lo anota en la etiqueta
   `skyway.edge.pool` y reparte el resto del trozo entre las redes siguientes
-  (512 en un /16). Así no pisa otra red ni una ruta del servidor (una VPN, la
-  red privada del proveedor). Si no puede, deja que Docker elija la subred
-  entera. Las redes llevan `skyway.edge=true` y `skyway.project=<id>`.
+  (`docker/subredes.ts`). Así no pisa otra red ni una ruta del servidor (una
+  VPN, la red privada del proveedor). Si no puede, deja que Docker elija la
+  subred entera. Las redes creadas antes conservan la suya.
+- **Redes de ampliación**: en una red /25 caben Traefik y 124 contenedores. Con
+  una red de borde llena (quedan menos de cuatro direcciones), el siguiente
+  despliegue usa otra, `skyway_edge_<slug>__2`, `__3`… (hasta 16). Los
+  contenedores en marcha no se mueven, Traefik se conecta a todas y al eliminar
+  el proyecto se retiran todas. Las redes llevan `skyway.edge=true` y
+  `skyway.project=<id>`.
 - **Proyectos de plataforma** (`motivoDePlataforma`): se quedan en
   `skyway-edge`, con el panel, Traefik y el motor de correo. Lo son, por este
   orden: el proyecto donde corre el panel de Mailway conectado en Ajustes →
@@ -4175,6 +4184,18 @@ esa copia nace atendida (`esCopiaDeCaptacion`), porque ya se trata en captación
 - Quien dice ser un banco u otra empresa conocida, escribe desde otro dominio y
   pide actuar va a «Spam», sin IA ni plazo, salvo que ya tenga relación con la
   casa (`suplantacion.ts`; las marcas son las de Mailway). Se puede recuperar.
+- Un informe de abuso (ARF, RFC 5965) lo envía el proveedor cuando alguien marca un
+  correo como no deseado (Microsoft: JMRP, a `abuse@`). Se atiende venga a la bandeja de
+  entrada o a la carpeta de no deseados. Detiene el envío y queda pendiente, y no cuenta
+  como suplantación. Si nombra a un negocio al que se ha escrito (`X-Envio-Ref`, que pone el
+  servidor de envío y Microsoft conserva, o la dirección cuando el proveedor la da), el correo
+  queda unido a ese negocio. La baja es automática solo si lo envía `staff@hotmail.com`
+  (Microsoft) o `feedback@arf.mail.yahoo.com` (Yahoo), nuestro servidor lo ha comprobado
+  (DMARC), `X-Envio-Ref` trae la firma del correo que se le envió (la da `envio/permiso` y
+  solo la conoce quien lo recibió) y el negocio no es cliente: cualquiera puede escribir un informe con el nombre de
+  otro, así que en los demás casos decide una persona. La IA no lee estos informes. De cada
+  uno se leen tres partes como mucho y los primeros 64 KB de cada una; si una no se descarga
+  al tercer intento, el correo queda pendiente y se sigue con los demás (`informesabuso.ts`).
 - Si un buzón lleva más de una hora sin poder leerse, se abre la alerta
   `captacion_buzon_sin_leer`, que se cierra con la primera lectura correcta.
 - Cada respuesta se une a su oportunidad por el correo del negocio o, si
@@ -4342,6 +4363,8 @@ donde están los clientes, y el aparte. Lo que detiene a uno detiene a los dos.
   del buzón de envío, no detiene a los demás: una respuesta solo detiene los envíos
   a su negocio, que además recibe un único correo (Eduardo, 27-12-2026). Una queja
   detiene todo por su parada.
+- Desde el 25-12-2026 los correos a negocios salen solo del servidor aparte (`nuevo`):
+  el tope del principal es cero y su motivo, `solo_aparte`.
 - Los topes van en el código, con las fechas de Ventas. Por encima de `TOTAL_CONFORME`
   (20 a la semana) no se activa ningún paso: subir esa cifra es lo que lo hace, en
   un PR con las condiciones de Legal y de Ciberseguridad cumplidas. Un tope no
@@ -4352,7 +4375,7 @@ donde están los clientes, y el aparte. Lo que detiene a uno detiene a los dos.
 
 | Lo que ocurre | Qué se detiene | Quién lo reanuda |
 |---|---|---|
-| Una queja o un informe de abuso, por palabras (`vigilarCorreo`, sin el pie legal del correo; ante la duda, no es el pie) o por la IA (categoría `queja`) | Todo | Una persona. Con denuncia, AEPD o abogado, con la conformidad de Legal |
+| Una queja o un informe de abuso, por palabras (`vigilarCorreo`, sin el pie legal del correo; ante la duda, no es el pie), por su formato (ARF) o por la IA (categoría `queja`) | Todo | Una persona. Con denuncia, AEPD o abogado, con la conformidad de Legal |
 | Aviso de netcup, el proveedor del servidor principal: lo apunta una persona con su sesión (`causa: 'netcup'`, con `confirmado`) | Todo. **El principal queda cerrado para siempre** a los correos a negocios (Legal) | Solo el servidor aparte: una persona, con la conformidad de Legal. No hay ninguna ruta que abra el principal |
 | Un correo de netcup que habla de abuso o de bloqueo, el mismo aviso apuntado por una clave, o uno sobre el servidor aparte | Todo | Una persona, con la conformidad de Legal |
 | Una dirección o el dominio en una lista; un rechazo por reputación, también el de un correo a un cliente; una prueba en correo no deseado; retrasos en dos días de catorce | Todo | Una persona, con la conformidad de Ciberseguridad |
@@ -4362,7 +4385,7 @@ donde están los clientes, y el aparte. Lo que detiene a uno detiene a los dos.
 | Ruta | Qué hace |
 |---|---|
 | `GET /api/captacion/envio?comprobar=1` | El estado, las paradas, las listas y, por servidor, si puede enviar, por qué no y cuántos quedan. `comprobar=1` lee y consulta ahora. Sin lo que ha escrito una persona. |
-| `POST /api/captacion/envio/permiso` | `{ slug, dominio, servidor? }` (`dominio`, el del correo que lo recibe) → `{ ok, dia, quedan, esperaMs }`, o `409 envio_detenido` con `motivos` (`detenido`, `cerrado`, `sin_comprobar`, `sin_leer`, `devuelto_hoy`, `retraso_hoy`, `sin_envio`, `tope`, `reparto`, `pausa`, `sin_servidor`), `409 sin_correo`, `409 baja` o `409 ya_presentada`. |
+| `POST /api/captacion/envio/permiso` | `{ slug, dominio, servidor? }` (`dominio`, el del correo que lo recibe) → `{ ok, dia, quedan, esperaMs }`, o `409 envio_detenido` con `motivos` (`detenido`, `cerrado`, `sin_comprobar`, `sin_leer`, `devuelto_hoy`, `retraso_hoy`, `sin_envio`, `tope`, `solo_aparte`, `reparto`, `pausa`, `sin_servidor`), `409 sin_correo`, `409 baja` o `409 ya_presentada`. |
 | `POST /api/captacion/envio/detener` | `{ causa, detalle?, confirmado? }`; `netcup` sin confirmar, `409 confirmar`; desde una clave, se apunta como `proveedor` y el cierre definitivo lo confirma una persona. Devuelve la `causa` apuntada. La clave de captación, la de los agentes o el panel de Nubimio; 10 por minuto. |
 | `GET /api/captacion-admin/envio` | Lo mismo que la primera, sin comprobar y completo. |
 | `POST /api/captacion-admin/envio/reanudar` | Solo una persona con su sesión: `{ paradas, nota, conformes }`. Levanta las que ha visto; si entretanto llega otra, `409 parada_nueva`. Las que tienen fecha no se acortan. |
@@ -4748,7 +4771,7 @@ lleva una clave, ni entera ni en parte.
 
 ### 6.11 Alta automática de la web y del correo (`altaweb.ts`, `registrador.ts`, `routes/altaweb.ts`)
 
-Tras cobrar un presupuesto con una línea de tipo `web` (el Pack Arranque) o `mailboxes` («Solo correo»), el
+Tras cobrar un presupuesto con una línea de tipo `web` (el Pack Arranque), `tienda` o `mailboxes` («Solo correo»), el
 cliente queda con su web publicada, su dominio y sus buzones sin que nadie
 intervenga. Cada paso es una tarea (`altas_web`, una por presupuesto) que
 avanza automáticamente desde la tarea programada (`altasTick`) y guarda su estado antes de
@@ -4788,6 +4811,28 @@ seguir: repetir no duplica nada.
   elige en `/dominio/<token>` de la web o respondiendo al correo.
   Si ningún nombre propuesto está libre, el alta no se detiene: el correo le
   invita a escribir el suyo en esa página.
+- **Tienda online** (`tipo = 'tienda'`, `altatienda.ts`): el alta es la misma, y en lugar de
+  publicar una maqueta monta una tienda.
+  - En una transacción crea el proyecto, la base de datos y la tienda (carpeta `tienda/` de
+    `skyway-tools`) y, si no caben, amplía la cuota de la cuenta lo justo (queda en el historial). Después,
+    en cada pasada, solo lo que falta: buzón, conexión de envío con Mailway y despliegues. Al tercer
+    despliegue fallido seguido pasa a `atencion`.
+  - `web_at` es «montada»: contesta `/salud.php` desde dentro. Hasta entonces, quien trae su dominio no
+    recibe los registros DNS (`preparandoTienda`): apuntaría a una web que no existe.
+  - Con la tienda abierta en su dominio, Skyway le pide que envíe el correo de acceso
+    (`montar/acceso.php`, dentro del contenedor). Lo envía ella: el enlace no se devuelve, no se guarda y no se registra.
+  - El dominio .es va incluido: se registra al elegir el nombre, con la factura de la tienda cobrada, y su
+    cuota nace a 0 € y empieza a los 12 meses.
+  - Un .com en lugar del .es: el cliente lo elige en la misma página, acepta su presupuesto y se registra
+    con el cobro, como cualquier dominio con sobrecoste. El precio es el del producto «Dominio .com en
+    lugar de .es, año» (`PRODUCTO_COM_EN_LUGAR_DE_ES`); sin ese producto activo solo se ofrecen los .es.
+  - Sin 1.536 MB de memoria libre en el servidor no se crea: espera y avisa.
+  - Se monta una vez, y la cuenta se amplía solo entonces. Si el cliente la elimina antes de terminar el alta,
+    esta pasa a `atencion`: otra tienda la decide una persona con «Reintentar», y tiene que caber en su cuota.
+    Con el cobro retirado o devuelto no se monta.
+  - Un cambio de la plantilla no llega solo a las tiendas ya montadas (`autoDeploy: false`): se despliega
+    cada una. Cambiar de dónde sale el código retira las credenciales del servidor (`cambiaPlantilla`).
+  - `SKYWAY_TIENDA_REPO` y `SKYWAY_TIENDA_RAMA` cambian la plantilla, solo para ensayos.
 - **Precio del dominio**: un producto anual por terminación (`provision`
   `{ kind: 'domain', extension }`, cuota sin aplazar). El primer año se paga al
   aceptar y la misma línea lo renueva a los 12 meses. Su renovación
@@ -5002,9 +5047,7 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     la morosidad: su impago no suspende la web ni el correo. Si lleva algo más,
     sigue las reglas de lo demás.
   - Solo esa cuota renueva el dominio: la de la web no lo cubre. A 0 € (incluido
-    en un plan), se renueva si la cuenta está al corriente y ha pagado una
-    factura emitida en los 120 días anteriores a la caducidad o después: la del
-    primer año de un plan anual no cubre el segundo. El vínculo entre cuota y dominio se deduce por la terminación y el
+    en un plan), se aplica la regla de «Dominio incluido en un plan». El vínculo entre cuota y dominio se deduce por la terminación y el
     orden de contratación (`dominiosPorCuota`); si no cuadra, no se supone.
   - Sin pagar a 15 días de caducar: correo al cliente (con `emailOnOverdue`) y aviso
     a la administración, que dice si el cliente lo ha recibido. El que no sale se
@@ -5013,6 +5056,14 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     sigue sin cobrar. Si solo cobra ese dominio (`esFacturaDeUnDominio`), no se
     reclama: la administración emite su rectificativa, como dice el correo al cliente
     (Legal, 23-12-2026). Si se cobra después, se avisa para recuperarlo o devolverlo.
+- **Dominio incluido en un plan** (`dominioincluido.ts`; regla de Finanzas y Legal, 26-12-2026): se
+  comprueba cada día desde 15 días antes de caducar hasta que termina el plazo de recuperación.
+  - Con cuota mensual se renueva automáticamente si el plan sigue activo, se ha pagado alguna factura,
+    no hay ninguna vencida y no se ha solicitado la baja. Con cuota anual hace falta la factura del año
+    nuevo pagada: emitida en los 120 días anteriores a la caducidad o después.
+  - Si no se renueva por un impago, una baja o un plan que ya no está activo, el cliente recibe un aviso antes de
+    caducar, con la fecha, cómo conservarlo y la cuota del dominio, y otro después. La administración
+    recibe el motivo. Si paga lo vencido a tiempo, se renueva.
 - **Dominio comprado solo tras cobrar** (`registros_dominio.expira_at`,
   `renovacion_auto`, `renovaciones_dominio`):
   - La caducidad sale del registrador (`tsExpir` de Dondominio) o, si no la da,
@@ -5171,7 +5222,9 @@ Contrato con la web, en [AREA-CLIENTES.md](AREA-CLIENTES.md), «Tarjeta guardada
    servidor de correo se pierde, no se repite.
 3. **Precio** (`cuotas_vigentes`). Una subida solo se aplica con su aviso
    enviado 30 días antes, haya tarjeta o no. Sin él, ese año se factura el precio
-   anterior y se avisa a la administración. Una rebaja se aplica siempre.
+   anterior y se avisa a la administración. Una rebaja se aplica siempre. El precio
+   facturado y su borrador se guardan en la misma transacción: un ciclo rechazado
+   o un fallo de escritura no consolida una subida que no llegó a facturarse.
 4. **Cobro** (`cobros_tarjeta`), a las 10:00 del día avisado y una sola vez por
    factura. Solo si cada línea es una renovación avisada y el importe no supera
    el del aviso, a esa misma tarjeta y dentro de lo que autorizó; si no, se retiene
@@ -5837,7 +5890,7 @@ booleanos, igual que el token de GitHub).
 | Método | Ruta | Nivel | Descripción |
 | --- | --- | --- | --- |
 | GET | `/billing/profile` | admin | perfil fiscal del emisor (IVA/IRPF por defecto, modo Verifactu) + estado de Stripe (claves como booleanos y `secretKeyMode`: `test`, `live`, `unknown` o null, según el prefijo) |
-| PUT | `/billing/profile` | admin | actualiza el perfil fiscal (incl. `defaultIrpfRate`, `sifMode`, `paymentTermsDays`); es parcial: solo cambia lo que se envía. Las claves de Stripe se guardan solo si se envían (`''` las borra). Vaciar `smtpHost` desactiva `emailOnIssue` y `emailOnOverdue` únicamente si no queda otro correo saliente (`mailReady()`) |
+| PUT | `/billing/profile` | admin | actualiza el perfil fiscal (incl. `defaultIrpfRate`, `sifMode`, `paymentTermsDays`); es parcial: solo cambia lo que se envía. Las claves de Stripe se guardan solo si se envían (`''` las borra). La cuenta bancaria, Stripe y el correo saliente solo se cambian con la sesión del navegador: con un token `sky_` responde `403 session_required` (y con la clave de gestión, `gestion_session_required`). Cada cambio queda en la auditoría y avisa (`cobro_destino`). Vaciar `smtpHost` desactiva `emailOnIssue` y `emailOnOverdue` únicamente si no queda otro correo saliente (`mailReady()`) |
 | GET·PUT | `/billing/automation` | admin | automatización: `autoGenerate` (generar el borrador del ciclo), `autoIssue` (emitirlo automáticamente; opt-in, off por defecto), `emailOnIssue` (enviar la factura al cliente al emitirla), `emailOnOverdue` (avisar al cliente por correo en cada etapa de impago; opt-in, off por defecto), `emailOnRenewal` (recordar al cliente por correo, 30 y 7 días antes, cada renovación anual; opt-in, off por defecto), `emailOnPaid` (confirmar al cliente por correo cada pago recibido, con su factura; opt-in, off por defecto), `emailOnMailboxFull` (avisar al cliente de un buzón al 80 % y al 95 %; opt-in, off por defecto) y umbrales de morosidad (`dunningGraceDays` ≤ `dunningCancelDays`). El `PUT` es parcial. Activar `emailOnIssue`, `emailOnOverdue`, `emailOnRenewal`, `emailOnPaid` o `emailOnMailboxFull` sin correo saliente (`mailReady()`: Mailway o SMTP) da 400; la comprobación solo se hace al activarlos, así que el resto de ajustes se guarda aunque no haya correo |
 | GET | `/accounting/summary?months=` | admin | `totals` en la moneda principal (facturado/cobrado/pendiente/borrador/anulado, más `draftCount`, `pendingCount`, `overdue`, `overdueCount`, `refund`, `refundCount` y lo facturado y cobrado en el mes en curso: `monthInvoiced`, `monthPaid`), `monthStart`, serie mensual de ingresos y `byClient` completo, sin recorte (`invoiced`, `paid`, `pending`, `overdue`, `count` por cliente y moneda) |
 | GET | `/accounting/invoices?status=` | admin | todas las facturas de todos los clientes (nº, tipo, NIF, base, IVA, IRPF), cada una con `client_name` (el nombre del cliente guardado en la factura: lo que queda si la cuenta ya no existe), `created_at`, `effective_due_at` (el vencimiento guardado al emitir o, si falta, emisión + plazo de pago), `pending_cents` (lo que queda por cobrar tras sus rectificativas), `overdue` (emitida, con saldo por cobrar y fuera de plazo), `emailed_at` (último envío al cliente, o `null`) y `quote_id` y `quote_number` (el presupuesto del que nace, o `null`) |
@@ -7206,6 +7259,7 @@ por minuto y clave, con `Retry-After`).
 | `SKYWAY_DOMAIN_EXTRA` | — | nombres adicionales del panel, separados por comas (p. ej. el anterior mientras se cambia de dominio). Mismas reservas que `SKYWAY_DOMAIN`; sus routers (HTTP con redirección y HTTPS con certificado propio, hacia `skyway@docker`) los publica Skyway en el proveedor dinámico que Traefik ya lee (`/api/traefik/mailway`) |
 | `SKYWAY_TRAEFIK_CONTAINER` | `skyway-traefik` | contenedor de Traefik: de él se lee el correo de Let's Encrypt (`tls.ts`) y sus IP de confianza (`proxyconfianza.ts`), y es el que Skyway conecta a las redes de borde (`redesborde.ts`) |
 | `SKYWAY_EDGE_SUBNET_BITS` | `25` | tamaño de la subred de cada red de borde de proyecto, de 22 a 28 (§2). Solo cuenta al crear una red |
+| `SKYWAY_PROJECT_SUBNET_BITS` | `23` | tamaño de la subred de la red privada de cada proyecto, de 20 a 28 (§2). Solo cuenta al crear una red |
 | `SKYWAY_RELEVO_TRAEFIK_MS` | `4500` | lo que Skyway espera a Traefik en el relevo de un servicio con dominio (§2): desde que para una copia hasta retirar la ruta temporal y, si no hay ruta temporal, entre que la copia nueva atiende y la parada de la anterior; `0` quita la espera y la ruta temporal, tope de 60000 |
 | `SKYWAY_ERROR_PAGES` | — | `off` (o `false`, `0`) desactiva las páginas de error de las webs alojadas (§2): las rutas de último recurso, al momento; el middleware de cada servicio, en su siguiente despliegue. Sin definir, se activan solas con Traefik 3.7.0 o posterior. El `docker-compose.yml` la lee del `.env` |
 | `SKYWAY_ERROR_PAGES_URL` | `http://skyway:<PORT>` | dirección por la que Traefik llega a Skyway para pedir esas páginas (`http://host[:puerto]`, sin ruta). Solo hace falta si el contenedor del panel no se llama `skyway` en la red de Traefik; otro formato se ignora |
@@ -7646,7 +7700,7 @@ sudo skyway ordenes off
   ese commit hayan terminado bien; si no lo puede saber, no actualiza. El commit
   queda fijado (`ACTUALIZAR_SOLO`): si `main` avanza entre medias, no se aplica.
 - **Reiniciar** lanza `skyway reiniciar panel|traefik --auto` (espera a los
-  despliegues en curso, reinicia el contenedor sin recrearlo y lo comprueba) o
+  despliegues y a las copias de bases de datos en curso, reinicia el contenedor sin recrearlo y lo comprueba) o
   `mailway reiniciar --auto`. También se pueden usar a mano. No depende de GitHub.
   La máquina entera no se puede reiniciar con una orden, ni con la sesión ni con
   ninguna clave: solo en su consola (§9.1, «Parches del sistema»).

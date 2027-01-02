@@ -168,8 +168,8 @@ export async function llamarJmap(c: CredencialesJmap, metodos: unknown[]): Promi
   return out;
 }
 
-/** El contenido de un archivo adjunto; null si pasa de `max` bytes. Solo lee. */
-export async function descargarJmap(c: CredencialesJmap, blobId: string, max: number): Promise<Buffer | null> {
+/** El contenido de un archivo adjunto; si pasa de `max` bytes, null, o sus primeros `max` con `recortar`. Solo lee. */
+export async function descargarJmap(c: CredencialesJmap, blobId: string, max: number, recortar = false): Promise<Buffer | null> {
   const s = await sesion(c);
   const valores: Record<string, string> = { accountId: s.accountId, blobId, name: 'archivo', type: 'application/octet-stream' };
   const url = new URL((s.downloadUrl ?? '').replace(/\{(\w+)\}/g, (_, k: string) => encodeURIComponent(valores[k] ?? '')), c.sessionUrl);
@@ -183,10 +183,11 @@ export async function descargarJmap(c: CredencialesJmap, blobId: string, max: nu
     for await (const t of res.body as unknown as AsyncIterable<Uint8Array>) {
       bytes += t.length;
       // Salir del bucle cierra la descarga: el tamaño que anuncia el correo no es de fiar.
-      if (bytes > max) return null;
+      if (bytes > max && !recortar) return null;
       trozos.push(t);
+      if (bytes > max) break;
     }
-    return Buffer.concat(trozos);
+    return Buffer.concat(trozos).subarray(0, max);
   } catch (err) {
     if (err instanceof RespuestasError) throw err;
     throw new RespuestasError('No se ha podido descargar el archivo del servidor de correo.');

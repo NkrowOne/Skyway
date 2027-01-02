@@ -26,6 +26,7 @@ import {
   listDeployments,
   getSetting,
   takeInterruptedDeployments,
+  trasGuardar,
 } from '../db';
 import { limpiarCacheCompilacion } from '../cachecompilacion';
 import { corteDeServicio, marcarTratados, type MotivoCorte, RETENIDO_POR_CORTE, retenidosDeCuenta, TEXTOS_CORTE } from '../cortado';
@@ -235,6 +236,12 @@ function publishFeed(deploymentId: string): void {
   emitDeployFeed(toDeployFeedItem(row, service.project_id));
 }
 
+/** El aviso SSE no debe invalidar ni dejar sin cola una reserva ya guardada. */
+function avisoReservado(tarea: () => void): void {
+  try { tarea(); }
+  catch { console.warn('No se pudo anunciar el despliegue reservado.'); }
+}
+
 /**
  * Cancela un despliegue: si está corriendo, mata sus procesos (git/build);
  * si sigue en cola, lo marca como cancelado antes de que arranque.
@@ -296,8 +303,10 @@ export async function cancelServiceDeployments(serviceIds: string[], graceMs = 1
  */
 function retener(deploymentId: string, motivo: MotivoCorte): void {
   updateDeployment(deploymentId, { status: 'canceled', error: TEXTOS_CORTE[motivo].retenido, finished_at: now(), interrupted: RETENIDO_POR_CORTE });
-  emitDeploy(deploymentId, { type: 'done', status: 'canceled', error: null });
-  publishFeed(deploymentId);
+  trasGuardar(() => {
+    avisoReservado(() => emitDeploy(deploymentId, { type: 'done', status: 'canceled', error: null }));
+    avisoReservado(() => publishFeed(deploymentId));
+  });
 }
 
 /**
@@ -419,8 +428,10 @@ function tailChars(text: string, max: number): string {
 /** Deja el despliegue recién creado sin ejecutar, con su motivo en el historial. */
 function anularSinEjecutar(deployment: DeploymentRow, motivo: string): DeploymentRow {
   updateDeployment(deployment.id, { status: 'canceled', error: motivo, finished_at: now() });
-  emitDeploy(deployment.id, { type: 'done', status: 'canceled', error: null });
-  publishFeed(deployment.id);
+  trasGuardar(() => {
+    avisoReservado(() => emitDeploy(deployment.id, { type: 'done', status: 'canceled', error: null }));
+    avisoReservado(() => publishFeed(deployment.id));
+  });
   return getDeployment(deployment.id) ?? deployment;
 }
 
@@ -450,8 +461,12 @@ export function triggerDeploy(
   // Se anuncia YA, en cola: el aviso de «versión nueva en camino» no puede
   // esperar a que haya un hueco de build libre.
   if (deletingServices.has(serviceId)) return anularSinEjecutar(deployment, DELETING_REASON);
-  publishFeed(deployment.id);
-  void enqueue(`deploy:${serviceId}`, () => runDeployment(deployment.id));
+  // Si el origen agrupó la configuración y la reserva en una transacción,
+  // no anunciar ni encolar una fila que todavía podría deshacerse.
+  trasGuardar(() => {
+    avisoReservado(() => publishFeed(deployment.id));
+    void enqueue(`deploy:${serviceId}`, () => runDeployment(deployment.id));
+  });
   return deployment;
 }
 

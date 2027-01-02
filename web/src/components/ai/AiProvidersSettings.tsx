@@ -136,7 +136,7 @@ function ProvidersCard() {
         </div>
         <Field
           label="Tope total de IA al mes"
-          hint={`Coste máximo del mes natural, sumando todas las cuentas. Gastado este mes: ${fmtMoney(q.data.topeTotal.gastoCents)}. Al alcanzarlo, las peticiones de todas las cuentas se rechazan.`}
+          hint={`Coste máximo del mes natural, sumando todas las cuentas. Coste acumulado este mes: ${fmtMoney(q.data.topeTotal.gastoCents)}. Al alcanzar ese límite, el sistema rechaza las peticiones de todas las cuentas.`}
           error={totalCents == null ? 'Indica un importe. El tope total es obligatorio.' : undefined}
         >
           <input className="input tnum sm:max-w-xs" inputMode="decimal" value={total} onChange={(e) => setTotal(e.target.value)} />

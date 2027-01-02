@@ -61,6 +61,8 @@ const masUnAno = (d: string) => `${Number(d.slice(0, 4)) + 1}${d.slice(4)}`;
 
 async function fetchDoble(input: string | URL | Request, init: RequestInit = {}): Promise<Response> {
   const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+  const update = /registrations\/([^/]+)\/update-status$/.exec(url.pathname);
+  if (url.host === 'api.cloudflare.com' && update) return new Response(JSON.stringify({success:false,errors:[{code:10000,message:`No workflow found for ${update[1]}`}]}),{status:404});
   const cf = url.host === 'api.cloudflare.com' && /\/registrar\/registrations\/([^/]+)$/.exec(url.pathname);
   if (cf) {
     if (registro.responde === 'red') throw new TypeError('fetch failed');
@@ -83,9 +85,9 @@ async function fetchDoble(input: string | URL | Request, init: RequestInit = {})
     registro.caducidad.set(p.domain, masUnAno(actual));
     registro.renovaciones.push(`${p.domain} ${iso(Date.now())}`);
     if (registro.responde === 'red_tras_renovar') throw new TypeError('fetch failed');
-    return ok({ domains: [{ name: p.domain, tsExpir: masUnAno(actual) }] });
+    return ok({ domains: [{ name: p.domain, tsExpir: masUnAno(actual), status: 'active' }] });
   }
-  if (orden === 'domain/getinfo' && p.infoType === 'status') return actual ? ok({ name: p.domain, tsExpir: actual, renewable: true, domainID: 77 }) : mal('No existe');
+  if (orden === 'domain/getinfo' && p.infoType === 'status') return actual ? ok({ name: p.domain, tsExpir: actual, renewable: true, status: 'active', renewalMode: 'manual', domainID: 77 }) : mal('No existe');
   return ok({ name: p.domain, nameservers: [] });
 }
 
@@ -523,6 +525,24 @@ describe('baja', () => {
     expect(fila(c)?.trasladado_at).toBeLessThan(c.expira - 34 * DAY);
     expect(correos(c)).toHaveLength(0);
     expect(alAdmin(c).map((e) => e.subject)).toEqual([`Dominio trasladado a otro proveedor: ${c.dominio}`]);
+  });
+
+  it('un traslado con dos dominios históricos de la misma extensión no cancela cuotas por orden', async () => {
+    const c = cliente();
+    const otro = cliente();
+    negocioRun('UPDATE workspace_subscriptions SET workspace_id = ? WHERE id = ?', c.ws.id, otro.cuotaDominio);
+    negocioRun('UPDATE registros_dominio SET workspace_id = ? WHERE dominio = ?', c.ws.id, otro.dominio);
+    registro.caducidad.delete(c.dominio);
+    await vivirHasta(c.alta + 10 * DAY);
+    expect(fila(c)?.trasladado_at).toBeTruthy();
+    expect(negocioGet('SELECT cuota_terminada FROM registros_dominio WHERE dominio = ?', c.dominio)).toEqual({ cuota_terminada: null });
+    expect(listWorkspaceAlerts(c.ws.id).filter((a) => a.title.includes('Revisa la cuota del dominio'))).toHaveLength(1);
+    const estados = () => negocioAll('SELECT status FROM workspace_subscriptions WHERE id IN (?, ?)', c.cuotaDominio, otro.cuotaDominio);
+    expect(estados()).toEqual([{ status: 'active' }, { status: 'active' }]);
+    registro.caducidad.delete(otro.dominio);
+    await vivirHasta(c.alta + 20 * DAY);
+    expect(fila(otro)?.trasladado_at).toBeTruthy();
+    expect(estados()).toEqual([{ status: 'active' }, { status: 'active' }]);
   });
 
   it('con los servicios contratados, un dominio que se va no se vuelve a cobrar; si reaparece, sigue su cuota', async () => {

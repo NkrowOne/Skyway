@@ -353,9 +353,9 @@ describe('skyway update --auto', () => {
     expect(r.code, r.salida).toBe(0);
     expect(cabeza()).toBe(nuevo);
     expect(desplegada()).toBe('0.2.0');
-    expect(r.salida).toMatch(/Hay despliegues en curso; reiniciar el panel ahora los interrumpiría/);
+    expect(r.salida).toMatch(/Hay despliegues o copias en curso; reiniciar el panel ahora los interrumpiría/);
     expect(r.salida).toMatch(/web \(building\)/);
-    expect(r.salida).toMatch(/No quedan despliegues en curso/);
+    expect(r.salida).toMatch(/No quedan despliegues ni copias en curso/);
     // El orden: build, consultas hasta que no queda ninguno, y después «up».
     const orden = llamadas().filter((l) => l.startsWith('docker compose build') || l.startsWith('docker exec -i') || l === 'docker compose up -d --build');
     expect(orden).toEqual([
@@ -933,7 +933,7 @@ describe('skyway reiniciar', () => {
   it('reinicia el panel sin recrearlo, después de los despliegues en curso, y comprueba y avisa', () => {
     const r = skyway(['reiniciar', 'panel', '--auto'], { FALSO_DESPLIEGUES: '2', SKYWAY_UPDATE_PAUSA_DESPLIEGUES: '0' });
     expect(r.code, r.salida).toBe(0);
-    expect(r.salida).toMatch(/No quedan despliegues en curso/);
+    expect(r.salida).toMatch(/No quedan despliegues ni copias en curso/);
     expect(reinicios()).toEqual(['docker restart -t 30 skyway']);
     expect(ups()).toBe(0);
     expect(avisos()).toEqual([{ nivel: 'info', mensaje: 'Se ha reiniciado el panel de Skyway y responde.' }]);
@@ -1032,5 +1032,56 @@ describe('skyway ipv6', () => {
     expect(leer(extra())).toBe(conMas);
     expect(recreaciones()).toBe(0);
     expect(skyway(['ipv6', 'estado']).salida).toMatch(/activada, con otros cambios/);
+  });
+});
+
+describe('skyway update: qué espera antes de reiniciar el panel', () => {
+  // El trozo de Node que el script ejecuta dentro del contenedor, tal cual está escrito en él.
+  const consulta = (): string => {
+    const texto = fs.readFileSync(SCRIPT, 'utf8');
+    const desde = texto.indexOf("docker exec -i skyway node - 2>/dev/null <<'JS'\n");
+    expect(desde).toBeGreaterThan(-1);
+    const cuerpo = texto.slice(texto.indexOf('\n', desde) + 1);
+    return cuerpo.slice(0, cuerpo.indexOf('\nJS\n'));
+  };
+  const ejecutar = (datos: string) => spawnSync(process.execPath, ['-'], { input: consulta(), env: { ...process.env, DATA_DIR: datos }, cwd: path.resolve(__dirname, '..'), encoding: 'utf8' });
+
+  it('cuenta la copia de una base de datos que se está escribiendo y no los restos de una cortada', async () => {
+    const datos = fs.mkdtempSync(path.join(os.tmpdir(), 'skyway-espera-'));
+    try {
+      const Database = (await import('better-sqlite3')).default;
+      const db = new Database(path.join(datos, 'skyway.db'));
+      db.exec("CREATE TABLE services (id TEXT, name TEXT); CREATE TABLE deployments (service_id TEXT, status TEXT, created_at INTEGER); INSERT INTO services VALUES ('s1', 'web'); INSERT INTO deployments VALUES ('s1', 'building', 1), ('s1', 'success', 2);");
+      db.close();
+      const enMarcha = path.join(datos, 'backups', 'svc_0123456789abcdef');
+      const cortada = path.join(datos, 'backups', 'svc_fedcba9876543210');
+      fs.mkdirSync(enMarcha, { recursive: true });
+      fs.mkdirSync(cortada, { recursive: true });
+      fs.writeFileSync(path.join(enMarcha, '.copia.sql.gz.parcial'), 'x');
+      fs.writeFileSync(path.join(enMarcha, 'copia-de-ayer.sql.gz'), 'x');
+      fs.writeFileSync(path.join(cortada, '.copia.sql.gz.parcial'), 'x');
+      const hace = new Date(Date.now() - 30 * 60_000);
+      fs.utimesSync(path.join(cortada, '.copia.sql.gz.parcial'), hace, hace);
+
+      const r = ejecutar(datos);
+      expect(r.status, r.stderr).toBe(0);
+      expect(r.stdout.trim().split('\n')).toEqual(['web (building)', 'copia de una base de datos (svc_0123456789abcdef)']);
+
+      // Sin nada en marcha no sale ninguna línea: la actualización sigue sin esperar.
+      fs.rmSync(path.join(enMarcha, '.copia.sql.gz.parcial'));
+      new Database(path.join(datos, 'skyway.db')).exec("UPDATE deployments SET status = 'success'");
+      expect(ejecutar(datos).stdout.trim()).toBe('');
+    } finally {
+      fs.rmSync(datos, { recursive: true, force: true });
+    }
+  });
+
+  it('sin poder leer la base sale con error, como antes, y el script continúa', () => {
+    const datos = fs.mkdtempSync(path.join(os.tmpdir(), 'skyway-espera-'));
+    try {
+      expect(ejecutar(datos).status).toBe(2);
+    } finally {
+      fs.rmSync(datos, { recursive: true, force: true });
+    }
   });
 });

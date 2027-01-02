@@ -11,7 +11,7 @@
  * dominio nuevo. Aquí no se compra, traslada ni renueva nada: solo se lee. El
  * año que paga Nubimio al trasladar un .com se cobra antes, aparte.
  */
-import { cuotaDelDominio } from './cuotadominio';
+import { cuotaDelDominio, vincularCuotaDominio } from './cuotadominio';
 import { createSubscription, listProducts, negocioAll, negocioGet, negocioRun, transaction } from './db';
 import { retirarDeOtrasCuentas } from './dominiodeotra';
 import { cuentaConContrato } from './legal';
@@ -151,11 +151,12 @@ export async function incorporarDominio(ws: WorkspaceRow, texto: string, o: { un
       negocioRun("DELETE FROM renovaciones_dominio WHERE dominio = ? AND estado <> 'hecha'", dominio);
       negocioRun('DELETE FROM registros_dominio WHERE id = ?', previa.id);
     }
+    const registroId = newId('dom');
     // `ns_comprobado_at` puesto: sus servidores de nombres los eligió el cliente y no se tocan.
     negocioRun(
       `INSERT INTO registros_dominio (id, dominio, workspace_id, registrador, estado, moneda, referencia, expira_at, ns_comprobado_at, created_at, updated_at)
        VALUES (?, ?, ?, ?, 'hecho', 'EUR', ?, ?, ?, ?, ?)`,
-      newId('dom'), dominio, ws.id, registrador, r.referencia, expiraMs, ahora, contratado, ahora,
+      registroId, dominio, ws.id, registrador, r.referencia, expiraMs, ahora, contratado, ahora,
     );
     retirarDeOtrasCuentas(dominio, ws.id);
     const sub = createSubscription({
@@ -179,6 +180,9 @@ export async function incorporarDominio(ws: WorkspaceRow, texto: string, o: { un
     // El vínculo se deduce contando: si no cuadra, el dominio no se renovaría al cobrar.
     if (cuotaDelDominio(ws.id, dominio)?.id !== sub.id) {
       throw new DominioTrasladadoError(409, 'cuotas_sin_cuadrar', `La cuenta tiene cuotas de dominio .${ext} sin su dominio, o al revés. Revísalas antes de añadir ${dominio}.`);
+    }
+    if (!vincularCuotaDominio(ws.id, registroId, sub.id)) {
+      throw new DominioTrasladadoError(409, 'cuotas_sin_cuadrar', 'No se ha podido vincular la cuota del dominio al registro.');
     }
     return sub;
   });

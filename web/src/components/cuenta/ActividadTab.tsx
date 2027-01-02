@@ -100,8 +100,8 @@ export function ActividadTab({ workspaceId, isAdmin, onOpenTab, ruta }: { worksp
           <EmptyState
             compact
             icon={ICONO[filtro as CategoriaActividad]}
-            title={`Sin actividad de «${CATEGORIA_LABEL[filtro as CategoriaActividad]}»`}
-            description={q.hasNextPage ? 'No hay elementos de esta categoría en los resultados cargados. Carga más para buscar en fechas anteriores.' : 'No hay elementos de esta categoría en la cuenta.'}
+            title={q.hasNextPage ? `Sin resultados de «${CATEGORIA_LABEL[filtro as CategoriaActividad]}» en la actividad cargada` : `Sin actividad de «${CATEGORIA_LABEL[filtro as CategoriaActividad]}» en la cuenta`}
+            description={q.hasNextPage ? 'Pulsa «Cargar más» para buscar en fechas anteriores.' : undefined}
           />
         </div>
       ) : (

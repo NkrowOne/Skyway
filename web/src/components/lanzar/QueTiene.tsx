@@ -152,7 +152,7 @@ export function QueTiene({ workspaceId, className }: { workspaceId: string; clas
                 <dd className="tnum">{s.ai.budgetCentsMonth != null ? dinero(s.ai.budgetCentsMonth, s.currency) : 'Sin tope'}</dd>
               </div>
               <div className="flex justify-between gap-3">
-                <dt className="text-sub">Gastado este ciclo</dt>
+                <dt className="text-sub">Coste acumulado del ciclo</dt>
                 <dd className="tnum">{dinero(s.ai.spendCentsCycle, s.currency)}</dd>
               </div>
               <div className="flex justify-between gap-3">

@@ -108,6 +108,7 @@ async function fetchDoble(entrada: any, init: RequestInit = {}): Promise<Respons
     return dd.otroCodigo === 'no' ? responder({ success: false, errorCode: 2012, errorCodeMsg: `Invalid authcode ${params.authcode}` }) : responder({ success: true, errorCode: 0, responseData: { name: params.domain, status: 'transfer-init', ...(dd.coste === '0.00' ? {} : { billing: { total: dd.coste, currency: 'EUR' } }) } });
   }
   if (orden === 'domain/gethistory') return responder({ success: true, errorCode: 0, responseData: { name: params.domain, history: dd.historial } });
+  if (orden === 'domain/update' && params.updateType === 'renewalMode' && dd.enCuenta.has(params.domain)) Object.assign(dd.enCuenta.get(params.domain)!, {renewalMode: params.renewalMode});
   const d = dd.enCuenta.get(params.domain) ?? (dd.enCamino.has(params.domain) && dd.estado ? { status: 'transfer-init', transferStatus: dd.estado } : undefined);
   const entretanto = dd.alMirar;
   dd.alMirar = null;

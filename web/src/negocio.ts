@@ -46,6 +46,10 @@ export interface QuoteTotals {
   monthly: QuoteBucket;
   yearly: QuoteBucket;
   dueOnAccept: { baseCents: number; taxCents: number; irpfCents?: number; totalCents: number; firstYearCents?: number };
+  /** Total mensual del primer año, cuando el servidor distingue la cuota posterior. */
+  monthlyFirstYear?: QuoteBucket;
+  /** Las cuotas anuales no se vuelven a pagar hasta el segundo año. */
+  yearlyFromSecondYear?: true;
 }
 
 export interface QuoteInput {
@@ -83,7 +87,10 @@ export interface QuoteSummary {
   workspaceName: string | null;
   onceTotalCents: number;
   monthlyTotalCents: number;
+  monthlyFirstYearCents?: number;
+  monthlyFromSecondYear?: true;
   yearlyTotalCents: number;
+  yearlyFromSecondYear?: true;
   currency: string;
   validUntil: number | null;
   sentAt: number | null;
@@ -100,7 +107,7 @@ export interface QuoteSummary {
 /** Columnas por las que se ordena la lista de presupuestos, con las claves del panel de Nubimio. */
 export const COLUMNAS_PRESUPUESTOS: readonly Columna<QuoteSummary>[] = [
   { clave: 'fecha', texto: 'Fecha', tipo: 'fecha', valor: (q) => q.createdAt },
-  { clave: 'total', texto: 'Importe', tipo: 'numero', valor: (q) => q.onceTotalCents || q.monthlyTotalCents || q.yearlyTotalCents },
+  { clave: 'total', texto: 'Importe', tipo: 'numero', valor: (q) => q.onceTotalCents || q.monthlyFirstYearCents || q.monthlyTotalCents || q.yearlyTotalCents },
   { clave: 'cliente', texto: 'Cliente', tipo: 'texto', valor: (q) => q.customerName },
 ];
 
@@ -181,6 +188,23 @@ export const INICIO_SERVICIOS: { key: RecurringStart; label: string; texto: stri
 
 export function inicioServicios(k: RecurringStart | undefined): { key: RecurringStart; label: string; texto: string } {
   return INICIO_SERVICIOS.find((o) => o.key === k) ?? INICIO_SERVICIOS[0];
+}
+
+/** Las mismas webs que en el servidor (`nombrescatalogo.ts`): salen en dos pagos y sin cuota hasta publicar. */
+const WEBS_EN_DOS_PAGOS = ['Web Esencial', 'Web Profesional', 'Web a medida'];
+
+export const conAltaDeWebEnDosPagos = (lineas: readonly { label: string; period: string; precio: number | null }[]): boolean =>
+  lineas.some((l) => l.period === 'once' && (l.precio ?? 0) > 0 && WEBS_EN_DOS_PAGOS.some((n) => l.label.startsWith(n)));
+
+/**
+ * Al añadir el alta de una de esas webs, 50 % al aceptar y cuotas desde la publicación (inicio
+ * manual); al quitarla, como estaba. Solo cambia lo que nadie haya tocado.
+ */
+export function condicionesDeWeb<C extends { depositPct: string; recurringStart: RecurringStart }>(c: C, habia: boolean, hay: boolean, porDefecto: RecurringStart): C {
+  if (habia === hay) return c;
+  if (hay && c.depositPct === '100' && c.recurringStart === porDefecto) return { ...c, depositPct: '50', recurringStart: 'manual' };
+  if (!hay && c.depositPct === '50' && c.recurringStart === 'manual') return { ...c, depositPct: '100', recurringStart: porDefecto };
+  return c;
 }
 
 export interface QuoteSettings {

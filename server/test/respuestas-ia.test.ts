@@ -66,7 +66,7 @@ async function call(method: 'GET' | 'POST' | 'PUT', url: string, headers: Record
 }
 
 let falloSpam = false;
-const correos: { id: string; de: string; asunto: string; texto: string; at: number; dmarc: boolean | 'none'; para?: string; spam?: boolean; responde?: string }[] = [];
+const correos: { id: string; de: string; asunto: string; texto: string; at: number; dmarc: boolean | 'none'; para?: string; spam?: boolean; responde?: string; informe?: boolean }[] = [];
 const ia = {
   peticiones: [] as { clave: string; cuerpo: Json }[],
   estado: 200,
@@ -103,6 +103,7 @@ function jmap(url: string, init?: RequestInit): Response {
         references: [c.responde ?? 'propuesta@web.nubimio.test'],
         textBody: [{ partId: '1' }],
         bodyValues: { 1: { value: c.texto } },
+        ...(c.informe ? { 'header:Content-Type:asText': 'multipart/report; report-type=feedback-report' } : {}),
         'header:Authentication-Results:asText:all': [c.dmarc === 'none' ? 'mail.example.com; spf=pass; dmarc=none' : c.dmarc ? 'mail.example.com; dmarc=pass' : 'mail.example.com; dmarc=fail'],
       }));
     return [m, { list }, tag];
@@ -132,13 +133,13 @@ function anthropic(url: string, init?: RequestInit): Response {
 
 let n = 0;
 /** Llega un correo, Skyway lo lee y, después, la IA. Devuelve el id de la respuesta. */
-async function llega(c: { slug?: string; spam?: boolean; responde?: string; de?: string; asunto?: string; texto: string; dmarc?: boolean | 'none'; sector?: string; para?: string }): Promise<string> {
+async function llega(c: { slug?: string; informe?: boolean; spam?: boolean; responde?: string; de?: string; asunto?: string; texto: string; dmarc?: boolean | 'none'; sector?: string; para?: string }): Promise<string> {
   const id = `m${++n}`;
   const slug = c.slug ?? `negocio-${n}`;
   if (!c.de) {
     guardarCaptacionOportunidad({ slug, id_fuente: `osm:${slug}`, nombre: `Negocio ${slug}`, estado: 'presentada', datos: JSON.stringify({ correo: `ana.lopez@${slug}.es`, sector: c.sector ?? 'taller' }) });
   }
-  correos.push({ id, de: c.de ?? `ana.lopez@${slug}.es`, asunto: c.asunto ?? 'Re: Su web', texto: c.texto, at: Date.now() - 1000, dmarc: c.dmarc ?? true, para: c.para, spam: c.spam, responde: c.responde });
+  correos.push({ id, de: c.de ?? `ana.lopez@${slug}.es`, asunto: c.asunto ?? 'Re: Su web', texto: c.texto, at: Date.now() - 1000, dmarc: c.dmarc ?? true, para: c.para, spam: c.spam, responde: c.responde, informe: c.informe });
   await respuestasCaptacionTick();
   await respuestasIaTick();
   return negocioAll<{ id: string }>('SELECT id FROM captacion_respuestas WHERE jmap_id = ?', id)[0].id;
@@ -375,6 +376,13 @@ describe('qué ve cada uno', () => {
     expect(c('Me interesa', 'info@ruizabogados.es')).toBe('delicada');
     expect(c('Un saludo y muchas gracias')).toBeNull();
     expect(c('¿Cuánto cuesta el dominio?')).toBeNull();
+  });
+
+  it('un informe de abuso no pasa por la IA: podría leerlo como la baja del negocio que nombra', async () => {
+    const hechas = ia.peticiones.length;
+    const id = await llega({ informe: true, de: 'staff@hotmail.com', asunto: 'Email Feedback Report', texto: 'This is an email abuse report.' });
+    expect(await segura(id)).toMatchObject({ lectura: 'a_mano', motivo: 'ia', resumen: null });
+    expect(ia.peticiones).toHaveLength(hechas);
   });
 
   it('una solicitud sobre datos personales la lleva una persona, también sin clave de IA', async () => {

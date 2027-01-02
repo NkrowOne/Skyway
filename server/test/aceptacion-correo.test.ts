@@ -124,6 +124,37 @@ describe('correo de aceptación', () => {
     expect(m.paragraphs.join(' ')).not.toMatch(/copia en PDF/);
   });
 
+  it('con anticipo, dice cuánto falta, cuándo se paga y cuándo empiezan las cuotas', async () => {
+    const enviar = async (email: string, recurringStart: 'manual' | 'on_accept', depositPct: number) => {
+      const q = createQuote(
+        {
+          customerName: 'Cliente SL', email, title: 'Web', depositPct, recurringStart,
+          lines: [
+            { label: 'Web', qty: 1, unitCents: 12000, taxRate: 21, period: 'once' },
+            { label: 'Cuota', qty: 1, unitCents: 1000, taxRate: 21, period: 'monthly' },
+          ],
+        },
+        'admin@test.local',
+      );
+      await aceptar((await sendQuote(q, { sendEmail: false }, 'admin@test.local')).quote);
+      const m = await esperarCorreo(email);
+      const falta = m.details?.filter((d) => d.label === 'Al publicar' || d.label === 'Al terminar') ?? [];
+      return { falta: falta.map((d) => `${d.label}: ${d.value.replace(/\s/g, ' ')}`), texto: m.paragraphs.join(' ') };
+    };
+
+    const web = await enviar('mitades@cliente.test', 'manual', 50);
+    expect(web.falta).toEqual(['Al publicar: 72,60 € (resto del pago único)']);
+    expect(web.texto).toMatch(/Las cuotas empiezan el día de la publicación\./);
+
+    const otro = await enviar('terminar@cliente.test', 'on_accept', 50);
+    expect(otro.falta).toEqual(['Al terminar: 72,60 € (resto del pago único)']);
+    expect(otro.texto).not.toMatch(/día de la publicación/);
+
+    const entero = await enviar('entero@cliente.test', 'manual', 100);
+    expect(entero.falta).toEqual([]);
+    expect(entero.texto).not.toMatch(/día de la publicación/);
+  });
+
   it('con el texto de la web guardado, adjunta una copia de lo aceptado', async () => {
     negocioRun(
       "INSERT INTO textos_legales (documento, version, huella, texto, url, at, cuerpo) VALUES ('encargo', '1', ?, 't', 'u', 0, ?)",

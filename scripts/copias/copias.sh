@@ -3291,9 +3291,10 @@ prueba_restauracion() {
   else
     if [[ -n "$IMAGEN_SKYWAY" ]]; then
       integridad="$(docker run --rm --network none --entrypoint node -v "$TRABAJO/prueba:/p" "$IMAGEN_SKYWAY" \
-        -e "const D=require('better-sqlite3');const db=new D('/p/skyway.db',{readonly:true});console.log(db.pragma('integrity_check',{simple:true}))" 2>/dev/null || echo 'sin comprobar')"
+        -e "const D=require('better-sqlite3');const db=new D('/p/skyway.db',{readonly:true});console.log(db.pragma('integrity_check',{simple:true}))" 2>/dev/null)" || integridad='sin comprobar'
     fi
-    if [[ "$integridad" == ok || "$integridad" == 'sin comprobar' ]]; then
+    # Tener la cabecera SQLite no acredita que la base se pueda abrir ni que sea íntegra.
+    if [[ "$integridad" == ok ]]; then
       CLAVES_DETALLE=''
       local inicio vol_mw claves_ok=1
       inicio="$(jq -r '.inicio // empty' "$MANIFIESTO")"
@@ -3323,6 +3324,8 @@ prueba_restauracion() {
       else
         detalle="La base del panel de la copia $id se abre, pero faltan claves de cifrado:$CLAVES_DETALLE"
       fi
+    elif [[ "$integridad" == 'sin comprobar' || -z "$integridad" ]]; then
+      detalle="No se ha podido comprobar la integridad SQLite de la base del panel de la copia $id. La restauración de prueba no queda verificada."
     else
       detalle="La base del panel de la copia $id no pasa la comprobación de integridad: $integridad"
     fi

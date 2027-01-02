@@ -112,12 +112,12 @@ export async function avisosTick(ahora = Date.now()): Promise<void> {
         : {
             subject: `${filas.length} avisos que no se pudieron enviar`,
             heading: `${filas.length} avisos que no se pudieron enviar`,
-            preheader: 'El correo no funcionaba cuando ocurrieron.',
+            preheader: 'El envío de correo no estaba disponible cuando se generaron los avisos.',
             paragraphs: [
-              'El correo no funcionaba cuando ocurrió esto:',
+              'El envío de correo no estaba disponible cuando se generaron estos avisos:',
               ...filas.slice(0, TITULOS_POR_CORREO).map((f) => `· ${f.correo.subject}`),
               ...(filas.length > TITULOS_POR_CORREO ? [`Y ${filas.length - TITULOS_POR_CORREO} más.`] : []),
-              'El detalle de cada uno está en las alertas del panel.',
+              'Consulta los detalles en las alertas del panel.',
             ],
             action: panel ? { label: 'Ver las alertas', url: `${panel}/alerts` } : undefined,
           };
