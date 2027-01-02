@@ -43,6 +43,17 @@ describe('Presupuesto público de correo',()=>{
     await tick();
     expect(count(id)).toBe(1);expect(JSON.parse(getQuote(q.id)!.lines)[0].label).toBe('Concepto personalizado');
   });
+  it('sin dominio, añade su línea del catálogo y sus condiciones',async()=>{
+    const dom=createProduct({name:'Dominio de prueba .es',category:'dominio',billing_model:'subscription',interval:'yearly',price_cents:700,currency:'EUR',tax_rate:21}).id;
+    updateProduct(dom,{provision:JSON.stringify({kind:'domain',extension:'es'})});
+    const id=nueva({...meta,dominio:'No, quiere un .es'});await tick();
+    const q=getQuote(getRequest(id)!.quoteId!)!;
+    expect(JSON.parse(q.lines).map((x:any)=>x.productId)).toEqual([alta,cuota,dom]);
+    expect(q.notes_internal).toContain('dominio .es nuevo');
+    const com=nueva({...meta,dominio:'No, quiere un .com'});await tick();
+    expect(status(com)?.motivo).toBe('catalogo_no_verificado');
+    updateProduct(dom,{active:0});
+  });
   it('no presume buzones, plan o combinaciones mixtas; conserva solicitud',async()=>{
     for(const m of [{servicios:meta.servicios,plan:meta.plan},{...meta,buzones:'01'},{...meta,servicios:['Correo (Mailway)','Web']},{...meta,extras:['dominio']}]) {
       const id=nueva(m);expect(status(id)?.estado).toBe('revision');expect(count(id)).toBe(0);

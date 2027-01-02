@@ -20,9 +20,11 @@ import { countNewRequests, deleteRequest, getRequest, linkRequestQuote, listRequ
 import { QuoteError } from '../quotes';
 import { exigeDuenoOSesion, negocioErrorHandler, parseBody } from './quotes';
 import { CatalogItem, accountCurrency, catalogQuoteLines, quotableProduct } from './launch';
-import { getProduct, getWorkspace } from '../db';
+import { getProduct, getWorkspace, listProducts } from '../db';
 import { QuoteLineInput } from '../quotes';
-import { RequestRow, requestItems } from '../requests';
+import { RequestRow, dominioSolicitado, requestItems } from '../requests';
+import { lineasDelPack } from '../captacioncircuito';
+import { NOMBRES_WEB } from '../nombrescatalogo';
 import { gestionAdministrativa } from '../gestioncontrato';
 import { cambioWebAdministrativo } from '../cambiowebportal';
 import { CON_COBRO, META_TIENDA, cambiosDeSolicitud, corregirCambios, tieneCobro } from '../gestiontienda';
@@ -162,11 +164,12 @@ export async function requestRoutes(app: FastifyInstance): Promise<void> {
 /** Prioriza la nota de gestión, que no debe quedar oculta por un mensaje largo del cliente. */
 function notasDesdeSolicitud(r: RequestRow, incluido: string, omitidos: string[]): string {
   const fecha = new Date(r.createdAt).toISOString().slice(0, 10);
+  const dominio = typeof r.meta.dominio === 'string' ? `Dominio: ${r.meta.dominio}.` : '';
   const productos = omitidos.length ? `Productos solicitados que ya no se ofrecen: ${omitidos.join(', ')}.` : '';
   const maximo = 4000;
-  if (!incluido) return [`Solicitud del ${fecha}:\n${r.message}`, productos].filter(Boolean).join('\n\n').slice(0, maximo);
+  if (!incluido) return [`Solicitud del ${fecha}:\n${r.message}`, dominio, productos].filter(Boolean).join('\n\n').slice(0, maximo);
   const inicio = `${incluido}\n\nSolicitud original ${r.numero || r.id} del ${fecha}:\n`;
-  const texto = [r.message, productos].filter(Boolean).join('\n\n');
+  const texto = [r.message, dominio, productos].filter(Boolean).join('\n\n');
   if (inicio.length + texto.length <= maximo) return inicio + texto;
   const aviso = '\n\n[Texto abreviado. Consulta la solicitud original para ver el mensaje completo.]';
   return inicio + texto.slice(0, maximo - inicio.length - aviso.length).trimEnd() + aviso;
@@ -193,9 +196,28 @@ function lineasDeCambio(r: RequestRow): { lines: QuoteLineInput[]; incluido: str
 }
 
 /** Líneas del presupuesto con los productos que trae la solicitud (`meta.items`) o, en un cambio, su primer tramo. */
+/**
+ * La web de una página pedida en el formulario tiene precio cerrado: el borrador sale completo,
+ * con el dominio si hay que comprarlo, para que se pague todo a la vez. Si el catálogo no
+ * permite montarlo, sale sin líneas, como cualquier otra solicitud.
+ */
+function lineasDeWeb(r: RequestRow): { lines: QuoteLineInput[]; omitidos: string[]; incluido: string } | null {
+  const plan = r.meta.plan;
+  if (r.source !== 'web_form' || r.kind !== 'quote' || r.workspaceId || typeof plan !== 'string' || !NOMBRES_WEB.includes(plan)) return null;
+  const extension = dominioSolicitado(r.meta);
+  try {
+    const lines = lineasDelPack(listProducts(false).filter((p) => p.active), !!extension, extension);
+    const extras = Array.isArray(r.meta.extras) && r.meta.extras.length ? ` Añade los extras solicitados: ${r.meta.extras.join('; ')}.` : '';
+    return { lines, omitidos: [], incluido: `Borrador con las líneas de «${plan}»${extension ? ` y el dominio .${extension}` : ''}. Revísalo antes de enviarlo.${extras}` };
+  } catch (err) {
+    if (err instanceof QuoteError) return null;
+    throw err;
+  }
+}
+
 function linesFromRequest(r: RequestRow): { lines: QuoteLineInput[]; omitidos: string[]; incluido: string } {
   const items = requestItems(r.meta);
-  if (items.length === 0) return { ...lineasDeCambio(r), omitidos: [] };
+  if (items.length === 0) return lineasDeWeb(r) ?? { ...lineasDeCambio(r), omitidos: [] };
   const ws = r.workspaceId ? getWorkspace(r.workspaceId) : undefined;
   const currency = accountCurrency(ws);
   const validos: CatalogItem[] = [];
