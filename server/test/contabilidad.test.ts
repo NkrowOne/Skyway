@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
-import { API_TOKEN_PREFIX, hashApiToken, signToken } from '../src/auth';
+import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { closeDb, createUser, initDb, insertApiToken, updateInvoice } from '../src/db';
 import { hashPassword, randomToken } from '../src/util';
 
@@ -19,13 +19,12 @@ const DAY = 86_400_000;
 
 let app: FastifyInstance;
 let headers: Record<string, string>;
-let sesion: Record<string, string>;
 
-async function call(method: Method, url: string, body?: unknown, h = headers): Promise<{ status: number; json: Json }> {
+async function call(method: Method, url: string, body?: unknown): Promise<{ status: number; json: Json }> {
   const r = await app.inject({
     method,
     url,
-    headers: body === undefined ? h : { ...h, 'content-type': 'application/json' },
+    headers: body === undefined ? headers : { ...headers, 'content-type': 'application/json' },
     payload: body === undefined ? undefined : JSON.stringify(body),
   });
   let json: Json = null;
@@ -69,8 +68,6 @@ beforeAll(async () => {
   const secret = `${API_TOKEN_PREFIX}${randomToken(24)}`;
   insertApiToken({ user_id: admin.id, name: 'pruebas', token_hash: hashApiToken(secret), prefix: secret.slice(0, 12), expires_at: null });
   headers = { authorization: `Bearer ${secret}` };
-  // El correo saliente solo se cambia con la sesión del navegador.
-  sesion = { cookie: `skyway_token=${signToken(admin.id)}`, 'sec-fetch-site': 'same-origin' };
   app = buildApp();
   await app.ready();
 });
@@ -233,7 +230,7 @@ describe('envío automático de facturas y correo saliente', () => {
   });
 
   it('con servidor de correo se activa, y quitar el servidor lo apaga', async () => {
-    let r = await call('PUT', '/api/billing/profile', { smtpHost: 'smtp.ejemplo.test', smtpPort: 587, smtpFrom: 'facturas@ejemplo.test' }, sesion);
+    let r = await call('PUT', '/api/billing/profile', { smtpHost: 'smtp.ejemplo.test', smtpPort: 587, smtpFrom: 'facturas@ejemplo.test' });
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     r = await call('PUT', '/api/billing/automation', { emailOnIssue: true });
     expect(r.status, JSON.stringify(r.json)).toBe(200);
@@ -242,7 +239,7 @@ describe('envío automático de facturas y correo saliente', () => {
     r = await call('PUT', '/api/billing/automation', { dunningGraceDays: 14 });
     expect(r.status, JSON.stringify(r.json)).toBe(200);
 
-    r = await call('PUT', '/api/billing/profile', { smtpHost: '' }, sesion);
+    r = await call('PUT', '/api/billing/profile', { smtpHost: '' });
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     r = await call('GET', '/api/billing/automation');
     expect(r.json.automation.emailOnIssue).toBe(false);

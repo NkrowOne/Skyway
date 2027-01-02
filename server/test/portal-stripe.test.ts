@@ -6,7 +6,7 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app';
-import { API_TOKEN_PREFIX, hashApiToken, signToken } from '../src/auth';
+import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
 import { closeDb, createInvoice, createUser, createWorkspaceRow, getInvoice, getUserByEmail, initDb, insertApiToken, insertPortalKey, listAudit, setSetting, updateInvoice } from '../src/db';
@@ -26,7 +26,6 @@ let portalKey = '';
 let wsB: WorkspaceRow;
 let ownerB: UserRow;
 let admin: Record<string, string> = {};
-let sesionAdmin: Record<string, string>;
 
 /** Una sesión de Checkout del doble, como la devuelve Stripe al consultarla. */
 interface SesionFalsa {
@@ -161,8 +160,6 @@ beforeAll(async () => {
   const secreto = `${API_TOKEN_PREFIX}${randomToken(24)}`;
   insertApiToken({ user_id: adminUser.id, name: 'pruebas', token_hash: hashApiToken(secreto), prefix: secreto.slice(0, 12), expires_at: null });
   admin = { authorization: `Bearer ${secreto}` };
-  // Las cuentas de prueba de Stripe solo se cambian con la sesión del navegador.
-  sesionAdmin = { cookie: `skyway_token=${signToken(adminUser.id)}`, 'sec-fetch-site': 'same-origin' };
   wsB = createWorkspaceRow('Otra cuenta');
   ownerB = createUser('dueno@b.test', hashPassword('secreto123'), 'owner', wsB.id);
   setBillingProfile({ ...DEFAULT_PROFILE, companyName: 'Nubimio SL', taxId: 'B00000000', email: 'hola@nubimio.test', iban: 'ES0000000000000000000000' });
@@ -516,7 +513,7 @@ describe('modo de prueba y cobro doble', () => {
   const vista = async (id: string) =>
     (await get(`/api/portal/accounts/${wsB.id}/overview`, portal({ 'x-portal-user': ownerB.id }))).json.invoices.find((i: Json) => i.id === id);
   const perfil = (body: unknown) =>
-    app.inject({ method: 'PUT', url: '/api/billing/profile', headers: { ...sesionAdmin, 'content-type': 'application/json' }, payload: JSON.stringify(body) });
+    app.inject({ method: 'PUT', url: '/api/billing/profile', headers: { ...admin, 'content-type': 'application/json' }, payload: JSON.stringify(body) });
 
   afterEach(() => {
     stripeCaido = false;
