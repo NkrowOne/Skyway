@@ -17,7 +17,8 @@
  *   `access/verify` y la web lo guarda en su sesión). Al cambiar o recuperar la
  *   contraseña deja de coincidir y la sesión del Área de clientes se cierra.
  * - `X-Portal-Client-Ip` y `X-Portal-Client-Ua` son evidencia (auditoría y
- *   aceptación de presupuestos): se sanean y nunca deciden un acceso.
+ *   aceptación de presupuestos): se sanean y nunca deciden un acceso. La IP
+ *   cuenta además para el tope de peticiones de enlaces de acceso.
  */
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { audit } from './audit';

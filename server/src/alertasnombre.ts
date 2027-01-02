@@ -31,6 +31,7 @@ export const NOMBRE_DE_ALERTA: Readonly<Record<string, string>> = {
   whatsapp_avisos_en_espera: 'Clientes pendientes en WhatsApp',
   whatsapp_peticion: 'Petición sobre datos por WhatsApp',
   portal_mail_failed: 'Correo a un cliente sin enviar',
+  portal_access_limit: 'Muchos enlaces de acceso pedidos',
   disk_quota: 'Espacio asignado superado',
   disk_quota_soon: 'Espacio asignado al 90 %',
   host_disk: 'Disco del servidor casi lleno',
