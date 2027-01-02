@@ -30,6 +30,16 @@ export const WEBS_CON_DATOS: readonly string[] = ['Web Esencial', 'Web Profesion
  */
 export const conAltaDeWebConDatos = (lines: readonly { label: string; period: string; unitCents: number }[]): boolean =>
   lines.some((l) => l.period === 'once' && l.unitCents > 0 && WEBS_CON_DATOS.some((n) => l.label.startsWith(n)));
+/**
+ * Días laborables hasta el primer borrador, los que dice la web de Nubimio (Eduardo, 1-1-2027). La línea de alta lo dice
+ * en el presupuesto. En una web a medida, la fecha la escribe quien prepara el presupuesto.
+ */
+const DIAS_BORRADOR: readonly (readonly [string, number])[] = [['Web de una página', 5], ['Tienda online', 5], ['Web Esencial', 10], ['Web Profesional', 10]];
+export const plazoDelBorrador = (l: { label: string; period: string; unitCents: number }): string | undefined => {
+  if (l.period !== 'once' || l.unitCents <= 0) return undefined;
+  const dias = DIAS_BORRADOR.find(([n]) => l.label === n || l.label.startsWith(`${n}:`))?.[1];
+  return dias ? `El primer borrador estará listo en un plazo de ${dias} días laborables. El plazo comienza al recibir tus textos y fotografías.` : undefined;
+};
 /** La tienda online: antes de montarla solo hacen falta cuatro datos; los productos los pide después su asistente. */
 export const ALTA_TIENDA = 'Tienda online';
 export const PRODUCTOS_CORREO_NEGOCIO: readonly string[] = ['Solo correo Negocio: alta', 'Solo correo Negocio: buzón al año'];

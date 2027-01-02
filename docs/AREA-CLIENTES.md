@@ -240,7 +240,10 @@ Notas del resumen (`overview`):
   `transferNotifiedAt`. Con la factura en borrador (`onAccept: 'draft'`), es la
   única señal de que hay un pago pendiente. `awaitingPayment` es `true` mientras
   las cuotas y los servicios de un presupuesto aceptado esperan a ese pago
-  (inicio «al cobrar»); el presupuesto completo lo lleva también.
+  (inicio «al cobrar»); el presupuesto completo lo lleva también. `preparing`
+  (solo si hay algo) son los nombres de lo pagado y todavía sin entregar de un
+  presupuesto cuyas cuotas empiezan al publicar (`manual`): hasta entonces no hay
+  cuota ni servicio, y con ello el Área dice «En preparación».
 - `plan`: lo contratado aunque no haya nada publicado.
   `{ name, consumption: { mode, cpuCeiling, memoryCeilingMb }, quota: { cpuCores, memoryMb, diskMb, maxProjects, maxServices, maxMembers }, usage: { projects, services, members, cpuCores, memoryMb, diskMb } }`.
   `consumption.mode` es la condición contratada: `cerrado` (no consume más de la cuota y no se factura uso), `ampliable` (puede llegar al techo y lo consumido sobre la cuota se factura) o `sin_tope`; `cpuCeiling` y `memoryCeilingMb` son el tope real (`null` en `sin_tope`). `usage.cpuCores` y `usage.memoryMb` son lo reservado (la suma de límites de los servicios), no el uso del momento. Ver [CONSUMO-CUENTAS.md](CONSUMO-CUENTAS.md).
