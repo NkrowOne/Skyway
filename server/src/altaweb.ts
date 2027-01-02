@@ -55,6 +55,7 @@ import { comprobarServidores, dejarCorreoFuera, esperaServidores, faltaPasarCorr
 import { ProveedorDns, leerServidores, proveedorDe } from './dnspropio';
 import { maquetas, urlMaqueta } from './captacioncircuito';
 import { contactoDe } from './captacionficha';
+import { condicionesComEnLugarDeEs } from './condicionescorreo';
 import { createHash, randomBytes } from 'node:crypto';
 import { avisarExtraTardio, extraPendiente, liberarPagosExtra } from './altaextra';
 import { type BrandMail, canSendMail, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail, supportEmail } from './brandmail';
@@ -113,8 +114,9 @@ import {
   workspaceExternalRef,
 } from './mailway';
 import { workspaceClientName } from './mailwaycuentas';
-import { vincularCuotaDominioAlta } from './cuotadominio';
+import { vincularCuotaDominioAlta, vincularCuotaIncluida } from './cuotadominio';
 import { finDeContrato } from './legal';
+import { PRODUCTO_COM_EN_LUGAR_DE_ES } from './nombrescatalogo';
 import { Opcion, candidatosDominio, elegirOpciones, normalizarDominio } from './nombresdominio';
 import { ExtensionDominio, parseProvision, periodoDominio, preciosDominio, productoDominio } from './provision';
 import { QuoteRow, acceptedContent, createQuote, enviarPresupuestoPendiente, getQuote, getQuoteSettings, quotePublicUrl, registrarEnvio } from './quotes';
@@ -1216,8 +1218,8 @@ function compraBloqueada(a: AltaRow): { motivo: string; reintentable: boolean } 
   // La venta principal, igual: con su factura anulada o devuelta no se gasta en un dominio.
   const venta = a.quote_id ? getQuote(a.quote_id) : undefined;
   const principal = venta?.deposit_invoice_id ? getInvoice(venta.deposit_invoice_id) : undefined;
-  // El dominio de la tienda va en su precio: sin su factura cobrada, nadie lo ha pagado.
-  if (a.tipo === 'tienda' && !a.extra_quote_id && !ventaCobrada(a)) return { motivo: 'La factura de la tienda no está cobrada: el dominio que incluye no se compra hasta que lo esté.', reintentable: false };
+  // El dominio de la tienda va en su precio (un .com, solo en parte): sin su factura cobrada, nadie lo ha pagado.
+  if (a.tipo === 'tienda' && !ventaCobrada(a)) return { motivo: 'La factura de la tienda no está cobrada: su dominio no se compra hasta que lo esté.', reintentable: false };
   if (principal && (principal.status === 'void' || listRectificationsOf(principal.id).some((r) => r.total_cents < 0))) {
     return { motivo: 'La factura de la contratación está anulada, devuelta o rectificada: revísala antes de comprar el dominio.', reintentable: false };
   }
@@ -1297,6 +1299,8 @@ async function pasoRegistrando(a: AltaRow): Promise<void> {
       if (lineas.length === 1 && lineas[0].l.qty === 1) {
         vincularCuotaDominioAlta(a.workspace_id, a.id, a.dominio, lineas[0].q, lineas[0].l.id);
       }
+      // El .es de la tienda no tiene línea en el presupuesto: su cuota, a 0 €, la creó esta alta al elegirlo.
+      if (lineas.length === 0 && a.tipo === 'tienda' && !a.extra_quote_id) vincularCuotaIncluida(a.workspace_id, a.id, a.dominio, a.created_at);
     }
   }
   actualizar(a.id, { registrador: compra.registrador, estado: 'publicando', siguiente_at: Date.now() });
@@ -2128,7 +2132,7 @@ export async function comprobarNombre(a: AltaRow, nombre: string): Promise<{ dom
  * (`esperando_pago_extra`) y se le asigna en el mismo paso en que se crea y se envía:
  * así, uno cobrado siempre tiene un alta que lo espera, y ninguno se queda en borrador.
  */
-async function presupuestoExtra(a: AltaRow, linea: { label: string; unitCents: number }): Promise<{ id: string; url: string | null }> {
+async function presupuestoExtra(a: AltaRow, linea: { label: string; unitCents: number }, enLugarDelIncluido = false): Promise<{ id: string; url: string | null }> {
   const producto = productoDominio(listProducts(false), a.extension);
   if (!producto) throw new AltaError(503, 'registrador_no_configurado', 'Ahora mismo no se puede ofrecer este dominio. Te escribiremos en breve.');
   const ws = getWorkspace(a.workspace_id)!;
@@ -2145,7 +2149,7 @@ async function presupuestoExtra(a: AltaRow, linea: { label: string; unitCents: n
         country: ws.billing_country || 'ES',
         title: linea.label,
         lines: [{ productId: producto.id, label: linea.label, qty: 1, unitCents: linea.unitCents, period: periodoDominio(producto) }],
-        terms: getQuoteSettings().domainTerms,
+        terms: enLugarDelIncluido ? condicionesComEnLugarDeEs(getQuoteSettings().domainTerms, fmtEur(linea.unitCents)) : getQuoteSettings().domainTerms,
         recurringStart: 'on_payment',
       },
       'sistema',
@@ -2518,10 +2522,16 @@ const PROPUESTAS_MS = 10 * 60_000;
 const PROPUESTAS_FALLO_MS = 60_000;
 const propuestasGuardadas = new Map<string, { hasta: number; lista: Promise<Propuesta[]> }>();
 
-/** Lo que paga por un dominio nuevo con cada terminación. La tienda lleva el suyo: un .es. */
+/**
+ * Lo que paga por un dominio nuevo con cada terminación. La tienda lleva un .es;
+ * un .com en su lugar tiene su propio precio en el catálogo y, sin él, no se ofrece.
+ */
 function preciosPara(a: AltaRow): ReturnType<typeof preciosDominio> {
-  const precios = preciosDominio(listProducts(false));
-  return a.tipo === 'tienda' ? precios.filter((p) => p.extension === 'es').map((p) => ({ ...p, priceCents: 0 })) : precios;
+  const productos = listProducts(false);
+  const precios = preciosDominio(productos);
+  if (a.tipo !== 'tienda') return precios;
+  const com = productos.find((p) => p.active && p.name === PRODUCTO_COM_EN_LUGAR_DE_ES && p.interval === 'yearly' && p.price_cents > 0);
+  return precios.flatMap((p) => (p.extension === 'es' ? [{ ...p, priceCents: 0 }] : com ? [{ ...p, priceCents: com.price_cents }] : []));
 }
 
 /** El precio del catálogo para un dominio con esa terminación, o null si no se ofrece. */
@@ -2582,10 +2592,9 @@ export async function pedirDominioNuevo(a: AltaRow, extension: ExtensionDominio 
   if (a.modo === 'nuevo' || a.extra_quote_id) throw new AltaError(409, 'ya_elegido', 'El dominio nuevo ya está solicitado.');
   if (!puedePedirNuevo(a)) throw new AltaError(409, 'ya_elegido', 'En este momento no se puede cambiar el dominio.');
   if (a.tipo === 'tienda') {
-    if (extension && extension !== 'es') throw new AltaError(400, 'otra_extension', 'Tu tienda incluye un dominio .es. Si prefieres un .com, responde al correo que te hemos enviado.');
-    // Con la terminación puesta, un nombre con otra se rechaza al comprobarlo.
-    a = { ...a, extension: 'es' };
-    extension = 'es';
+    // Sin decir otra, la que va en su precio.
+    extension = (nombre && extensionDe(normalizarDominio(nombre) ?? '')) || extension || 'es';
+    if (!precioDominio(a, extension)) throw new AltaError(400, 'otra_extension', 'Tu tienda incluye un dominio .es. Elige un nombre terminado en .es.');
   }
   let pedido: string | null = null;
   if (nombre) {
@@ -2605,7 +2614,12 @@ export async function pedirDominioNuevo(a: AltaRow, extension: ExtensionDominio 
     avisarSinRegistrador(a, `El cliente solicita ${pedido ?? 'un dominio nuevo'} y el catálogo no tiene un producto activo con el que cobrarlo.`);
     throw new AltaError(503, 'registrador_no_configurado', 'Ahora mismo no se puede ofrecer un dominio nuevo. Te escribiremos en breve.');
   }
-  if (a.tipo === 'tienda') return pedirDominioIncluido(a, producto, pedido);
+  if (a.tipo === 'tienda' && !ventaCobrada(a)) {
+    avisarSinRegistrador(a, `El cliente solicita ${pedido ?? `un dominio .${extension}`} para su tienda y la factura de la tienda no está cobrada.`);
+    throw new AltaError(503, 'registrador_no_configurado', 'Ahora mismo no se puede registrar tu dominio. Te escribiremos en breve.');
+  }
+  if (a.tipo === 'tienda' && extension === 'es') return pedirDominioIncluido(a, producto, pedido);
+  const unitCents = a.tipo === 'tienda' ? precioDominio(a, extension!)!.priceCents : producto.price_cents;
   const pagada = (parseProvision(producto.provision) as { extension?: ExtensionDominio }).extension ?? null;
   // Reserva atómica, como al elegir un nombre: dos pulsaciones no crean dos presupuestos.
   // El dominio propio anterior deja de contar: el correo irá en el nuevo.
@@ -2620,7 +2634,7 @@ export async function pedirDominioNuevo(a: AltaRow, extension: ExtensionDominio 
   );
   if (reservada !== 1) throw new AltaError(409, 'ya_elegido', 'El dominio nuevo ya está solicitado.');
   actualizar(a.id, olvidarServidores(a));
-  const extra = await conReserva(a, () => presupuestoExtra(getAlta(a.id)!, { label: pedido ? `Dominio ${pedido}` : producto.name, unitCents: producto.price_cents }));
+  const extra = await conReserva(a, () => presupuestoExtra(getAlta(a.id)!, { label: pedido ? `Dominio ${pedido}` : producto.name, unitCents }, a.tipo === 'tienda'));
   evento(a.id, 'pago_extra', `El cliente solicita ${pedido ?? 'un dominio nuevo'}: enviado su presupuesto.`);
   return { alta: getAlta(a.id)!, presupuestoUrl: extra.url };
 }
@@ -2630,10 +2644,6 @@ export async function pedirDominioNuevo(a: AltaRow, extension: ExtensionDominio 
  * que se registra en cuanto haya nombre. Su cuota, a 0 €, es la que renueva el dominio.
  */
 async function pedirDominioIncluido(a: AltaRow, producto: ProductRow, pedido: string | null): Promise<{ alta: AltaRow; presupuestoUrl: null }> {
-  if (!ventaCobrada(a)) {
-    avisarSinRegistrador(a, `El cliente solicita ${pedido ?? 'el dominio .es'} que incluye su tienda y la factura de la tienda no está cobrada.`);
-    throw new AltaError(503, 'registrador_no_configurado', 'Ahora mismo no se puede registrar tu dominio. Te escribiremos en breve.');
-  }
   const ahora = Date.now();
   const reservada = transaction(() => {
     const n = negocioRun(

@@ -39,15 +39,17 @@ import { tieneCuotaMensual } from './cuotascobrables';
 import { nombreTarjeta, tarjetaActiva } from './tarjetaguardada';
 import { suspendidaPorImpago } from './cargocuota';
 import { corteDeCuenta } from './cortado';
+import { type Cobertura, coberturaDelPlan } from './dominioincluido';
 import { direccionDeAviso, direccionFueraDe, direccionesDelCliente } from './direccionaviso';
 import { SaldoPremio, gastarSaldo, saldos } from './recomendaciones';
 import { LineaResumen, resumenDeServicios } from './resumenservicios';
 import { skywayPublicUrl } from './sso';
-import { getInvoice, getSubscription, getWorkspace, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, transaction, updateSubscription, yaAvisado } from './db';
+import { getInvoice, getSubscription, getWorkspace, listProducts, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, transaction, updateSubscription, yaAvisado } from './db';
 import { finDeContrato } from './legal';
+import { productoDominio } from './provision';
 import { tieneDeuda } from './supresion';
 import { DIAS_TITULAR } from './titulardominio';
-import { RegistradorError, activarRenovacionAutomatica, asegurarNameservers, buscarEnRegistradores, caducidadEnRegistrador, desactivarRenovacionAutomatica, renovacionAutomaticaEnRegistrador, renovarEnRegistrador, vigenciaEnRegistrador } from './registrador';
+import { RegistradorError, activarRenovacionAutomatica, asegurarNameservers, buscarEnRegistradores, caducidadEnRegistrador, desactivarRenovacionAutomatica, extensionDe, renovacionAutomaticaEnRegistrador, renovarEnRegistrador, vigenciaEnRegistrador } from './registrador';
 import type { InvoiceRow, WorkspaceRow } from './types';
 import { id as newId, safeParse } from './util';
 
@@ -547,7 +549,8 @@ interface FilaRenovacion {
  * - Con cuota propia del dominio, la que cobra esa cuota. La renovación de la web
  *   o de los buzones no lo cubre.
  * - Con la cuota a 0 € (incluido en un plan), la última factura pagada de la
- *   cuenta, siempre que esté al corriente.
+ *   cuenta, siempre que esté al corriente. Con un plan de cuota mensual no hace
+ *   falta: `dominioincluido.ts`.
  * - Sin cuota de dominio (cuentas anteriores), la de cualquier cuota anual.
  * - En todos los casos, una factura cuyo concepto nombra el dominio.
  */
@@ -734,6 +737,12 @@ async function cobroPendiente(d: FilaDominio, expiraMs: number, caducado: boolea
   if (!factura) return sinAviso('El cliente no ha recibido ningún aviso: no hay una factura emitida de esta renovación. Revisa sus borradores.');
   if (!getBillingAutomation().emailOnOverdue) return sinAviso('El cliente no ha recibido ningún aviso: el aviso de impago por correo está desactivado.');
   if (!mailReady()) return sinAviso('No se ha podido avisar al cliente por correo: falta configurar el correo saliente.');
+  const correo = await direccionParaAviso(ws, d, caducado);
+  return typeof correo === 'string' ? { ws, factura, correo } : correo;
+}
+
+/** Dónde se le escribe sobre ese dominio, o por qué no se puede. */
+async function direccionParaAviso(ws: WorkspaceRow, d: FilaDominio, caducado: boolean): Promise<string | AvisoCliente> {
   // Sus buzones están cerrados con la cuenta suspendida, y los del dominio dejan de recibir cuando caduca.
   const cortada = corteDeCuenta(ws.id) !== null;
   const correo = cortada ? (await direccionDeAviso(ws)).correo : caducado ? direccionFueraDe(ws, d.dominio) : ws.billing_email?.trim();
@@ -745,7 +754,7 @@ async function cobroPendiente(d: FilaDominio, expiraMs: number, caducado: boolea
         : 'falta su correo de facturación';
     return sinAviso(`No se ha podido avisar al cliente por correo: ${motivo}. Contacta con el cliente por otra vía o indica otro correo de facturación.`);
   }
-  return { ws, factura, correo };
+  return correo;
 }
 
 /** Lo que se añade al resumen de los dos avisos que piden el pago. */
@@ -782,6 +791,51 @@ async function avisarClienteSinPagar(d: FilaDominio, expiraMs: number): Promise<
     idempotencyKey: `dominio-sin-pagar:${d.dominio}:${expiraMs}`,
   });
 }
+
+/**
+ * Aviso al cliente de que el dominio incluido en su plan no se va a renovar, por
+ * qué y cómo conservarlo, antes de caducar y mientras se pueda recuperar.
+ */
+async function avisarIncluido(d: FilaDominio, expiraMs: number, c: Cobertura, caducado: boolean): Promise<AvisoCliente> {
+  if (c.motivo === 'cubierto' || c.motivo === 'por_factura') return sinAviso('El cliente no ha recibido ningún aviso: no consta pagada la factura del plan que incluye este dominio.');
+  if (!mailReady()) return sinAviso('No se ha podido avisar al cliente por correo: falta configurar el correo saliente.');
+  const ws = getWorkspace(d.workspace_id!)!;
+  const correo = await direccionParaAviso(ws, d, caducado);
+  if (typeof correo !== 'string') return correo;
+  const dia = fechaCorreo(expiraMs);
+  const limite = caducado ? fechaCorreo(limiteDeRecuperacion(d, expiraMs)) : dia;
+  const producto = productoDominio(listProducts(false), extensionDe(d.dominio));
+  const cuota = producto ? ` La cuota del dominio es de ${importe(producto.price_cents, producto.currency)} + IVA al año.` : '';
+  const vencida = c.motivo === 'vencida' ? c.factura : null;
+  return enviarAvisoDominio(d, expiraMs, { nombre: ws.contact_name || ws.name, correo, cuenta: ws }, caducado ? 'incluido en un plan y caducado' : 'incluido en un plan y sin renovar', {
+    subject: caducado ? `Tu dominio ${d.dominio} ha caducado · ${brandName()}` : `Tu dominio ${d.dominio} caduca el ${dia} · ${brandName()}`,
+    preheader: vencida ? `Hay una factura pendiente de pago. El plazo termina el ${limite}.` : `Si quieres conservarlo, respóndenos antes del ${limite}.`,
+    heading: caducado ? 'Tu dominio ha caducado' : `Tu dominio caduca el ${dia}`,
+    paragraphs: [
+      vencida
+        ? 'Tu plan incluye la renovación de tu dominio mientras esté al corriente de pago, y hay una factura pendiente.'
+        : c.motivo === 'baja'
+          ? 'Has solicitado la baja del plan que incluye la renovación de tu dominio.'
+          : 'El plan que incluye la renovación de tu dominio no está activo.',
+      vencida
+        ? `**Si recibimos el pago antes del ${limite}, el dominio se renovará automáticamente.** Una transferencia puede tardar hasta dos días laborables en llegar.`
+        : `**Si quieres conservar el dominio, responde a este correo antes del ${limite}.**${cuota}`,
+      `${caducado ? 'La web y el correo que lo utilizan pueden dejar de funcionar. Después de esa fecha' : 'Si no se renueva, dejarán de funcionar la web y el correo que lo utilicen, y'} otra persona podrá registrarlo.`,
+      ...(vencida ? [`Si prefieres conservar solo el dominio, responde a este correo.${cuota}`, 'Si ya has realizado el pago, no es necesario que hagas nada.'] : []),
+    ],
+    details: vencida ? detallesFactura(vencida) : [],
+    action: vencida ? verFacturas() : undefined,
+    idempotencyKey: `dominio-incluido:${d.dominio}:${expiraMs}:${caducado ? 'caducado' : 'antes'}`,
+  });
+}
+
+/** Lo que se dice a la administración de un dominio incluido que no se renueva. */
+const MOTIVO_INCLUIDO: Record<Exclude<Cobertura['motivo'], 'cubierto'>, string> = {
+  vencida: 'El dominio va incluido en un plan y la cuenta tiene una factura vencida. Se renovará automáticamente si se paga a tiempo.',
+  baja: 'El dominio va incluido en un plan y el cliente ha solicitado la baja.',
+  sin_plan: 'El dominio va incluido en un plan que ya no está activo.',
+  por_factura: 'El dominio va incluido en un plan y no consta pagada la factura que cubre este año.',
+};
 
 /** Hasta cuándo se dice al cliente que puede pagar: un día antes de que termine de verdad. */
 const limiteDeRecuperacion = (d: FilaDominio, expiraMs: number): number => expiraMs + graciaMs(d) - DAY;
@@ -867,7 +921,7 @@ function avisoPendiente(p: FilaRenovacion, terminados: boolean, expiraMs: number
 }
 
 /** Dominio sin cobrar y cerca de caducar: lo saben el cliente y la administración. Cada aviso se repite hasta que sale. */
-async function avisarSinCobro(d: FilaDominio, expiraMs: number, p: FilaRenovacion, terminados: boolean, nowMs: number): Promise<void> {
+async function avisarSinCobro(d: FilaDominio, expiraMs: number, p: FilaRenovacion, terminados: boolean, plan: Cobertura | null, nowMs: number): Promise<void> {
   if (!tocaAvisar(p, nowMs)) return;
   const aviso = avisoPendiente(p, terminados, expiraMs, nowMs);
   const paraAdmin = !p.aviso_admin_at && nowMs >= expiraMs - AVISO_SIN_COBRO_DIAS * DAY;
@@ -877,12 +931,14 @@ async function avisarSinCobro(d: FilaDominio, expiraMs: number, p: FilaRenovacio
     ? { avisado: false, detalle: p.cliente_avisado_at || p.primer_aviso_at ? 'El cliente ha recibido un aviso por correo.' : 'El cliente no ha recibido ningún aviso.' }
     : terminados
       ? await avisarTitularSinServicios(d, expiraMs, aviso)
-      : await avisarClienteSinPagar(d, expiraMs);
+      : plan
+        ? await avisarIncluido(d, expiraMs, plan, false)
+        : await avisarClienteSinPagar(d, expiraMs);
   if (cliente.avisado) anotarAviso(p, aviso === 'primero' ? 'primer_aviso_at' : 'cliente_avisado_at', nowMs);
   if (!paraAdmin) return;
   const panel = d.registrador === 'cloudflare' ? 'Cloudflare' : 'Dondominio';
   const enviado = await avisarAdministracion(d, expiraMs, 'Dominio sin renovar por falta de cobro', [
-    terminados ? 'Los servicios de la cuenta han terminado o tienen fecha de fin, y la renovación anual del dominio no está contratada.' : 'La renovación anual del dominio no consta pagada.',
+    terminados ? 'Los servicios de la cuenta han terminado o tienen fecha de fin, y la renovación anual del dominio no está contratada.' : plan && plan.motivo !== 'cubierto' ? MOTIVO_INCLUIDO[plan.motivo] : 'La renovación anual del dominio no consta pagada.',
     d.renovacion_auto === 'desactivada'
       ? `La renovación automática del registrador está desactivada; cualquier renovación manual debe comprobarse. ${
           d.registrador === 'cloudflare'
@@ -903,14 +959,14 @@ const claveCaducadoSinAviso = (d: FilaDominio, expiraMs: number): string => `dom
  * sabe una vez, y si no se le ha podido avisar, lo sabe la administración. Con
  * los servicios terminados no hay nada que pagar: ya tuvo sus dos avisos.
  */
-async function avisarCaducado(d: FilaDominio, expiraMs: number, p: FilaRenovacion, terminados: boolean, nowMs: number): Promise<void> {
+async function avisarCaducado(d: FilaDominio, expiraMs: number, p: FilaRenovacion, terminados: boolean, plan: Cobertura | null, nowMs: number): Promise<void> {
   if (terminados || p.caducado_avisado_at || nowMs < expiraMs + CADUCADO_DESDE_MS || nowMs >= limiteDeRecuperacion(d, expiraMs) || !tocaAvisar(p, nowMs)) return;
   negocioRun('UPDATE renovaciones_dominio SET aviso_intento_at = ? WHERE id = ?', nowMs, p.id);
   // Puede haberse renovado o trasladado sin pasar por aquí: al cliente solo se le dice lo que el registrador confirma.
   const actual = await caducidadAdelantada(d, expiraMs);
   if (typeof actual === 'number' || (actual === 'sin_respuesta' && nowMs < expiraMs + SIN_RESPUESTA_DIAS * DAY)) return;
   const cliente = actual === null
-    ? await avisarClienteCaducado(d, expiraMs)
+    ? await (plan ? avisarIncluido(d, expiraMs, plan, true) : avisarClienteCaducado(d, expiraMs))
     : sinAviso(
         actual === 'fuera'
           ? 'El dominio ya no consta en la cuenta del registrador y puede haberse trasladado, así que el cliente no ha recibido ningún aviso. Compruébalo en el panel del registrador.'
@@ -942,7 +998,7 @@ async function ultimoAviso(d: FilaDominio, expiraMs: number, p: FilaRenovacion, 
       p.estado === 'sin_cobrar'
         ? ['La renovación del dominio no está cobrada y el cliente no ha recibido el aviso.', 'Ponte en contacto con el cliente antes de la fecha de caducidad.']
         : [
-            'La renovación del dominio está cobrada y el registrador todavía no la refleja. Al caducar dejarán de funcionar la web y el correo del cliente.',
+            `La renovación del dominio ${p.factura_id ? 'está cobrada' : 'va incluida en su plan'} y el registrador todavía no la refleja. Al caducar dejarán de funcionar la web y el correo del cliente.`,
             'Compruébalo hoy en el panel del registrador y renuévalo allí si es necesario. La fecha nueva se actualizará automáticamente en Skyway.',
           ],
       undefined,
@@ -1185,7 +1241,8 @@ async function comprobarNameservers(d: FilaDominio, nowMs: number): Promise<void
   negocioRun('UPDATE registros_dominio SET ns_comprobado_at = ? WHERE id = ?', nowMs, d.id);
 }
 
-const comoSeRenovo = (p: FilaRenovacion): string => (p.estado === 'automatica' ? 'renovado por Cloudflare tras cobrar la renovación' : 'renovado en el panel del registrador');
+const comoSeRenovo = (p: FilaRenovacion): string =>
+  p.estado !== 'automatica' ? 'renovado en el panel del registrador' : p.factura_id ? 'renovado por Cloudflare tras cobrar la renovación' : 'renovado por Cloudflare, incluido en su plan';
 
 /** Lo que toca a un dominio en este ciclo. Lanza solo errores inesperados (los aísla quien llama). */
 async function renovarDominio(d: FilaDominio, nowMs: number): Promise<void> {
@@ -1203,16 +1260,26 @@ async function renovarDominio(d: FilaDominio, nowMs: number): Promise<void> {
   // 2. No invertir una orden Cloudflare aún pendiente mientras conserva su cobro.
   //     Si dejó de contar como pagada, volver a desactivar sin suponer que la orden anterior terminó.
   const pagada = d.workspace_id ? facturaDeRenovacion(d.workspace_id, d.dominio, expira) : null;
+  const terminados = sinServicios(d);
+  // Incluido en un plan de cuota mensual: lo pagan sus meses y no tiene una factura propia. Se mira en cada ciclo
+  // hasta que termina el plazo para recuperarlo: si se pone al corriente, se renueva; si deja de estarlo, no.
+  const coberturaAhora = (): Cobertura | null =>
+    !terminados && d.workspace_id && nowMs >= expira - AVISO_SIN_COBRO_DIAS * DAY && !facturaDeRenovacion(d.workspace_id, d.dominio, expira)
+      ? coberturaDelPlan(d.workspace_id, d.dominio, nowMs)
+      : null;
+  const loCubre = (c: Cobertura | null): boolean => c?.motivo === 'cubierto' && nowMs <= expira + graciaMs(d);
+  /** Hay con qué pagarla: su factura cobrada o el plan que la incluye. */
+  const autorizada = !!pagada || loCubre(coberturaAhora());
   const ordenCfEnCurso = d.registrador === 'cloudflare' && ['activando', 'desactivando'].includes(d.renovacion_auto ?? '');
-  const cobradaCf = d.registrador === 'cloudflare' && (previo?.estado === 'automatica' || ordenCfEnCurso) ? pagada : null;
-  const activarPendiente = d.registrador === 'cloudflare' && d.renovacion_auto === 'activando' && !!cobradaCf;
+  const cobradaCf = d.registrador === 'cloudflare' && (previo?.estado === 'automatica' || ordenCfEnCurso) && autorizada;
+  const activarPendiente = d.registrador === 'cloudflare' && d.renovacion_auto === 'activando' && cobradaCf;
   // Cobrada y ya intentada: los avisos piden renovarlo en el panel del proveedor, y apagar
   // aquí su ajuste desharía lo que una persona haya hecho allí.
-  const enManosDeAlguien = !!pagada && (previo?.estado === 'fallida' || previo?.estado === 'en_curso' || previo?.estado === 'caducado');
+  const enManosDeAlguien = autorizada && (previo?.estado === 'fallida' || previo?.estado === 'en_curso' || previo?.estado === 'caducado');
   // Un ajuste externo puede revertir lo que Skyway confirmó meses antes. Leer una vez
   // al día durante los 45 días anteriores, sin dar por buena una lectura incompleta.
   // Con la renovación cobrada no se lee: encendida, la renueva el registrador.
-  if (!pagada && d.renovacion_auto === 'desactivada' && nowMs >= expira - AVISO_SIN_SERVICIOS_DIAS * DAY && nowMs < expira
+  if (!autorizada && d.renovacion_auto === 'desactivada' && nowMs >= expira - AVISO_SIN_SERVICIOS_DIAS * DAY && nowMs < expira
       && nowMs - (modosPreguntados.get(d.id) ?? 0) >= DAY) {
     modosPreguntados.set(d.id, nowMs);
     try {
@@ -1255,7 +1322,6 @@ async function renovarDominio(d: FilaDominio, nowMs: number): Promise<void> {
 
   // 2 ter. Su titular puede llevárselo en cualquier momento, también con servicios contratados, y con ellos
   //        terminados, renovarlo. Pasada la caducidad ya no es un traslado: el registrador lo retira.
-  const terminados = sinServicios(d);
   if (nowMs < expira && p?.estado !== 'en_curso') {
     if (tocaPreguntar(d, p ? REPETIR_MS : DAY, nowMs)) {
       const actual = await caducidadAdelantada(d, expira);
@@ -1264,7 +1330,7 @@ async function renovarDominio(d: FilaDominio, nowMs: number): Promise<void> {
         d.fuera_desde = null;
         negocioRun('UPDATE registros_dominio SET fuera_desde = NULL WHERE id = ?', d.id);
       }
-      const fila = typeof actual === 'number' ? p ?? ((terminados || ordenCfEnCurso) ? abrirPeriodo(d, expira, 'sin_cobrar', cobradaCf, nowMs) : null) : null;
+      const fila = typeof actual === 'number' ? p ?? ((terminados || ordenCfEnCurso) ? abrirPeriodo(d, expira, 'sin_cobrar', pagada, nowMs) : null) : null;
       if (fila && typeof actual === 'number') return renovado(d, fila.id, actual, sinCobroCf ? null : fila.factura_id, sinCobroCf ? 'caducidad confirmada; revisar el cobro anterior' : comoSeRenovo(fila));
     }
     if (d.fuera_desde) return; // en duda: ni aviso ni renovación hasta saberlo
@@ -1289,7 +1355,7 @@ async function renovarDominio(d: FilaDominio, nowMs: number): Promise<void> {
       marcarPeriodo(p.id, { estado: 'fallida', ultimo_error: 'La renovación no consta en el registrador.' });
       auditSystem('domain_renewal_failed', `${d.dominio}: no consta en el registrador`, d.workspace_id ? { type: 'workspace', id: d.workspace_id } : undefined);
       await avisarAdministracion(d, expira, 'Renovación del dominio sin confirmar', [
-        'Se solicitó la renovación del dominio, ya cobrada, y el registrador no la confirma: la caducidad no ha cambiado.',
+        `Se solicitó la renovación del dominio, ${p.factura_id ? 'ya cobrada' : 'incluida en su plan'}, y el registrador no la confirma: la caducidad no ha cambiado.`,
         'No se vuelve a intentar automáticamente para no pagarla dos veces. Compruébalo en el panel del registrador y renuévalo allí si es necesario.',
       ]);
     }
@@ -1330,13 +1396,21 @@ async function renovarDominio(d: FilaDominio, nowMs: number): Promise<void> {
     );
   }
 
+  // 3 quater. Sin factura propia: lo que dice el plan que lo incluye, leído otra vez tras las consultas de arriba.
+  const plan = factura ? null : coberturaAhora();
+  const incluido = loCubre(plan);
+  const cubierta = factura ? 'está cobrada' : 'va incluida en su plan';
+  /** Justo antes de una orden que cuesta dinero: nada de lo que la autoriza ha cambiado. */
+  const sigueAutorizada = (): boolean =>
+    !!d.workspace_id && facturaDeRenovacion(d.workspace_id, d.dominio, expira) === factura && (!!factura || loCubre(coberturaAhora()));
+
   // 4. Sin cobro: no se renueva nada. Se avisa al cliente y a la administración y,
   //    pasada la gracia, se da por caducado.
-  if (!factura) {
+  if (!factura && !incluido) {
     if (nowMs < expira - (terminados ? AVISO_SIN_SERVICIOS_DIAS : AVISO_SIN_COBRO_DIAS) * DAY) return;
     // Pudo pagar con el servidor parado: ni se le reclama ni se da por perdido hasta haber leído los cobros.
     const emitida = d.workspace_id ? buscarFacturaDeRenovacion(d.workspace_id, d.dominio, expira, 'issued') : null;
-    const porLeer = emitida ? getInvoice(emitida) : undefined;
+    const porLeer = plan?.motivo === 'vencida' ? plan.factura : emitida ? getInvoice(emitida) : undefined;
     if (porLeer && lecturaDeCobros([porLeer], nowMs) === 'esperar') return;
     if (!p) {
       p = abrirPeriodo(d, expira, 'sin_cobrar', null, nowMs) ?? undefined;
@@ -1349,8 +1423,8 @@ async function renovarDominio(d: FilaDominio, nowMs: number): Promise<void> {
       else if (actual !== 'sin_respuesta' || nowMs > expira + PREGUNTAR_TRAS_CADUCAR_DIAS * DAY) await darPorCaducado(d, p, expira);
       return;
     }
-    await avisarSinCobro(d, expira, p, terminados, nowMs);
-    await avisarCaducado(d, expira, p, terminados, nowMs);
+    await avisarSinCobro(d, expira, p, terminados, plan, nowMs);
+    await avisarCaducado(d, expira, p, terminados, plan, nowMs);
     await ultimoAviso(d, expira, p, nowMs);
     return;
   }
@@ -1365,7 +1439,7 @@ async function renovarDominio(d: FilaDominio, nowMs: number): Promise<void> {
       if (!fila) return;
       auditSystem('domain_renewal_failed', `${d.dominio}: cobrado cuando Cloudflare ya no renueva automáticamente`, d.workspace_id ? { type: 'workspace', id: d.workspace_id } : undefined);
       const avisado = await avisarAdministracion(d, expira, 'Dominio cobrado: renovación manual necesaria', [
-        'La renovación del dominio se ha cobrado cuando Cloudflare ya no la hace automáticamente: su último intento es la víspera de la caducidad.',
+        `${factura ? 'La renovación del dominio se ha cobrado' : 'El plan que incluye el dominio se ha puesto al corriente'} cuando Cloudflare ya no lo renueva automáticamente: su último intento es la víspera de la caducidad.`,
         'Renuévalo hoy en el panel de Cloudflare. Cloudflare suele admitir la renovación manual hasta 40 días después de la caducidad; comprueba el plazo concreto en su panel. La fecha nueva se actualizará automáticamente en Skyway.',
       ], undefined, `dominio-a-mano:${d.dominio}:${expira}`);
       // Si el aviso no ha salido, lo repite `ultimoAviso`.
@@ -1374,10 +1448,10 @@ async function renovarDominio(d: FilaDominio, nowMs: number): Promise<void> {
     }
     if (d.renovacion_auto !== 'desactivada' && !activarPendiente) {
       const clave = `dominio-verificar-antes:${d.dominio}:${expira}`;
-      if (nowMs >= expira - AVISO_SIN_COBRO_DIAS * DAY && !yaAvisado(clave)) await avisarAdministracion(d, expira, 'Renovación de Cloudflare pendiente de comprobar', ['El cobro consta, pero el modo del registrador aún no está confirmado. Compruébalo antes de operar.'], undefined, clave);
+      if (nowMs >= expira - AVISO_SIN_COBRO_DIAS * DAY && !yaAvisado(clave)) await avisarAdministracion(d, expira, 'Renovación de Cloudflare pendiente de comprobar', [`La renovación ${cubierta}, pero el modo del registrador aún no está confirmado. Compruébalo antes de operar.`], undefined, clave);
       return;
     }
-    if (!d.workspace_id || facturaDeRenovacion(d.workspace_id, d.dominio, expira) !== factura) return;
+    if (!sigueAutorizada()) return;
     negocioRun("UPDATE registros_dominio SET renovacion_auto = 'activando', updated_at = ? WHERE id = ?", ahora, d.id);
     try {
       await activarRenovacionAutomatica(d.dominio);
@@ -1386,7 +1460,7 @@ async function renovarDominio(d: FilaDominio, nowMs: number): Promise<void> {
       if (!e || e.code === 'red') {
         if (nowMs >= expira - AVISO_SIN_COBRO_DIAS * DAY) {
           const clave = `dominio-verificar-antes:${d.dominio}:${expira}`;
-          if (!yaAvisado(clave)) await avisarAdministracion(d, expira, 'Renovación de Cloudflare pendiente de confirmar', ['El cobro consta, pero el registrador no ha confirmado la renovación automática. Comprueba la orden antes de repetirla.'], undefined, clave);
+          if (!yaAvisado(clave)) await avisarAdministracion(d, expira, 'Renovación de Cloudflare pendiente de confirmar', [`La renovación ${cubierta}, pero el registrador no ha confirmado la renovación automática. Comprueba la orden antes de repetirla.`], undefined, clave);
         }
         return; // sigue 'activando'; se consulta el estado, nunca se interpreta como activada
       }
@@ -1396,7 +1470,7 @@ async function renovarDominio(d: FilaDominio, nowMs: number): Promise<void> {
       marcarPeriodo(fila.id, { estado: 'fallida', factura_id: factura, ultimo_error: errorTexto(err) });
       auditSystem('domain_renewal_failed', `${d.dominio}: ${errorTexto(err).slice(0, 200)}`, d.workspace_id ? { type: 'workspace', id: d.workspace_id } : undefined);
       await avisarAdministracion(d, expira, 'No se ha podido renovar el dominio', [
-        'La renovación del dominio está cobrada, pero Cloudflare no ha aceptado activar su renovación automática.',
+        `La renovación del dominio ${cubierta}, pero Cloudflare no ha aceptado activar su renovación automática.`,
         'Renuévalo en el panel de Cloudflare.',
       ], errorTexto(err));
       return;
@@ -1407,7 +1481,7 @@ async function renovarDominio(d: FilaDominio, nowMs: number): Promise<void> {
     else abrirPeriodo(d, expira, 'automatica', factura, ahora);
     resolveAlertsByDedupe(`renovacion-dominio:${d.dominio}:${expira}`);
     resolveAlertsByDedupe(`dominio-verificar-antes:${d.dominio}:${expira}`);
-    auditSystem('domain_autorenew_on', `${d.dominio}: renovación cobrada`, d.workspace_id ? { type: 'workspace', id: d.workspace_id } : undefined);
+    auditSystem('domain_autorenew_on', `${d.dominio}: renovación ${factura ? 'cobrada' : 'incluida en su plan'}`, d.workspace_id ? { type: 'workspace', id: d.workspace_id } : undefined);
     return;
   }
 
@@ -1429,7 +1503,7 @@ async function renovarDominio(d: FilaDominio, nowMs: number): Promise<void> {
     if (nowMs >= expira - AVISO_SIN_COBRO_DIAS * DAY) {
       const clave = `dominio-verificar-antes:${d.dominio}:${expira}`;
       if (!yaAvisado(clave)) await avisarAdministracion(d, expira, 'Renovación de DonDominio pendiente de comprobar', [
-        'La renovación está cobrada, pero falta una lectura válida del registrador. No se ordenará sin confirmarla.',
+        `La renovación ${cubierta}, pero falta una lectura válida del registrador. No se ordenará sin confirmarla.`,
         'Comprueba el dominio, el plazo y la renovación manual en el panel del proveedor.',
       ], undefined, clave);
     }
@@ -1437,7 +1511,7 @@ async function renovarDominio(d: FilaDominio, nowMs: number): Promise<void> {
     const ultimo = `dominio-ultimo-aviso:${d.dominio}:${expira}`;
     if (nowMs >= expira - ULTIMO_AVISO_DIAS * DAY && nowMs <= expira + graciaMs(d) && !yaAvisado(ultimo)) {
       await avisarAdministracion(d, expira, 'Dominio a punto de caducar sin renovar', [
-        'La renovación del dominio está cobrada y sigue sin poder comprobarse en el registrador. Al caducar dejarán de funcionar la web y el correo del cliente.',
+        `La renovación del dominio ${cubierta} y sigue sin poder comprobarse en el registrador. Al caducar dejarán de funcionar la web y el correo del cliente.`,
         'Compruébalo hoy en el panel del registrador y renuévalo allí si es necesario.',
       ], undefined, ultimo);
     }
@@ -1447,7 +1521,7 @@ async function renovarDominio(d: FilaDominio, nowMs: number): Promise<void> {
   // 7. Reserva del periodo ANTES de pedir la renovación. La clave
   //    única (dominio, caducidad) y el UPDATE condicionado hacen que solo una
   //    pasada la pague.
-  if (!d.workspace_id || facturaDeRenovacion(d.workspace_id, d.dominio, expira) !== factura) return;
+  if (!sigueAutorizada()) return;
   const ahora = Date.now();
   let filaId: string;
   if (p) {
@@ -1465,7 +1539,7 @@ async function renovarDominio(d: FilaDominio, nowMs: number): Promise<void> {
   }
   try {
     const r = await renovarEnRegistrador(d.dominio, vigente);
-    if (r.expiraMs && r.expiraMs > vigente + 30 * DAY) renovado(d, filaId, r.expiraMs, factura, 'renovado un año tras cobrar la renovación');
+    if (r.expiraMs && r.expiraMs > vigente + 30 * DAY) renovado(d, filaId, r.expiraMs, factura, factura ? 'renovado un año tras cobrar la renovación' : 'renovado un año, incluido en su plan');
     else marcarPeriodo(filaId, { ultimo_error: 'La orden fue admitida, pero la nueva caducidad todavía no está confirmada.' });
   } catch (err) {
     const e = err instanceof RegistradorError ? err : null;
@@ -1481,7 +1555,7 @@ async function renovarDominio(d: FilaDominio, nowMs: number): Promise<void> {
       expira,
       'No se ha podido renovar el dominio',
       [
-        'La renovación del dominio está cobrada, pero el registrador la ha rechazado.',
+        `La renovación del dominio ${cubierta}, pero el registrador la ha rechazado.`,
         'Renuévalo en el panel del registrador: no se vuelve a intentar automáticamente para no pagarla dos veces.',
       ],
       e.message,

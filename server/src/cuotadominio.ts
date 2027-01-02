@@ -183,6 +183,19 @@ export function vincularCuotaDominioAlta(workspaceId: string, altaId: string, do
   });
 }
 
+/** Vincula la cuota a 0 € que creó un alta para el dominio que va incluido. Con más de una posible, ninguna. */
+export function vincularCuotaIncluida(workspaceId: string, altaId: string, dominio: string, desde: number): boolean {
+  return transaction(() => {
+    const d = negocioGet<{ id: string }>(
+      "SELECT id FROM registros_dominio WHERE workspace_id = ? AND alta_id = ? AND dominio = ? AND estado = 'hecho' AND trasladado_at IS NULL",
+      workspaceId, altaId, dominio,
+    );
+    const reservadas = cuotasReservadas(workspaceId);
+    const suyas = cuotasDeDominio(workspaceId).filter((c) => c.status === 'active' && estaIncluida(c) && c.extension === terminacion(dominio) && c.created_at >= desde && !reservadas.has(c.id));
+    return !!d && suyas.length === 1 && vincularCuotaDominio(workspaceId, d.id, suyas[0].id);
+  });
+}
+
 /**
  * Primero los vínculos acreditados. Solo los registros y cuotas sin vínculo
  * conservan la deducción histórica por terminación y orden; un dominio cuya cuota
