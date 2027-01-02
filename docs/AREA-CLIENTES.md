@@ -66,7 +66,14 @@ Por eso el portal está aislado del resto de la API.
   su hash, caduca a los **15 minutos** y se consume **una sola vez** con un
   `UPDATE` condicionado (dos canjes simultáneos no abren dos sesiones).
 - Como mucho **3 enlaces por usuario cada 15 minutos** (los de más no se crean,
-  con la misma respuesta) y **120 peticiones por clave y hora**.
+  con la misma respuesta).
+- **20 peticiones por origen y hora** (`429`; la IP es `X-Portal-Client-Ip`, y
+  una IPv6 cuenta por su /64). Solo frena a quien las hace. Las que llegan sin
+  una IP válida cuentan juntas, con 60 por hora.
+- **120 enlaces enviados por clave y hora**. Agotados, cada cuenta sigue
+  recibiendo uno cuando no tiene ninguno vigente. Los correos que no son de
+  nadie no cuentan, así que nadie deja sin acceso a los demás. La respuesta no
+  cambia y el panel recibe una alerta.
 - Sin SMTP, sin dirección pública configurada o con `loginEnabled = false`:
   `503 login_unavailable` (igual para cualquier correo).
 

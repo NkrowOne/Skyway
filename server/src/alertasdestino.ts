@@ -59,6 +59,7 @@ const POR_TIPO: Record<string, string> = {
   legal_version: '/client-area#documentos-legales',
   plazos_facturas: '/accounting?tab=facturas',
   plazos_gastos: '/accounting',
+  portal_access_limit: '/client-area#portal',
   portal_mail_failed: '/settings#correo',
   quote_paid_after_cancel: '/accounting?tab=ajustes#qonto',
   quote_unpaid_held: '/quotes',

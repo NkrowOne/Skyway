@@ -4,6 +4,7 @@
  * enlace de correo, resumen de la cuenta, facturas y correo. Cada prueba
  * afirma el comportamiento SEGURO.
  */
+import { TOPES } from '../src/portalaccess';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -42,6 +43,7 @@ import {
   insertAlert,
   insertApiToken,
   insertPortalLoginToken,
+  listAlerts,
   listAudit,
   setSetting,
 } from '../src/db';
@@ -293,6 +295,42 @@ describe('acceso por enlace de correo', () => {
     const [bien, mal] = correo.enviados.map((m) => m.action!.url);
     expect(bien).toMatch(/\/clientes\/acceso\?t=[A-Za-z0-9_-]{43}&ir=primeros-pasos$/);
     expect(mal).toMatch(/\/clientes\/acceso\?t=[A-Za-z0-9_-]{43}$/);
+  });
+
+  it('el tope por origen solo frena a quien pide; sin él, los demás siguen', async () => {
+    const desde = (ip: string, email: string) => call('POST', '/api/portal/access/request', portal({ 'x-portal-client-ip': ip }), { email });
+    for (let i = 0; i < TOPES.porOrigen; i++) expect((await desde('203.0.113.9', `nadie${i}@nada.test`)).status).toBe(202);
+    const frenado = await desde('203.0.113.9', 'duena@a.test');
+    expect(frenado.status).toBe(429);
+    expect(frenado.json.code).toBe('rate_limited');
+    expect((await desde('198.51.100.4', 'nadie@nada.test')).status).toBe(202);
+  });
+
+  it('sin la IP de la persona, las peticiones cuentan juntas y también tienen tope', async () => {
+    const antes = TOPES.sinOrigen;
+    TOPES.sinOrigen = 0;
+    try {
+      expect((await pedir('nadie@nada.test')).status).toBe(429);
+      expect((await call('POST', '/api/portal/access/request', portal({ 'x-portal-client-ip': 'no-es-una-ip' }), { email: 'nadie@nada.test' })).status).toBe(429);
+      expect((await call('POST', '/api/portal/access/request', portal({ 'x-portal-client-ip': '2001:db8::1' }), { email: 'nadie@nada.test' })).status).toBe(202);
+    } finally {
+      TOPES.sinOrigen = antes;
+    }
+  });
+
+  it('agotado el tope de envíos, quien no tiene un enlace vigente recibe el suyo', async () => {
+    const antes = TOPES.envios;
+    TOPES.envios = 0;
+    const nueva = createUser('nueva@c.test', hashPassword('secreto123'), 'owner', createWorkspaceRow('Cliente C').id);
+    try {
+      correo.enviados.length = 0;
+      // «duena@a.test» ya tiene enlaces vigentes; la cuenta nueva, ninguno.
+      for (const email of ['duena@a.test', nueva.email, nueva.email]) expect((await pedir(email)).status).toBe(202);
+      expect(correo.enviados.map((m) => m.to)).toEqual([nueva.email]);
+      expect(listAlerts({ openOnly: true }).filter((a) => a.type === 'portal_access_limit')).toHaveLength(1);
+    } finally {
+      TOPES.envios = antes;
+    }
   });
 
   it('un enlace caducado o inventado es invalid_token', async () => {

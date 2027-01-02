@@ -922,7 +922,7 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/portal/access/request', async (req, reply) => {
     const body = parseBody(accessRequestSchema, req.body, reply);
     if (!body) return reply;
-    const r = requestPortalAccess(body.email, req.portalKey!.id, body.next);
+    const r = requestPortalAccess(body.email, req.portalKey!.id, body.next, portalClient(req).ip);
     if (!r.ok) return portalError(reply, r.status, r.code, r.error);
     // Misma respuesta exista o no el correo (sin enumeración).
     return reply.code(202).send({ ok: true });
