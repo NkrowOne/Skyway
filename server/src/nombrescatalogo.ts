@@ -37,7 +37,9 @@ export const conAltaDeWebConDatos = (lines: readonly { label: string; period: st
 const DIAS_BORRADOR: readonly (readonly [string, number])[] = [['Web de una página', 5], ['Tienda online', 5], ['Web Esencial', 10], ['Web Profesional', 10]];
 export const plazoDelBorrador = (l: { label: string; period: string; unitCents: number }): string | undefined => {
   if (l.period !== 'once' || l.unitCents <= 0) return undefined;
-  const dias = DIAS_BORRADOR.find(([n]) => l.label === n || l.label.startsWith(`${n}:`))?.[1];
+  // El catálogo llama a las altas «Web Esencial, alta»; una línea escrita a mano puede llevar «: detalle» detrás.
+  const nombre = l.label.split(':')[0].trim().replace(/, alta$/, '');
+  const dias = DIAS_BORRADOR.find(([n]) => n === nombre)?.[1];
   return dias ? `El primer borrador estará listo en un plazo de ${dias} días laborables. El plazo comienza al recibir tus textos y fotografías.` : undefined;
 };
 /** La tienda online: antes de montarla solo hacen falta cuatro datos; los productos los pide después su asistente. */
