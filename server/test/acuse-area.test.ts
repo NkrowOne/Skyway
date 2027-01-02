@@ -68,7 +68,7 @@ describe('acuse de una solicitud del Área', () => {
     expect(alTitular()[0].text).not.toContain('TEXTO PRIVADO');
   });
 
-  it('una baja dice que queda registrada y que no se modifica nada', async () => {
+  it('una baja dice que queda registrada y que los servicios siguen activos', async () => {
     const r = await desdeElArea({
       kind: 'support',
       externalId: `gestion-${'a'.repeat(64)}`,
@@ -78,7 +78,7 @@ describe('acuse de una solicitud del Área', () => {
     await respira();
     expect(alTitular()).toHaveLength(1);
     expect(alTitular()[0].text).toContain('Finalizar contrato');
-    expect(alTitular()[0].text).toContain('no se modifica ningún servicio');
+    expect(alTitular()[0].text).toContain('tus servicios siguen activos');
   });
 
   it('un presupuesto del Área y el formulario de la web no lo reciben', async () => {

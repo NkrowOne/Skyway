@@ -128,9 +128,9 @@ export async function acuseDelArea(requestId: string): Promise<void> {
       paragraphs: [
         saludoCorreo(ws?.contact_name || ws?.name || ''),
         gestion
-          ? 'Hemos registrado tu solicitud sobre el contrato. Te escribiremos con los próximos pasos. Por ahora no se modifica ningún servicio.'
+          ? 'Hemos registrado tu solicitud sobre el contrato, con la fecha que figura abajo. Te escribiremos con los próximos pasos. Mientras tanto, tus servicios siguen activos.'
           : 'El equipo de Nubimio la revisará y te responderá por correo.',
-        'Si no la has enviado tú, responde a este correo.',
+        'Si no has enviado esta solicitud, responde a este correo.',
       ],
       details: [
         { label: 'Solicitud', value: que },
