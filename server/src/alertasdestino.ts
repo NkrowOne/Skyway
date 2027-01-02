@@ -52,6 +52,7 @@ const POR_TIPO: Record<string, string> = {
   ia_interna: '/accounting?tab=ia#ia-interna',
   ia_sin_sesion: '/accounting?tab=ia',
   cambio_sin_sesion: '/security',
+  cobro_destino: '/accounting?tab=ajustes#banco',
   por_aprobar: '/approvals',
   ia_tope_total: '/accounting?tab=ia#proveedores',
   invoice_archive_failed: '/accounting?tab=facturas',

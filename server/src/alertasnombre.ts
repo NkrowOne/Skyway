@@ -107,6 +107,7 @@ export const NOMBRE_DE_ALERTA: Readonly<Record<string, string>> = {
   quote_alta_extra_tardio: 'Cobro de un dominio fuera de plazo',
   recomendacion_anulada: 'Recomendación anulada',
   legal_emisor: 'Datos del titular cambiados',
+  cobro_destino: 'Datos de cobro o de correo cambiados',
   legal_version: 'Versión nueva del contrato',
   internal_document_expiring: 'Documento interno próximo a vencer',
   portal_document_review: 'Documento firmado por revisar',
