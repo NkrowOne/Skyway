@@ -35,6 +35,7 @@ const TIPO_CORREO: Record<string, string> = {
   admin_notice: 'Aviso interno',
   request_reply: 'Respuesta a una solicitud',
   request_ack: 'Solicitud recibida',
+  request_area: 'Solicitud enviada desde el Área',
   request_done: 'Solicitud resuelta',
   request_whatsapp: 'Solicitud enviada por WhatsApp',
   test: 'Prueba',
