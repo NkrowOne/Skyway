@@ -1705,7 +1705,7 @@ function expectedCurrency(workspaceId: string | null): string {
 const EMAIL_RE = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:"]+$/;
 
 /**
- * Quien solicita una web en el formulario recibe siempre su vista previa con el
+ * Quien solicita una web o una tienda en el formulario recibe siempre su vista previa con el
  * presupuesto (decisión del usuario, 25-12-2026; condición de Legal). Lo dice la
  * solicitud (`meta.vistaPrevia`). Si al final solo se le presupuesta correo o un
  * dominio, no hay web que enseñar.
@@ -1714,8 +1714,6 @@ function exigeVistaPrevia(q: Pick<QuoteRow, 'request_id'>, c: QuoteContent): boo
   if (!q.request_id) return false;
   const meta = safeParse<Record<string, unknown>>(negocioGet<{ meta: string }>('SELECT meta FROM requests WHERE id = ?', q.request_id)?.meta ?? '', {});
   const activa = c.lines.map((l) => parseProvision(l.provision).kind);
-  // Una tienda sale de la plantilla: no hay una vista previa que hacer antes de contratarla.
-  if (activa.includes('tienda') && !activa.includes('web')) return false;
   return !!meta.vistaPrevia && activa.some((k) => !['mail', 'mailboxes', 'domain'].includes(k));
 }
 
@@ -1783,7 +1781,7 @@ function assertSendable(q: QuoteRow, c: QuoteContent): void {
   if (c.lines.length === 0) errors.lines = 'Añade al menos una línea.';
   if (Object.keys(errors).length > 0) throw new QuoteError(400, 'validation', 'Completa el presupuesto antes de enviarlo.', errors);
   if (exigeVistaPrevia(q, c) && !vistaPreviaDe(q, c)) {
-    throw new QuoteError(409, 'falta_vista_previa', 'Falta la vista previa de la web. Añade su dirección antes de enviar el presupuesto.');
+    throw new QuoteError(409, 'falta_vista_previa', 'Falta la vista previa de la web o de la tienda. Añade su dirección antes de enviar el presupuesto.');
   }
   if (faltaRenovacionWeb(c.lines)) {
     throw new QuoteError(409, 'falta_renovacion', `Falta la renovación de la web. Añade la línea «${PRODUCTO_WEB_RENOVACION}», con la primera cuota aplazada, antes de enviar el presupuesto.`);
@@ -2060,10 +2058,12 @@ async function emailQuoteToClient(q: QuoteRow, url: string | null, opts: { mensa
     pdf = null;
   }
   const alAceptar = t.dueOnAccept.totalCents > 0;
+  const activa = c.lines.map((l) => parseProvision(l.provision).kind);
+  const pagina = activa.includes('tienda') && !activa.includes('web') ? 'tienda' : 'web';
   const parrafos = [
     saludo(c.contactName || c.customerName),
     vistaPreviaDe(q, c)
-      ? `Te enviamos tu presupuesto con la vista previa de tu web. Puedes ver la web, aceptar el presupuesto en línea o solicitar cambios desde la misma página.${pdf ? ' También te adjuntamos el presupuesto en PDF.' : ''}`
+      ? `Te enviamos tu presupuesto con la vista previa de tu ${pagina}. Puedes ver la ${pagina}, aceptar el presupuesto en línea o solicitar cambios desde la misma página.${pdf ? ' También te adjuntamos el presupuesto en PDF.' : ''}`
       : `Te enviamos tu presupuesto. Puedes revisarlo y aceptarlo en línea, o solicitar cambios desde la misma página.${pdf ? ' También te lo adjuntamos en PDF.' : ''}`,
   ];
   if (alAceptar) parrafos.push(stripeDisponible(q.workspace_id) ? 'Puedes pagar con tarjeta, desde un enlace de pago, o por transferencia bancaria.' : 'Puedes pagar por transferencia bancaria.');
