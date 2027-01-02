@@ -203,4 +203,12 @@ describe('borrador de la web de una página desde el formulario', () => {
     expect(sinPlan.lineas).toHaveLength(0);
     expect(sinPlan.notas).toContain('Dominio: No, quiere un .com.');
   });
+
+  it('el asistente sin web en la solicitud se avisa en las notas; con web, no', async () => {
+    const aviso = 'requiere una web de Nubimio';
+    const solo = createRequest({ ...base, meta: { servicios: ['Asistente con IA'] } }).id;
+    expect((await lineas(solo)).notas).toContain(aviso);
+    const conWeb = createRequest({ ...base, meta: { servicios: ['Página web', 'Asistente con IA'] } }).id;
+    expect((await lineas(conWeb)).notas).not.toContain(aviso);
+  });
 });

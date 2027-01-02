@@ -166,9 +166,14 @@ function notasDesdeSolicitud(r: RequestRow, incluido: string, omitidos: string[]
   const fecha = new Date(r.createdAt).toISOString().slice(0, 10);
   const dominio = typeof r.meta.dominio === 'string' ? `Dominio: ${r.meta.dominio}.` : '';
   const productos = omitidos.length ? `Productos solicitados que ya no se ofrecen: ${omitidos.join(', ')}.` : '';
+  // El asistente solo funciona en una web de Nubimio: sin ella en la solicitud, no se vende a ciegas.
+  const servicios = Array.isArray(r.meta.servicios) ? r.meta.servicios : [];
+  const sinWeb = servicios.includes('Asistente con IA') && !servicios.some((x) => x === 'Página web' || x === 'Tienda online')
+    ? 'El asistente con IA requiere una web de Nubimio: comprueba que el cliente la tiene o añádela al presupuesto.'
+    : '';
   const maximo = 4000;
-  if (!incluido) return [`Solicitud del ${fecha}:\n${r.message}`, dominio, productos].filter(Boolean).join('\n\n').slice(0, maximo);
-  const inicio = `${incluido}\n\nSolicitud original ${r.numero || r.id} del ${fecha}:\n`;
+  if (!incluido) return [sinWeb, `Solicitud del ${fecha}:\n${r.message}`, dominio, productos].filter(Boolean).join('\n\n').slice(0, maximo);
+  const inicio = `${[sinWeb, incluido].filter(Boolean).join('\n\n')}\n\nSolicitud original ${r.numero || r.id} del ${fecha}:\n`;
   const texto = [r.message, dominio, productos].filter(Boolean).join('\n\n');
   if (inicio.length + texto.length <= maximo) return inicio + texto;
   const aviso = '\n\n[Texto abreviado. Consulta la solicitud original para ver el mensaje completo.]';
