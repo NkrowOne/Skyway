@@ -199,7 +199,7 @@ const linea = (p: ProductRow, period: 'once' | 'yearly', qty = 1): QuoteLineInpu
 });
 
 /** Alta del Pack, el dominio nuevo si hace falta y la renovación anual. */
-function lineasDelPack(activos: ProductRow[], dominioNuevo: boolean, extension: ExtensionDominio | null): QuoteLineInput[] {
+export function lineasDelPack(activos: ProductRow[], dominioNuevo: boolean, extension: ExtensionDominio | null): QuoteLineInput[] {
   const pack = activos.find((p) => NOMBRES_WEB.includes(p.name) && p.interval === 'one_off');
   const renovacion = activos.find((p) => NOMBRES_RENOVACION.includes(p.name) && p.interval === 'yearly');
   // Sin la primera cuota aplazada, el cliente pagaría la renovación con el alta.

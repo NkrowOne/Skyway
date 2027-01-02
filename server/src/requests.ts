@@ -17,6 +17,7 @@ import { skywayPublicUrl } from './sso';
 import { ALFABETO_CODIGO_CLIENTE, getWorkspace, negocioAll, negocioGet, negocioRun, transaction } from './db';
 import { QuoteError } from './quotes';
 import { asuntoConPrioridad, MARCA_PRIORITARIO, tieneSoportePrioritario } from './soporteprioritario';
+import type { ExtensionDominio } from './provision';
 import { esNoRenovacionDominio, huellaGestion, identidadGestion, leerGestion, prepararRegistroGestion } from './gestioncontrato';
 import { intencionDominioPrevia, leerIntencionDominio } from './intenciondominio';
 import { esMetaCambioWeb, huellaCambioWeb, leerCambioWeb, prepararCambioWeb } from './cambiowebportal';
@@ -283,6 +284,12 @@ function previaDe(externalId: string, workspaceId: string | null): string | null
     throw new QuoteError(409, 'conflict', 'Ese identificador ya se ha usado en otra solicitud. Genera uno nuevo.');
   }
   return previa.id;
+}
+
+/** El dominio que el formulario de la web dice que hay que comprar (`meta.dominio`), o null. */
+export function dominioSolicitado(meta: unknown): ExtensionDominio | null {
+  const d = meta && typeof meta === 'object' ? (meta as Record<string, unknown>).dominio : undefined;
+  return d === 'No, quiere un .es' ? 'es' : d === 'No, quiere un .com' ? 'com' : null;
 }
 
 /** Un teléfono al que se puede llamar: de 8 a 15 cifras, con espacios, guiones, paréntesis o prefijo. */

@@ -369,6 +369,11 @@ gestión del contrato enviada desde el Área (o por Nubi) llega también al corr
 con el número, la fecha y el enlace a su Área, sin repetir el mensaje. Sale siempre (tipo
 `request_area`). Un presupuesto no lo lleva, porque ya tiene su correo.
 
+**El dominio, en el mismo presupuesto**: el formulario de la web pregunta «¿Tienes dominio?» y lo
+manda en `meta.dominio` («Ya tiene dominio», «No, quiere un .es» o «No, quiere un .com»). El borrador
+de solo correo añade la línea del dominio y usa sus condiciones. «Crear presupuesto» desde una
+solicitud de «Web de una página» monta la web, el dominio si hay que comprarlo y la renovación.
+
 **Correo al terminar** (`cierresolicitud.ts`): al marcar «Hecha» una solicitud del Área, de
 Nubi o de WhatsApp, el cliente recibe un correo con el número y el enlace a su Área. Sale
 a los 10 minutos, por si se marcó por error, una sola vez por solicitud. No se envía en

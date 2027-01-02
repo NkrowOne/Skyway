@@ -3182,13 +3182,17 @@ async function correoRegistros(a: AltaRow, dns: EstadoDns, recordatorio: boolean
   if (a.fase === 'preparar') {
     const faltanDirecciones = !buzonesPedidos(a);
     const servidores = vistaServidores(a, dns.proveedor ?? null);
+    const paso = `**${faltanDirecciones ? '2. ' : ''}Conecta el dominio.**`;
+    // Los datos técnicos quedan en la página (con su mensaje para quien lleve el dominio); sin enlace, van aquí.
     const conectar = servidores
-      ? `**${faltanDirecciones ? '2. ' : ''}Conecta el dominio.** Solo es necesario cambiar sus dos servidores DNS en la empresa donde contrataste el dominio. El dominio sigue siendo tuyo y en esa empresa. ${enlace ? 'Pulsa el botón y verás los pasos.' : 'Solicita ayuda para completar este paso.'}`
-      : conWeb && !webLista(a)
-        ? `**${faltanDirecciones ? '2. ' : ''}Conecta el dominio.** Revisa el aviso legal de tu web y añade el registro que aparece abajo en el panel de la empresa en la que contrataste el dominio. El registro demuestra que el dominio es tuyo y no afecta a tu web ni a tu correo. El aviso contiene tus datos como titular y se publica en tu nombre; cuando tengamos tu confirmación, te daremos los registros para publicar la web nueva.`
-        : conWeb
-          ? `**${faltanDirecciones ? '2. ' : ''}Conecta el dominio.** Añade los registros que aparecen abajo en el panel de la empresa en la que contrataste el dominio. El TXT demuestra que el dominio es tuyo; los demás publican la web nueva en lugar de la que tengas ahora. Ninguno afecta a tu correo.`
-          : `**${faltanDirecciones ? '2. ' : ''}Conecta el dominio.** Añade el registro que aparece abajo en el panel de la empresa en la que contrataste el dominio. Demuestra que el dominio es tuyo y no afecta a tu web ni a tu correo.`;
+      ? `${paso} Solo es necesario cambiar sus dos servidores DNS en la empresa donde contrataste el dominio. El dominio sigue siendo tuyo y en esa empresa. ${enlace ? 'Pulsa el botón y verás los pasos.' : 'Solicita ayuda para completar este paso.'}`
+      : !enlace
+        ? `${paso} Añade los datos que aparecen abajo en la empresa donde contrataste el dominio. No afectan a tu correo.`
+        : conWeb && !webLista(a)
+          ? `${paso} Revisa el aviso legal de tu web: contiene tus datos como titular y se publica en tu nombre. En la misma página verás el dato que debes añadir en la empresa donde contrataste el dominio. No afecta a tu web ni a tu correo. Cuando lo confirmemos, te daremos lo necesario para publicar la web nueva.`
+          : conWeb
+            ? `${paso} Pulsa el botón y verás los datos que debes añadir en la empresa donde contrataste el dominio. Así se publicará la web nueva en lugar de la actual. No afecta a tu correo.`
+            : `${paso} Pulsa el botón y verás los datos que debes añadir en la empresa donde contrataste el dominio. No afecta a tu web ni a tu correo.`;
     await enviarImprescindible(
       a,
       {
@@ -3201,9 +3205,10 @@ async function correoRegistros(a: AltaRow, dns: EstadoDns, recordatorio: boolean
           conectar,
           // Solo a quien puede tener correo: a los demás les hablaría de algo que no tienen.
           ...(a.correo_previo === 'no' ? [] : ['Si ya recibes correo en este dominio, seguirás recibiéndolo en tu proveedor actual hasta que confirmes el cambio.']),
-          'Si otra persona gestiona tu dominio, no le reenvíes este correo: el botón es personal y da acceso a los datos de tu alta. En la página puedes enviarle solo los datos que necesita.',
+          'Si otra persona gestiona tu dominio, en la página encontrarás un mensaje preparado para esa persona. No le reenvíes este correo: el botón es personal y da acceso a los datos de tu alta.',
+          LO_CONFIGURAMOS,
         ],
-        details: [{ label: 'Dominio', value: a.dominio ?? '' }, ...(servidores ? servidores.nameServers.map((n, k) => ({ label: `Servidor DNS ${k + 1}`, value: n })) : filasDeRegistros(dns))],
+        details: [{ label: 'Dominio', value: a.dominio ?? '' }, ...(servidores ? servidores.nameServers.map((n, k) => ({ label: `Servidor DNS ${k + 1}`, value: n })) : enlace ? [] : filasDeRegistros(dns))],
         action: enlace ? { label: 'Continuar', url: enlace } : undefined,
       },
       `preparar:${a.fase_at ?? 0}:${a.recordatorios}${webLista(a) ? ':web' : ''}`,
@@ -3241,6 +3246,7 @@ async function correoRegistros(a: AltaRow, dns: EstadoDns, recordatorio: boolean
         `${preparados(a)} ${enlace ? 'Pulsa el botón: verás los registros que tienes que añadir en tu proveedor de dominio y, después, crearás tu contraseña.' : 'Solicita ayuda para completar la activación del correo.'}`,
         ...(a.correo_previo === 'no' ? [] : [HASTA_EL_CAMBIO]),
         ...avisosDeRegistros(dns),
+        LO_CONFIGURAMOS,
       ],
       details: [{ label: 'Dominio', value: a.dominio ?? '' }],
       action: enlace ? { label: conTienda ? 'Conectar mi dominio' : 'Activar mi correo', url: `${enlace}?paso=conectar#paso` } : undefined,
@@ -3254,6 +3260,8 @@ function preparados(a: AltaRow): string {
   const buzones = buzonesCreados(a).map((b) => b.email);
   return buzones.length === 1 ? `Tu buzón ${buzones[0]} ya está creado.` : `Tus buzones ya están creados: ${buzones.join(', ')}.`;
 }
+
+const LO_CONFIGURAMOS = 'Si prefieres que hagamos la configuración contigo, responde a este correo.';
 
 /** Lo que supone el cambio se le explica en la página, justo antes de confirmarlo (texto de Legal). */
 const HASTA_EL_CAMBIO = 'Mientras no hagas el cambio, seguirás recibiendo el correo en tu proveedor actual.';
